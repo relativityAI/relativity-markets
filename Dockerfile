@@ -23,6 +23,8 @@ RUN npm run --workspace=client build
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS api
 WORKDIR /src
+# The skill packs are pulled from GitHub during build (sync-plugin --all).
+RUN apk add --no-cache git ca-certificates
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
 COPY services/package.json services/

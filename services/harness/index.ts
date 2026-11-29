@@ -100,6 +100,7 @@ export {
   pluginSkillsDir,
   pluginSkills,
   pluginSkillIds,
+  skillSourceUrl,
   pluginsForSkills,
   selectRunSkills,
   skillToPluginIndex,

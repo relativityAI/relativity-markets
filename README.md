@@ -98,6 +98,21 @@ What the installer does:
 - Open **Settings** → paste your LLM API keys (OpenAI, Gemini, Anthropic, ...)
 - Keys are encrypted and stored locally in `services/data/relativity.db`
 
+**Skill packs**
+
+Three research skill packs come with the app — **AI Berkshire**, **Claude Trading Skills** and
+**Finance Skills** (123 skills). Their skill files live in their own GitHub repos, so this repository
+only stores a small `plugin.json` pointer per pack; the files themselves are pulled in automatically
+the first time you build or test (`npm run --workspace=services plugin:sync -- --all`). A fresh
+checkout therefore always has every skill, without carrying hundreds of thousands of lines of
+upstream writing here.
+
+To move a pack to the latest version its upstream published:
+
+```bash
+npm run --workspace=services plugin:sync -- https://github.com/xbtlin/ai-berkshire
+```
+
 ### Run it with plain Docker (no installer)
 
 **Option 1 — with a clone** (full repo, best if you want to read or change the code):
@@ -175,7 +190,7 @@ Pages:
 CLI (from `services/`, needs `npm run searxng` + `OPENCODE_API_KEY`):
 
 ```bash
-npm run cli -- --symbol AAPL --model opencode/deepseek-v4.1-flash --max-steps 20 --skill chartist-playbook
+npm run cli -- --symbol AAPL --model opencode/deepseek-v4.1-flash --max-steps 20 --skill investment-checklist
 ```
 
 ## Cleanup
