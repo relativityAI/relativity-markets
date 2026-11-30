@@ -18,12 +18,11 @@ import { formatSeconds } from "@/utils";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentActivity from "../components/shared/AgentActivity";
 import { MdArrowBack, MdInfo } from "react-icons/md";
-import { Download, TriangleAlert, ArrowUpRight } from "lucide-react";
+import { Download, TriangleAlert, ArrowUpRight, Square } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 import { ReportBlockRenderer } from "../components/builder/ReportBlockRenderer";
 import { ReportDocumentRenderer } from "../components/report/ReportDocumentRenderer";
-import { WorkspaceExplorer } from "../components/report/WorkspaceExplorer";
 import { AgentStatus } from "@/components/assistant-ui/elements/agent-status";
 import type { TraceSpan } from "@/components/assistant-ui/elements/trace-waterfall";
 import { CostMeter, type CostLine } from "@/components/assistant-ui/elements/cost-meter";
@@ -40,7 +39,9 @@ import { ModelLogo } from "@/lib/modelLogos";
 import {
     coverageLabel,
     insufficientCoverage,
+    reportVerdictWord,
     verdictForScore,
+    verdictWordFor,
 } from "@/lib/analysisFormat";
 
 const TABS = ["report", "reasoning", "run info"] as const;
@@ -120,7 +121,7 @@ interface MetaRow {
     value: ReactNode;
 }
 
-const TERMINAL = ["complete", "completed", "success", "error", "failed", "budget_exhausted"];
+const TERMINAL = ["complete", "completed", "success", "error", "failed", "budget_exhausted", "canceled", "cancelled"];
 
 /** Wall-clock length of a run: the recorded seconds, else start→updated. */
 export function runDuration(run: any): string | null {
@@ -316,6 +317,7 @@ function AgentStatusPill({ analysis, onRetry }: { analysis: any; onRetry?: () =>
     const label = useMemo(() => {
         if (!analysis) return "Loading…";
         if (failed) return "Run failed";
+        if (statusKey === "canceled" || statusKey === "cancelled") return "Run stopped";
         if (terminal) return "Run complete";
         const trace: any[] = Array.isArray(analysis.trace) ? analysis.trace : [];
         for (let i = trace.length - 1; i >= 0; i--) {
@@ -327,7 +329,7 @@ function AgentStatusPill({ analysis, onRetry }: { analysis: any; onRetry?: () =>
             }
         }
         return "Working…";
-    }, [analysis, failed, terminal]);
+    }, [analysis, failed, terminal, statusKey]);
 
     const elapsed = useMemo(() => {
         if (!running) return undefined;
@@ -361,7 +363,7 @@ export default function AnalysisResult() {
     const [activeTab, setActiveTab] = useState<Tab>("report");
 
     const statusKey = (analysis?.status || "").toLowerCase();
-    const terminalStatuses = ["complete", "completed", "success", "error", "failed", "budget_exhausted"];
+    const terminalStatuses = ["complete", "completed", "success", "error", "failed", "budget_exhausted", "canceled", "cancelled"];
     const isRunning = !!analysis && !terminalStatuses.includes(statusKey);
     const isComplete = !!analysis && terminalStatuses.includes(statusKey);
 
@@ -577,8 +579,9 @@ export default function AnalysisResult() {
     // Harness runs (and any live run, even before the first canvas snapshot)
     // render the workspace-first view: agent workspace only while running,
     // report only once the run is terminal. The legacy layout below is for
-    // completed skill-era rows.
-    if (isRunning || analysis.report_document) {
+    // completed skill-era rows — a canceled run is always harness-era, even
+    // if its final write hasn't landed yet.
+    if (isRunning || analysis.report_document || statusKey === "canceled" || statusKey === "cancelled") {
         return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} />;
     }
 
@@ -600,7 +603,12 @@ export default function AnalysisResult() {
     const runSubject = skillOutputs[0]?.skill_name || "Skill";
 
     // Hero data: the verdict leads, the identity block and score sentence hang off it.
-    const verdict = verdictForScore(showScore ? totalScore : null);
+    // The harness grade leads: agent-era rows never get a total_score, so the
+    // score band on its own always resolves to "Unscored".
+    const reportWord = reportVerdictWord(analysis);
+    const verdict = reportWord
+        ? { label: reportWord, color: verdictForScore(VERDICT_BAND_EXAMPLE[reportWord] ?? null).color }
+        : verdictForScore(showScore ? totalScore : null);
     const company = analysis.share_name || analysis.symbol || "this company";
     const verdictDate = analysis.created_at
         ? new Date(analysis.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
@@ -1075,9 +1083,12 @@ const HARNESS_TABS = ["report", "agent workspace", "run info"] as const;
 type HarnessTab = (typeof HARNESS_TABS)[number];
 
 /** One score inside each verdict band — keeps the big verdict's ink in sync
- *  with verdictForScore(), the single source of truth for verdict colours. */
+ *  with verdictForScore(), the single source of truth for verdict colours.
+ *  The harness quality grades ride the same bands: they are the words the
+ *  hero leads with when a run has a grade (and no score to derive one from). */
 const VERDICT_BAND_EXAMPLE: Record<string, number> = {
     Outstanding: 95, Strong: 80, Fair: 60, Underwhelming: 45, Subpar: 20,
+    Excellent: 95, Good: 80, Poor: 20, "Very Poor": 20,
 };
 
 /** Harness run result: the typed ReportDocument + the Agent Workspace (reasoning + tool trace). */
@@ -1119,7 +1130,13 @@ function IdDot() {
 }
 
 function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void> }) {
-    const doc = run.report_document as ReportDocument;
+    // The canvas snapshot is the document of record while a run is live; a row
+    // whose canvas never flushed (a retry, or an older harness) only carries
+    // `report` — render that instead of an empty hero.
+    const doc = (run.report_document ??
+        (typeof run.report?.schema === "string" && run.report.schema.startsWith("relativity/report")
+            ? run.report
+            : null)) as ReportDocument | null;
     // The run's skill(s) — the name shown and linked, not the plugin.
     const skillIdx = useSkillIndex();
     const skillIds = runSkillIds(run);
@@ -1128,20 +1145,23 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
     const skillLink = firstSkill ? skillHref(firstSkill.pluginId, skillIds[0]) : undefined;
     const status = String(run.status || "").toLowerCase();
     const failed = status === "failed" || status === "budget_exhausted" || status === "error";
+    // User-stopped via the kill switch — its own label and tone, not a defect.
+    const canceled = status === "canceled" || status === "cancelled";
     // Mid-run the canvas pipeline flushes a partial document — but the report
     // tab stays hidden until the run is terminal; live viewing happens in the
-    // agent workspace (reasoning timeline + workspace files) behind a spinner.
+    // agent workspace (reasoning timeline) behind a spinner.
     const drafting = status === "running" || status === "pending" || status === "processing";
     // Derived tab — no effect: while drafting the workspace is the ONLY view;
     // the moment the run finishes the report is selected (unless the user
     // picks a tab afterwards, which is what the null default preserves).
     const [postRunTab, setPostRunTab] = useState<HarnessTab | null>(null);
     const harnessTab: HarnessTab = drafting ? "agent workspace" : postRunTab ?? "report";
-    const workspace = (run.workspace ?? null) as Record<string, string> | null;
     const hasTrace = Array.isArray(run.trace) && run.trace.length > 0;
-    // The document carries the verdict word (e.g. "Fair"); older rows without
-    // one fall back to the score-derived word.
-    const verdictWord = String((doc as any)?.verdict || verdictForScore(run.total_score).label);
+    // The harness grade leads — report.verdict from whichever copy of the
+    // report actually holds it (grading lands after the report is saved).
+    // The score-derived word is last resort only: agent-era rows never get a
+    // total_score, so on its own it always reads "Unscored".
+    const verdictWord = verdictWordFor(run);
     const verdictInk = verdictForScore(VERDICT_BAND_EXAMPLE[verdictWord] ?? null).color;
     const ticker = String(doc?.symbol || run.symbol || "");
     const stockName = String(run.share_name || ticker);
@@ -1182,14 +1202,40 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
     // `run.error` is a notes list (partial sections, open todos), not always a
     // failure — only a dead status makes it an error. The API-key fix is offered
     // only when the text actually reads like a key problem.
+    // Notes split by severity: unavailable data sources / prior attempts are
+    // informational (the report still shipped) — only completeness notes earn
+    // the "Report incomplete" chip.
     const notes = String(run.error || "").split("\n").map((l) => l.trim()).filter(Boolean);
-    const hasIssue = !drafting && (failed || notes.length > 0);
+    const isInfoNote = (line: string) => /^(unavailable data sources:|previous attempt:)/i.test(line);
+    const issueNotes = notes.filter((l) => !isInfoNote(l));
+    const infoNotes = notes.filter(isInfoNote);
+    const hasIssue = !drafting && (failed || canceled || issueNotes.length > 0);
     const keyIssue = /\b(401|403)\b|api[ _-]?key|unauthorized|forbidden|no provider key|authentication/i.test(
         notes.join(" "),
     );
     // A dead run shows its cause up front; a finished run with notes stays tucked away.
-    const [notesOpen, setNotesOpen] = useState(failed);
-    const issueTone = failed ? "var(--signal-negative)" : "var(--signal-caution)";
+    const [notesOpen, setNotesOpen] = useState(failed || canceled);
+    // The run usually turns failed/canceled AFTER this view mounted (the poll
+    // flips it) — open the cause when that happens, since state won't re-init.
+    useEffect(() => {
+        if (failed || canceled) setNotesOpen(true);
+    }, [failed, canceled]);
+    const issueTone = failed ? "var(--signal-negative)" : canceled ? "var(--ink-secondary)" : "var(--signal-caution)";
+    // Kill switch: armed only while the analysis is running (rendered only
+    // then). Stays disabled after a successful stop until the poll flips the
+    // view, so a double-click can't hit the 409.
+    const [stopping, setStopping] = useState(false);
+    const stopRun = async () => {
+        if (stopping) return;
+        setStopping(true);
+        try {
+            await AnalysisService.cancelAnalysis(run.id);
+            toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
+        } catch (e: any) {
+            setStopping(false);
+            toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
+        }
+    };
     return (
         <Box bg="var(--surface-canvas)">
             <Tabs.Root
@@ -1261,7 +1307,7 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                 }}
                             >
                                 <TriangleAlert size={13} aria-hidden="true" />
-                                {failed ? "Run failed" : "Report incomplete"}
+                                {failed ? "Run failed" : canceled ? "Run stopped" : "Report incomplete"}
                             </Button>
                         )}
                         <DownloadButton runId={run.id} name={run.share_name || run.symbol} />
@@ -1277,8 +1323,8 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                         pl={3}
                         borderLeft={`2px solid ${issueTone}`}
                     >
-                        {notes.length ? (
-                            notes.map((line) => (
+                        {issueNotes.length ? (
+                            issueNotes.map((line) => (
                                 <Text
                                     key={line}
                                     fontFamily="var(--font-mono)"
@@ -1303,7 +1349,7 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                     Check Settings → API keys, then retry.
                                 </Text>
                             )}
-                            {onRetry && <RetryButton onRetry={onRetry} />}
+                            {failed && onRetry && <RetryButton onRetry={onRetry} />}
                         </Flex>
                     </Box>
                 )}
@@ -1318,16 +1364,18 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                 </Callout>
                             </Box>
                         )}
-                        {failed && (
+                        {(failed || canceled) && (
                             <Text mt={4} fontSize="13px" color="var(--ink-secondary)">
-                                The run did not complete — the report below is partial.
+                                {canceled
+                                    ? "The run was stopped — the report below is what had been written before the stop."
+                                    : "The run did not complete — the report below is partial."}
                             </Text>
                         )}
                         {/* Identity line above the logo: ticker ● company name ●
                             run date ● duration — dots are real circles, not ·. */}
                         {doc && (
                             <Box mt={6} mb={9}>
-                                <Flex align="center" gap={2} mb={3} minW={0} flexWrap="wrap">
+                                <Flex align="center" gap={2} mb={3} minW={0} flexWrap="nowrap">
                                     <Box
                                         w="6px"
                                         h="6px"
@@ -1341,9 +1389,11 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                         fontSize="13px"
                                         fontWeight={400}
                                         fontFamily="var(--font-body)"
-                                        color="var(--ink-secondary)"
+                                        color="var(--ink-primary)"
                                         minW={0}
                                         whiteSpace="nowrap"
+                                        overflow="hidden"
+                                        textOverflow="ellipsis"
                                     >
                                         {ticker}
                                         <IdDot />
@@ -1376,22 +1426,46 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                         )}
                                         {runDur}
                                     </Text>
+                                    {skillName && (
+                                        <Flex align="center" gap={1} flexShrink={0} minW={0}>
+                                            <IdDot />
+                                            <PluginAvatar
+                                                plugin={firstSkill?.pluginId || skillIds[0] || skillName}
+                                                size={14}
+                                                className="size-[14px] shrink-0"
+                                            />
+                                            {skillLink ? (
+                                                <Link
+                                                    to={skillLink}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="whitespace-nowrap text-[var(--ink-primary)] hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                >
+                                                    {skillName}
+                                                </Link>
+                                            ) : (
+                                                <Text as="span" whiteSpace="nowrap" color="var(--ink-primary)">
+                                                    {skillName}
+                                                </Text>
+                                            )}
+                                        </Flex>
+                                    )}
                                 </Flex>
                                 <Flex align="center" gap={{ base: 5, md: 8 }}>
                                     <Link
                                         to={stockHref}
                                         target="_blank"
                                         rel="noopener noreferrer"
-                                        data-solid=""
-                                        className="glass-hover -m-2 shrink-0 p-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                        className="shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                         aria-label={`Open ${ticker} stock page`}
+                                        // TickerLogo centres a 90px image inside its 128px plate, so the
+                                        // artwork sits 19px in from the column edge — pull the whole
+                                        // plate back so the visible logo is flush left with the line
+                                        // above it. The image stays centred in its clip circle, so no
+                                        // corner gets cut.
+                                        style={{ transform: "translateX(-19px)" }}
                                     >
-                                        <span className="glass-hover-body block">
-                                            <TickerLogo symbol={ticker} size={128} />
-                                        </span>
-                                        <span className="glass-hover-cue text-[var(--ink-secondary)]">
-                                            <ArrowUpRight size={22} aria-hidden="true" />
-                                        </span>
+                                        <TickerLogo symbol={ticker} size={128} />
                                     </Link>
                                     <Text
                                         fontFamily="var(--font-display)"
@@ -1407,16 +1481,34 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                             </Box>
                         )}
                         <Box mt={4}>
-                            <ReportDocumentRenderer document={doc} />
+                            {doc && <ReportDocumentRenderer document={doc} />}
                         </Box>
                     </Tabs.Content>
 
                     {/* ── Agent Workspace ── */}
                     <Tabs.Content value="agent workspace">
                         {drafting && (
-                            <Text mt={4} mb={2} fontSize="13px" color="var(--ink-secondary)">
-                                Run in progress — reasoning and tool activity stream in here live.
-                            </Text>
+                            <Flex align="center" justify="space-between" gap={3} mt={4} mb={2}>
+                                <Text fontSize="13px" color="var(--ink-secondary)">
+                                    Run in progress — reasoning and tool activity stream in here live.
+                                </Text>
+                                {/* Kill switch — armed only while the run is live. */}
+                                <Button
+                                    variant="subtle"
+                                    size="sm"
+                                    onClick={() => void stopRun()}
+                                    disabled={stopping}
+                                    aria-label="Stop the analysis"
+                                    style={{
+                                        color: "var(--signal-negative)",
+                                        background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
+                                        gap: 6,
+                                    }}
+                                >
+                                    <Square size={11} fill="currentColor" aria-hidden="true" />
+                                    {stopping ? "Stopping…" : "Stop analysis"}
+                                </Button>
+                            </Flex>
                         )}
                         {hasTrace && (
                             <Box mt={4} mb={2}>
@@ -1433,24 +1525,27 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                 />
                             </Box>
                         )}
-                        {workspace && (
-                            <Box mt={8} mb={6}>
-                                <Text fontSize="13px" fontWeight={600} mb={1}>Workspace files</Text>
-                                <Text fontSize="12px" color="var(--ink-secondary)" mb={3}>
-                                    Files the agent wrote during the run — report drafts, figures and notes.
-                                </Text>
-                                <WorkspaceExplorer workspace={workspace} live={drafting} />
-                            </Box>
-                        )}
-                        {!drafting && !hasTrace && !workspace && (
+                        {!drafting && !hasTrace && (
                             <Text mt={4} fontSize="13px" color="var(--ink-tertiary)">
-                                No workspace data recorded for this run.
+                                No activity recorded for this run.
                             </Text>
                         )}
                     </Tabs.Content>
 
                     {/* ── Run info — what the run recorded, one line each ── */}
                     <Tabs.Content value="run info">
+                        {infoNotes.length > 0 && (
+                            <Box mt={4} mb={4}>
+                                <Text fontSize="12.5px" fontWeight={600} color="var(--ink-secondary)" mb={1}>
+                                    Run notes
+                                </Text>
+                                {infoNotes.map((line) => (
+                                    <Text key={line} fontSize="12.5px" color="var(--ink-tertiary)" lineHeight={1.6}>
+                                        {line}
+                                    </Text>
+                                ))}
+                            </Box>
+                        )}
                         <RunMetadata run={run} />
                     </Tabs.Content>
             </Container>

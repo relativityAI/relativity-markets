@@ -14,7 +14,6 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
 
@@ -26,11 +25,20 @@ import { cn } from "@/lib/utils";
 
 const FIELD_INPUT =
     "h-9 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-sm shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent";
-const CHIP_CLS = "cursor-pointer rounded-full px-3 py-1 font-app-body text-[13px] font-light transition-colors";
-const HEAD_CLS = "font-app-body text-[13px] font-light text-console-ink-4";
-const CELL_CLS = "font-app-body text-[14px] font-light text-console-ink";
+const CHIP_CLS = "cursor-pointer rounded-full px-3 py-1 font-app-body text-[13px] font-normal transition-colors";
+const HEAD_CLS = "font-app-body text-[13px] font-normal text-console-ink";
+const CELL_CLS = "font-app-body text-[14px] font-normal text-console-ink";
 const ROW_CLS =
-    "border-[color:var(--hairline)] hover:bg-[color-mix(in_srgb,var(--ink-primary)_4%,transparent)]";
+    "border-b border-[color:var(--hairline)] transition-colors last:border-b-0 hover:bg-[var(--surface-recessed)]";
+/** The New Run page's field bar (Analysis' FIELD_BAR): a raised pill. */
+const SEARCH_CLS =
+    "h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
+/** The Built-in badge — GitHub blue, tinted. */
+const BUILTIN_CLS =
+    "gap-1 border-[color-mix(in_srgb,var(--gh-blue)_45%,transparent)] bg-[color-mix(in_srgb,var(--gh-blue)_10%,transparent)] font-app-body font-normal text-[var(--gh-blue)]";
+const CUSTOM_CLS = "gap-1 border-[color:var(--hairline)] bg-transparent font-app-body font-normal text-console-ink";
+/** Every cell's padding — the group page's row rhythm. */
+const TD_CLS = "py-2.5 pr-2 align-middle";
 
 type Filter = "all" | "relativity" | "custom";
 const FILTERS: { value: Filter; label: string }[] = [
@@ -181,16 +189,13 @@ export default function PluginLibrary() {
     );
 
     return (
-        <div className="w-full py-8">
-            {/* ── Title row — same face/size/weight as every other page title ── */}
-            <div className="flex items-start justify-between">
+        <div className="w-full">
+            {/* ── One sticky line: title, search, filters, Add. The search bar
+                never scrolls away, and the title sits in line with it. ── */}
+            <div className="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-console-canvas pt-8 pb-3">
                 <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
                     Plugins
                 </h1>
-            </div>
-
-            {/* ── Search + filter chips + Add ▾ ── */}
-            <div className="mt-5 flex flex-wrap items-center gap-3">
                 <div className="relative min-w-[220px] flex-1">
                     <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4" />
                     <input
@@ -200,7 +205,7 @@ export default function PluginLibrary() {
                         placeholder="Search"
                         aria-label="Search skills"
                         data-testid="plugin-search"
-                        className="h-10 w-full rounded-[10px] border border-[color:var(--hairline)] bg-transparent pr-3 pl-9 font-app-body text-[14px] text-console-ink placeholder:text-console-ink-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
+                        className={SEARCH_CLS}
                     />
                 </div>
                 <div className="flex shrink-0 items-center rounded-[10px] border border-[color:var(--hairline)] p-0.5">
@@ -280,7 +285,7 @@ export default function PluginLibrary() {
             </Dialog>
 
             {/* ── One table: every skill of every plugin ── */}
-            <div className="mt-8">
+            <div className="mt-3 pb-8">
                 {loading ? (
                     <div className="space-y-4">
                         {Array.from({ length: 5 }).map((_, i) => (
@@ -309,32 +314,32 @@ export default function PluginLibrary() {
                         )}
                     </div>
                 ) : (
-                    <div className="overflow-hidden rounded-[10px] border border-[color:var(--hairline)]">
-                        <Table>
-                            <TableHeader>
-                                <TableRow className="hover:bg-transparent">
-                                    <TableHead className={cn(HEAD_CLS, "w-12 pl-4")}>
+                    <div className="overflow-x-auto">
+                        <table className="w-full border-collapse text-left">
+                            <thead>
+                                <tr className="border-b border-[color:var(--hairline)]">
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "w-12 pl-4")}>
                                         <span className="sr-only">Skill logo</span>
-                                    </TableHead>
-                                    <TableHead className={HEAD_CLS}>Name</TableHead>
-                                    <TableHead className={HEAD_CLS}>Plugin</TableHead>
-                                    <TableHead className={cn(HEAD_CLS, "w-[30%]")}>Desc</TableHead>
-                                    <TableHead className={HEAD_CLS}>Type</TableHead>
-                                    <TableHead className={HEAD_CLS}>Support</TableHead>
-                                    <TableHead className={HEAD_CLS}>Last updated</TableHead>
-                                    <TableHead className={cn(HEAD_CLS, "pr-4")}>Source</TableHead>
-                                </TableRow>
-                            </TableHeader>
-                            <TableBody>
+                                    </th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Name</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Plugin</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "w-[30%]")}>Desc</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Type</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Support</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Last updated</th>
+                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "pr-4")}>Source</th>
+                                </tr>
+                            </thead>
+                            <tbody>
                                 {rows.map((s) => (
-                                    <TableRow key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
-                                        <TableCell className="pl-4">
+                                    <tr key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
+                                        <td className={cn(TD_CLS, "pl-4")}>
                                             <PluginAvatar
                                                 plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
-                                                size={32}
+                                                size={40}
                                             />
-                                        </TableCell>
-                                        <TableCell className={CELL_CLS}>
+                                        </td>
+                                        <td className={cn(TD_CLS, CELL_CLS)}>
                                             <Link
                                                 to={`/plugins/${encodeURIComponent(s.plugin.id)}?skill=${encodeURIComponent(s.id)}`}
                                                 target="_blank"
@@ -344,46 +349,43 @@ export default function PluginLibrary() {
                                             >
                                                 {s.name}
                                             </Link>
-                                        </TableCell>
-                                        <TableCell className={cn(CELL_CLS, "whitespace-nowrap")}>
+                                        </td>
+                                        <td className={cn(TD_CLS, CELL_CLS, "whitespace-nowrap")}>
                                             <span className="inline-flex items-center gap-1.5">
                                                 {s.plugin.display_name}
                                                 {!!s.plugin.verified && (
                                                     <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Built-in" />
                                                 )}
                                             </span>
-                                        </TableCell>
+                                        </td>
                                         {/* One line that fades out instead of clamping hard. */}
-                                        <TableCell className="max-w-0">
-                                            <span className="block truncate font-app-body text-[13px] font-light whitespace-nowrap text-console-ink-2 [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
+                                        <td className={cn(TD_CLS, "max-w-0")}>
+                                            <span className="block truncate font-app-body text-[13px] font-normal whitespace-nowrap text-console-ink [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
                                                 {s.description}
                                             </span>
-                                        </TableCell>
-                                        <TableCell>
+                                        </td>
+                                        <td className={TD_CLS}>
                                             <Badge
                                                 variant="outline"
-                                                className={cn(
-                                                    "gap-1 border-[color:var(--hairline)] bg-transparent font-app-body font-light",
-                                                    s.plugin.origin === "relativity" ? "text-console-ink" : "text-console-ink-3",
-                                                )}
+                                                className={s.plugin.origin === "relativity" ? BUILTIN_CLS : CUSTOM_CLS}
                                             >
-                                                {s.plugin.origin === "relativity" && <BadgeCheck className="size-3.5 text-[var(--gh-blue)]" />}
+                                                {s.plugin.origin === "relativity" && <BadgeCheck className="size-3.5" />}
                                                 {s.plugin.origin === "relativity" ? "Built-in" : "Custom"}
                                             </Badge>
-                                        </TableCell>
-                                        <TableCell>
+                                        </td>
+                                        <td className={TD_CLS}>
                                             <MarketFlags country={s.plugin.country} />
-                                        </TableCell>
-                                        <TableCell className={cn(CELL_CLS, "whitespace-nowrap text-console-ink-2")}>
+                                        </td>
+                                        <td className={cn(TD_CLS, CELL_CLS, "whitespace-nowrap")}>
                                             {s.plugin.version_date || s.plugin.updated_at?.slice(0, 10) || "—"}
-                                        </TableCell>
-                                        <TableCell className="pr-4">
+                                        </td>
+                                        <td className={cn(TD_CLS, "pr-4")}>
                                             <SourceIcons row={s} />
-                                        </TableCell>
-                                    </TableRow>
+                                        </td>
+                                    </tr>
                                 ))}
-                            </TableBody>
-                        </Table>
+                            </tbody>
+                        </table>
                     </div>
                 )}
             </div>

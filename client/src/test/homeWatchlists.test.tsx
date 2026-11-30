@@ -339,17 +339,19 @@ describe("home watchlists", () => {
     // Badges use the docs' custom-colour recipes: pale tint + tinted ink in
     // light, deep tint + light ink in dark (amber for mid, red for bad).
     const badgeClass = (row: HTMLElement, word: string) =>
-      [...row.querySelectorAll("a.rounded-full, span.rounded-full")].find((s) => s.textContent?.startsWith(word))?.getAttribute("class") || "";
-    expect(badgeClass(appleRow, "Fair")).toContain("bg-amber-50");
+      [...row.querySelectorAll("a.verdict-badge, span.verdict-badge")].find((s) => s.textContent?.startsWith(word))?.getAttribute("class") || "";
+    expect(badgeClass(appleRow, "Fair")).toContain("bg-amber-100");
     expect(badgeClass(appleRow, "Fair")).toContain("dark:bg-amber-950");
-    expect(badgeClass(msftRow, "Sell")).toContain("bg-red-50");
+    expect(badgeClass(msftRow, "Sell")).toContain("bg-red-100");
     expect(badgeClass(msftRow, "Sell")).toContain("dark:bg-red-950");
     // Every badge carries its band's lucide glyph (currentColor).
-    expect(appleRow.querySelector("a.rounded-full svg")).toBeTruthy();
+    expect(appleRow.querySelector("a.verdict-badge svg")).toBeTruthy();
 
     // Badge → that agent's last run; ticker → the stock page.
-    expect(appleRow.querySelector("a.rounded-full")?.getAttribute("href")).toBe("/runs/r1");
-    expect(within(appleRow).getByRole("link", { name: /AAPL/ }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
+    expect(appleRow.querySelector("a.verdict-badge")?.getAttribute("href")).toBe("/runs/r1");
+    expect(within(appleRow).getByRole("link", { name: "AAPL" }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
+    // The logo carries the same link as the ticker.
+    expect(within(appleRow).getByRole("link", { name: /open AAPL stock page/i }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
 
     // Price and change sit under the ticker now, and their sort moved with
     // them — clicking marks the active direction with a caret.

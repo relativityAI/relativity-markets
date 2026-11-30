@@ -150,6 +150,8 @@ detect_package_manager() {
 install_packages() {
   if [ "$(uname -s)" != Linux ]; then
     echo "Automatic installation is only available on Linux." >&2
+    echo "On macOS, install Docker Desktop first: https://docs.docker.com/get-docker/" >&2
+    echo "  (or: brew install --cask docker — then start Docker Desktop)" >&2
     return 1
   fi
   if [ "${RELATIVITY_SKIP_PACKAGE_INSTALL:-0}" = 1 ]; then

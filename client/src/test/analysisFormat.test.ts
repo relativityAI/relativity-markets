@@ -10,7 +10,10 @@ import {
     insufficientCoverage,
     DEFAULT_BANDS,
     runVerdict,
+    reportVerdictWord,
+    verdictForScore,
     verdictTone,
+    verdictWordFor,
 } from "../lib/analysisFormat";
 
 describe("currencyForSource (E4)", () => {
@@ -140,6 +143,29 @@ describe("runVerdict (runs table + insights grade runs the same way)", () => {
     it("returns null when there is no verdict at all", () => {
         expect(runVerdict({})).toBeNull();
         expect(runVerdict({ verdict: null, total_score: null })).toBeNull();
+    });
+
+    it("reads the grade from the nested report when the flat key is missing", () => {
+        // Detail payloads carry the grade inside report / report_document;
+        // only the list select flattens it to `verdict`.
+        expect(reportVerdictWord({ report: { verdict: "Good" } })).toBe("Good");
+        expect(reportVerdictWord({ report_document: { verdict: "Poor" } })).toBe("Poor");
+        expect(runVerdict({ report: { verdict: "Excellent" } })?.tone).toBe("good");
+        expect(runVerdict({ report_document: { verdict: "Poor" } })?.tone).toBe("bad");
+        // The flat key still wins when more than one copy has a grade.
+        expect(reportVerdictWord({ verdict: "Fair", report: { verdict: "Good" } })).toBe("Fair");
+        expect(reportVerdictWord({ report: {}, report_document: {} })).toBeNull();
+    });
+
+    it("leads with the harness grade, then the score band, then 'Unscored'", () => {
+        // Agent-era runs never get a total_score — the grade must win, or the
+        // hero and the PDF would always read "Unscored".
+        expect(verdictWordFor({ report: { verdict: "Fair" }, total_score: null })).toBe("Fair");
+        expect(verdictWordFor({ total_score: 88 })).toBe(
+            verdictForScore(88).label,
+        );
+        expect(verdictWordFor({ total_score: null })).toBe("Unscored");
+        expect(verdictWordFor(null)).toBe("Unscored");
     });
 
     it("verdictTone covers both vocabularies and defaults to neutral", () => {

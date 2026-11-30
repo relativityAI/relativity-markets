@@ -3,7 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
-import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, Download, Loader2, Pencil, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
+import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, ChevronUp, Download, Loader2, Pencil, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
 import { AnalysisService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
@@ -180,16 +180,17 @@ function VerdictBadge({ agent }: { agent: Agent }) {
     const Icons = badgeIcons(agent.verdict);
     const age = badgeAge(agent.createdAt);
     // Docs' own custom-colour recipes (ui.shadcn.com Badge → Custom Colors):
-    // pale tint + dark tint in light, deep tint + light tint in dark.
+    // tint + dark tint in light (the -50 washes vanished on the white canvas,
+    // so -100 fill, -800 ink, -200 hairline), deep tint + light tint in dark.
     const tone = verdictTone(agent.verdict);
     const toneCls =
         tone === "good"
-            ? "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300"
+            ? "border border-green-200 bg-green-100 text-green-800 dark:border-transparent dark:bg-green-950 dark:text-green-300"
             : tone === "bad"
-                ? "bg-red-50 text-red-700 dark:bg-red-950 dark:text-red-300"
+                ? "border border-red-200 bg-red-100 text-red-800 dark:border-transparent dark:bg-red-950 dark:text-red-300"
                 : tone === "caution"
-                    ? "bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300"
-                    : "bg-secondary text-secondary-foreground";
+                    ? "border border-amber-200 bg-amber-100 text-amber-800 dark:border-transparent dark:bg-amber-950 dark:text-amber-300"
+                    : "border border-zinc-200 bg-zinc-100 text-zinc-800 dark:border-transparent dark:bg-zinc-800 dark:text-zinc-200";
     return (
         // Hover tooltip (Radix — the compat Tooltip is click-triggered):
         // instant, leads with when the last run happened. The badge itself
@@ -200,13 +201,24 @@ function VerdictBadge({ agent }: { agent: Agent }) {
                 <Link
                     to={`/runs/${agent.runId}`}
                     target="_blank" rel="noreferrer"
-                    className={`verdict-badge inline-flex max-w-[190px] shrink-0 items-center gap-1.5 truncate rounded-full px-2 py-0.5 text-xs font-medium leading-none ${toneCls}`}
+                    className={`verdict-badge flex max-w-[190px] shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-left ${toneCls}`}
                 >
-                    {Icons.map((Glyph, i) => (
-                        <Glyph key={i} size={15} className="shrink-0" aria-hidden="true" />
-                    ))}
-                    <span className="min-w-0 truncate">{agent.verdict || "Run"}</span>
-                    {age && <span className="shrink-0 text-[11px] font-normal leading-none opacity-70" aria-hidden="true">{age}</span>}
+                    {/* The glyph carries the verdict down the column — big
+                        enough to read before the word. Icon and text share one
+                        height (h-7) so their tops and bottoms line up. */}
+                    <span className="flex h-7 shrink-0 items-center justify-center gap-0.5" aria-hidden="true">
+                        {Icons.map((Glyph, i) => (
+                            <Glyph key={i} size={26} className="shrink-0" />
+                        ))}
+                    </span>
+                    <span className="flex h-7 min-w-0 flex-col justify-center gap-1">
+                        {/* Line 1: the verdict. Line 2: the run's duration, or
+                            the verdict's age when there's no duration. */}
+                        <span className="truncate text-[13px] leading-none font-semibold">{agent.verdict || "Run"}</span>
+                        <span className="truncate text-[11px] leading-none font-normal opacity-75">
+                            {[agent.dur, age].filter(Boolean).join(" · ") || "—"}
+                        </span>
+                    </span>
                     {/* Screen readers get the hover-only info as text. */}
                     <span className="sr-only"> — last run {agent.when}{agent.dur ? ` · ${agent.dur}` : ""}</span>
                 </Link>
@@ -401,7 +413,9 @@ const changeColor = (n: number | null) =>
 /** Stock-search result row (shared with the navbar's picker shape). */
 type StockRow = { ticker?: string; SYMBOL?: string; name?: string; NAME?: string; source?: string };
 
-export default function WatchlistPanel({ runs, plugins, page = false, listId }: { runs: any[]; plugins: PluginSummary[]; page?: boolean; listId?: string }) {
+/** `reorder` (home rail only): ↑/↓ in the icon row move this card in the
+ *  homepage's stack — `up`/`down` disable the dead direction. */
+export default function WatchlistPanel({ runs, plugins, page = false, listId, reorder }: { runs: any[]; plugins: PluginSummary[]; page?: boolean; listId?: string; reorder?: { up: boolean; down: boolean; onMove: (dir: -1 | 1) => void } }) {
     const [lists, setLists] = useState<WatchlistRow[]>([]);
     const [activeId, setActiveId] = useState<string | null>(() => {
         try { return localStorage.getItem(ACTIVE_KEY); } catch { return null; }
@@ -852,6 +866,26 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId }: 
                             />
                         </span>
                     )}
+                    {/* Homepage card order — first/last card greys its dead
+                        direction out instead of offering a no-op. */}
+                    {reorder && (
+                        <>
+                            <button
+                                type="button" onClick={() => reorder.onMove(-1)} disabled={!reorder.up}
+                                aria-label="Move watchlist up" title="Move up"
+                                className={`${ICON_BTN_MUTED} disabled:pointer-events-none disabled:opacity-40`}
+                            >
+                                <ChevronUp size={16} />
+                            </button>
+                            <button
+                                type="button" onClick={() => reorder.onMove(1)} disabled={!reorder.down}
+                                aria-label="Move watchlist down" title="Move down"
+                                className={`${ICON_BTN_MUTED} disabled:pointer-events-none disabled:opacity-40`}
+                            >
+                                <ChevronDown size={16} />
+                            </button>
+                        </>
+                    )}
                     <button
                         type="button" onClick={() => setAdding((v) => !v)}
                         aria-label="Add stock" title="Add stock" aria-expanded={adding}
@@ -1007,7 +1041,18 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId }: 
                                             to the eye. */}
                                         <th scope="row" className="py-3 px-2 text-left align-middle font-normal">
                                             <div className="flex items-center gap-3">
-                                                <TickerLogo symbol={row.symbol} size={56} />
+                                                {/* The logo is a link too — same
+                                                    target as the ticker, so any
+                                                    part of the row head opens
+                                                    the stock page. */}
+                                                <Link
+                                                    to={row.href} target="_blank" rel="noreferrer"
+                                                    title={row.name}
+                                                    aria-label={`Open ${row.symbol} stock page`}
+                                                    className="block shrink-0 rounded-full transition-opacity hover:opacity-80"
+                                                >
+                                                    <TickerLogo symbol={row.symbol} size={56} />
+                                                </Link>
                                                 <div className="flex min-w-0 flex-col gap-1 leading-tight">
                                                     <Link
                                                         to={row.href} target="_blank" rel="noreferrer" data-solid=""

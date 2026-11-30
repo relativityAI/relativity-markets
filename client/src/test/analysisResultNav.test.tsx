@@ -3,7 +3,7 @@ import { render, screen, fireEvent, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/db", () => ({
-    AnalysisService: { readAnalysis: vi.fn() },
+    AnalysisService: { readAnalysis: vi.fn(), cancelAnalysis: vi.fn() },
     API_BASE: "/api",
 }));
 vi.mock("@/lib/skillLibrary", () => ({
@@ -13,7 +13,6 @@ vi.mock("../components/shared/AgentActivity", () => ({ default: () => null }));
 vi.mock("@/components/report/ReportDocumentRenderer", () => ({
     ReportDocumentRenderer: () => <div data-testid="report-doc" />,
 }));
-vi.mock("@/components/report/WorkspaceExplorer", () => ({ WorkspaceExplorer: () => null }));
 
 import { AnalysisService } from "@/db";
 import AnalysisResult from "@/pages/AnalysisResult";
@@ -128,5 +127,72 @@ describe("AnalysisResult navbar", () => {
         expect(await screen.findByText("401 Unauthorized: no provider key")).toBeTruthy();
         expect(screen.getByText(/check settings → api keys/i)).toBeTruthy();
         expect(screen.getByRole("button", { name: /^retry$/i })).toBeTruthy();
+    });
+
+    it("completed run with only a data-source note: no warning chip, note lives on run info", async () => {
+        vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
+            ...baseRun,
+            report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
+            error: "unavailable data sources: searxng — the run continued without them",
+        });
+        render(wrap(<AnalysisResult />));
+        await screen.findByTestId("report-doc");
+
+        // The report shipped — an unavailable source never earns the chip.
+        expect(screen.queryByRole("button", { name: /report incomplete/i })).toBeNull();
+
+        // It still surfaces, quietly, on the Run info tab.
+        fireEvent.click(screen.getByRole("tab", { name: /run info/i }));
+        expect(await screen.findByText("Run notes")).toBeTruthy();
+        expect(screen.getByText(/unavailable data sources: searxng/)).toBeTruthy();
+    });
+
+    it("completed run with open todos keeps the Report incomplete chip", async () => {
+        vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
+            ...baseRun,
+            report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
+            error: "run ended before the plan was finished — 1 of 7 todo(s) still open, 3 section(s) written — Write the report sections",
+        });
+        render(wrap(<AnalysisResult />));
+        await screen.findByTestId("report-doc");
+
+        expect(screen.getByRole("button", { name: /report incomplete/i })).toBeTruthy();
+        fireEvent.click(screen.getByRole("button", { name: /report incomplete/i }));
+        expect(await screen.findByText(/1 of 7 todo\(s\) still open/)).toBeTruthy();
+    });
+
+    it("running run: kill switch on the agent workspace, armed only while live", async () => {
+        vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
+            ...baseRun,
+            status: "running",
+        });
+        render(wrap(<AnalysisResult />));
+
+        // Workspace-first while running — the stop control lives there.
+        expect(await screen.findByRole("tab", { name: /agent workspace/i })).toBeTruthy();
+        expect(screen.queryByRole("tab", { name: /^report/i })).toBeNull();
+        const stop = screen.getByRole("button", { name: /stop the analysis/i });
+
+        vi.mocked(AnalysisService.cancelAnalysis).mockResolvedValue({ canceled: true });
+        fireEvent.click(stop);
+        await vi.waitFor(() => expect(vi.mocked(AnalysisService.cancelAnalysis)).toHaveBeenCalledWith("r1"));
+    });
+
+    it("terminal run: no kill switch; a canceled run says Run stopped", async () => {
+        vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
+            ...baseRun,
+            status: "canceled",
+            error: "Canceled by the user.",
+            report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
+        });
+        render(wrap(<AnalysisResult />));
+        await screen.findByTestId("report-doc");
+
+        expect(screen.queryByRole("button", { name: /stop the analysis/i })).toBeNull();
+        expect(screen.getByRole("button", { name: /run stopped/i })).toBeTruthy();
+        expect(screen.queryByRole("button", { name: /report incomplete/i })).toBeNull();
+        // The cause is on the page, not behind the chip.
+        expect(screen.getByText(/canceled by the user/i)).toBeTruthy();
+        expect(screen.getByText(/the run was stopped — the report below is what had been written/i)).toBeTruthy();
     });
 });

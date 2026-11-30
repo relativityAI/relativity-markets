@@ -20,8 +20,8 @@ export interface PluginAvatarProps {
 }
 
 /**
- * A plugin's identity chip: the DiceBear Slice mark on the bare surface (no
- * background), deterministic — same plugin, same chip, everywhere. When the
+ * A plugin's identity chip: the animated DiceBear Waves mark — square, never
+ * rounded — deterministic (same plugin, same chip, everywhere). When the
  * plugin carries a custom image it sits behind the mark and fans out beside
  * it on hover (transform/width only — the chip's box never grows, so nothing
  * around it moves).
@@ -44,7 +44,7 @@ export default function PluginAvatar({ plugin, size = 24, label, className }: Pl
             w={className ? undefined : `${size}px`}
             h={className ? undefined : `${size}px`}
             overflow="hidden"
-            className={cn(className, opened && "group/av")}
+            className={cn("rounded-none", className, opened && "group/av")}
             role={label ? "img" : undefined}
             aria-label={label}
             aria-hidden={label ? undefined : true}
@@ -65,7 +65,7 @@ export default function PluginAvatar({ plugin, size = 24, label, className }: Pl
                         aria-hidden="true"
                         loading="lazy"
                         onError={() => setImgFailed(true)}
-                        className="h-full w-0 shrink-0 rounded-full object-cover opacity-0 transition-all duration-300 ease-out group-hover/av:w-[46%] group-hover/av:opacity-100"
+                        className="h-full w-0 shrink-0 rounded-none object-cover opacity-0 transition-all duration-300 ease-out group-hover/av:w-[46%] group-hover/av:opacity-100"
                     />
                 </span>
             ) : (

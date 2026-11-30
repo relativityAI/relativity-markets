@@ -16,11 +16,11 @@ import { mcpServerState, MCP_STATE_DOT, requiredIssue } from "@/lib/mcp";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle } from "lucide-react";
+import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle, Zap, Info } from "lucide-react";
 import { toaster } from "@/compat/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
-import { runVerdict, verdictInk } from "@/lib/analysisFormat";
+import { badgeFill, badgeIcons, runVerdict, verdictInk } from "@/lib/analysisFormat";
 import { timeUntil } from "@/lib/relativeTime";
 import {
     MenuDropdown,
@@ -195,31 +195,7 @@ function ScheduleCard({
                             {name}
                         </span>
                     )}
-                    <p className="mt-1 flex min-w-0 items-center gap-1.5 font-app-body text-[12.5px] font-normal text-console-ink-2">
-                        <PluginAvatar plugin={isAgent ? payload.plugin_ids?.[0] || label : label} size={16} />
-                        <span className="relative z-10 truncate">
-                            {isAgent && skillIds.length ? (
-                                <SkillLinks ids={skillIds} fallback={label} className="hover:underline" />
-                            ) : (
-                                label
-                            )}
-                        </span>
-                    </p>
                 </div>
-                <Badge
-                    variant="secondary"
-                    className={cn(
-                        "relative z-10",
-                        // Docs' own custom-colour recipes (ui.shadcn.com Badge →
-                        // Custom Colors): sky = running, green = active, the
-                        // stock secondary = paused.
-                        running && "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
-                        !running && !paused && "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300",
-                    )}
-                >
-                    <span className="size-[6px] shrink-0 rounded-full" style={{ background: state.dot }} aria-hidden />
-                    {state.word}
-                </Badge>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
                         <Button
@@ -244,16 +220,86 @@ function ScheduleCard({
                 </DropdownMenu>
             </div>
 
-            <Badge className="mt-2.5 max-w-full justify-start bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
-                <CalendarDays aria-hidden />
-                <span className="truncate">{scheduleLabel(job.schedule)}{tz}</span>
-            </Badge>
+            {/* One labelled line per fact — the card reads top to bottom
+                instead of badge soup. `max-content` label column keeps every
+                value on the same left edge. */}
+            <dl className="mt-3 grid grid-cols-[max-content_1fr] items-center gap-x-2.5 gap-y-2 font-app-body text-[12.5px] font-normal">
+                <dt className="flex items-center gap-1.5 text-console-ink-3">
+                    <Info className="size-3.5 shrink-0" aria-hidden /> Status
+                </dt>
+                <dd className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <Badge
+                        variant="secondary"
+                        className={cn(
+                            // Docs' own custom-colour recipes: sky = running,
+                            // green = active, the stock secondary = paused.
+                            running && "bg-sky-50 text-sky-700 dark:bg-sky-950 dark:text-sky-300",
+                            !running && !paused && "bg-green-50 text-green-700 dark:bg-green-950 dark:text-green-300",
+                        )}
+                    >
+                        <span className="size-[6px] shrink-0 rounded-full" style={{ background: state.dot }} aria-hidden />
+                        {state.word}
+                    </Badge>
+                </dd>
+
+                <dt className="flex items-center gap-1.5 text-console-ink-3">
+                    <CalendarDays className="size-3.5 shrink-0" aria-hidden /> Schedule
+                </dt>
+                <dd className="flex min-w-0 items-center gap-1.5">
+                    <Badge className="max-w-full bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+                        <span className="truncate">{scheduleLabel(job.schedule)}{tz}</span>
+                    </Badge>
+                </dd>
+
+                <dt className="flex items-center gap-1.5 text-console-ink-3">
+                    <Zap className="size-3.5 shrink-0" aria-hidden /> Skill
+                </dt>
+                <dd className="flex min-w-0 items-center gap-1.5">
+                    <PluginAvatar plugin={isAgent ? payload.plugin_ids?.[0] || label : label} size={16} />
+                    {/* z-10: the title link's stretched overlay covers the card. */}
+                    <span className="relative z-10 min-w-0 truncate">
+                        {isAgent && skillIds.length ? (
+                            <SkillLinks ids={skillIds} fallback={label} className="hover:underline" />
+                        ) : (
+                            label
+                        )}
+                    </span>
+                </dd>
+
+                <dt className="flex items-center gap-1.5 text-console-ink-3">Latest verdict</dt>
+                <dd className="flex min-w-0 items-center gap-1.5">
+                    {lastWord ? (
+                        <>
+                            <span className="flex items-center" style={{ color: badgeFill(lastWord) }} aria-hidden>
+                                {badgeIcons(lastWord).map((Glyph, i) => (
+                                    <Glyph key={i} className="size-3.5 shrink-0" />
+                                ))}
+                            </span>
+                            <span className="font-normal" style={{ color: verdictInk(lastWord) }}>
+                                {lastWord}
+                            </span>
+                        </>
+                    ) : (
+                        <span className="text-console-ink-3">—</span>
+                    )}
+                </dd>
+
+                <dt className="flex items-center gap-1.5 text-console-ink-3">Last run</dt>
+                <dd className="flex min-w-0 items-center gap-1.5 text-console-ink-2">
+                    {fired ? (lastAt ? timeUntil(lastAt, now) : "—") : "Never run"}
+                </dd>
+
+                <dt className="flex items-center gap-1.5 text-console-ink-3">Next run in</dt>
+                <dd className="flex min-w-0 items-center gap-1.5 text-console-ink-2">
+                    {!paused && nextAt ? timeUntil(nextAt, now) : "—"}
+                </dd>
+            </dl>
 
             {/* Dying-job check-engine light: a disabled or exhausted job must
                 never be a silent non-outcome. */}
             {job.state.consecutiveErrors >= 2 && (
                 <p
-                    className="mt-1 flex items-center gap-1.5 font-app-body text-[12.5px] font-normal text-amber-600 dark:text-amber-400"
+                    className="mt-2 flex items-center gap-1.5 font-app-body text-[12.5px] font-normal text-amber-600 dark:text-amber-400"
                     title={job.state.lastError ?? undefined}
                 >
                     <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
@@ -262,27 +308,6 @@ function ScheduleCard({
                     </span>
                 </p>
             )}
-
-            <p className="mt-1 flex flex-wrap items-center gap-x-1.5 font-app-body text-[12.5px] font-normal text-console-ink-2">
-                {fired ? (
-                    <>
-                        <span>Last run {lastAt ? timeUntil(lastAt, now) : "—"}</span>
-                        {lastWord && (
-                            <span style={{ color: verdictInk(lastWord) }} className="font-normal">
-                                {lastWord}
-                            </span>
-                        )}
-                    </>
-                ) : (
-                    <span>Never run</span>
-                )}
-                {!paused && nextAt ? (
-                    <>
-                        <span aria-hidden className="text-console-ink-3">·</span>
-                        <span>Next {timeUntil(nextAt, now)}</span>
-                    </>
-                ) : null}
-            </p>
 
             <div className="relative z-10 mt-3 flex items-center justify-end gap-1.5">
                 <Button
@@ -990,6 +1015,22 @@ export default function Analysis() {
                 setConfig((prev) => ({ ...prev, share: g.key, shareName: g.name, source: g.market }));
             })
             .catch(() => {});
+    }, [searchParams]);
+
+    // ?symbol=X&source=Y preselects a stock — the stock page's "new run" and
+    // "new scheduled run" shortcuts. The URL wins over a saved draft's entity.
+    const stockPresetApplied = useRef(false);
+    useEffect(() => {
+        const preset = searchParams.get("symbol");
+        if (!preset || stockPresetApplied.current) return;
+        stockPresetApplied.current = true;
+        setPickedStock({ symbol: preset });
+        setConfig((prev) => ({
+            ...prev,
+            share: preset,
+            shareName: preset,
+            source: (searchParams.get("source") || prev.source || "SEC").toUpperCase(),
+        }));
     }, [searchParams]);
 
     // Category changed (stock ↔ group): drop skills whose plugin serves the

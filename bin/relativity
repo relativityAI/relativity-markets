@@ -4,6 +4,7 @@
 #                         open http://127.0.0.1:8501 once it is healthy
 #   relativity stop       stop everything: the Docker stack AND a local
 #                         `npm run dev` running from this checkout
+#   relativity update     refresh the stack definition + pull all images
 #   relativity uninstall  stop + remove the command (your data is kept)
 # install.sh symlinks this into ~/.local/bin; it resolves its own location,
 # so it runs against the checkout (or ~/.local/share/relativity) it came from.
@@ -11,6 +12,7 @@ set -e
 
 URL=http://127.0.0.1:8501
 IMAGE=ghcr.io/relativityai/relativity-markets:latest
+BASE=${RELATIVITY_RAW_BASE:-https://raw.githubusercontent.com/relativityAI/relativity-markets/main}
 
 SELF=$0
 while [ -L "$SELF" ]; do
@@ -190,6 +192,30 @@ case ${1:-up} in
     echo "Stopped."
     ;;
 
+  update)
+    require
+    # `up` refreshes only the app image; this is the full refresh: the stack
+    # definition (pinned sidecar versions live there) plus every image.
+    if [ -d "$DIR/.git" ]; then
+      echo "Checkout install — update the files with: git pull"
+    elif curl -fsSL "$BASE/docker-compose.yml" -o "$COMPOSE.new" 2>/dev/null; then
+      mv "$COMPOSE.new" "$COMPOSE"
+      echo "Stack definition refreshed."
+    else
+      rm -f "$COMPOSE.new"
+      echo "Could not refresh the stack definition — using the local copy." >&2
+    fi
+    echo "Pulling the latest images..."
+    compose pull || echo "Pull failed (offline?) — continuing with local images." >&2
+    # Only bring the stack up if it was already running: update, don't start.
+    if [ -n "$(compose ps -aq 2>/dev/null)" ]; then
+      compose up -d
+      echo "Relativity updated: $URL"
+    else
+      echo "Images updated. Start with:  relativity"
+    fi
+    ;;
+
   uninstall)
     # Best effort: docker may already be gone.
     if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1 && [ -f "$COMPOSE" ]; then
@@ -219,7 +245,7 @@ case ${1:-up} in
     ;;
 
   *)
-    echo "usage: relativity [up|stop|uninstall]" >&2
+    echo "usage: relativity [up|stop|update|uninstall]" >&2
     exit 1
     ;;
 esac

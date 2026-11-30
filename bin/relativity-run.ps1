@@ -2,6 +2,7 @@
 #   relativity            start: refresh the app image, start the stack and
 #                         open http://127.0.0.1:8501 once it is healthy
 #   relativity stop       stop the stack
+#   relativity update     refresh the stack definition + pull all images
 #   relativity uninstall  stop + remove the command (your data is kept)
 param([string]$Command = 'up')
 
@@ -83,6 +84,34 @@ switch ($Command) {
     Write-Host 'Stopped.'
   }
 
+  'update' {
+    Require-Docker
+    if (Test-Path (Join-Path $Root '.git')) {
+      Write-Host 'Checkout install — update the files with: git pull'
+    } else {
+      $Base = if ($env:RELATIVITY_RAW_BASE) { $env:RELATIVITY_RAW_BASE } else { 'https://raw.githubusercontent.com/relativityAI/relativity-markets/main' }
+      try {
+        Invoke-WebRequest -UseBasicParsing "$Base/docker-compose.yml" -OutFile "$ComposeFile.new" -ErrorAction Stop
+        Move-Item -Force "$ComposeFile.new" $ComposeFile
+        Write-Host 'Stack definition refreshed.'
+      } catch {
+        Write-Warning 'Could not refresh the stack definition — using the local copy.'
+        Remove-Item -Force "$ComposeFile.new" -ErrorAction SilentlyContinue
+      }
+    }
+    Write-Host 'Pulling the latest images...'
+    docker compose -f $ComposeFile pull
+    if ($LASTEXITCODE -ne 0) { Write-Warning 'Pull failed (offline?) — continuing with local images.' }
+    # Only bring the stack up if it was already running: update, don't start.
+    $running = docker compose -f $ComposeFile ps -aq 2>$null
+    if ($running) {
+      docker compose -f $ComposeFile up -d
+      Write-Host "Relativity updated: $Url"
+    } else {
+      Write-Host 'Images updated. Start with:  relativity'
+    }
+  }
+
   'uninstall' {
     if (Get-Command docker -ErrorAction SilentlyContinue) {
       docker compose -f $ComposeFile down 2>$null
@@ -111,7 +140,7 @@ switch ($Command) {
   }
 
   default {
-    Write-Error 'usage: relativity [up|stop|uninstall]'
+    Write-Error 'usage: relativity [up|stop|update|uninstall]'
     exit 1
   }
 }

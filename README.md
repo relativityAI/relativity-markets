@@ -152,6 +152,7 @@ relativity
 - Opens http://127.0.0.1:8501
 - Runs in the background — stop with `relativity stop`
 - Pulls the newest app image every run — no `git pull` needed
+- Full refresh (all images + the stack definition): `relativity update`
 - Works in cmd, PowerShell, Git Bash and any Unix shell
 - Dev mode: `npm install && npm run dev` → http://localhost:5173. Run `relativity` once for the toolbox it needs (SearXNG + MCP servers); `relativity stop` stops dev and Docker alike.
 

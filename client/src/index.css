@@ -580,47 +580,10 @@ html.dark .sectoral-title {
   color: #e58b70;
 }
 
-/* Shared AgentCell (components/shared/AgentCell.tsx): the card is a link.
-   Hover blurs the body and floats "Read full" on top. Named classes rather
-   than hover:* utilities — the global no-hover-fill rule above would switch
-   those off; data-solid on the card opts it out of the a:hover brightness
-   tint so only the background lifts. */
-.agent-cell {
-  position: relative;
-  border-radius: 6px;
-  overflow: hidden;
-  transition: background-color 160ms ease, border-radius 160ms ease;
-}
-.agent-cell:hover {
-  background-color: var(--surface-recessed);
-  border-radius: 16px;
-}
-.agent-cell-body {
-  transition: filter 160ms ease;
-}
-.agent-cell:hover .agent-cell-body {
-  filter: blur(4px);
-}
-.agent-cell-cue {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-.agent-cell:hover .agent-cell-cue,
-.agent-cell:focus-visible .agent-cell-cue {
-  opacity: 1;
-}
-
-/* Home-page cards: hover glass, mirrors .agent-cell (fill + body blur +
-   cue overlay). Named class rather than hover:bg utilities — the global
-   no-hover-fill rule would switch those off; data-solid opts the card
-   out of the a:hover brightness tint. */
+/* Cards whose hover is a plain fill + body blur + cue overlay (the home
+   page's and AnalysisResult's). Named class rather than hover:bg utilities —
+   the global no-hover-fill rule above would switch those off; data-solid
+   opts the card out of the a:hover brightness tint. */
 .glass-hover {
   position: relative;
   border-radius: 10px;
