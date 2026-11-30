@@ -405,6 +405,10 @@ interface AgentActivityProps {
     subtitle?: string;
     /** Agent identity — renders the agent's chip in the header. */
     agent?: PluginSeedLike | string;
+    /** Display name override (the run's skill name) — defaults to agent's. */
+    agentLabel?: string;
+    /** When set, the identity name links here (opens in a new tab). */
+    agentHref?: string;
     /** SSE endpoint (relative to API_BASE) for live events. */
     streamUrl?: string;
     /** Static trace events (used when not streaming). */
@@ -422,6 +426,8 @@ export default function AgentActivity({
     subtitle,
     variant = "panel",
     agent,
+    agentLabel,
+    agentHref,
     streamUrl,
     events,
     steps = [],
@@ -525,8 +531,21 @@ export default function AgentActivity({
         );
     }
 
-    // The agent's name — the homepage-card identity line.
-    const agentName = typeof agent === "string" ? agent : (agent as { name?: string } | null | undefined)?.name;
+    // The agent's name — the homepage-card identity line. `agentLabel`
+    // overrides it (run result shows the skill, not the plugin it ships
+    // under) and, with agentHref, becomes a link to that skill in a new tab.
+    const agentName = agentLabel || (typeof agent === "string" ? agent : (agent as { name?: string } | null | undefined)?.name);
+    const nameNode = agentHref && agentName ? (
+        <a
+            href={agentHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="truncate hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+            title={agentName}
+        >
+            {agentName}
+        </a>
+    ) : agentName;
 
     return (
         <Flex
@@ -542,7 +561,7 @@ export default function AgentActivity({
                     <PluginAvatar plugin={agent} size={112} label={agentName} />
                     <Flex direction="column" minW={0} gap={1.5}>
                         <Text fontSize="16px" fontWeight={300} lineHeight="1.2" color="var(--ink-primary)" truncate>
-                            {agentName || title}
+                            {nameNode || title}
                         </Text>
                         {title && agentName && title !== agentName && (
                             <Text fontSize="12px" color="var(--ink-secondary)" truncate>

@@ -130,10 +130,26 @@ export interface PluginSummary {
     /** Which run-form category this plugin serves: "equity" | "industry" (null = any). */
     agent_category: string | null;
     skill_count: number;
+    created_at?: string | null;
+    updated_at?: string | null;
 }
 
 export interface PluginDetail extends PluginSummary {
     skills: SkillSummary[];
+}
+
+/** The library table: one row per skill with its owning plugin denormalized. */
+export interface PluginSkillRow {
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    /** Upstream file URL for this skill (GitHub blob link), when the plugin has one. */
+    source_url: string | null;
+    plugin: Pick<
+        PluginSummary,
+        "id" | "display_name" | "origin" | "verified" | "country" | "avatar" | "version_date" | "sources" | "install_source"
+    > & { updated_at?: string | null };
 }
 
 /** One MCP server for the New Run toggles and the Settings MCP list. */
@@ -169,6 +185,12 @@ export interface McpCatalog {
 export const PluginService = {
     async list(): Promise<PluginSummary[]> {
         const response = await axios.get(`${API_BASE}/plugins`);
+        return response.data;
+    },
+
+    /** Every skill of every plugin, denormalized (the library table). */
+    async listSkills(): Promise<PluginSkillRow[]> {
+        const response = await axios.get(`${API_BASE}/plugins/skills`);
         return response.data;
     },
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowLeft, BadgeCheck, ChevronDown, ExternalLink, FileText, Pencil, Trash2, X } from "lucide-react";
 import { PluginService, type PluginDetail as PluginDetailPayload } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
@@ -39,6 +39,7 @@ function SidebarField({ label, children }: { label: string; children: ReactNode 
 
 export default function PluginDetail() {
     const { id = "" } = useParams();
+    const [searchParams] = useSearchParams();
     const navigate = useNavigate();
     const [plugin, setPlugin] = useState<PluginDetailPayload | null>(null);
     const [loadError, setLoadError] = useState(false);
@@ -137,6 +138,14 @@ export default function PluginDetail() {
         setFocusPath(`skills/${skillId}/SKILL.md`);
         setTab("files");
     };
+
+    // A skill link (?skill=<id>) from the workspace table lands on that file.
+    useEffect(() => {
+        const skill = searchParams.get("skill");
+        if (!skill) return;
+        setFocusPath(`skills/${skill}/SKILL.md`);
+        setTab("files");
+    }, [searchParams]);
 
     if (loadError) {
         return (
