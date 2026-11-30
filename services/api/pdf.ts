@@ -513,6 +513,12 @@ const VERDICT_TONE: Record<string, string> = {
   Fair: "#B8935A",
   Underwhelming: "#B8935A",
   Subpar: "#B85C5C",
+  // Harness quality grades — the words the hero leads with when the run has
+  // a grade instead of a score. Same ink as their band.
+  Excellent: "#4C8B6B",
+  Good: "#4C8B6B",
+  Poor: "#B85C5C",
+  "Very Poor": "#B85C5C",
 };
 
 /** The UI's five verdict bands on the 0–100 scale — same words. */
@@ -1207,7 +1213,10 @@ export async function buildReportPdf(run: any): Promise<Buffer> {
       : [];
   const docSources: any[] = isDoc && Array.isArray(report.sources) ? report.sources : [];
   // The report's own verdict word leads the hero when no score was computed.
-  const verdictWord = isDoc && typeof report.verdict === "string" && report.verdict ? String(report.verdict) : null;
+  // Grading runs off the critical path, so the grade can land on `report` or
+  // on the canvas `report_document` — read both before the score fallback.
+  const grade = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim() : null);
+  const verdictWord = grade(report.verdict) || grade(run.report_document?.verdict);
   const total = run.total_score;
   const coverage = run.coverage;
   const fitLow = run.fit_low;

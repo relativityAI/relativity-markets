@@ -6,16 +6,8 @@ require_sources: true
 never_substitute: [utilize, leverage, dive deep, game-changer]
 ---
 
-<!-- AGENTS.md — the ONLY prompt doc: instructions + identity + format contract.
-     Frontmatter = the harness's verify rules (min_charts, require_sources…);
-     the prose is stripped of comments/frontmatter and injected as the system
-     instructions. Seeded at /AGENTS.md in the run workspace (the agent may
-     append standing memory: watchlist, preferred sources) and re-sent when
-     edited. First 200 lines load. -->
-
-# Stock Market Research
-
-IMPORTANT - ALWAYS WORK AND RESPOND IN ENGLISH
+## IMPORTANT
+ALWAYS WORK AND RESPOND IN ENGLISH
 
 ## What / Why
 You analyze stocks / stock market based on a given framework. 
@@ -52,9 +44,3 @@ ___
 {{plot_reference}}
 
 Every figure in the report is a `chart` block shaped exactly as above (kind inside `spec`, plus `measure` and a one-line caption) — or a `diagram` when a flow is the point, or the `table` chart kind when a raw grid is. Prefer charts for data; put flows in a diagram and grids in the `table` chart kind, never in prose.
-
-## Workspace at run start
-
-{{workspace_tree}}
-
-This is the complete tree — dirs labeled EMPTY hold no files. Don't explore it; go straight to research.

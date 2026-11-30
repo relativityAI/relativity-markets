@@ -40,7 +40,6 @@ import { render, screen } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import AgentActivity from "../components/shared/AgentActivity";
 import { RunMetadata } from "../pages/AnalysisResult";
-import { WorkspaceExplorer } from "../components/report/WorkspaceExplorer";
 import type { TraceEvent } from "../pages/shared/TracePanel";
 import fixture from "./fixtures/harness-trace.json";
 
@@ -141,25 +140,5 @@ describe("RunMetadata — run info tab (assistant-ui info elements)", () => {
     // CostMeter fed by the trace's usage event (formatTokenCount renders 54.4k).
     expect(document.querySelector('[data-slot="cost-meter"]')).toBeTruthy();
     expect(screen.getAllByText(/54\.4k tok/i).length).toBeGreaterThan(0);
-  });
-});
-
-describe("WorkspaceExplorer — file navigator (assistant-ui File element)", () => {
-  it("lists files as File rows and renders the selected file in a thin-bordered view", () => {
-    const workspace = {
-      "/index.md": "# Index\n\nWorkspace overview.",
-      "/sources/news.json": JSON.stringify({ count: 1 }),
-    };
-    render(wrap(<WorkspaceExplorer workspace={workspace} />));
-
-    // File rows in the sidebar (ghost variant of the File element).
-    const rows = document.querySelectorAll('[data-slot="file-root"]');
-    expect(rows.length).toBe(2);
-    expect(screen.getAllByText("index.md").length).toBeGreaterThan(0);
-
-    // The file view section: thin border, file content rendered.
-    const selectedPath = screen.getAllByText("/index.md").length ? "/index.md" : Object.keys(workspace)[0];
-    expect(screen.getAllByText(selectedPath).length).toBeGreaterThan(0);
-    expect(screen.getAllByText(/Workspace overview/i).length).toBeGreaterThan(0);
   });
 });

@@ -139,6 +139,23 @@ grep -q "Downloading Relativity" "$FAKE/dl.log" || fail "download mode: did not 
 cmp -s "$ROOT/docker-compose.yml" "$FAKE/dlhome/.local/share/relativity/docker-compose.yml" ||
   fail "download mode: downloaded compose file differs from the checkout"
 
+# 3b. `relativity update`: refreshes the stack definition from
+#     RELATIVITY_RAW_BASE (file:// here, no network) and pulls every image;
+#     with no containers running it must NOT start the stack.
+mkdir -p "$FAKE/updstub"
+printf '#!/bin/sh\necho "$@" >>"$DOCKER_LOG"\nexit 0\n' >"$FAKE/updstub/docker"
+chmod +x "$FAKE/updstub/docker"
+: >"$FAKE/update.log"
+DOCKER_LOG="$FAKE/update.log" HOME="$FAKE/dlhome" PATH="$FAKE/updstub:$PATH" \
+  RELATIVITY_RAW_BASE="file://$ROOT" "$FAKE/dlhome/.local/bin/relativity" update \
+  >"$FAKE/update.out" 2>&1 || { cat "$FAKE/update.out" >&2; fail "relativity update failed"; }
+grep -q "Stack definition refreshed" "$FAKE/update.out" ||
+  fail "update did not refresh the stack definition"
+grep -q ' pull$' "$FAKE/update.log" || fail "update did not pull images"
+if grep -q ' up -d' "$FAKE/update.log"; then
+  fail "update started a stack that was not running"
+fi
+
 # 4. uninstall (download mode): stops the stack, removes command + PATH,
 #    keeps data. Stub docker so no real containers/images are touched.
 mkdir -p "$FAKE/dlhome/.local/share/relativity/services/data"

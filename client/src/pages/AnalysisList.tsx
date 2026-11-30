@@ -24,6 +24,7 @@ import {
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { runVerdict } from "@/lib/analysisFormat";
+import { isOngoingStatus } from "@/lib/runStatus";
 import { Calendar, ChevronDown, Clock, MoreHorizontal, Plus, Search } from "lucide-react";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
@@ -175,6 +176,10 @@ const SORTS: { key: string; label: string; k: SortKey; dir: "asc" | "desc" }[] =
 /** Sentinel radio value for "no filter". */
 const ALL = "all";
 
+/** Sentinel status value: every run that has not finished yet (the navbar
+ *  badge's "N analyses ongoing" deep-links here as ?ongoing=1). */
+const ONGOING = "ongoing";
+
 /** Sorted unique labels for the header filter menus. */
 const uniq = (xs: (string | null | undefined)[]) =>
     Array.from(new Set(xs.filter((x): x is string => Boolean(x)))).sort();
@@ -306,6 +311,9 @@ export default function AnalysisList() {
     // Stock pages deep-link here with ?q=<symbol> so this page's own search box
     // filters the runs to that stock. Typing in the box still works as usual.
     const symbolQuery = searchParams.get("q") || "";
+    // The navbar's "N analyses ongoing" badge lands here with ?ongoing=1 —
+    // the list opens pre-filtered to runs that have not finished yet.
+    const ongoingQuery = searchParams.get("ongoing") === "1";
 
     const [uniqueAnalysis, setUniqueAnalysis] = useState<any[]>([]);
     const [fetchError, setFetchError] = useState(false);
@@ -314,7 +322,7 @@ export default function AnalysisList() {
     const [sort, setSort] = useState("newest");
     const [agentFilter, setAgentFilter] = useState(ALL);
     const [verdictFilter, setVerdictFilter] = useState(ALL);
-    const [statusFilter, setStatusFilter] = useState(ALL);
+    const [statusFilter, setStatusFilter] = useState(ongoingQuery ? ONGOING : ALL);
     const [deleteTarget, setDeleteTarget] = useState<AnalysisItem | null>(null);
     // Deferred deletes: run id → timer. Deliberately NOT cleared on unmount —
     // the scheduled delete must still fire after navigating away (the setTimeout
@@ -327,6 +335,10 @@ export default function AnalysisList() {
     useEffect(() => {
         setQuery(symbolQuery);
     }, [symbolQuery]);
+    // Same deep link while the page is already mounted (badge click from here).
+    useEffect(() => {
+        setStatusFilter(ongoingQuery ? ONGOING : ALL);
+    }, [ongoingQuery]);
     // Groups start collapsed — the headers themselves are the summary.
     const [expanded, setExpanded] = useState<Set<string>>(new Set());
 
@@ -484,7 +496,8 @@ export default function AnalysisList() {
             : uniqueAnalysis;
         if (agentFilter !== ALL) base = base.filter((a) => runAgentLabel(a) === agentFilter);
         if (verdictFilter !== ALL) base = base.filter((a) => runVerdict(a)?.label === verdictFilter);
-        if (statusFilter !== ALL)
+        if (statusFilter === ONGOING) base = base.filter((a) => isOngoingStatus(a.status));
+        else if (statusFilter !== ALL)
             base = base.filter((a) => String(a.status || "").toLowerCase() === statusFilter);
 
         const s = SORTS.find((x) => x.key === sort) ?? SORTS[0];
@@ -596,50 +609,46 @@ export default function AnalysisList() {
              * the title lines up with the nav above it.
              */}
             <div className="flex w-full flex-col gap-6 py-6">
-                <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
-                    <div className="min-w-0">
-                        <h1 className="text-[30px] leading-tight font-light tracking-[-0.01em] text-[var(--gh-fg)]">
-                            Runs
-                        </h1>
-                        <p className="mt-0.5 text-[15px] font-light text-[var(--gh-muted)]">
-                            Every run, powered by the plugins it used
-                        </p>
+                {/* One line, Workspace-style: title, search pill, New Run. */}
+                <header className="flex flex-wrap items-center gap-3">
+                    <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
+                        Runs
+                    </h1>
+                    <div className="relative min-w-[220px] flex-1">
+                        <Search
+                            aria-hidden
+                            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4"
+                        />
+                        <input
+                            type="text"
+                            placeholder="Search runs"
+                            aria-label="Search runs"
+                            value={query}
+                            onChange={(e) => setQuery(e.target.value)}
+                            className="h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
+                        />
                     </div>
                     <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
                         <Button
-                            variant="outline"
                             size="sm"
                             onClick={() => navigate("/new-run")}
-                            className="px-4"
+                            className="h-10 shrink-0 gap-1.5 px-4"
                         >
-                            <Plus /> New Run
+                            <Plus className="size-4" /> New Run
                         </Button>
                     </motion.div>
                 </header>
-
-                {/* Search — full width, no box: icon + light large text */}
-                <div className="relative">
-                    <Search
-                        aria-hidden
-                        className="pointer-events-none absolute top-1/2 left-0 size-4 -translate-y-1/2 text-[var(--gh-muted)]"
-                    />
-                    <input
-                        type="text"
-                        placeholder="Search runs"
-                        aria-label="Search runs"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        className="h-9 w-full border-0 bg-transparent py-1 pr-3 pl-6 text-[16px] font-light text-[var(--gh-fg)] transition-colors placeholder:text-[var(--gh-muted)]"
-                    />
-                </div>
 
                 {/*
                  * Two columns: insights stacked on the left (one width each),
                  * the runs table taking the wide right half.
                  */}
                 <div className="grid grid-cols-1 gap-x-16 gap-y-8 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-                    {/* Left — insights in one thin-bordered box */}
-                    <div className="min-w-0 rounded-xl border-[0.5px] border-[color:var(--hairline)] p-5">
+                    {/* Left — insights in the home page's card shell. self-start:
+                        the grid row is as tall as the runs table, and the default
+                        stretch would pad the card down to match it. Full width
+                        below lg (the 22rem column caps it above lg). */}
+                    <div className="min-w-0 self-start rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)] p-5">
                         <RunsInsights runs={uniqueAnalysis} labelPlugin={runAgentLabel} />
                     </div>
 
@@ -702,10 +711,13 @@ export default function AnalysisList() {
                                                         <MenuButton
                                                             label="Status"
                                                             value={statusFilter}
-                                                            items={statusOptions.map((s) => ({
-                                                                value: s,
-                                                                label: s.charAt(0).toUpperCase() + s.slice(1),
-                                                            }))}
+                                                            items={[
+                                                                { value: ONGOING, label: "Ongoing" },
+                                                                ...statusOptions.map((s) => ({
+                                                                    value: s,
+                                                                    label: s.charAt(0).toUpperCase() + s.slice(1),
+                                                                })),
+                                                            ]}
                                                             onChange={setStatusFilter}
                                                             align="end"
                                                         />
@@ -915,9 +927,16 @@ export default function AnalysisList() {
                                                             </div>
                                                         </td>
 
-                                                        {/* Verdict — tinted word, no pill */}
+                                                        {/* Verdict — tinted word, no pill. A run still
+                                                            in flight has no verdict yet: show the spinner
+                                                            where the verdict will land instead of a dash. */}
                                                         <td className="py-3.5 pr-4 align-top">
-                                                            {verdict ? (
+                                                            {isOngoingStatus(itemStatus) ? (
+                                                                <span className="inline-flex items-center gap-2 text-[15px] font-light text-[var(--gh-muted)]">
+                                                                    <Spinner className="text-[#C49A6C]" />
+                                                                    Analyzing…
+                                                                </span>
+                                                            ) : verdict ? (
                                                                 <span
                                                                     className="gh-chip text-[15px]"
                                                                     data-tone={verdict.tone}

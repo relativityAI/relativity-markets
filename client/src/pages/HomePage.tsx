@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode, type ComponentType } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Clock, Play, Earth, LayoutGrid } from "lucide-react";
+import { Clock, Play, Earth, LayoutGrid, CalendarDays } from "lucide-react";
 import { AnalysisService, API_BASE, PluginService, WatchlistService, type CronJobRow, type PluginSummary } from "@/db";
 import sp500Logo from "@/assets/indices/s-and-p-500.svg";
 import nasdaq100Logo from "@/assets/indices/nasdaq-100.svg";
@@ -227,11 +227,26 @@ function MarketPanel() {
 const CARD_CLS =
     "rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)]";
 
+/** Homepage card order for the watchlists — a local layout preference, so it
+ *  lives in localStorage rather than a column on the row. Unknown/new ids
+ *  fall to the end in their fetched order (sort is stable). */
+const WL_ORDER_KEY = "rel.home.watchlist-order";
+function applyWatchlistOrder<T extends { id: string }>(list: T[]): T[] {
+    let order: unknown = null;
+    try { order = JSON.parse(localStorage.getItem(WL_ORDER_KEY) || "null"); } catch { /* corrupt → fetched order */ }
+    const ids = Array.isArray(order) ? order.filter((x): x is string => typeof x === "string") : [];
+    const pos = new Map(ids.map((id, i) => [id, i]));
+    return [...list].sort((a, b) => (pos.get(a.id) ?? ids.length) - (pos.get(b.id) ?? ids.length));
+}
+
 export default function HomePage() {
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
     const [runs, setRuns] = useState<any[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     const [watchlists, setWatchlists] = useState<{ id: string }[]>([]);
+    // Right rail: calendar starts collapsed (takes its width back for the
+    // watchlist column); the icon is the toggle.
+    const [calOpen, setCalOpen] = useState(false);
     const navigate = useNavigate();
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
@@ -256,9 +271,20 @@ export default function HomePage() {
             if (s.status === "fulfilled" && Array.isArray(s.value)) setJobs(s.value);
             if (r.status === "fulfilled" && Array.isArray(r.value)) setRuns(r.value);
             if (a.status === "fulfilled" && Array.isArray(a.value)) setPlugins(a.value);
-            if (w.status === "fulfilled" && Array.isArray(w.value)) setWatchlists(w.value);
+            if (w.status === "fulfilled" && Array.isArray(w.value)) setWatchlists(applyWatchlistOrder(w.value));
         });
     }, []);
+
+    // ↑/↓ on a card swaps it with its neighbour and remembers the order.
+    const moveWatchlist = (i: number, dir: -1 | 1) =>
+        setWatchlists((prev) => {
+            const j = i + dir;
+            if (j < 0 || j >= prev.length) return prev;
+            const next = [...prev];
+            [next[i], next[j]] = [next[j], next[i]];
+            try { localStorage.setItem(WL_ORDER_KEY, JSON.stringify(next.map((w) => w.id))); } catch { /* private mode */ }
+            return next;
+        });
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
@@ -267,7 +293,13 @@ export default function HomePage() {
                     left, the run composer + the watchlist in the middle, the
                     week's schedule on the right (2 : 5 : 3). Below lg they
                     stack in reading order. */}
-                <div className="grid items-start gap-x-10 gap-y-10 pt-7 lg:grid-cols-[2fr_5fr_3fr]">
+                <div
+                    className={`grid items-start gap-x-10 gap-y-10 pt-7 transition-[grid-template-columns,column-gap] duration-500 ease-out ${
+                        calOpen
+                            ? "lg:grid-cols-[2fr_5fr_3fr]"
+                            : "lg:grid-cols-[2fr_5fr_0.2fr] lg:gap-x-6"
+                    }`}
+                >
                     {/* Left — heatmap / market overview. Sticky: it holds while
                         the middle column scrolls (lg+). */}
                     <div className="order-1 flex min-w-0 flex-col gap-12 pb-12 lg:sticky lg:top-7">
@@ -316,10 +348,25 @@ export default function HomePage() {
                         </div>
 
                         {/* Watchlist — every list in its own card, one below the other.
-                            The panel's own pb-12 is page spacing, useless inside a card. */}
+                            The panel's own pb-12 is page spacing, useless inside a card.
+                            ↑/↓ (in the panel's icon row) reorder the cards; the
+                            first/last card disables its dead direction. */}
                         {(watchlists.length ? watchlists.map((w) => w.id) : [undefined]).map((id, i) => (
                             <div key={id ?? i} className={`${CARD_CLS} p-3 [&>section]:pb-0`}>
-                                <WatchlistPanel listId={id} runs={runs} plugins={plugins} />
+                                <WatchlistPanel
+                                    listId={id}
+                                    runs={runs}
+                                    plugins={plugins}
+                                    reorder={
+                                        id
+                                            ? {
+                                                up: i > 0,
+                                                down: i < watchlists.length - 1,
+                                                onMove: (dir) => moveWatchlist(i, dir),
+                                            }
+                                            : undefined
+                                    }
+                                />
                             </div>
                         ))}
                     </div>
@@ -328,16 +375,75 @@ export default function HomePage() {
                         the middle column scrolls (lg+), and height-capped with
                         its own scrollbar: the month view runs past the fold, so
                         the rail scrolls the last few weeks instead of dragging
-                        the sticky panel out of reach. */}
-                    <div className="order-3 flex min-w-0 flex-col gap-12 pb-12 lg:sticky lg:top-7 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
+                        the sticky panel out of reach. The icon strip runs down
+                        the calendar's right edge (more tools stack under it
+                        later); the first icon collapses the calendar sideways —
+                        the grid track animates, so the watchlist column widens
+                        into the freed space. Collapsed, the rail also takes a
+                        negative left margin (into the column gap) so the icon
+                        sits close to the watchlist without touching the left
+                        column. The scroll lives on the section, never the rail,
+                        so a scrollbar can't shove the icons left of the
+                        navbar's right edge. */}
+                    <div
+                        className={`order-3 flex min-w-0 flex-row gap-2 pb-12 transition-[margin-left] duration-500 ease-out lg:sticky lg:top-7 ${
+                            calOpen ? "" : "lg:-ml-4"
+                        }`}
+                    >
                         {/* Scheduled runs — the month's occurrences on a grid.
                             No section title: the calendar carries itself. */}
-                        <section>
+                        <section
+                            className={
+                                calOpen
+                                    ? "min-w-0 flex-1 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto"
+                                    : "hidden"
+                            }
+                        >
                             <ScheduleCalendar view="month" minimal />
                             {jobs.length === 0 && (
                                 <BigGhost to="/new-run" icon={Clock}>Set up a schedule</BigGhost>
                             )}
                         </section>
+                        {/* Side strip on the calendar's right edge — one icon
+                            per tool, each with its own hover popover. ml-auto
+                            pins it to the rail's right edge in both states, so
+                            only the calendar moves; -mr-1.5 eats the 6px page
+                            scrollbar so the icon lands flush on the navbar's
+                            right end. */}
+                        <Tooltip.Provider delayDuration={0}>
+                            <div className="ml-auto -mr-1.5 flex shrink-0 flex-col items-center gap-1.5">
+                                <Tooltip.Root>
+                                    <Tooltip.Trigger asChild>
+                                        <button
+                                            type="button"
+                                            onClick={() => setCalOpen((v) => !v)}
+                                            aria-expanded={calOpen}
+                                            aria-label="Toggle schedule calendar"
+                                            className="flex size-9 cursor-pointer items-center justify-center rounded-[8px] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                                            style={{ color: "var(--signal-live)" }}
+                                        >
+                                            <CalendarDays size={20} />
+                                        </button>
+                                    </Tooltip.Trigger>
+                                    <Tooltip.Portal>
+                                        <Tooltip.Content
+                                            side="left"
+                                            sideOffset={6}
+                                            style={{
+                                                background: "var(--surface-inverse)",
+                                                color: "var(--ink-inverse-primary)",
+                                                fontSize: "11.5px",
+                                                padding: "5px 8px",
+                                                borderRadius: 4,
+                                                zIndex: 60,
+                                            }}
+                                        >
+                                            {calOpen ? "Collapse calendar" : "Expand calendar"}
+                                        </Tooltip.Content>
+                                    </Tooltip.Portal>
+                                </Tooltip.Root>
+                            </div>
+                        </Tooltip.Provider>
                     </div>
                 </div>
             </div>

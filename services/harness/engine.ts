@@ -304,7 +304,7 @@ function buildSystemPrompt(o: {
     : "";
   const budgetNote = [
     "## Run budget",
-    `You have about ${o.budget.maxSteps} tool rounds and ${Math.round((o.budget.maxMs ?? 180_000) / 60_000)} minutes for the whole run. Research efficiently — batch your tool calls — and begin writing sections with report_write once you have enough evidence. Reserve the final third of the budget for writing: an unreported analysis is a failed run.`,
+    `You have about ${o.budget.maxSteps} tool rounds${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""} for the whole run. Research efficiently — batch your tool calls — and begin writing sections with report_write once you have enough evidence. Reserve the final third of the budget for writing: an unreported analysis is a failed run.`,
     "Keep the plan current: call write_todos to mark an item completed (and the next one in_progress) as soon as you finish it — the live plan display reads those updates and shows nothing until you do.",
   ].join("\n");
   // No soul/philosophy block: an agent's behavior comes from the prompt doc,
@@ -327,7 +327,12 @@ async function createRunAgent(
     tools: [...o.tools, reportWriteTool({ canvas, notify, sources })],
     backend,
     ...(skills.length ? { skills } : {}),
-    middleware: [todoListMiddleware(), toolErrorGuard, createTimePressureMiddleware(canvas, o.budget.maxMs ?? 180_000, Date.now())],
+    middleware: [
+      todoListMiddleware(),
+      toolErrorGuard,
+      // Time pressure only means something when a wall-clock cap exists.
+      ...(o.budget.maxMs ? [createTimePressureMiddleware(canvas, o.budget.maxMs, Date.now())] : []),
+    ],
     checkpointer: await getCheckpointer(),
     name: o.agent.name,
     ...(interruptOn && Object.keys(interruptOn).length ? { interruptOn } : {}),
@@ -346,7 +351,9 @@ function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal
     // the exact fix is counting rounds in a middleware; maxMs is the real net.
     recursionLimit: o.budget.maxSteps * 6 + 6,
     callbacks: langfuseHandlers,
-    ...(o.budget.maxMs ? { signal: o.abortSignal ?? undefined } : {}),
+    // The kill switch (abortRun) rides this signal; the wall-clock timer
+    // passes its own when a maxMs cap exists.
+    ...(o.abortSignal ? { signal: o.abortSignal } : {}),
   };
 }
 
@@ -436,8 +443,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     budgetUsed.peakInput = mapper.stats.peakInput;
     budgetUsed.toolCalls = mapper.stats.toolCalls;
   } catch (e: any) {
+    const stopped = !!o.abortSignal?.aborted && !wallClock.signal.aborted;
     const aborted = wallClock.signal.aborted || e?.name === "AbortError";
-    emit({ type: "log", text: aborted ? "run hit the wall-clock budget — keeping what was written" : `agent loop crashed — ${friendlyError(e?.message || String(e))}` });
+    emit({ type: "log", text: stopped ? "stopped by the user — keeping what was written" : aborted ? "run hit the wall-clock budget — keeping what was written" : `agent loop crashed — ${friendlyError(e?.message || String(e))}` });
     if (!aborted && e?.stack) console.error("[engine] crash stack:", e.stack);
   } finally {
     if (wallClockTimer) clearTimeout(wallClockTimer);

@@ -251,13 +251,46 @@ export interface RunVerdict {
   signal: "positive" | "caution" | "negative";
 }
 
+/** A run as verdict readers see it: the flat grade the list select exposes
+ *  plus the two places a detail payload can carry it. */
+export interface VerdictSource {
+  verdict?: string | null;
+  report?: { verdict?: unknown } | null;
+  report_document?: { verdict?: unknown } | null;
+  total_score?: number | null;
+}
+
+/**
+ * The harness grade (`report.verdict`) from whichever copy of the report is
+ * in hand — the flat `verdict` key the list select flattens, the `report`
+ * column, or the canvas `report_document`. Grading runs off the request's
+ * critical path, so the three copies can disagree for a few seconds; reading
+ * all of them is what stops a finished run from rendering with no verdict.
+ * null = the grade has not landed (or the run failed before one).
+ */
+export function reportVerdictWord(a: VerdictSource | null | undefined): string | null {
+  const words = [a?.verdict, a?.report?.verdict, a?.report_document?.verdict];
+  for (const w of words) if (typeof w === "string" && w.trim()) return w.trim();
+  return null;
+}
+
+/**
+ * The word a run leads with anywhere a verdict is needed as text: the harness
+ * grade first, else the score band, else "Unscored" — never blank. Agent-era
+ * runs never get a `total_score`, so without the grade first the hero and the
+ * PDF would always read "Unscored".
+ */
+export function verdictWordFor(a: VerdictSource | null | undefined): string {
+  return reportVerdictWord(a) ?? verdictForScore(a?.total_score).label;
+}
+
 /**
  * A run's verdict: the harness grade inside report.verdict wins; skill-era
  * rows without one fall back to the score band. null = no verdict at all.
  */
-export function runVerdict(a: { verdict?: string | null; total_score?: number | null }): RunVerdict | null {
+export function runVerdict(a: VerdictSource): RunVerdict | null {
   const score = typeof a.total_score === "number" && Number.isFinite(a.total_score) ? a.total_score : null;
-  const label = a.verdict || (score != null ? verdictForScore(score).label : null);
+  const label = reportVerdictWord(a) || (score != null ? verdictForScore(score).label : null);
   if (!label) return null;
   const tone = verdictTone(label);
   return { label, tone, signal: tone === "good" ? "positive" : tone === "bad" ? "negative" : "caution" };

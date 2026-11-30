@@ -6,6 +6,7 @@ import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch"
 import { AnalysisService, API_BASE } from "@/db";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { MCP_LOGOS } from "@/lib/mcp";
+import { isOngoingStatus, ongoingLabel } from "@/lib/runStatus";
 import { cn } from "@/lib/utils";
 
 // Navbar data-source chips — rendered from GET /health/sources, which the
@@ -73,14 +74,24 @@ export default function NavBar() {
   };
 
   // Level-2 "latest runs" cluster: the three most recent run symbols and an
-  // arrow — no details.
+  // arrow — no details. Same poll feeds the level-1 "ongoing" badge, so one
+  // list fetch serves both (10s cadence, paused while the tab is hidden).
   const [latestRuns, setLatestRuns] = useState<{ id: string; symbol: string }[]>([]);
+  const [ongoingCount, setOngoingCount] = useState(0);
   useEffect(() => {
-    AnalysisService.listAnalyses()
-      .then((rows) => {
-        const list: { id?: string; analysis_id?: string; symbol?: string; created_at?: string }[] = Array.isArray(rows)
-          ? rows
-          : [];
+    let alive = true;
+    const load = async () => {
+      if (document.hidden) return;
+      try {
+        const rows = await AnalysisService.listAnalyses();
+        if (!alive || !Array.isArray(rows)) return;
+        const list: {
+          id?: string;
+          analysis_id?: string;
+          symbol?: string;
+          created_at?: string;
+          status?: string;
+        }[] = rows;
         setLatestRuns(
           [...list]
             .sort((a, b) => +new Date(b.created_at || 0) - +new Date(a.created_at || 0))
@@ -88,8 +99,17 @@ export default function NavBar() {
             .slice(0, 3)
             .map((r) => ({ id: String(r.id || r.analysis_id || ""), symbol: String(r.symbol) })),
         );
-      })
-      .catch(() => {});
+        setOngoingCount(list.filter((r) => isOngoingStatus(r.status)).length);
+      } catch {
+        // Transient — the next tick retries.
+      }
+    };
+    void load();
+    const timer = setInterval(() => void load(), 10_000);
+    return () => {
+      alive = false;
+      clearInterval(timer);
+    };
   }, []);
 
   return (
@@ -205,6 +225,24 @@ export default function NavBar() {
             line of their own (narrow phone, big system font) — with
             justify-between a lone item falls back to the left edge. */}
         <div className="order-2 ml-auto flex items-center gap-5 md:order-none lg:justify-self-end">
+          {/* Ongoing analyses — only while something is in flight. Click
+              jumps to the runs list pre-filtered to just those runs. */}
+          {ongoingCount > 0 && (
+            <button
+              type="button"
+              onClick={() => navigate("/runs?ongoing=1")}
+              title={ongoingLabel(ongoingCount)}
+              aria-label={`${ongoingLabel(ongoingCount)} — open runs`}
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-2.5 text-[11px] font-normal text-[var(--ink-primary)] transition-opacity hover:opacity-70"
+            >
+              <span
+                aria-hidden="true"
+                className="inline-block size-3 animate-spin rounded-full border-2 border-current border-t-transparent text-[#C49A6C]"
+              />
+              <span className="whitespace-nowrap">{ongoingLabel(ongoingCount)}</span>
+            </button>
+          )}
+
           <button
             aria-label="Toggle color mode"
             onClick={toggleColorMode}

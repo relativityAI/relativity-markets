@@ -70,7 +70,7 @@ import {
   type ReportDocument,
   type Verdict,
 } from "../harness/index.js";
-import { resumePausedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
+import { abortRun, resumePausedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
 import { startCronService, stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "./cron.js";
 import { extractText } from "./upload.js";
 import multer from "multer";
@@ -1027,7 +1027,16 @@ app.post("/analysis/:id/cancel", requireAuth, async (req, res) => {
     if (s !== "PENDING" && s !== "RUNNING") {
       return res.status(409).json({ error: `Run already ${s.toLowerCase()}; nothing to cancel` });
     }
-    await updateRunRowForUser(userId, id, { status: "CANCELED", error: "Canceled by the user." });
+    // Kill switch: abort the live stream and wait (bounded) for its final
+    // write; flip the row ourselves only when nothing is in-process to stop
+    // (stale rows from a restart).
+    await abortRun(id);
+    const after = await getRunRow(userId, id);
+    const afterStatus = String(after?.status || "").toUpperCase();
+    if (afterStatus === "RUNNING" || afterStatus === "PENDING") {
+      await updateRunRowForUser(userId, id, { status: "CANCELED", error: "Canceled by the user." });
+    }
+    res.json({ canceled: true });
     res.json({ canceled: true });
   } catch (e: any) {
     res.status(503).json({ error: e.message });

@@ -163,6 +163,26 @@ function compileProfile(pluginIds: string[], label: string, selected?: string[] 
   return { name: label, skillIds: ids, allowedTools: [] as string[], budget: clampBudget({}) };
 }
 
+/** In-process kill switch: runId → the live agent stream. `settled` resolves
+ *  when the run's final write lands, so a cancel response means the row
+ *  already reflects the stop. */
+interface LiveRun {
+  ctrl: AbortController;
+  settled: Promise<void>;
+  finish: () => void;
+}
+const runAborts = new Map<string, LiveRun>();
+
+/** Abort the in-process run (bounded wait for its final write). False when
+ *  nothing is live for that id — stale rows get flipped by the caller. */
+export async function abortRun(runId: string): Promise<boolean> {
+  const live = runAborts.get(runId);
+  if (!live) return false;
+  live.ctrl.abort();
+  await Promise.race([live.settled, new Promise((r) => setTimeout(r, 8000).unref?.())]);
+  return true;
+}
+
 /**
  * Run a plugin-powered analysis against a symbol: compile the profile, wire
  * the data tools (websearch + MCP data tools, per-run enabled set), execute
@@ -181,6 +201,21 @@ export async function runHarnessSymbol(
   o: RunHarnessOptions = {},
 ): Promise<HarnessRunResult | null> {
   const t0 = Date.now();
+  // Register the kill switch before ANY async setup — a cancel that lands
+  // during key fetch / tool build must still find the entry.
+  const runId = o.existingRunId ?? randomUUID();
+  const abort = new AbortController();
+  let markSettled!: () => void;
+  const settled = new Promise<void>((resolve) => {
+    markSettled = resolve;
+  });
+  // Every exit path funnels through finish(): drop the entry, then let an
+  // awaiting cancel endpoint read the final row.
+  const finish = () => {
+    runAborts.delete(runId);
+    markSettled();
+  };
+  runAborts.set(runId, { ctrl: abort, settled, finish });
   const pluginIds = o.pluginIds ?? [];
   const label = pluginLabel(pluginIds) || "Run";
   const profile = compileProfile(pluginIds, label, o.skillIds);
@@ -211,15 +246,13 @@ export async function runHarnessSymbol(
   // compileProfile's budget IS the built-ins (clampBudget({})), so it goes first
   // and must not shadow the config file — that field was silently dead before.
   const budget: Budget = clampBudget({ ...compiled.budget, ...resolved.budget, ...o.budgetOverride });
-  // API wall-clock backstop: hard stop at 180s.
-  if (!budget.maxMs) budget.maxMs = 180_000;
+  // No wall-clock backstop: maxMs stays off unless a config sets it. Runs end
+  // on the step/token budget or the workspace kill switch (abortRun).
   // Settings → MCP: the user's own servers join the toolbox, the ones they
   // switched off drop out of the default allowlist.
   const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
   const toolsCfg: ToolSourcesConfig = { ...(resolved.tools ?? {}), mcp: mcpEntries };
   const mcpEnabled = o.mcpEnabled ?? defaultMcpEnabled(mcpEntries, prefs);
-
-  const runId = o.existingRunId ?? randomUUID();
 
   // Live trace: every loop event is published to the SSE hub while the run is
   // going, and a throttled copy is persisted so a restart doesn't blank the panel.
@@ -307,6 +340,7 @@ export async function runHarnessSymbol(
             : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}.`),
         budget,
         grade: false,
+        abortSignal: abort.signal,
         initialWorkspace,
         onEvent: (e) => {
           const ev = e as any;
@@ -327,7 +361,10 @@ export async function runHarnessSymbol(
     } catch (e: any) {
       lastError = e;
       const msg = String(e?.message || e);
-      if (attempt >= 3 || !RETRYABLE_ERROR.test(msg)) throw e;
+      if (attempt >= 3 || !RETRYABLE_ERROR.test(msg)) {
+        finish();
+        throw e;
+      }
       keyPool.markFailure(provider, keyRef);
       const next = keyPool.getDefaultModel(llmKeys);
       log.warn("harness", `run ${runId} attempt ${attempt}/3 failed on ${modelId}: ${msg} — falling back to ${next || "same model"}`);
@@ -337,7 +374,10 @@ export async function runHarnessSymbol(
     // `close()` is called in the inner finally above once tools are built;
     // there is no close to call if buildRunTools itself threw.
   }
-  if (!result) throw lastError;
+  if (!result) {
+    finish();
+    throw lastError;
+  }
   if (toolsSkipped.length) {
     collector.push("log", "mcp", {
       text: `Data source${toolsSkipped.length === 1 ? "" : "s"} unavailable — continuing without ${toolsSkipped.join(", ")}`,
@@ -350,6 +390,9 @@ export async function runHarnessSymbol(
   // ERROR. A run paused on an interrupt stays RUNNING (resume continues it);
   // only a run that produced nothing is ERROR.
   const paused = !!result.pendingInterrupt;
+  // The kill switch wins: a stop the user asked for is final — ship whatever
+  // was written, but never resurrect the row back to COMPLETED/ERROR.
+  const stopped = abort.signal.aborted || (await getRunRow(userId, runId))?.status === "CANCELED";
   const legacyStatus = result.status === "failed" ? "ERROR" : "COMPLETED";
   const notes = [...result.errors];
   // Partial = three causes: open todos, a rejected section, or an interrupt.
@@ -360,7 +403,7 @@ export async function runHarnessSymbol(
   if (toolsSkipped.length) notes.push(`unavailable data sources: ${toolsSkipped.join(", ")} — the run continued without them`);
   if (o.priorError?.trim()) notes.push(`previous attempt: ${o.priorError.replace(/\s+/g, " ").trim()}`);
   const payload = {
-    status: paused ? "RUNNING" : legacyStatus,
+    status: stopped ? "CANCELED" : paused ? "RUNNING" : legacyStatus,
     symbol,
     share_name: symbol,
     agent_name: label,
@@ -370,7 +413,7 @@ export async function runHarnessSymbol(
     trace: [...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
-    error: notes.length ? notes.join("\n") : null,
+    error: stopped ? "Canceled by the user." : notes.length ? notes.join("\n") : null,
     updated_at: new Date().toISOString(),
   };
   if (o.existingRunId) {
@@ -379,7 +422,8 @@ export async function runHarnessSymbol(
     } catch (e: any) {
       log.warn("harness", `final run write failed for ${o.existingRunId}: ${e?.message || e}`);
     }
-    if (!result.verdict && result.status !== "failed" && !paused) void gradeInBackground(result.document, modelId, llmKeys, o.existingRunId);
+    if (!result.verdict && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.document, modelId, llmKeys, o.existingRunId);
+    finish();
     return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId: o.existingRunId };
   }
   const row: Record<string, any> = {
@@ -395,9 +439,11 @@ export async function runHarnessSymbol(
   try {
     await insertRunRow(row);
   } catch (e: any) {
+    finish();
     throw new Error(`run persist failed: ${e?.message || e}`);
   }
-  if (!result.verdict && result.status !== "failed" && !paused) void gradeInBackground(result.document, modelId, llmKeys, runId);
+  if (!result.verdict && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.document, modelId, llmKeys, runId);
+  finish();
   return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId };
 }
 
