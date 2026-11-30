@@ -1,0 +1,518 @@
+/**
+ * Cron jobs: the scheduler engine. Jobs persist their own `nextRunAtMs`, so
+ * the loop is a due-query instead of re-deriving occurrences every tick:
+ *
+ *   due (enabled, next <= now, unreserved)
+ *     → reserve atomically (running_at_ms) + admit against the in-process set
+ *     → dispatch the payload (agentTurn → analysis run, command → shell)
+ *     → finalize: history row, outcome state, backoff or next occurrence
+ *
+ * Croner interprets cron expressions; due-collection, reservation, admission,
+ * dispatch, finalization and startup recovery live here. One process owns the
+ * DB, so the reservation is the whole concurrency story (design's fleet
+ * staggering skipped: nothing to spread across — ponytail).
+ */
+
+import { Cron } from "croner";
+import { execFile } from "node:child_process";
+import type { SQLInputValue } from "node:sqlite";
+import { z } from "zod";
+import {
+  insertCronJobRow,
+  listCronJobRows,
+  getCronJobRow,
+  updateCronJobRow,
+  deleteCronJobRow,
+  reserveCronJob,
+  listDueCronJobRows,
+  clearStaleCronReservations,
+  insertCronRunRow,
+  listCronRunRows,
+  pruneCronRunRows,
+  type CronJobRow,
+} from "../db/repo.js";
+import { startAnalysisRun } from "./runs.js";
+import { log } from "./logger.js";
+
+// ── Schema ──────────────────────────────────────────────────────────────────
+
+export type Schedule =
+  | { kind: "at"; atMs: number }
+  | { kind: "every"; intervalMs: number }
+  | { kind: "cron"; expression: string; timezone?: string };
+
+export type Payload =
+  | {
+      kind: "agentTurn";
+      symbol: string;
+      share_name?: string;
+      source: string;
+      plugin_ids?: string[];
+      skills?: string[];
+      model?: string | null;
+      system_prompt?: string | null;
+      max_steps?: number | null;
+      max_tokens?: number | null;
+      /** Per-run MCP allowlist (server names) — the same list a single run stores. */
+      mcp_enabled?: string[];
+    }
+  | { kind: "command"; command: string; timeoutMs?: number };
+
+export interface CronJob {
+  id: string;
+  user_id: string;
+  enabled: boolean;
+  schedule: Schedule;
+  payload: Payload;
+  state: {
+    nextRunAtMs: number | null;
+    runningAtMs: number | null;
+    lastRunAtMs: number | null;
+    lastRunId: string | null;
+    lastStatus: string | null;
+    lastError: string | null;
+    lastDurationMs: number | null;
+    consecutiveErrors: number;
+  };
+  created_at: string;
+}
+
+/** The retry ladder from the design: 30s, 1m, 5m, 15m, 60m (capped). */
+export const BACKOFF_MS = [30_000, 60_000, 300_000, 900_000, 3_600_000] as const;
+
+const TICK_MS = 1_000;
+/** Design's default run-admission cap. */
+export const MAX_CONCURRENT_RUNS = 8;
+/** One-shot job: exhausts the ladder, then disables itself. */
+const AT_MAX_FAILURES = 5;
+/** cron_runs rows kept per job (finalize trims). */
+const HISTORY_KEEP = 100;
+const COMMAND_DEFAULT_TIMEOUT_MS = 300_000;
+const COMMAND_MAX_BUFFER = 64 * 1024;
+
+// ── Validation ──────────────────────────────────────────────────────────────
+
+const scheduleSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("at"), atMs: z.number().int().positive() }),
+  z.object({ kind: z.literal("every"), intervalMs: z.number().int().min(1_000) }),
+  z.object({
+    kind: z.literal("cron"),
+    expression: z.string().min(1).max(200),
+    timezone: z.string().optional(),
+  }),
+]);
+
+const payloadSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("agentTurn"),
+    symbol: z.string().min(1),
+    share_name: z.string().optional(),
+    source: z.string().min(1),
+    plugin_ids: z.array(z.string()).optional(),
+    skills: z.array(z.string()).optional(),
+    model: z.string().nullable().optional(),
+    system_prompt: z.string().nullable().optional(),
+    max_steps: z.number().int().nullable().optional(),
+    max_tokens: z.number().int().nullable().optional(),
+    mcp_enabled: z.array(z.string()).optional(),
+  }),
+  z.object({
+    kind: z.literal("command"),
+    command: z.string().min(1).max(4_000),
+    timeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
+  }),
+]);
+
+function parseOrThrow<T>(schema: z.ZodType<T>, value: unknown, what: string): T {
+  const out = schema.safeParse(value);
+  if (!out.success) {
+    const issue = out.error.issues[0];
+    const where = issue?.path?.length ? `${issue.path.join(".")}: ` : "";
+    throw new Error(`invalid ${what}: ${where}${issue?.message ?? "unparsable"}`);
+  }
+  return out.data;
+}
+
+function validateCron(schedule: { expression: string; timezone?: string }): void {
+  if (schedule.timezone) {
+    try {
+      new Intl.DateTimeFormat("en-US", { timeZone: schedule.timezone });
+    } catch {
+      throw new Error(`invalid timezone: ${schedule.timezone}`);
+    }
+  }
+  try {
+    new Cron(schedule.expression, schedule.timezone ? { timezone: schedule.timezone } : {});
+  } catch {
+    throw new Error(`invalid cron expression: ${schedule.expression}`);
+  }
+}
+
+export function parseScheduleBody(value: unknown): Schedule {
+  const schedule = parseOrThrow(scheduleSchema, value, "schedule");
+  if (schedule.kind === "cron") validateCron(schedule);
+  return schedule;
+}
+
+export function parsePayloadBody(value: unknown): Payload {
+  return parseOrThrow(payloadSchema, value, "payload");
+}
+
+export function parseJobBody(body: unknown): { schedule: Schedule; payload: Payload } {
+  const b = (body ?? {}) as Record<string, unknown>;
+  return { schedule: parseScheduleBody(b.schedule), payload: parsePayloadBody(b.payload) };
+}
+
+// ── Next-run math ───────────────────────────────────────────────────────────
+
+/** First occurrence strictly after `fromMs`; null = never (spent one-shot). */
+export function computeNextRunAtMs(schedule: Schedule, fromMs: number): number | null {
+  if (schedule.kind === "at") return schedule.atMs > fromMs ? schedule.atMs : null;
+  if (schedule.kind === "every") return fromMs + schedule.intervalMs;
+  const c = new Cron(schedule.expression, schedule.timezone ? { timezone: schedule.timezone } : {});
+  const next = c.nextRun(new Date(fromMs));
+  return next ? next.getTime() : null;
+}
+
+/** Next due time after `now` for a scheduled fire of `due`. Fixed intervals
+ *  anchor on the fired due time (no drift); occurrences missed during
+ *  downtime are skipped — one catch-up fire, then forward. Cron keeps
+ *  wall-clock alignment by recomputing from `now`. */
+function nextAfterFire(schedule: Schedule, due: number, now: number): number | null {
+  if (schedule.kind === "at") return null;
+  if (schedule.kind === "every") {
+    const missed = Math.floor((now - due) / schedule.intervalMs);
+    return due + (missed + 1) * schedule.intervalMs;
+  }
+  return computeNextRunAtMs(schedule, now);
+}
+
+export function backoffFor(consecutiveErrors: number): number {
+  return BACKOFF_MS[Math.min(consecutiveErrors, BACKOFF_MS.length - 1)];
+}
+
+// ── Row ↔ API shape ─────────────────────────────────────────────────────────
+
+const parseJson = <T>(v: string, fallback: T): T => {
+  try {
+    return JSON.parse(v) as T;
+  } catch {
+    return fallback;
+  }
+};
+
+export function toCronJob(row: CronJobRow): CronJob {
+  return {
+    id: row.id,
+    user_id: row.user_id,
+    enabled: !!row.enabled,
+    schedule: parseJson<Schedule>(row.schedule_json, { kind: "every", intervalMs: 86_400_000 }),
+    payload: parseJson<Payload>(row.payload_json, { kind: "command", command: "true" }),
+    state: {
+      nextRunAtMs: row.next_run_at_ms ?? null,
+      runningAtMs: row.running_at_ms ?? null,
+      lastRunAtMs: row.last_run_at_ms ?? null,
+      lastRunId: row.last_run_id ?? null,
+      lastStatus: row.last_status ?? null,
+      lastError: row.last_error ?? null,
+      lastDurationMs: row.last_duration_ms ?? null,
+      consecutiveErrors: row.consecutive_errors ?? 0,
+    },
+    created_at: row.created_at,
+  };
+}
+
+// ── CRUD (routes call these) ────────────────────────────────────────────────
+
+export async function createCronJob(userId: string, body: unknown): Promise<CronJob> {
+  const { schedule, payload } = parseJobBody(body);
+  const row = insertCronJobRow({
+    user_id: userId,
+    enabled: 1,
+    schedule_kind: schedule.kind,
+    schedule_json: JSON.stringify(schedule),
+    payload_kind: payload.kind,
+    payload_json: JSON.stringify(payload),
+    next_run_at_ms: computeNextRunAtMs(schedule, Date.now()),
+  });
+  return toCronJob(row);
+}
+
+export async function listCronJobs(userId: string): Promise<CronJob[]> {
+  return listCronJobRows(userId).map(toCronJob);
+}
+
+export async function getCronJob(userId: string, id: string): Promise<CronJob | null> {
+  const row = getCronJobRow(id);
+  return row && row.user_id === userId ? toCronJob(row) : null;
+}
+
+/** Partial update: `enabled`, and/or a replacement schedule / payload —
+ *  both revalidated, schedule re-anchored to now. Null = no such job. */
+export async function updateCronJob(userId: string, id: string, body: unknown): Promise<CronJob | null> {
+  const row = getCronJobRow(id);
+  if (!row || row.user_id !== userId) return null;
+  const patch: Record<string, SQLInputValue> = {};
+  const b = (body ?? {}) as Record<string, unknown>;
+  if (b.enabled !== undefined) patch.enabled = b.enabled ? 1 : 0;
+  if (b.schedule !== undefined) {
+    const schedule = parseScheduleBody(b.schedule);
+    patch.schedule_kind = schedule.kind;
+    patch.schedule_json = JSON.stringify(schedule);
+    patch.next_run_at_ms = computeNextRunAtMs(schedule, Date.now());
+  }
+  if (b.payload !== undefined) {
+    const payload = parsePayloadBody(b.payload);
+    patch.payload_kind = payload.kind;
+    patch.payload_json = JSON.stringify(payload);
+  }
+  // Re-enabling a spent one-shot: give it its run back.
+  if (b.enabled === true && row.next_run_at_ms == null) {
+    patch.next_run_at_ms = computeNextRunAtMs(parseJson<Schedule>(row.schedule_json, { kind: "every", intervalMs: 86_400_000 }), Date.now());
+  }
+  updateCronJobRow(id, patch);
+  return toCronJob(getCronJobRow(id)!);
+}
+
+export function deleteCronJob(userId: string, id: string): void {
+  deleteCronJobRow(userId, id);
+}
+
+// ── History ─────────────────────────────────────────────────────────────────
+
+export function listCronRuns(jobId: string, limit = 20) {
+  return listCronRunRows(jobId, limit);
+}
+
+/** Occurrences of one job inside [fromMs, toMs] — what the calendars render.
+ *  ponytail: dense `every` schedules truncate at `cap` (500); calendars
+ *  render a month, raise it if a wider window ever needs every tick. */
+export function occurrencesOfJob(job: CronJob, fromMs: number, toMs: number, cap = 500): number[] {
+  const out: number[] = [];
+  const { schedule } = job;
+  if (schedule.kind === "at") {
+    if (schedule.atMs >= fromMs && schedule.atMs <= toMs) out.push(schedule.atMs);
+    return out;
+  }
+  if (schedule.kind === "every") {
+    // Full pattern history from creation — the calendar shows past fires too.
+    const anchor = +new Date(job.created_at);
+    if (!Number.isFinite(anchor) || anchor > toMs) return out;
+    const k = Math.max(0, Math.ceil((fromMs - anchor) / schedule.intervalMs));
+    for (let t = anchor + k * schedule.intervalMs; t <= toMs && out.length < cap; t += schedule.intervalMs) out.push(t);
+    return out;
+  }
+  const c = new Cron(schedule.expression, schedule.timezone ? { timezone: schedule.timezone } : {});
+  let t = c.nextRun(new Date(fromMs - 1));
+  while (t && t.getTime() <= toMs && out.length < cap) {
+    out.push(t.getTime());
+    t = c.nextRun(t);
+  }
+  return out;
+}
+
+// ── Execution ───────────────────────────────────────────────────────────────
+
+type RunResult = { status: "OK" | "ERROR"; error?: string; runId?: string; startedAtMs: number };
+type Trigger = "schedule" | "manual";
+
+const asError = (e: unknown): Error =>
+  e instanceof Error ? e : new Error(typeof e === "string" ? e : ((e as any)?.message || String(e)));
+
+function runCommand(payload: { command: string; timeoutMs?: number }): Promise<{ ok: boolean; error?: string }> {
+  return new Promise((resolve) => {
+    const timeoutMs = payload.timeoutMs ?? COMMAND_DEFAULT_TIMEOUT_MS;
+    execFile(
+      "sh",
+      ["-c", payload.command],
+      { timeout: timeoutMs, killSignal: "SIGKILL", maxBuffer: COMMAND_MAX_BUFFER },
+      (err, stdout, stderr) => {
+        if (!err) return resolve({ ok: true });
+        const timedOut = (err as any).killed === true && (err as any).signal === "SIGKILL";
+        if (timedOut) return resolve({ ok: false, error: `command timed out after ${timeoutMs}ms` });
+        const detail = (stderr || stdout || "").trim();
+        resolve({ ok: false, error: detail.slice(-COMMAND_MAX_BUFFER) || err.message });
+      },
+    );
+  });
+}
+
+async function execute(payload: Payload, userId: string, startedAtMs: number): Promise<RunResult> {
+  if (payload.kind === "command") {
+    const { ok, error } = await runCommand(payload);
+    return { status: ok ? "OK" : "ERROR", error, startedAtMs };
+  }
+  // agentTurn: startAnalysisRun returns immediately — completion (and the run
+  // id) arrives via the background harness's onDone.
+  const completion = new Promise<{ err: Error | null; runId?: string }>((resolve) => {
+    startAnalysisRun({
+      userId,
+      symbol: payload.symbol,
+      source: payload.source,
+      pluginIds: payload.plugin_ids,
+      skillIds: payload.skills,
+      model: payload.model ?? undefined,
+      systemPrompt: payload.system_prompt ?? undefined,
+      mcpEnabled: payload.mcp_enabled,
+      budget: {
+        ...(payload.max_steps ? { maxSteps: payload.max_steps } : {}),
+        ...(payload.max_tokens ? { maxTokens: payload.max_tokens } : {}),
+      },
+      onDone: (err, runId) => resolve({ err, runId }),
+    }).catch((e) => resolve({ err: asError(e) }));
+  });
+  const { err, runId } = await completion;
+  return { status: err ? "ERROR" : "OK", error: err?.message, runId, startedAtMs };
+}
+
+// ── Engine ──────────────────────────────────────────────────────────────────
+
+/** In-process admission registry — jobs held here are already reserved. */
+const active = new Set<string>();
+let timer: ReturnType<typeof setInterval> | null = null;
+
+/** Failure alerting (OpenClaw's failureAlert analog): one ping when a streak
+ *  crosses the threshold, one when it recovers — not per-error spam.
+ *  Fire-and-forget with a hard timeout: a webhook outage can never block or
+ *  fail scheduling. Unset URL = off. */
+function notifyFailureTransition(job: CronJob, prev: number, cur: number, result: RunResult): void {
+  const url = process.env.CRON_FAILURE_WEBHOOK;
+  if (!url) return;
+  const threshold = Number(process.env.CRON_FAILURE_THRESHOLD || 3);
+  const event = cur >= threshold && prev < threshold ? "failing" : cur === 0 && prev >= threshold ? "recovered" : null;
+  if (!event) return;
+  void fetch(url, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({
+      event,
+      job_id: job.id,
+      error: result.error ?? null,
+      consecutive_errors: cur,
+      last_run_at_ms: result.startedAtMs,
+    }),
+    signal: AbortSignal.timeout(5_000),
+  }).catch(() => {});
+}
+
+async function finalize(job: CronJob, trigger: Trigger, result: RunResult): Promise<void> {
+  const now = Date.now();
+  const durationMs = now - result.startedAtMs;
+  // Re-read: the job may have been edited (or re-enabled) mid-run.
+  const fresh = getCronJobRow(job.id);
+  const schedule = fresh ? parseJson<Schedule>(fresh.schedule_json, job.schedule) : job.schedule;
+  const prevErrors = fresh?.consecutive_errors ?? job.state.consecutiveErrors;
+  const errors = result.status === "OK" ? 0 : prevErrors + 1;
+
+  const patch: Record<string, SQLInputValue> = {
+    running_at_ms: null,
+    last_run_at_ms: result.startedAtMs,
+    last_status: result.status,
+    last_error: result.error ?? null,
+    last_duration_ms: durationMs,
+    last_run_id: result.runId ?? null,
+    consecutive_errors: errors,
+  };
+  notifyFailureTransition(job, prevErrors, errors, result);
+  if (trigger === "schedule") {
+    if (schedule.kind === "at") {
+      // One-shot: retries on the ladder, then spent (disabled once exhausted).
+      if (result.status === "OK" || errors >= AT_MAX_FAILURES) {
+        patch.next_run_at_ms = null;
+        if (errors >= AT_MAX_FAILURES) patch.enabled = 0;
+      } else {
+        patch.next_run_at_ms = now + backoffFor(errors);
+      }
+    } else if (result.status === "OK") {
+      patch.next_run_at_ms = nextAfterFire(schedule, job.state.nextRunAtMs ?? now, now);
+    } else {
+      patch.next_run_at_ms = now + backoffFor(errors);
+    }
+  }
+  updateCronJobRow(job.id, patch);
+
+  insertCronRunRow({
+    job_id: job.id,
+    user_id: job.user_id,
+    trigger,
+    status: result.status,
+    started_at_ms: result.startedAtMs,
+    finished_at_ms: now,
+    duration_ms: durationMs,
+    error: result.error ?? null,
+    run_id: result.runId ?? null,
+  });
+  pruneCronRunRows(job.id, HISTORY_KEEP);
+}
+
+async function dispatch(job: CronJob, trigger: Trigger): Promise<void> {
+  const startedAtMs = Date.now();
+  try {
+    await finalize(job, trigger, await execute(job.payload, job.user_id, startedAtMs));
+  } catch (e: any) {
+    log.warn("[cron]", `job ${job.id} crashed: ${e?.message || e}`);
+    await finalize(job, trigger, { status: "ERROR", error: e?.message || String(e), startedAtMs }).catch(() => {});
+  } finally {
+    active.delete(job.id);
+  }
+}
+
+export async function tick(): Promise<void> {
+  try {
+    const now = Date.now();
+    if (active.size >= MAX_CONCURRENT_RUNS) return;
+    for (const row of listDueCronJobRows(now)) {
+      if (active.size >= MAX_CONCURRENT_RUNS) break;
+      if (active.has(row.id)) continue;
+      // Atomic claim: the persisted reservation blocks re-selection even if
+      // another dispatcher (manual run) races this tick.
+      if (!reserveCronJob(row.id, now)) continue;
+      active.add(row.id);
+      const job = toCronJob(row);
+      job.state.runningAtMs = now;
+      log.info("[cron]", `firing ${job.id} (${job.schedule.kind})`);
+      void dispatch(job, "schedule");
+    }
+  } catch (e: any) {
+    log.warn("[cron]", `tick error: ${e?.message || e}`);
+  }
+}
+
+/** Manual trigger (cron.run): reserve + dispatch now, recorded as `manual`
+ *  — it does not move the schedule (finalization only reschedules on
+ *  `schedule` triggers). */
+export async function runCronJobNow(userId: string, id: string): Promise<{ ok: boolean; alreadyRunning?: boolean }> {
+  const row = getCronJobRow(id);
+  if (!row || row.user_id !== userId) return { ok: false };
+  if (active.has(id) || !reserveCronJob(id, Date.now())) return { ok: true, alreadyRunning: true };
+  active.add(id);
+  void dispatch(toCronJob(row), "manual");
+  return { ok: true };
+}
+
+/** Boot: recover stale reservations (they died with the previous process),
+ *  then tick immediately — a job due across downtime catches up once. */
+export function startCronService(): void {
+  clearStaleCronReservations();
+  void tick();
+  timer = setInterval(() => void tick(), TICK_MS);
+  timer.unref?.();
+}
+
+/** Shutdown drain: wait (bounded) for in-flight runs so a restart doesn't cut
+ *  work mid-flight. Returns false if the grace elapsed with runs still live —
+ *  the boot-time recovery handles those. */
+export async function drainActiveCronRuns(timeoutMs: number): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  while (active.size > 0 && Date.now() < deadline) {
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  return active.size === 0;
+}
+
+/** For tests: stop the loop. */
+export function stopCronService(): void {
+  if (timer) clearInterval(timer);
+  timer = null;
+  active.clear();
+}

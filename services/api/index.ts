@@ -7,13 +7,6 @@ import { config } from "./config.js";
 import { encrypt, decrypt } from "./crypto.js";
 import { getUserSettings, upsertUserSettings } from "../db/settings.js";
 import {
-  insertAlertRuleRow,
-  listAlertRuleRows,
-  deleteAlertRuleRow,
-  setAlertRuleEnabled,
-  listAlertRows,
-  markAlertRead,
-  markAllAlertsRead,
   listWatchlistRows,
   getWatchlistRow,
   insertWatchlistRow,
@@ -63,6 +56,7 @@ import {
   listPlugins,
   getPlugin,
   pluginSkills,
+  skillSourceUrl,
   updatePluginMeta,
   deletePlugin,
   readPluginFiles,
@@ -77,7 +71,7 @@ import {
   type Verdict,
 } from "../harness/index.js";
 import { resumePausedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
-import { startAlertTicker, isValidTime, isValidTimeZone, isValidFrequency, todayInTz, occurrencesBetween } from "./schedule.js";
+import { startCronService, stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "./cron.js";
 import { extractText } from "./upload.js";
 import multer from "multer";
 import { requireAuth, type AuthedRequest } from "./auth.js";
@@ -389,6 +383,39 @@ app.post("/plugins/import", requireAuth, pluginZipUpload.single("file"), async (
 });
 
 /** One plugin with its full skill list (detail page). */
+/**
+ * Every skill of every plugin, denormalized for the library table — one row
+ * per skill with its owning plugin + the upstream file URL for the Source cell.
+ */
+app.get("/plugins/skills", apiOnly, requireAuth, (_req, res) => {
+  try {
+    const rows = listPlugins().flatMap((p) =>
+      pluginSkills(p.id).map((s) => ({
+        id: s.id,
+        name: s.name,
+        description: s.description,
+        category: s.category,
+        source_url: skillSourceUrl(p.id, s.id),
+        plugin: {
+          id: p.id,
+          display_name: p.display_name,
+          origin: p.origin,
+          verified: p.verified,
+          country: p.country,
+          avatar: p.avatar,
+          version_date: p.version_date,
+          updated_at: p.updated_at,
+          sources: p.sources,
+          install_source: p.install_source,
+        },
+      })),
+    );
+    res.json(rows);
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
 app.get("/plugins/:id", apiOnly, requireAuth, async (req, res) => {
   try {
     const plugin = getPlugin(String(req.params.id));
@@ -825,68 +852,31 @@ app.post("/analysis/:id/retry", requireAuth, async (req, res) => {
   }
 });
 
-// ── Alert rules ─────────────────────────────────────────────────────────────
-// A rule watches one symbol on a cadence; each fired run's verdict becomes an
-// alert (see the ticker in schedule.ts). Routes kept at /alert-rules.
+// ── Cron jobs ───────────────────────────────────────────────────────────────
+// The engine in cron.ts owns execution (due-collection, reservation, backoff,
+// recovery); these routes are the job control surface — create, list, inspect
+// (+ history), update, delete, run now.
 
-app.post("/alert-rules", requireAuth, async (req, res) => {
+app.post("/cron/jobs", requireAuth, async (req, res) => {
   try {
-    const body = req.body || {};
-    const symbol = String(body.symbol || "").trim();
-    const source = String(body.source || "NSE").toUpperCase();
-    const time = String(body.time || "").trim();
-    const timezone = String(body.timezone || "").trim();
-    const frequency = String(body.frequency || "daily").trim();
-    if (!symbol) return res.status(400).json({ error: "symbol is required" });
-    if (source !== "NSE" && source !== "SEC") return res.status(400).json({ error: "source must be NSE or SEC" });
-    if (!isValidTime(time)) return res.status(400).json({ error: "time must be HH:MM" });
-    if (!isValidTimeZone(timezone)) return res.status(400).json({ error: "timezone must be a valid IANA zone" });
-    if (!isValidFrequency(frequency)) return res.status(400).json({ error: "frequency must be daily, weekly, biweekly or monthly" });
-    const startDate = body.start_date ? String(body.start_date).trim() : "";
-    if (startDate && !/^\d{4}-\d{2}-\d{2}$/.test(startDate)) return res.status(400).json({ error: "start_date must be YYYY-MM-DD" });
     const userId = (req as AuthedRequest).user.id;
-
-    const pluginIds = Array.isArray(body.plugin_ids) ? body.plugin_ids.map(String).filter(Boolean) : [];
-    const skillIds = Array.isArray(body.skills) && body.skills.length ? body.skills.map(String) : null;
-    if (!pluginIds.length && !skillIds?.length) {
-      return res.status(400).json({ error: "plugin_ids is required — select at least one plugin" });
-    }
-    const maxSteps = body.max_steps != null && body.max_steps !== "" && Number.isFinite(Number(body.max_steps)) ? Number(body.max_steps) : null;
-    const maxTokens = body.max_tokens != null && body.max_tokens !== "" && Number.isFinite(Number(body.max_tokens)) ? Number(body.max_tokens) : null;
-    const data = await insertAlertRuleRow({
-      user_id: userId,
-      symbol,
-      share_name: String(body.share_name || symbol),
-      source,
-      plugin_ids: pluginIds.length ? pluginIds : null,
-      model: body.model ? String(body.model) : null,
-      system_prompt: body.system_prompt ? String(body.system_prompt) : null,
-      skill_ids: skillIds,
-      max_steps: maxSteps,
-      max_tokens: maxTokens,
-      time,
-      timezone,
-      frequency,
-      start_date: startDate || todayInTz(timezone),
-    });
-    res.json(data);
+    res.json(await createCronJob(userId, req.body));
   } catch (e: any) {
-    console.error("POST /alert-rules ERROR:", e);
-    res.status(503).json({ error: e?.message || "Could not create the alert" });
+    res.status(400).json({ error: e?.message || "Could not create the job" });
   }
 });
 
-app.get("/alert-rules", requireAuth, async (req, res) => {
+app.get("/cron/jobs", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    res.json(await listAlertRuleRows(userId));
+    res.json(await listCronJobs(userId));
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not list alerts" });
+    res.status(503).json({ error: e?.message || "Could not list jobs" });
   }
 });
 
-// Occurrences of every enabled rule inside a date window, for the calendars.
-app.get("/alert-rules/occurrences", requireAuth, async (req, res) => {
+// Occurrences of every enabled job inside a date window, for the calendars.
+app.get("/cron/jobs/occurrences", requireAuth, async (req, res) => {
   try {
     const from = String(req.query.from || "");
     const to = String(req.query.to || "");
@@ -898,63 +888,58 @@ app.get("/alert-rules/occurrences", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "window too large" });
     }
     const userId = (req as AuthedRequest).user.id;
-    const rules = (await listAlertRuleRows(userId)).filter((r) => r.enabled);
-    res.json(rules.flatMap((r) => occurrencesBetween(r, from, to).map((o) => ({ rule_id: r.id, ...o }))));
+    const fromMs = +new Date(`${from}T00:00:00Z`);
+    const toMs = +new Date(`${to}T00:00:00Z`) + 86_400_000 - 1;
+    const jobs = (await listCronJobs(userId)).filter((j) => j.enabled);
+    res.json(jobs.flatMap((j) => occurrencesOfJob(j, fromMs, toMs).map((at) => ({ job_id: j.id, at }))));
   } catch (e: any) {
-    console.error("GET /alert-rules/occurrences ERROR:", e);
+    console.error("GET /cron/jobs/occurrences ERROR:", e);
     res.status(503).json({ error: e?.message || "Could not list occurrences" });
   }
 });
 
-app.patch("/alert-rules/:id", requireAuth, async (req, res) => {
+app.get("/cron/jobs/:id", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    const enabled = Boolean(req.body?.enabled);
-    await setAlertRuleEnabled(userId, String(req.params.id), enabled);
-    res.json({ ok: true, enabled });
+    const job = await getCronJob(userId, String(req.params.id));
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    res.json({ ...job, runs: listCronRuns(job.id) });
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not update the alert" });
+    res.status(503).json({ error: e?.message || "Could not read the job" });
   }
 });
 
-app.delete("/alert-rules/:id", requireAuth, async (req, res) => {
+app.patch("/cron/jobs/:id", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    await deleteAlertRuleRow(userId, String(req.params.id));
+    const job = await updateCronJob(userId, String(req.params.id), req.body);
+    if (!job) return res.status(404).json({ error: "Job not found" });
+    res.json(job);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || "Could not update the job" });
+  }
+});
+
+app.delete("/cron/jobs/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    deleteCronJob(userId, String(req.params.id));
     res.json({ ok: true });
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not delete the alert" });
+    res.status(503).json({ error: e?.message || "Could not delete the job" });
   }
 });
 
-// ── Alerts (fired verdicts) ─────────────────────────────────────────────────
-
-app.get("/alerts", requireAuth, async (req, res) => {
+// Manual trigger (cron.run) — reserved + dispatched through the engine, so it
+// lands in history like a scheduled fire.
+app.post("/cron/jobs/:id/run", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    res.json(await listAlertRows(userId));
+    const out = await runCronJobNow(userId, String(req.params.id));
+    if (!out.ok) return res.status(404).json({ error: "Job not found" });
+    res.json(out);
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not list alerts" });
-  }
-});
-
-app.post("/alerts/:id/read", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    await markAlertRead(userId, String(req.params.id));
-    res.json({ ok: true });
-  } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not mark the alert read" });
-  }
-});
-
-app.post("/alerts/read-all", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    await markAllAlertsRead(userId);
-    res.json({ ok: true });
-  } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not mark alerts read" });
+    res.status(503).json({ error: e?.message || "Could not run the job" });
   }
 });
 
@@ -1630,13 +1615,22 @@ const server = app.listen(config.port, host, async () => {
   // PENDING/RUNNING from a previous process is dead. Clear it, then keep
   // sweeping hangs.
   startStaleRunSweeper();
-  startAlertTicker();
+  startCronService();
 });
 
+let shuttingDown = false;
+
 async function shutdown() {
-  try {
-    server.close();
-  } catch {}
+  // Second signal during the drain: force exit (compose stop_grace_period /
+  // docker SIGKILL still backstop a hung drain).
+  if (shuttingDown) process.exit(1);
+  shuttingDown = true;
+  try { stopCronService(); } catch {}
+  try { server.close(); } catch {}
+  // Drain in-flight cron runs before dying — a restart must not cut work
+  // mid-flight; anything still live after the grace is recovered at boot.
+  try { await drainActiveCronRuns(Number(process.env.SHUTDOWN_DRAIN_MS || 30_000)); } catch {}
+  try { await keyPool.flushUsage(); } catch {}
   process.exit(0);
 }
 

@@ -18,9 +18,10 @@ describe("sqlite migrations", () => {
     expect(tableExists(d, "agents")).toBe(true);
     expect(tableExists(d, "analysis_runs")).toBe(true);
     expect(tableExists(d, "watchlists")).toBe(true);
-    expect(tableExists(d, "alert_rules")).toBe(true);
-    expect(tableExists(d, "alerts")).toBe(true);
-    expect(tableExists(d, "plugins")).toBe(true);
+    expect(tableExists(d, "cron_jobs")).toBe(true);
+    expect(tableExists(d, "cron_runs")).toBe(true);
+    expect(tableExists(d, "alert_rules")).toBe(false);
+    expect(tableExists(d, "alerts")).toBe(false);
     expect(tableExists(d, "schedules")).toBe(false);
     const runCols = (d.prepare("SELECT name FROM pragma_table_info('analysis_runs')").all() as { name: string }[]).map((c) => c.name);
     expect(runCols).toContain("plugin_ids");
@@ -79,50 +80,53 @@ describe("sqlite migrations", () => {
     migrateSqlite(d);
     expect(version(d)).toBe(SCHEMA_VERSION);
     expect((d.prepare("SELECT x FROM legacy").get() as { x: string }).x).toBe("keep-me");
-    // The v2 migration landed: new columns exist, existing rows keep firing daily.
-    // v5 renamed the table: the same row is now an alert rule, enabled by default.
-    const rule = d.prepare("SELECT frequency, start_date, enabled, last_run_id FROM alert_rules WHERE id='s1'").get() as {
-      frequency: string;
-      start_date: string | null;
-      enabled: number;
-      last_run_id: string | null;
-    };
-    expect(rule.frequency).toBe("daily");
-    expect(rule.start_date).toBeNull();
-    expect(rule.enabled).toBe(1);
-    expect(rule.last_run_id).toBeNull();
-    expect(tableExists(d, "alerts")).toBe(true);
+    // The migration chain ran (v2/v5 ALTERs + renames) — then v8 dropped the
+    // rule tables and built the cron engine's state. Schedules do not carry
+    // over (start fresh, by design).
+    expect(tableExists(d, "alert_rules")).toBe(false);
+    expect(tableExists(d, "alerts")).toBe(false);
+    expect(tableExists(d, "cron_jobs")).toBe(true);
+    expect(tableExists(d, "cron_runs")).toBe(true);
   });
 
-  it("v5 turns a v4 schedules row into an enabled alert rule, data preserved", () => {
+  it("v8 drops alert_rules/alerts and creates the cron tables", () => {
     const d = new DatabaseSync(":memory:");
-    d.exec(`CREATE TABLE schedules (
+    d.exec(`CREATE TABLE alert_rules (
       id TEXT PRIMARY KEY, user_id TEXT NOT NULL, symbol TEXT NOT NULL, share_name TEXT NOT NULL,
-      source TEXT NOT NULL, agent_id TEXT, model TEXT, system_prompt TEXT, skill_ids TEXT,
-      max_steps INTEGER, max_tokens INTEGER, time TEXT NOT NULL, timezone TEXT NOT NULL,
-      frequency TEXT NOT NULL DEFAULT 'daily', start_date TEXT, last_fired_date TEXT,
-      created_at TEXT NOT NULL DEFAULT 'now'
+      source TEXT NOT NULL, time TEXT NOT NULL, timezone TEXT NOT NULL, frequency TEXT NOT NULL DEFAULT 'daily',
+      start_date TEXT, last_fired_date TEXT, last_run_id TEXT, enabled INTEGER NOT NULL DEFAULT 1,
+      plugin_ids TEXT, created_at TEXT NOT NULL DEFAULT 'now'
     )`);
-    d.exec("CREATE INDEX schedules_user_idx ON schedules (user_id)");
-    d.exec(`CREATE TABLE user_settings (user_id TEXT PRIMARY KEY, llm_keys_encrypted TEXT, prefs TEXT NOT NULL DEFAULT '{}')`);
-    // v6 ALTERs analysis_runs — a real v4 database carries it (v1 schema).
+    d.exec(`CREATE TABLE alerts (
+      id TEXT PRIMARY KEY, user_id TEXT NOT NULL, rule_id TEXT NOT NULL, run_id TEXT,
+      symbol TEXT NOT NULL, share_name TEXT NOT NULL, agent_name TEXT, verdict TEXT NOT NULL,
+      created_at TEXT NOT NULL DEFAULT 'now', read_at TEXT
+    )`);
     d.exec("CREATE TABLE analysis_runs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL)");
-    d.exec("PRAGMA user_version = 4");
+    d.exec("PRAGMA user_version = 7");
     d.prepare(
-      "INSERT INTO schedules (id, user_id, symbol, share_name, source, time, timezone, frequency, last_fired_date) VALUES ('r1','u1','RELIANCE','Reliance','NSE','09:00','Asia/Kolkata','daily','2026-11-18')",
+      "INSERT INTO alert_rules (id, user_id, symbol, share_name, source, time, timezone) VALUES ('r1','u1','RELIANCE','Reliance','NSE','09:00','Asia/Kolkata')",
     ).run();
+    d.prepare("INSERT INTO alerts (id, user_id, rule_id, symbol, share_name, verdict) VALUES ('a1','u1','r1','RELIANCE','Reliance','Strong')").run();
+
     migrateSqlite(d);
-    expect(version(d)).toBe(SCHEMA_VERSION);
-    expect(tableExists(d, "schedules")).toBe(false);
-    const row = d.prepare("SELECT symbol, frequency, last_fired_date, enabled FROM alert_rules WHERE id='r1'").get() as {
-      symbol: string;
-      frequency: string;
-      last_fired_date: string;
-      enabled: number;
-    };
-    expect(row).toEqual({ symbol: "RELIANCE", frequency: "daily", last_fired_date: "2026-11-18", enabled: 1 });
-    const cols = (d.prepare("SELECT name FROM pragma_table_info('alerts')").all() as { name: string }[]).map((c) => c.name);
-    expect(cols).toEqual(["id", "user_id", "rule_id", "run_id", "symbol", "share_name", "agent_name", "verdict", "created_at", "read_at"]);
+
+    expect(version(d)).toBe(8);
+    expect(tableExists(d, "alert_rules")).toBe(false);
+    expect(tableExists(d, "alerts")).toBe(false);
+    const jobCols = (d.prepare("SELECT name FROM pragma_table_info('cron_jobs')").all() as { name: string }[]).map((c) => c.name);
+    expect(jobCols).toEqual([
+      "id", "user_id", "enabled", "schedule_kind", "schedule_json", "payload_kind", "payload_json",
+      "next_run_at_ms", "running_at_ms", "last_run_at_ms", "last_status", "last_error",
+      "last_duration_ms", "last_run_id", "consecutive_errors", "created_at", "updated_at",
+    ]);
+    const runCols = (d.prepare("SELECT name FROM pragma_table_info('cron_runs')").all() as { name: string }[]).map((c) => c.name);
+    expect(runCols).toEqual([
+      "id", "job_id", "user_id", "trigger", "status", "started_at_ms", "finished_at_ms",
+      "duration_ms", "error", "run_id", "created_at",
+    ]);
+    // Fresh state: the due index exists and no jobs survived the cutover.
+    expect(d.prepare("SELECT count(*) AS n FROM cron_jobs").get()).toEqual({ n: 0 });
   });
 
   it("pending migrations run once, in order", () => {

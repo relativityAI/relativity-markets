@@ -2,25 +2,22 @@ import { describe, expect, it } from "vitest";
 import { buildEvents } from "@/lib/scheduleEvents";
 import { timeUntil } from "@/lib/relativeTime";
 
-const rule = {
+const job = {
     id: "r1",
-    enabled: 1,
-    symbol: "NVDA",
-    share_name: "NVIDIA",
-    source: "SEC",
-    plugin_ids: ["chartist"],
-    time: "09:00",
-    timezone: "UTC",
-    frequency: "daily",
-    start_date: "2026-11-16",
-    last_run_id: null,
-    agent_id: null,
-    model: null,
-    system_prompt: null,
-    skill_ids: null,
-    max_steps: null,
-    max_tokens: null,
-    last_fired_date: null,
+    user_id: "u1",
+    enabled: true,
+    schedule: { kind: "cron", expression: "0 9 * * *", timezone: "UTC" },
+    payload: { kind: "agentTurn", symbol: "NVDA", share_name: "NVIDIA", source: "SEC", plugin_ids: ["chartist"] },
+    state: {
+        nextRunAtMs: null,
+        runningAtMs: null,
+        lastRunAtMs: null,
+        lastRunId: null,
+        lastStatus: null,
+        lastError: null,
+        lastDurationMs: null,
+        consecutiveErrors: 0,
+    },
     created_at: "2026-11-16T08:00:00Z",
 } as any;
 
@@ -28,13 +25,13 @@ const plugins = [{ id: "chartist", display_name: "Chartist" }] as any;
 
 describe("buildEvents", () => {
     it("carries the latest same-day run's verdict and id onto the occurrence", () => {
-        const occs = [{ rule_id: "r1", date: "2026-11-16", at: Date.parse("2026-11-16T09:00:00Z") }];
+        const occs = [{ job_id: "r1", at: Date.parse("2026-11-16T09:00:00Z") }];
         const runs = [
             { id: "run9", symbol: "NVDA", plugin_ids: ["chartist"], verdict: "Strong", created_at: "2026-11-16T09:20:00Z" },
             { id: "run8", symbol: "NVDA", plugin_ids: ["chartist"], verdict: "Weak", created_at: "2026-11-16T09:05:00Z" },
             { id: "run7", symbol: "NVDA", plugin_ids: ["chartist"], verdict: "Sell", created_at: "2026-11-15T09:05:00Z" },
         ];
-        const [ev] = buildEvents([rule], occs, runs, plugins, Date.parse("2026-11-16T12:00:00Z"));
+        const [ev] = buildEvents([job], occs, runs, plugins, Date.parse("2026-11-16T12:00:00Z"));
         expect(ev.start).toBe("2026-11-16T09:00:00.000Z"); // timed, so FC renders a time
         expect(ev.allDay).toBe(false);
         expect(ev.title).toBe("Chartist");
@@ -44,15 +41,15 @@ describe("buildEvents", () => {
     });
 
     it("leaves an upcoming occurrence bare", () => {
-        const occs = [{ rule_id: "r1", date: "2026-11-17", at: Date.parse("2026-11-17T09:00:00Z") }];
-        const [ev] = buildEvents([rule], occs, [], plugins, Date.parse("2026-11-16T12:00:00Z"));
+        const occs = [{ job_id: "r1", at: Date.parse("2026-11-17T09:00:00Z") }];
+        const [ev] = buildEvents([job], occs, [], plugins, Date.parse("2026-11-16T12:00:00Z"));
         expect(ev.extendedProps!.verdict).toBe("");
         expect(ev.extendedProps!.runId).toBeNull();
         expect(ev.extendedProps!.past).toBe(false);
     });
 
-    it("drops occurrences whose rule is gone", () => {
-        expect(buildEvents([], [{ rule_id: "gone", date: "2026-11-16", at: 0 }], [], [])).toHaveLength(0);
+    it("drops occurrences whose job is gone", () => {
+        expect(buildEvents([], [{ job_id: "gone", at: 0 }], [], [])).toHaveLength(0);
     });
 });
 

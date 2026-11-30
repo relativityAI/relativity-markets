@@ -60,10 +60,12 @@ vi.mock("@/db", () => ({
     getAvailableModels: vi.fn(async () => []),
     validateModel: vi.fn(async () => ({ valid: true })),
     runAnalysis: vi.fn(async () => ({ id: "run1" })),
-    listAlertRules: vi.fn(async () => []),
-    listOccurrences: vi.fn(async () => []),
+    listCronJobs: vi.fn(async () => []),
+    listCronOccurrences: vi.fn(async () => []),
   },
   runPluginLabel: () => "",
+  scheduleLabel: (s: { kind: string; expression?: string }) =>
+    s.kind === "cron" ? s.expression || "" : s.kind === "every" ? "Every" : "Once",
 }));
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => ({ user: null, signOut: vi.fn() }) }));
 vi.mock("@/auth/AuthContext", () => ({ LOCAL_AUTH: true }));

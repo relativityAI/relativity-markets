@@ -1,9 +1,7 @@
-import { useEffect, useMemo, useState, type CSSProperties } from "react";
+import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Moon, Sun, Check, TriangleAlert, ArrowRight, Settings as SettingsIcon } from "lucide-react";
-import { useAuth } from "@/auth/useAuth";
+import { Moon, Sun, Check, TriangleAlert, ArrowRight, Settings as SettingsIcon, House, Play, Factory, List, Bookmark, SquarePen } from "lucide-react";
 import { useColorMode } from "@/components/ui/color-mode";
-import AlertBell from "@/components/AlertBell";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import { AnalysisService, API_BASE } from "@/db";
 import { TickerLogo } from "@/lib/sourceLogos";
@@ -33,7 +31,6 @@ type StockRow = {
 };
 
 export default function NavBar() {
-  const { user } = useAuth();
   const { colorMode, toggleColorMode } = useColorMode();
   const navigate = useNavigate();
   const [sources, setSources] = useState<Record<string, SourceStatus>>({});
@@ -208,11 +205,10 @@ export default function NavBar() {
             line of their own (narrow phone, big system font) — with
             justify-between a lone item falls back to the left edge. */}
         <div className="order-2 ml-auto flex items-center gap-5 md:order-none lg:justify-self-end">
-          {user && <AlertBell />}
           <button
             aria-label="Toggle color mode"
             onClick={toggleColorMode}
-            className="text-[var(--ink-tertiary)] hover:opacity-60 transition-opacity cursor-pointer"
+            className="text-[var(--ink-primary)] hover:opacity-60 transition-opacity cursor-pointer"
           >
             {colorMode === "dark" ? <Moon size={18} /> : <Sun size={18} />}
           </button>
@@ -223,7 +219,7 @@ export default function NavBar() {
             aria-label="Settings"
             title="Settings"
             onClick={() => navigate("/settings")}
-            className="cursor-pointer text-[var(--ink-tertiary)] transition-opacity hover:opacity-60"
+            className="cursor-pointer text-[var(--ink-primary)] transition-opacity hover:opacity-60"
           >
             <SettingsIcon size={18} />
           </button>
@@ -236,46 +232,45 @@ export default function NavBar() {
 
       {/* Level 2 — nav links (horizontally scrollable, scrollbar hidden) */}
       <div className="overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="px-6 flex items-center gap-6 h-9 font-[family-name:var(--font-body)] font-light min-w-max">
+        <div className="px-6 flex items-center gap-6 h-9 font-[family-name:var(--font-body)] font-normal min-w-max">
           <NavLink
             to="/"
             end
             className={({ isActive }) =>
               cn(
                 "flex items-center gap-2 text-sm transition-colors cursor-pointer shrink-0",
-                isActive
-                  ? "text-[var(--ink-primary)]"
-                  : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                isActive ? "font-medium" : "hover:opacity-70",
+                "text-[var(--ink-primary)]",
               )
             }
           >
-            <span className="w-1.5 h-1.5 rounded-full bg-[#C49A6C]" />
+            <House size={14} style={{ color: "#C49A6C" }} aria-hidden="true" />
             Home
           </NavLink>
           <div className="h-4 w-px bg-[var(--hairline)]" />
           <div className="flex items-center gap-6">
-            {[
-              // One name per concept, used by nav, h1, tab title and footer.
-              { to: "/my-workspace", label: "Workspace", end: true, dot: "#7A8B9E" },
-              { to: "/new-run", label: "New Run", end: false, dot: "#7A9E7E" },
-              { to: "/runs", label: "Runs", end: false, dot: "#C49A6C" },
-              { to: "/sectors", label: "Sectors", end: false, dot: "#9E7AC4" },
-              { to: "/watchlists", label: "Watchlist", end: false, dot: "#3B82F6" },
-            ].map((item) => (
+            {(
+              [
+                // One name per concept, used by nav, h1, tab title and footer.
+                { to: "/my-workspace", label: "Workspace", end: true, icon: SquarePen, color: "#7A8B9E" },
+                { to: "/new-run", label: "New Run", end: false, icon: Play, color: "#7A9E7E" },
+                { to: "/runs", label: "Runs", end: false, icon: List, color: "#C49A6C" },
+                { to: "/sectors", label: "Sectors", end: false, icon: Factory, color: "#9E7AC4" },
+                { to: "/watchlists", label: "Watchlist", end: false, icon: Bookmark, color: "#3B82F6" },
+              ] as { to: string; label: string; end?: boolean; icon: ComponentType<{ size?: number; style?: CSSProperties }>; color: string }[]
+            ).map((item) => (
               <NavLink
                 key={item.to}
                 to={item.to}
                 end={item.end}
                 className={({ isActive }) =>
                   cn(
-                    "flex items-center gap-2 text-sm transition-colors cursor-pointer shrink-0",
-                    isActive
-                      ? "text-[var(--ink-primary)]"
-                      : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                    "flex items-center gap-2 text-sm transition-colors cursor-pointer shrink-0 text-[var(--ink-primary)]",
+                    isActive ? "font-medium" : "hover:opacity-70",
                   )
                 }
               >
-                <span className="w-1.5 h-1.5 rounded-full" style={{ background: item.dot }} />
+                <item.icon size={14} style={{ color: item.color }} aria-hidden="true" />
                 {item.label}
               </NavLink>
             ))}
@@ -286,7 +281,7 @@ export default function NavBar() {
               ~180px and level 2 already scrolls on phones. */}
           {latestRuns.length > 0 && (
             <Link to="/runs" className="ml-auto hidden shrink-0 cursor-pointer items-center gap-2 pl-6 md:flex">
-              <span className="text-[11px] font-normal text-[var(--ink-tertiary)]">Latest runs</span>
+              <span className="text-[11px] font-normal text-[var(--ink-primary)]">Latest runs</span>
               <span className="flex items-center gap-0.5">
                 {latestRuns.map((r, i) => (
                   <span

@@ -4,6 +4,12 @@
 services:
   app:
     image: ghcr.io/relativityai/relativity-markets:latest
+    # Scheduler supervision (OpenClaw's Restart=always analog): restart on
+    # crash, and on host reboot since the Docker daemon starts this at boot.
+    restart: unless-stopped
+    # > SHUTDOWN_DRAIN_MS (30s): the app drains in-flight runs on SIGTERM
+    # before Docker escalates to SIGKILL.
+    stop_grace_period: 45s
     # Uncomment to build the image locally instead of pulling it:
     # build: .
     ports:
@@ -25,6 +31,10 @@ services:
       # Tracing hits the local Langfuse when the profile is up; unset keys
       # keep tracing off entirely.
       LANGFUSE_BASE_URL: ${LANGFUSE_BASE_URL:-}
+      # Failure alerting: POSTs {event: failing|recovered, job_id, error, ...}
+      # when a job's consecutive-error streak crosses the threshold (default 3).
+      CRON_FAILURE_WEBHOOK: ${CRON_FAILURE_WEBHOOK:-}
+      CRON_FAILURE_THRESHOLD: ${CRON_FAILURE_THRESHOLD:-3}
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./services/data:/app/data
@@ -105,6 +115,7 @@ services:
   # baked into the published image by docker/searxng/Dockerfile.
   searxng:
     image: ghcr.io/relativityai/relativity-searxng:latest
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8888:8080"
 

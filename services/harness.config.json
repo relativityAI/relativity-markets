@@ -1,5 +1,5 @@
 {
-  "_help": "Harness defaults, read by BOTH the CLI and the API server. Precedence: flags > HARNESS_* env (services/.env) > this file > built-ins. `tools` declares the agent's toolbox as MCP sources only; urls stay in env, the file holds the env var NAME (urlEnv). `keyFrom` binds a per-run credential (e.g. a custom server's API key) into the Authorization header — the source is skipped when the run has no such key.",
+  "_help": "Harness defaults, read by BOTH the CLI and the API server. Precedence: flags > HARNESS_* env (services/.env) > this file > built-ins. `tools` declares the agent's toolbox as MCP sources only; urls stay in env, the file holds the env var NAME (urlEnv). `keyFrom` binds a per-run credential (e.g. a custom server's API key) into the Authorization header — the source is skipped when the run has no such key. `budget.maxMs` is the wall-clock cap in ms; without it the API falls back to a 180s hard stop, which ends research-heavy runs mid-plan (\"Report incomplete\").",
   "engine": "v2",
   "model": "opencode/deepseek-v4.1-flash",
   "source": "SEC",
@@ -36,6 +36,7 @@
   "budget": {
     "maxSteps": 15,
     "maxTokens": 200000,
+    "maxMs": 360000,
     "maxCostUsd": 0.5,
     "maxIterations": 6,
     "cbSessions": 3,

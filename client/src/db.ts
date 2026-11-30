@@ -13,30 +13,101 @@ axios.interceptors.request.use(async (config) => {
     return config;
 });
 
-/** An alert rule (alert_rules table): the agent checks one symbol on this
- *  cadence and its verdict becomes an alert. `time` is wall clock in
- *  `timezone`; `frequency` picks daily / weekly / biweekly / monthly;
- *  `start_date` ("YYYY-MM-DD") anchors the recurrence. */
-export interface AlertRuleRow {
-    enabled: number;
-    last_run_id: string | null;
+/** A cron job (cron_jobs table): a payload (agentTurn | command) on a
+ *  schedule (at | every | cron). `state` is the persisted scheduler state:
+ *  next run, run reservation, last outcome and the failure streak the
+ *  backoff ladder reads. */
+export interface CronJobRow {
     id: string;
-    symbol: string;
-    share_name: string;
-    source: string;
-    agent_id: string | null;
-    plugin_ids: string[] | null;
-    model: string | null;
-    system_prompt: string | null;
-    skill_ids: string[] | null;
-    max_steps: number | null;
-    max_tokens: number | null;
-    time: string;
-    timezone: string;
-    frequency: string;
-    start_date: string | null;
-    last_fired_date: string | null;
+    user_id: string;
+    enabled: boolean;
+    schedule: ScheduleSpec;
+    payload: PayloadSpec;
+    state: {
+        nextRunAtMs: number | null;
+        runningAtMs: number | null;
+        lastRunAtMs: number | null;
+        lastRunId: string | null;
+        lastStatus: string | null;
+        lastError: string | null;
+        lastDurationMs: number | null;
+        consecutiveErrors: number;
+    };
     created_at: string;
+}
+
+export type ScheduleSpec =
+    | { kind: "at"; atMs: number }
+    | { kind: "every"; intervalMs: number }
+    | { kind: "cron"; expression: string; timezone?: string };
+
+export type PayloadSpec =
+    | {
+          kind: "agentTurn";
+          symbol: string;
+          share_name?: string;
+          source: string;
+          plugin_ids?: string[];
+          skills?: string[];
+          model?: string | null;
+          system_prompt?: string | null;
+          max_steps?: number | null;
+          max_tokens?: number | null;
+          /** Per-run MCP allowlist (server names), same as a single run. */
+          mcp_enabled?: string[];
+      }
+    | { kind: "command"; command: string; timeoutMs?: number };
+
+const LABEL_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+function labelOrdinal(n: number): string {
+    const s = ["th", "st", "nd", "rd"];
+    const v = n % 100;
+    return n + (s[(v - 20) % 10] || s[v] || s[0]);
+}
+
+/** How a schedule reads on a badge: "Once · Dec 1, 9:00 AM", "Every 30 min",
+ *  "Daily at 9:00 AM" — plain cron shapes humanized, anything else verbatim. */
+export function scheduleLabel(schedule: ScheduleSpec): string {
+    if (schedule.kind === "at") {
+        const d = new Date(schedule.atMs);
+        return `Once · ${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" })}`;
+    }
+    if (schedule.kind === "every") {
+        const ms = schedule.intervalMs;
+        if (ms % 86_400_000 === 0) return `Every ${ms / 86_400_000} day${ms > 86_400_000 ? "s" : ""}`;
+        if (ms % 3_600_000 === 0) return `Every ${ms / 3_600_000} hour${ms > 3_600_000 ? "s" : ""}`;
+        if (ms % 60_000 === 0) return `Every ${ms / 60_000} min`;
+        return `Every ${Math.round(ms / 1000)} s`;
+    }
+    const parts = schedule.expression.trim().split(/\s+/);
+    const [min, hour, dom, mon, dow] = parts;
+    const hh = Number(hour);
+    const mm = Number(min);
+    const time =
+        parts.length === 5 && Number.isInteger(hh) && Number.isInteger(mm) && hh >= 0 && hh < 24 && mm >= 0 && mm < 60
+            ? `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh >= 12 ? "PM" : "AM"}`
+            : null;
+    if (time && dom === "*" && mon === "*" && dow === "*") return `Daily at ${time}`;
+    if (time && dom === "*" && mon === "*" && /^\d$/.test(dow)) return `Weekly (${LABEL_WEEKDAYS[Number(dow)]}) at ${time}`;
+    // Ranges and lists: "1-5" (the weekday preset), "1,3", "0-2"… — the
+    // shapes the friendly presets compile into, spelled out in words.
+    if (time && dom === "*" && mon === "*" && /^[\d,-]+$/.test(dow)) {
+        const days = [
+            ...new Set(
+                dow.split(",").flatMap((part) => {
+                    const [a, b] = part.split("-").map(Number);
+                    return Number.isFinite(b) ? Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i) : [a];
+                }),
+            ),
+        ]
+            .filter((n) => Number.isInteger(n) && n >= 0 && n <= 6)
+            .sort((x, y) => x - y);
+        if (days.length === 7) return `Daily at ${time}`;
+        if (days.join(",") === "1,2,3,4,5") return `Every weekday at ${time}`;
+        if (days.length) return `${days.map((d) => LABEL_WEEKDAYS[d]).join(", ")} at ${time}`;
+    }
+    if (time && /^\d+$/.test(dom) && mon === "*" && dow === "*") return `Monthly on the ${labelOrdinal(Number(dom))} at ${time}`;
+    return schedule.expression;
 }
 
 /** A named watchlist and its watched symbols (persisted in SQLite). */
@@ -339,9 +410,9 @@ export function runPluginLabel(
     return fallback || "";
 }
 
-/** The schedule calendars cache rules at mount — every write pokes them to refetch. */
-function notifyAlertRulesChanged() {
-    if (typeof window !== "undefined") window.dispatchEvent(new Event("alert-rules-changed"));
+/** The schedule calendars cache jobs at mount — every write pokes them to refetch. */
+function notifyCronJobsChanged() {
+    if (typeof window !== "undefined") window.dispatchEvent(new Event("cron-jobs-changed"));
 }
 
 export const AnalysisService = {
@@ -413,49 +484,41 @@ export const AnalysisService = {
 
     /** Create an alert rule: run config + frequency + anchor date +
      *  wall-clock time in an IANA timezone. */
-    async createAlertRule(config: {
-        symbol: string;
-        share_name?: string;
-        source?: string;
-        plugin_ids: string[];
-        /** Chosen skills (subset of the selected plugins' skills); absent = all. */
-        skills?: string[];
-        model?: string;
-        system_prompt?: string;
-        max_steps?: number;
-        max_tokens?: number;
-        frequency?: string;
-        start_date?: string;
-        time: string;
-        timezone: string;
-    }) {
-        const response = await axios.post(`${API_BASE}/alert-rules`, config);
-        notifyAlertRulesChanged();
-        return response.data as AlertRuleRow;
+    async createCronJob(config: { schedule: ScheduleSpec; payload: PayloadSpec }) {
+        const response = await axios.post(`${API_BASE}/cron/jobs`, config);
+        notifyCronJobsChanged();
+        return response.data as CronJobRow;
     },
 
-    async listAlertRules() {
-        const response = await axios.get(`${API_BASE}/alert-rules`);
-        return response.data as AlertRuleRow[];
+    async listCronJobs() {
+        const response = await axios.get(`${API_BASE}/cron/jobs`);
+        return response.data as CronJobRow[];
     },
 
-    /** Rule occurrences (local date + UTC instant) inside a YYYY-MM-DD window —
-     *  what the schedule calendars render. */
-    async listOccurrences(from: string, to: string) {
-        const response = await axios.get(`${API_BASE}/alert-rules/occurrences`, { params: { from, to } });
-        return response.data as { rule_id: string; date: string; at: number }[];
+    /** Job occurrences (UTC instants) inside a YYYY-MM-DD window — what the
+     *  schedule calendars render. */
+    async listCronOccurrences(from: string, to: string) {
+        const response = await axios.get(`${API_BASE}/cron/jobs/occurrences`, { params: { from, to } });
+        return response.data as { job_id: string; at: number }[];
     },
 
-    async setAlertRuleEnabled(id: string, enabled: boolean) {
-        const response = await axios.patch(`${API_BASE}/alert-rules/${encodeURIComponent(id)}`, { enabled });
-        notifyAlertRulesChanged();
-        return response.data as { ok: boolean; enabled: boolean };
+    async setCronJobEnabled(id: string, enabled: boolean) {
+        const response = await axios.patch(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}`, { enabled });
+        notifyCronJobsChanged();
+        return response.data as CronJobRow;
     },
 
-    async deleteAlertRule(id: string) {
-        const response = await axios.delete(`${API_BASE}/alert-rules/${encodeURIComponent(id)}`);
-        notifyAlertRulesChanged();
+    async deleteCronJob(id: string) {
+        const response = await axios.delete(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}`);
+        notifyCronJobsChanged();
         return response.data;
+    },
+
+    /** Manual trigger (cron.run): dispatched through the engine, so it lands
+     *  in the job's run history like a scheduled fire. */
+    async runCronJob(id: string) {
+        const response = await axios.post(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}/run`);
+        return response.data as { ok: boolean; alreadyRunning?: boolean };
     },
 
     async getAvailableSources() {
@@ -691,32 +754,3 @@ export const BuilderService = {
     },
 };
 
-/** Fired verdicts — the navbar bell and homepage feed off these. */
-export interface AlertRow {
-    id: string;
-    rule_id: string;
-    run_id: string | null;
-    symbol: string;
-    share_name: string;
-    agent_name: string | null;
-    verdict: string;
-    created_at: string;
-    read_at: string | null;
-}
-
-export const AlertService = {
-    async listAlerts() {
-        const response = await axios.get(`${API_BASE}/alerts`);
-        return response.data as AlertRow[];
-    },
-
-    async markRead(id: string) {
-        const response = await axios.post(`${API_BASE}/alerts/${encodeURIComponent(id)}/read`);
-        return response.data;
-    },
-
-    async markAllRead() {
-        const response = await axios.post(`${API_BASE}/alerts/read-all`);
-        return response.data;
-    },
-};

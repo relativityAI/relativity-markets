@@ -1,8 +1,9 @@
 import type { EventInput } from "@fullcalendar/react";
-import { runPluginLabel, type AlertRuleRow, type PluginSummary } from "@/db";
+import { runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary } from "@/db";
+import { skillLabel, type SkillIndexEntry } from "@/lib/skillLinks";
 
-/** One due date of one rule: the rule-local date, and its UTC instant. */
-export type Occurrence = { rule_id: string; date: string; at: number };
+/** One due instant of one job (the calendar derives its local date itself). */
+export type Occurrence = { job_id: string; at: number };
 
 /** The run fields the calendar matches on. */
 export type RunRow = {
@@ -10,6 +11,8 @@ export type RunRow = {
     analysis_id?: string;
     symbol?: string;
     plugin_ids?: string[];
+    /** Chosen skills — the event title names these, not the plugin. */
+    skill_ids?: string[];
     verdict?: string;
     status?: string;
     created_at: string;
@@ -23,8 +26,7 @@ export type EventProps = {
     runId: string | null;
     symbol: string;
     plugin: string | null;
-    frequency: string;
-    time: string;
+    schedule: string;
     tz: string;
 };
 
@@ -36,29 +38,40 @@ function localDate(iso: string, tz: string): string {
     );
 }
 
+/** The zone an occurrence lives in: cron expressions carry one; `at`/`every`
+ *  are absolute instants, so the viewer's zone reads them. */
+function jobTz(job: CronJobRow, fallback: string): string {
+    return job.schedule.kind === "cron" && job.schedule.timezone ? job.schedule.timezone : fallback;
+}
+
 /** Occurrences → calendar events. An occurrence that already ran carries the
- *  verdict of the same-symbol, same-day run on the rule's plugins (the match
+ *  verdict of the same-symbol, same-day run on the job's plugins (the match
  *  the old scheduled-run cards did) plus its id, so a click opens the result. */
 export function buildEvents(
-    rules: AlertRuleRow[],
+    jobs: CronJobRow[],
     occurrences: Occurrence[],
     runs: RunRow[],
     plugins: PluginSummary[],
     now: number = Date.now(),
+    skillIdx: Map<string, SkillIndexEntry> = new Map(),
 ): EventInput[] {
+    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     const out: EventInput[] = [];
     const claimed = new Set<string>();
     for (const o of occurrences) {
-        const rule = rules.find((r) => r.id === o.rule_id);
-        if (!rule) continue;
+        const job = jobs.find((j) => j.id === o.job_id);
+        if (!job || job.payload.kind !== "agentTurn") continue;
+        const payload = job.payload;
+        const tz = jobTz(job, localTz);
+        const date = localDate(new Date(o.at).toISOString(), tz);
         const run =
             runs
                 .filter(
                     (r) =>
-                        r.symbol === rule.symbol &&
-                        (!rule.plugin_ids?.length ||
-                            (r.plugin_ids || []).some((p) => rule.plugin_ids?.includes(p))) &&
-                        localDate(r.created_at, rule.timezone) === o.date,
+                        r.symbol === payload.symbol &&
+                        (!payload.plugin_ids?.length ||
+                            (r.plugin_ids || []).some((p) => payload.plugin_ids?.includes(p))) &&
+                        localDate(r.created_at, tz) === date,
                 )
                 .sort((x, y) => +new Date(y.created_at) - +new Date(x.created_at))[0] || null;
         const verdict = run ? run.verdict || (run.status === "ERROR" ? "Failed" : "") : "";
@@ -68,26 +81,27 @@ export function buildEvents(
             past: o.at < now,
             verdict,
             runId: run ? run.id || run.analysis_id || null : null,
-            symbol: rule.symbol,
-            plugin: rule.plugin_ids?.[0] || null,
-            frequency: rule.frequency,
-            time: rule.time,
-            tz: rule.timezone,
+            symbol: payload.symbol,
+            plugin: payload.plugin_ids?.[0] || null,
+            schedule: scheduleLabel(job.schedule),
+            tz,
         };
         out.push({
-            id: `${o.rule_id}:${o.date}`,
+            id: `${o.job_id}:${o.at}`,
             // Timed, not all-day: FullCalendar only renders a time for timed
-            // events, and this instant is when the rule actually fires.
+            // events, and this instant is when the job actually fires.
             start: new Date(o.at).toISOString(),
             allDay: false,
-            title: runPluginLabel(rule.plugin_ids, plugins, null) || "Scheduled run",
+            title: (() => {
+                const ids = payload.kind === "agentTurn" ? payload.skills ?? [] : [];
+                return skillLabel(ids, skillIdx, runPluginLabel(payload.plugin_ids, plugins, null) || "Scheduled run");
+            })(),
             extendedProps: props,
         });
     }
 
     // Runs no occurrence claims — manual runs and runs from before the window,
     // so the calendar shows every run (past), not only scheduled fires.
-    const localTz = Intl.DateTimeFormat().resolvedOptions().timeZone;
     for (const r of runs) {
         const rid = r.id || r.analysis_id || "";
         if (!rid || claimed.has(rid)) continue;
@@ -99,7 +113,7 @@ export function buildEvents(
             id: `run:${rid}`,
             start: d.toISOString(),
             allDay: false,
-            title: runPluginLabel(r.plugin_ids, plugins, null) || "Run",
+            title: skillLabel(r.skill_ids ?? [], skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || "Run"),
             extendedProps: {
                 at,
                 past: at < now,
@@ -107,8 +121,7 @@ export function buildEvents(
                 runId: rid,
                 symbol: r.symbol || "",
                 plugin: r.plugin_ids?.[0] || null,
-                frequency: "manual",
-                time: `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`,
+                schedule: "Manual run",
                 tz: localTz,
             } satisfies EventProps,
         });
