@@ -19,7 +19,6 @@ import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
 import { insertRunRow, updateRunRow, getRunRow, failStaleRunRows } from "../db/repo.js";
-import { alertRunFailure } from "./alerts.js";
 import {
   getPlugin,
   pluginSkillIds,
@@ -381,8 +380,6 @@ export async function runHarnessSymbol(
       log.warn("harness", `final run write failed for ${o.existingRunId}: ${e?.message || e}`);
     }
     if (!result.verdict && result.status !== "failed" && !paused) void gradeInBackground(result.document, modelId, llmKeys, o.existingRunId);
-    // A dead run is an alert even with no verdict to report (deduped per run).
-    if (payload.status === "ERROR") void alertRunFailure(userId, o.existingRunId);
     return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId: o.existingRunId };
   }
   const row: Record<string, any> = {
@@ -400,7 +397,6 @@ export async function runHarnessSymbol(
   } catch (e: any) {
     throw new Error(`run persist failed: ${e?.message || e}`);
   }
-  if (payload.status === "ERROR") void alertRunFailure(userId, runId);
   if (!result.verdict && result.status !== "failed" && !paused) void gradeInBackground(result.document, modelId, llmKeys, runId);
   return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId };
 }
@@ -485,7 +481,6 @@ export async function resumePausedRun(
     error: result.errors.length ? result.errors.join("\n") : null,
     updated_at: new Date().toISOString(),
   }).catch((e: any) => log.warn("harness", `resume persist failed for ${runId}: ${e?.message || e}`));
-  if (legacyStatus === "ERROR") void alertRunFailure(userId, runId);
   if (!result.verdict && result.status !== "failed") void gradeInBackground(result.document, modelId, llmKeys, runId);
   return { status: result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId };
 }
@@ -496,8 +491,8 @@ export interface StartAnalysisRunOpts {
   source: string;
   /** Selected plugins (the UI requires ≥1). */
   pluginIds?: string[];
-  /** Legacy skill ids — used to derive plugins when pluginIds is absent
-   *  (old alert rules) and kept on the row for display. */
+  /** Legacy skill ids — used to derive plugins when pluginIds is absent and
+   *  kept on the row for display. */
   skillIds?: string[];
   /** Per-run MCP allowlist (server names); absent = all configured. */
   mcpEnabled?: string[];
@@ -505,16 +500,19 @@ export interface StartAnalysisRunOpts {
   systemPrompt?: string;
   prompt?: string;
   budget?: { maxSteps?: number; maxTokens?: number };
+  /** Completion signal for schedulers: null when the run finishes, the error
+   *  when it dies — with the run id either way. Fires once. */
+  onDone?: (err: Error | null, runId?: string) => void;
 }
 
 /**
  * Insert the placeholder row and launch the run in the background; returns the
  * run id immediately (POST /analysis responds before the run finishes, and the
- * schedule ticker fires the exact same path).
+ * cron engine fires the exact same path).
  */
 export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string> {
-  // Old alert rules carry skills, not plugins — derive their plugins here so
-  // scheduled legacy runs keep loading the right skills.
+  // Skill-only callers (no pluginIds) — derive their plugins here so those
+  // runs keep loading the right skills.
   const pluginIds = o.pluginIds?.length ? o.pluginIds : pluginsForSkills(o.skillIds ?? []);
   const label = pluginLabel(pluginIds) || "Legacy";
   // The requested skills are the run's selection (filtered to the plugins);
@@ -550,10 +548,11 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
+    o.onDone?.(null, runId);
   }).catch(async (e: any) => {
     console.error("background analysis run failed:", e);
     await updateRunRow(runId, { status: "ERROR", error: e?.message || "run failed" }).catch(() => {});
-    void alertRunFailure(o.userId, runId);
+    o.onDone?.(e instanceof Error ? e : new Error(String(e?.message || e)), runId);
   });
   return runId;
 }
@@ -598,7 +597,6 @@ export async function retryFailedRun(
   }).catch(async (e: any) => {
     console.error("retry run failed:", e);
     await updateRunRow(runId, { status: "ERROR", error: e?.message || "run failed" }).catch(() => {});
-    void alertRunFailure(userId, runId);
   });
   return "started";
 }

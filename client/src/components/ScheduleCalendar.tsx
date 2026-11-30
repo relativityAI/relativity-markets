@@ -7,19 +7,39 @@ import themePlugin from "@fullcalendar/react/themes/pulse";
 import "@fullcalendar/react/skeleton.css";
 import "@fullcalendar/react/themes/pulse/theme.css";
 import "@fullcalendar/react/themes/pulse/palettes/blue.css";
-import { AnalysisService, PluginService, type AlertRuleRow, type PluginSummary } from "@/db";
+import { AnalysisService, PluginService, type CronJobRow, type PluginSummary } from "@/db";
 import { buildEvents, type EventProps, type Occurrence, type RunRow } from "@/lib/scheduleEvents";
-import { verdictInk } from "@/lib/analysisFormat";
+import { useSkillIndex } from "@/lib/skillLinks";
+import { badgeFill, badgeIcons, verdictInk } from "@/lib/analysisFormat";
+import { TriangleAlert } from "lucide-react";
 import { timeUntil } from "@/lib/relativeTime";
 import { TickerLogo } from "@/lib/sourceLogos";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { useColorMode } from "@/components/ui/color-mode";
 
+/** The verdict glyph on a minimal entry: a bright-red triangle when the run
+ *  failed, otherwise the badge's thumbs (double for outstanding / very poor)
+ *  or the neutral face, in the badge colour. */
+function VerdictIcon({ verdict }: { verdict: string }) {
+    if (!verdict) return null;
+    if (verdict.trim().toLowerCase() === "failed") {
+        return <TriangleAlert size={13} style={{ color: "#EF4444" }} aria-hidden />;
+    }
+    const color = badgeFill(verdict);
+    return (
+        <span className="flex items-center justify-center" title={verdict}>
+            {badgeIcons(verdict).map((Icon, i) => (
+                <Icon key={i} size={13} style={{ color }} aria-hidden />
+            ))}
+        </span>
+    );
+}
+
 /** One event block: the two big symbols (plugin avatar + stock logo), then
  *  the verdict with its colour dot — only once a verdict exists. The time
  *  lives on the calendar's own axis; the plugin name and clock time live in
- *  the tooltip. */
-function EventChip({ p, title, when }: { p: EventProps; title: string; when: string }) {
+ *  the tooltip. `minimal`: the large stock logo over its verdict glyph. */
+function EventChip({ p, title, when, minimal }: { p: EventProps; title: string; when: string; minimal?: boolean }) {
     const ink = verdictInk(p.verdict);
     const bg = ink
         ? `color-mix(in srgb, ${ink} 18%, var(--surface-canvas))`
@@ -27,7 +47,22 @@ function EventChip({ p, title, when }: { p: EventProps; title: string; when: str
           ? "var(--surface-recessed)"
           : "var(--surface-raised)";
     const dot = ink || "var(--ink-tertiary)";
-    const detail = `${title} · ${p.symbol} · ${p.frequency} ${p.time} (${p.tz}) · ${p.verdict || when}`;
+    const detail = `${title} · ${p.symbol} · ${p.schedule} (${p.tz}) · ${p.verdict || when}`;
+    if (minimal) {
+        return (
+            <div title={`${p.symbol}${p.verdict ? ` · ${p.verdict}` : ""}`} className="flex w-full flex-col items-center justify-center gap-0.5 overflow-hidden px-0 py-0.5">
+                {/* White plate: brand marks ship as black art, which vanishes
+                    on the dark canvas — and the mono-dark inversion is off
+                    here (see .rel-cal--mini img rule), so the plate stays.
+                    Square + max-width: the plate is always a circle that fits
+                    the (often 18px) event chip instead of getting sliced. */}
+                <span className="inline-flex aspect-square w-full max-w-[26px] shrink-0 items-center justify-center overflow-hidden rounded-full bg-white">
+                    <TickerLogo symbol={p.symbol} size={26} />
+                </span>
+                <VerdictIcon verdict={p.verdict} />
+            </div>
+        );
+    }
     return (
         <div
             title={detail}
@@ -54,11 +89,12 @@ function EventChip({ p, title, when }: { p: EventProps; title: string; when: str
 }
 
 /** The schedule calendar: Pulse/blue, week grid for the home rail, month
- *  grid for the new-run page. Fetches its own rules, runs and occurrences. */
-export default function ScheduleCalendar({ view }: { view: "week" | "month" }) {
+ *  grid for the new-run page. Fetches its own rules, runs and occurrences.
+ *  `minimal` (home rail): blank time axis, events carry the stock logo only. */
+export default function ScheduleCalendar({ view, minimal }: { view: "week" | "month"; minimal?: boolean }) {
     const { colorMode } = useColorMode();
     const navigate = useNavigate();
-    const [rules, setRules] = useState<AlertRuleRow[]>([]);
+    const [rules, setRules] = useState<CronJobRow[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     const [runs, setRuns] = useState<RunRow[]>([]);
     const [occs, setOccs] = useState<Occurrence[]>([]);
@@ -72,10 +108,10 @@ export default function ScheduleCalendar({ view }: { view: "week" | "month" }) {
         return () => clearInterval(t);
     }, []);
 
-    // Rules refetch on their own too: every create/delete/enable pokes this
+    // Jobs refetch on their own too: every create/delete/enable pokes this
     // event, so a calendar never sits on a stale schedule after a change.
     const loadRules = useCallback(() => {
-        AnalysisService.listAlertRules()
+        AnalysisService.listCronJobs()
             .then((r) => {
                 if (Array.isArray(r)) setRules(r);
             })
@@ -84,8 +120,8 @@ export default function ScheduleCalendar({ view }: { view: "week" | "month" }) {
 
     useEffect(() => {
         loadRules();
-        window.addEventListener("alert-rules-changed", loadRules);
-        return () => window.removeEventListener("alert-rules-changed", loadRules);
+        window.addEventListener("cron-jobs-changed", loadRules);
+        return () => window.removeEventListener("cron-jobs-changed", loadRules);
     }, [loadRules]);
 
     useEffect(() => {
@@ -98,17 +134,18 @@ export default function ScheduleCalendar({ view }: { view: "week" | "month" }) {
         });
     }, []);
 
-    // Occurrences for the visible range; a rule's local date can sit a day off
+    // Occurrences for the visible range; a job's local date can sit a day off
     // the viewer's, so pad one day either side.
     const loadRange = (from: Date, to: Date) => {
         const fmt = (d: Date) =>
             `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        AnalysisService.listOccurrences(fmt(new Date(from.getTime() - 86_400_000)), fmt(to))
+        AnalysisService.listCronOccurrences(fmt(new Date(from.getTime() - 86_400_000)), fmt(to))
             .then(setOccs)
             .catch(() => setOccs([]));
     };
 
-    const events = buildEvents(rules, occs, runs, plugins, now);
+    const skillIdx = useSkillIndex();
+    const events = buildEvents(rules, occs, runs, plugins, now, skillIdx);
 
     // Time axis (timeGrid): only draw the hours that actually hold a run,
     // padded either side — a full 24h axis would make the rail endless.
@@ -125,22 +162,36 @@ export default function ScheduleCalendar({ view }: { view: "week" | "month" }) {
             p={arg.event.extendedProps as unknown as EventProps}
             title={arg.event.title}
             when={timeUntil((arg.event.extendedProps as unknown as EventProps).at)}
+            minimal={minimal}
         />
     );
 
     return (
         <FullCalendar
             plugins={[themePlugin, dayGridPlugin, timeGridPlugin]}
-            className="rel-cal"
+            className={minimal ? "rel-cal rel-cal--mini" : "rel-cal"}
             initialView={view === "week" ? "timeGridWeek" : "dayGridMonth"}
+            {...(minimal ? {
+                slotHeaderFormat: () => "",
+                // The rail draws no time gutter and as few rules as possible:
+                // these hooks are the only stable handles v7 gives us.
+                slotHeaderClass: () => "rel-cal-axis",
+                allDayHeaderClass: () => "rel-cal-axis",
+                slotLaneClass: () => "rel-cal-lane",
+            } : {})}
+            eventMinHeight={28}
             firstDay={1}
             fixedWeekCount={false}
-            dayMaxEvents={2}
+            // The rail shows every entry — no "+N more" hiding runs.
+            dayMaxEvents={minimal ? false : 2}
             height="auto"
             slotMinTime={slotMin}
             slotMaxTime={slotMax}
             slotDuration="01:00:00"
             defaultTimedEventDuration="02:00:00"
+            // A 35px day column cannot split three runs side by side — the
+            // first event takes the column, the rest collapse behind "+more".
+            eventMaxStack={minimal ? 99 : 1}
             headerToolbar={{ left: "prev,next", center: "title", right: "today" }}
             colorScheme={colorMode === "dark" ? "dark" : "light"}
             events={events}

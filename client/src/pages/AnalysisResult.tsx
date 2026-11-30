@@ -1,5 +1,5 @@
 import { useParams, Link } from "react-router-dom";
-import { useEffect, useState, useRef, useCallback, useMemo } from "react";
+import { useEffect, useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import {
     Box,
     Flex,
@@ -34,6 +34,7 @@ import type { ReportDocument } from "@/lib/reportContract";
 
 import SkillResultCard from "./sections/SkillResultCard";
 import { useSkillLibrary } from "@/lib/skillLibrary";
+import { SkillLinks, runSkillIds, skillLabel, skillHref, useSkillIndex } from "@/lib/skillLinks";
 import { SourceMark, TickerLogo } from "@/lib/sourceLogos";
 import { ModelLogo } from "@/lib/modelLogos";
 import {
@@ -116,7 +117,7 @@ function DownloadButton({ runId, name }: { runId?: string; name?: string }) {
 
 interface MetaRow {
     label: string;
-    value: string;
+    value: ReactNode;
 }
 
 const TERMINAL = ["complete", "completed", "success", "error", "failed", "budget_exhausted"];
@@ -178,7 +179,15 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     push("Tokens in", tokens ? formatTokens(tokens.input) : "—");
     push("Tokens out", tokens ? formatTokens(tokens.output) : "—");
     push("Model", run?.model);
-    push("Plugin", run?.agent_name);
+    // The run's skill(s), not the plugin they ship under — each name opens
+    // that SKILL.md in a new tab; legacy rows without skills keep agent_name.
+    const skillIds = runSkillIds(run);
+    push(
+        skillIds.length ? "Skill" : "Plugin",
+        skillIds.length
+            ? <SkillLinks ids={skillIds} fallback={run?.agent_name} />
+            : run?.agent_name,
+    );
     push("Stock", run?.symbol);
 
     return { rows };
@@ -479,6 +488,15 @@ export default function AnalysisResult() {
         return Array.from(new Set(ids.flatMap((i) => skillTags[i] || [])));
     }, [analysis, skillTags]);
 
+    // The run's skill name (not the plugin) — linked straight to its SKILL.md.
+    const skillIdx = useSkillIndex();
+    const runSkillIdList = runSkillIds(analysis);
+    const runSkillName = skillLabel(runSkillIdList, skillIdx, analysis?.agent_name || "");
+    const runSkillLink = (() => {
+        const first = runSkillIdList[0] && skillIdx.get(runSkillIdList[0]);
+        return first ? skillHref(first.pluginId, runSkillIdList[0]) : undefined;
+    })();
+
     if (loading && !analysis) {
         // 5e: skeleton of the real layout instead of a bare spinner — no layout shift.
         return (
@@ -733,7 +751,13 @@ export default function AnalysisResult() {
                             <PluginAvatar plugin={analysis.plugin_ids?.[0] || analysis.agent_name || "run"} size={56} />
                             <Box minW={0}>
                                 <Text fontSize="15px" fontWeight={600} color="var(--ink-primary)" lineHeight="1.35">
-                                    {runSubject || "Plugin"}
+                                    {runSkillLink ? (
+                                        <a href={runSkillLink} target="_blank" rel="noopener noreferrer" className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]">
+                                            {runSubject || runSkillName || "Skill"}
+                                        </a>
+                                    ) : (
+                                        runSubject || runSkillName || "Skill"
+                                    )}
                                 </Text>
                                 {identityLine && (
                                     <Text
@@ -856,22 +880,26 @@ export default function AnalysisResult() {
                                 <SectionHeader label="Agent Reasoning" count={traceCount} />
                                 {isRunning ? (
                                     <AgentActivity
-                                        title={`Analyzing ${analysis.share_name || analysis.symbol || "…"} with ${runSubject}`}
+                                        title={`Analyzing ${analysis.share_name || analysis.symbol || "…"} with ${runSkillName || runSubject}`}
                                         subtitle="gathering data, searching, scoring"
                                         streamUrl={`/analysis/${id}/stream`}
                                         steps={[]}
-                                        agent={analysis.agent_name || undefined}
+                                        agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
+                                        agentLabel={runSkillName || undefined}
+                                        agentHref={runSkillLink}
                                         startedAt={analysis.created_at ? +new Date(analysis.created_at) : undefined}
                                         active
                                         maxHeight={480}
                                     />
                                 ) : (
                                     <AgentActivity
-                                        title={`Reasoning history — ${analysis.share_name || analysis.symbol || "…"} with ${runSubject}`}
+                                        title={`Reasoning history — ${analysis.share_name || analysis.symbol || "…"} with ${runSkillName || runSubject}`}
                                         subtitle="full tool and thought trace"
                                         events={analysis.trace || []}
                                         steps={[]}
-                                        agent={analysis.agent_name || undefined}
+                                        agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
+                                        agentLabel={runSkillName || undefined}
+                                        agentHref={runSkillLink}
                                         active={false}
                                         maxHeight={480}
                                     />
@@ -1092,6 +1120,12 @@ function IdDot() {
 
 function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void> }) {
     const doc = run.report_document as ReportDocument;
+    // The run's skill(s) — the name shown and linked, not the plugin.
+    const skillIdx = useSkillIndex();
+    const skillIds = runSkillIds(run);
+    const skillName = skillLabel(skillIds, skillIdx, run?.agent_name || "");
+    const firstSkill = skillIds[0] && skillIdx.get(skillIds[0]);
+    const skillLink = firstSkill ? skillHref(firstSkill.pluginId, skillIds[0]) : undefined;
     const status = String(run.status || "").toLowerCase();
     const failed = status === "failed" || status === "budget_exhausted" || status === "error";
     // Mid-run the canvas pipeline flushes a partial document — but the report
@@ -1387,10 +1421,12 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                         {hasTrace && (
                             <Box mt={4} mb={2}>
                                 <AgentActivity
-                                    title={`Analyzing ${run.share_name || run.symbol || "…"} with ${run.agent_name || "plugin"}`}
+                                    title={`Analyzing ${run.share_name || run.symbol || "…"} with ${skillName || "plugin"}`}
                                     subtitle={drafting ? "gathering data, searching, scoring" : "full tool and thought trace"}
                                     events={run.trace || []}
-                                    agent={run.agent_name || undefined}
+                                    agent={run.plugin_ids?.[0] || run.agent_name || undefined}
+                                    agentLabel={skillName || undefined}
+                                    agentHref={skillLink}
                                     startedAt={run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined}
                                     active={drafting}
                                     maxHeight={620}

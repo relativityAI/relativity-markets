@@ -72,42 +72,41 @@ CREATE TABLE IF NOT EXISTS skills (
   UNIQUE (user_id, skill_id)
 );
 CREATE INDEX IF NOT EXISTS skills_user_idx ON skills (user_id);
-CREATE TABLE IF NOT EXISTS alert_rules (
+CREATE TABLE IF NOT EXISTS cron_jobs (
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT NOT NULL,
+  enabled            INTEGER NOT NULL DEFAULT 1,
+  schedule_kind      TEXT NOT NULL,
+  schedule_json      TEXT NOT NULL,
+  payload_kind       TEXT NOT NULL,
+  payload_json       TEXT NOT NULL,
+  next_run_at_ms     INTEGER,
+  running_at_ms      INTEGER,
+  last_run_at_ms     INTEGER,
+  last_status        TEXT,
+  last_error         TEXT,
+  last_duration_ms   INTEGER,
+  last_run_id        TEXT,
+  consecutive_errors INTEGER NOT NULL DEFAULT 0,
+  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS cron_jobs_due_idx ON cron_jobs (enabled, next_run_at_ms);
+CREATE INDEX IF NOT EXISTS cron_jobs_user_idx ON cron_jobs (user_id);
+CREATE TABLE IF NOT EXISTS cron_runs (
   id             TEXT PRIMARY KEY,
+  job_id         TEXT NOT NULL,
   user_id        TEXT NOT NULL,
-  symbol         TEXT NOT NULL,
-  share_name     TEXT NOT NULL,
-  source         TEXT NOT NULL,
-  agent_id       TEXT,
-  model          TEXT,
-  system_prompt  TEXT,
-  skill_ids      TEXT,
-  plugin_ids     TEXT,
-  max_steps      INTEGER,
-  max_tokens     INTEGER,
-  time           TEXT NOT NULL,
-  timezone       TEXT NOT NULL,
-  frequency      TEXT NOT NULL DEFAULT 'daily',
-  start_date     TEXT,
-  last_fired_date TEXT,
-  last_run_id    TEXT,
-  enabled        INTEGER NOT NULL DEFAULT 1,
+  trigger        TEXT NOT NULL,
+  status         TEXT NOT NULL,
+  started_at_ms  INTEGER NOT NULL,
+  finished_at_ms INTEGER,
+  duration_ms    INTEGER,
+  error          TEXT,
+  run_id         TEXT,
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
-CREATE INDEX IF NOT EXISTS alert_rules_user_idx ON alert_rules (user_id);
-CREATE TABLE IF NOT EXISTS alerts (
-  id          TEXT PRIMARY KEY,
-  user_id     TEXT NOT NULL,
-  rule_id     TEXT NOT NULL,
-  run_id      TEXT,
-  symbol      TEXT NOT NULL,
-  share_name  TEXT NOT NULL,
-  agent_name  TEXT,
-  verdict     TEXT NOT NULL,
-  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  read_at     TEXT
-);
-CREATE INDEX IF NOT EXISTS alerts_user_idx ON alerts (user_id, created_at);
+CREATE INDEX IF NOT EXISTS cron_runs_job_idx ON cron_runs (job_id, started_at_ms DESC);
 CREATE TABLE IF NOT EXISTS watchlists (
   id          TEXT PRIMARY KEY,
   user_id     TEXT NOT NULL,
@@ -230,7 +229,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 7;
+export const SCHEMA_VERSION = 8;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -314,6 +313,50 @@ ALTER TABLE alert_rules ADD COLUMN plugin_ids TEXT;`,
   {
     version: 7,
     sql: "ALTER TABLE plugins ADD COLUMN country TEXT;\nALTER TABLE plugins ADD COLUMN avatar TEXT;",
+  },
+  // v8: the alert-rule ticker becomes a cron engine. Jobs persist their own
+  // next-run state, reservation and failure streak (cron_jobs) and every fire
+  // lands in history (cron_runs). The old rule/alert tables are dropped —
+  // schedules do not carry over (start fresh, by design).
+  {
+    version: 8,
+    sql: `DROP TABLE IF EXISTS alert_rules;
+DROP TABLE IF EXISTS alerts;
+CREATE TABLE IF NOT EXISTS cron_jobs (
+  id                 TEXT PRIMARY KEY,
+  user_id            TEXT NOT NULL,
+  enabled            INTEGER NOT NULL DEFAULT 1,
+  schedule_kind      TEXT NOT NULL,
+  schedule_json      TEXT NOT NULL,
+  payload_kind       TEXT NOT NULL,
+  payload_json       TEXT NOT NULL,
+  next_run_at_ms     INTEGER,
+  running_at_ms      INTEGER,
+  last_run_at_ms     INTEGER,
+  last_status        TEXT,
+  last_error         TEXT,
+  last_duration_ms   INTEGER,
+  last_run_id        TEXT,
+  consecutive_errors INTEGER NOT NULL DEFAULT 0,
+  created_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at         TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS cron_jobs_due_idx ON cron_jobs (enabled, next_run_at_ms);
+CREATE INDEX IF NOT EXISTS cron_jobs_user_idx ON cron_jobs (user_id);
+CREATE TABLE IF NOT EXISTS cron_runs (
+  id             TEXT PRIMARY KEY,
+  job_id         TEXT NOT NULL,
+  user_id        TEXT NOT NULL,
+  trigger        TEXT NOT NULL,
+  status         TEXT NOT NULL,
+  started_at_ms  INTEGER NOT NULL,
+  finished_at_ms INTEGER,
+  duration_ms    INTEGER,
+  error          TEXT,
+  run_id         TEXT,
+  created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS cron_runs_job_idx ON cron_runs (job_id, started_at_ms DESC);`,
   },
 ];
 

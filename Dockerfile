@@ -23,6 +23,8 @@ RUN npm run --workspace=client build
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS api
 WORKDIR /src
+# The skill packs are pulled from GitHub during build (sync-plugin --all).
+RUN apk add --no-cache git ca-certificates
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
 COPY services/package.json services/
@@ -55,4 +57,9 @@ COPY services/package.json ./package.json
 ENV CLIENT_DIST=./client/dist
 COPY --from=client /src/client/dist ./client/dist
 EXPOSE 8501
+# Liveness: process + SQLite only (no MCP deps — a toolbox outage must not
+# flap this). The compose restart policy handles crashes; this surfaces a
+# hung event loop as unhealthy.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
+  CMD wget -qO- "http://127.0.0.1:${PORT:-8501}/health" >/dev/null || exit 1
 CMD ["node", "--disable-warning=ExperimentalWarning", "dist/api/index.js"]

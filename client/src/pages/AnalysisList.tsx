@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnalysisService, PluginService, SkillService, runPluginLabel, type PluginSummary } from "@/db";
+import { SkillLinks, runSkillIds } from "@/lib/skillLinks";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import RunsInsights from "@/components/RunsInsights";
 import { listSystemPrompts } from "@/lib/systemPrompts";
@@ -889,7 +890,11 @@ export default function AnalysisList() {
                                                                     size={16}
                                                                 />
                                                                 <span className="truncate" title={agentLabel}>
-                                                                    {agentLabel}
+                                                                    <SkillLinks
+                                                                        ids={runSkillIds(item)}
+                                                                        fallback={agentLabel}
+                                                                        className="hover:underline"
+                                                                    />
                                                                 </span>
                                                                 {item.run_mode !== "agent" && (
                                                                     <span aria-hidden="true">·</span>

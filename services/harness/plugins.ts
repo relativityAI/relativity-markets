@@ -32,11 +32,9 @@ import {
 import {
   deletePluginRow,
   getPluginRowSync,
-  listAlertRulesMissingPlugins,
   listPluginRows,
   listPluginRowsSync,
   listRunsMissingPlugins,
-  setAlertRulePluginIds,
   setRunPluginIds,
   upsertPluginRow,
   type PluginRow,
@@ -48,34 +46,6 @@ const execFileAsync = promisify(execFile);
 /** The disclaimer shown on every Relativity plugin's detail page. */
 export const RELATIVITY_SAFETY =
   "Relativity scans every plugin for safety and security, but can't guarantee this plugin will work as intended or won't change.";
-
-/** The GitHub repo seeded Relativity plugins point their Sources link at. */
-const RELATIVITY_SOURCE = { label: "github.com/relativityAI/relativity-markets", url: "https://github.com/relativityAI/relativity-markets" };
-
-/** Seeded metadata for Relativity plugins (read-only in the UI). */
-const SEEDED_META: Record<string, Partial<PluginRow> & { agent_category?: string | null }> = {
-  chartist: {
-    display_name: "Chartist",
-    description: "Technical-analysis playbook for equities — chart patterns, indicators, levels and the report structure every chartist run follows.",
-    listed_date: "November 2026",
-    version: "v7.0.2",
-    version_date: "Nov 12",
-    license: "MIT",
-    categories: ["Technical analysis", "Equities", "Department: Investing"],
-    sources: [RELATIVITY_SOURCE],
-  },
-  "nifty-indices": {
-    display_name: "Nifty Indices",
-    description: "Index-level analysis for NSE benchmarks — breadth, rotation and index constituents.",
-    listed_date: "November 2026",
-    version: "v2.1.0",
-    version_date: "Nov 12",
-    license: "MIT",
-    categories: ["Indices", "India", "Department: Investing"],
-    country: "IN",
-    sources: [RELATIVITY_SOURCE],
-  },
-};
 
 // ── Paths & discovery ───────────────────────────────────────────────────────
 
@@ -139,6 +109,10 @@ interface ManifestData {
   country?: string;
   /** Custom avatar image URL (absent = generated avatar). */
   avatar?: string;
+  /** skill id → upstream file path, so per-skill Source links hit the real file. */
+  skillSources?: Record<string, string>;
+  /** Branch/tag the skillSources paths belong to (default "main"). */
+  sourceBranch?: string;
 }
 
 function readManifest(dir: string): ManifestData | null {
@@ -163,25 +137,24 @@ function metaFromDisk(
   origin: "relativity" | "custom",
 ): Partial<PluginRow> & { agent_category?: string | null } {
   const m = readManifest(dir) ?? {};
-  const seeded = origin === "relativity" ? (SEEDED_META[id] ?? {}) : {};
   const base: Partial<PluginRow> & { agent_category?: string | null } = {
     id,
     name: m.name ?? id,
-    display_name: m.displayName ?? seeded.display_name ?? (origin === "relativity" ? humanize(id) : humanize(id)),
-    description: m.description ?? seeded.description ?? "",
+    display_name: m.displayName ?? humanize(id),
+    description: m.description ?? "",
     origin,
     verified: (m.verified ?? (origin === "relativity" ? 1 : 0)) ? 1 : 0,
-    listed_date: m.listed ?? seeded.listed_date ?? null,
-    version: m.version ?? seeded.version ?? null,
-    version_date: m.versionDate ?? seeded.version_date ?? null,
-    license: m.license ?? seeded.license ?? null,
-    safety: m.safety ?? (origin === "relativity" ? RELATIVITY_SAFETY : RELATIVITY_SAFETY),
-    sources: m.sources ?? seeded.sources ?? [],
-    categories: m.categories ?? seeded.categories ?? [],
-    agent_category: m.agentCategory ?? seeded.agent_category ?? null,
+    listed_date: m.listed ?? null,
+    version: m.version ?? null,
+    version_date: m.versionDate ?? null,
+    license: m.license ?? null,
+    safety: m.safety ?? RELATIVITY_SAFETY,
+    sources: m.sources ?? [],
+    categories: m.categories ?? [],
+    agent_category: m.agentCategory ?? null,
     developer_url: m.developerUrl ?? null,
-    country: m.country ?? seeded.country ?? null,
-    avatar: m.avatar ?? seeded.avatar ?? null,
+    country: m.country ?? null,
+    avatar: m.avatar ?? null,
   };
   return base;
 }
@@ -288,6 +261,29 @@ export function pluginSkillIds(id: string): string[] {
 }
 
 /**
+ * Upstream file URL for one skill — `<repo>/blob/<branch>/<path>`, where the
+ * path comes from the manifest's skillSources map (sync script fills it) and
+ * falls back to the Claude-plugin convention `skills/<id>.md`. Null when the
+ * plugin carries no GitHub source at all.
+ */
+export function skillSourceUrl(pluginId: string, skillId: string): string | null {
+  const dir = pluginDir(pluginId);
+  if (!dir) return null;
+  const row = getPluginRowSync(pluginId);
+  const m = readManifest(dir);
+  const sources = row?.sources?.length ? row.sources : (m?.sources ?? []);
+  const gh =
+    sources.map((s) => s.url).find((u) => GITHUB_URL.test(u)) ??
+    (row?.install_source?.startsWith("https://github.com/") ? row.install_source : null) ??
+    (m?.developerUrl && GITHUB_URL.test(m.developerUrl) ? m.developerUrl : null);
+  if (!gh) return null;
+  const path = m?.skillSources?.[skillId] ?? `skills/${skillId}.md`;
+  const branch = m?.sourceBranch ?? "main";
+  const encoded = path.split("/").map(encodeURIComponent).join("/");
+  return `${gh.replace(/\.git$/, "").replace(/\/+$/, "")}/blob/${branch}/${encoded}`;
+}
+
+/**
  * Which skills a run uses: an explicit selection (New Run's skill checkboxes,
  * filtered to what the selected plugins actually contain) — else every skill
  * of the plugins. With no plugins (legacy rows) the requested ids pass
@@ -299,6 +295,26 @@ export function selectRunSkills(pluginIds: string[], requested?: string[] | null
   if (!requested?.length) return all;
   const selected = [...new Set(pluginIds.length ? requested.filter((s) => all.includes(s)) : requested)];
   return selected.length ? selected : all;
+}
+
+/**
+ * Copy the selected plugin's tools/ into a run workspace — skills shell out to
+ * `python3 tools/*.py` relative to the workspace cwd. Skips when the workspace
+ * already has one (hydrated content wins).
+ * ponytail: first plugin wins a `tools/` name clash; namespace per plugin if
+ * a second shipped plugin ever ships its own tools/.
+ */
+export function stagePluginTools(workspaceDir: string, pluginIds: string[]): void {
+  if (existsSync(join(workspaceDir, "tools"))) return;
+  for (const id of pluginIds) {
+    const dir = pluginDir(id);
+    if (!dir) continue;
+    const tools = join(dir, "tools");
+    if (isDir(tools)) {
+      cpSync(tools, join(workspaceDir, "tools"), { recursive: true });
+      return;
+    }
+  }
 }
 
 // ── Resolution helpers (run path) ───────────────────────────────────────────
@@ -603,7 +619,9 @@ export async function seedPluginMeta(): Promise<void> {
   for (const p of listPlugins()) {
     if (rows.has(p.id)) continue;
     const disk = metaFromDisk(p.id, p.dir, p.origin);
-    await upsertPluginRow({ ...disk, id: p.id, origin: p.origin, install_source: p.origin === "relativity" ? "seed" : null });
+    // agent_category is manifest-only, never persisted (matches updatePluginMeta).
+    const { agent_category: _ac, ...meta } = disk;
+    await upsertPluginRow({ ...meta, id: p.id, origin: p.origin, install_source: p.origin === "relativity" ? "seed" : null });
   }
 }
 
@@ -669,15 +687,12 @@ export function backfillPluginRefs(): void {
     for (const run of listRunsMissingPlugins()) {
       setRunPluginIds(run.id, mapRow(run.skill_ids, run.agent_name));
     }
-    for (const rule of listAlertRulesMissingPlugins()) {
-      setAlertRulePluginIds(rule.id, mapRow(rule.skill_ids, rule.agent_id));
-    }
   } catch (e: any) {
     console.warn(`[plugins] backfill failed: ${e?.message || e}`);
   }
 }
 
-/** One call at server boot: legacy moves, seeded rows, run/rule backfill. */
+/** One call at server boot: legacy moves, seeded rows, run backfill. */
 export async function initPlugins(): Promise<void> {
   try {
     migrateLegacyCustomSkills();

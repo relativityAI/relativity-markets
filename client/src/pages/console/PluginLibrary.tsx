@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, BadgeCheck, ChevronRight, Plus, Search, Upload, Link2 } from "lucide-react";
-import { PluginService, type PluginSummary } from "@/db";
+import { BadgeCheck, ChevronRight, Globe, Link2, Plus, Search, Upload } from "lucide-react";
+import { PluginService, type PluginSkillRow } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { MarketFlags } from "@/lib/sourceLogos";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -13,102 +14,114 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
 
 /**
- * Workspace — the Plugins directory (Claude's layout): title, search + filter
- * chips + Add ▾, "Your plugins" as flat rows, "Relativity plugins" as a
- * two-column card grid. Active runs and scheduled agents live on the New Run
- * page now (the "Scheduled Agents" section).
- *
- * Your plugins = custom/imported (editable on their page); Relativity
- * plugins = shipped, verified, read-only. Every run is powered by one or
- * more — the run form picks them, this page manages them.
+ * Plugins — one table of every SKILL across every plugin (denormalized: the
+ * plugin's identity rides on each skill row). Same title/typography as the
+ * other pages; search + origin chips + Add ▾ sit above the table.
  */
 
 const FIELD_INPUT =
     "h-9 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-sm shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent";
 const CHIP_CLS = "cursor-pointer rounded-full px-3 py-1 font-app-body text-[13px] font-light transition-colors";
+const HEAD_CLS = "font-app-body text-[13px] font-light text-console-ink-4";
+const CELL_CLS = "font-app-body text-[14px] font-light text-console-ink";
+const ROW_CLS =
+    "border-[color:var(--hairline)] hover:bg-[color-mix(in_srgb,var(--ink-primary)_4%,transparent)]";
 
 type Filter = "all" | "relativity" | "custom";
 const FILTERS: { value: Filter; label: string }[] = [
     { value: "all", label: "All" },
-    { value: "relativity", label: "Relativity" },
+    { value: "relativity", label: "Built-in" },
     { value: "custom", label: "Custom" },
 ];
 
-/** The muted source line: `Skills · 🇮🇳 🇺🇸 · ⌓ github.com/owner/repo`.
- *  Relativity plugins carry no source word — the flags say where they apply. */
-function SourceLine({ plugin }: { plugin: PluginSummary }) {
-    const src =
-        plugin.origin === "relativity"
-            ? ""
-            : plugin.install_source?.startsWith("http")
-                ? plugin.install_source.replace(/^https?:\/\//, "").replace(/\.git$/, "")
-                : plugin.install_source === "upload"
-                    ? "Uploaded zip"
-                    : "Custom";
+const GITHUB_RE = /^https:\/\/github\.com\//;
+
+/** The GitHub mark (svgrepo 475654) at currentColor — light/dark follows --gh-fg. */
+function GitHubMark({ className }: { className?: string }) {
     return (
-        <span className="flex min-w-0 items-center gap-1.5 font-app-body text-[13px] font-light text-console-ink-3">
-            <span className="shrink-0">{plugin.skill_count} skill{plugin.skill_count === 1 ? "" : "s"}</span>
-            <span aria-hidden className="shrink-0">·</span>
-            <MarketFlags country={plugin.country} />
-            {src && (
-                <>
-                    <span aria-hidden className="shrink-0">·</span>
-                    <span aria-hidden className="shrink-0 text-console-ink-4">⌓</span>
-                    <span className="truncate">{src}</span>
-                </>
-            )}
-        </span>
+        <svg viewBox="0 -0.5 48 48" className={className} aria-hidden focusable="false">
+            <g transform="translate(-700,-560)" fill="currentColor">
+                <path d="M723.9985,560 C710.746,560 700,570.787092 700,584.096644 C700,594.740671 706.876,603.77183 716.4145,606.958412 C717.6145,607.179786 718.0525,606.435849 718.0525,605.797328 C718.0525,605.225068 718.0315,603.710086 718.0195,601.699648 C711.343,603.155898 709.9345,598.469394 709.9345,598.469394 C708.844,595.686405 707.2705,594.94548 707.2705,594.94548 C705.091,593.450075 707.4355,593.480194 707.4355,593.480194 C709.843,593.650366 711.1105,595.963499 711.1105,595.963499 C713.2525,599.645538 716.728,598.58234 718.096,597.964902 C718.3135,596.407754 718.9345,595.346062 719.62,594.743683 C714.2905,594.135281 708.688,592.069123 708.688,582.836167 C708.688,580.205279 709.6225,578.054788 711.1585,576.369634 C710.911,575.759726 710.0875,573.311058 711.3925,569.993458 C711.3925,569.993458 713.4085,569.345902 717.9925,572.46321 C719.908,571.928599 721.96,571.662047 724.0015,571.651505 C726.04,571.662047 728.0935,571.928599 730.0105,572.46321 C734.5915,569.345902 736.603,569.993458 736.603,569.993458 C737.9125,573.311058 737.089,575.759726 736.8415,576.369634 C738.3805,578.054788 739.309,580.205279 739.309,582.836167 C739.309,592.091712 733.6975,594.129257 728.3515,594.725612 C729.2125,595.469549 729.9805,596.939353 729.9805,599.18773 C729.9805,602.408949 729.9505,605.006706 729.9505,605.797328 C729.9505,606.441873 730.3825,607.191834 731.6005,606.9554 C741.13,603.762794 748,594.737659 748,584.096644 C748,570.787092 737.254,560 723.9985,560" />
+            </g>
+        </svg>
     );
 }
 
-function PluginNameLine({ plugin, size = "md" }: { plugin: PluginSummary; size?: "md" | "lg" }) {
+/** One icon per source: GitHub repos get the octocat (the skill's own file
+ *  link wins), every other URL gets the lucide globe. Rendered side by side. */
+function sourceEntries(row: PluginSkillRow): { url: string; github: boolean }[] {
+    const seen = new Set<string>();
+    const out: { url: string; github: boolean }[] = [];
+    const push = (url?: string | null) => {
+        const raw = String(url || "").trim();
+        if (!/^https?:\/\//.test(raw)) return;
+        const github = GITHUB_RE.test(raw);
+        // One icon per GitHub repo — the skill's blob link replaces the repo link.
+        const key = github ? raw.replace(/\/blob\/.*$/, "") : raw;
+        if (seen.has(key)) return;
+        seen.add(key);
+        out.push({ url: raw, github });
+    };
+    push(row.source_url);
+    for (const s of row.plugin.sources) push(s.url);
+    push(row.plugin.install_source);
+    return out;
+}
+
+function SourceIcons({ row }: { row: PluginSkillRow }) {
+    const entries = sourceEntries(row);
+    if (!entries.length) return <span className="text-console-ink-4">—</span>;
     return (
-        <span className="flex min-w-0 items-center gap-1.5">
-            <span
-                className={cn(
-                    "truncate font-normal text-console-ink",
-                    size === "lg" ? "text-[20px] leading-tight" : "text-[16px] leading-tight",
-                )}
-            >
-                {plugin.display_name}
-            </span>
-            {!!plugin.verified && <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Verified" />}
+        <span className="flex items-center gap-2.5">
+            {entries.map((e) => (
+                <a
+                    key={e.url}
+                    href={e.url}
+                    target="_blank"
+                    rel="noreferrer noopener"
+                    title={e.url}
+                    aria-label={`Source: ${e.url}`}
+                    className="text-[var(--gh-fg)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                >
+                    {e.github ? <GitHubMark className="size-4" /> : <Globe className="size-4" />}
+                </a>
+            ))}
         </span>
     );
 }
 
 export default function PluginLibrary() {
     const navigate = useNavigate();
-    const [plugins, setPlugins] = useState<PluginSummary[]>([]);
+    const [skills, setSkills] = useState<PluginSkillRow[]>([]);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(false);
     const [query, setQuery] = useState("");
     const [filter, setFilter] = useState<Filter>("all");
-    const [showAllYours, setShowAllYours] = useState(false);
     const [urlOpen, setUrlOpen] = useState(false);
     const [importUrl, setImportUrl] = useState("");
     const [importing, setImporting] = useState(false);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
-    const loadPlugins = useCallback(() => {
+    const loadSkills = useCallback(() => {
         setLoading(true);
         setFetchError(false);
-        PluginService.list()
-            .then(setPlugins)
+        PluginService.listSkills()
+            .then(setSkills)
             .catch(() => {
-                setPlugins([]);
+                setSkills([]);
                 setFetchError(true);
             })
             .finally(() => setLoading(false));
     }, []);
 
     useEffect(() => {
-        loadPlugins();
-    }, [loadPlugins]);
+        loadSkills();
+    }, [loadSkills]);
 
     const runImport = async () => {
         const url = importUrl.trim();
@@ -123,7 +136,7 @@ export default function PluginLibrary() {
             });
             setImportUrl("");
             setUrlOpen(false);
-            loadPlugins();
+            loadSkills();
             if (plugin.id) navigate(`/plugins/${plugin.id}`);
         } catch (e: any) {
             toaster.create({
@@ -146,7 +159,7 @@ export default function PluginLibrary() {
                 description: plugin.warning,
                 type: plugin.warning ? "info" : "success",
             });
-            loadPlugins();
+            loadSkills();
             if (plugin.id) navigate(`/plugins/${plugin.id}`);
         } catch (e: any) {
             toaster.create({
@@ -160,45 +173,18 @@ export default function PluginLibrary() {
     };
 
     const lower = query.trim().toLowerCase();
-    const match = (p: PluginSummary) =>
-        !lower || `${p.display_name} ${p.description} ${p.categories.join(" ")}`.toLowerCase().includes(lower);
-    const yours = useMemo(
-        () => plugins.filter((p) => p.origin === "custom" && match(p)),
-        [plugins, lower],
+    const rows = skills.filter(
+        (s) =>
+            (filter === "all" || s.plugin.origin === filter) &&
+            (!lower ||
+                `${s.name} ${s.id} ${s.description} ${s.plugin.display_name}`.toLowerCase().includes(lower)),
     );
-    const relativity = useMemo(
-        () => plugins.filter((p) => p.origin === "relativity" && match(p)),
-        [plugins, lower],
-    );
-    const showYours = filter !== "relativity";
-    const showRelativity = filter !== "custom";
-    // Five rows, then "Show all" — the screenshot's fold.
-    const yoursVisible = showAllYours ? yours : yours.slice(0, 5);
-
-    const rows = (list: PluginSummary[]) =>
-        list.map((p) => (
-            <div key={p.id} className="border-b border-[color:var(--hairline)] last:border-b-0">
-                <Link
-                    to={`/plugins/${encodeURIComponent(p.id)}`}
-                    className="flex w-full min-w-0 items-center gap-3.5 px-1 py-3.5 transition-colors hover:bg-[color-mix(in_srgb,var(--ink-primary)_4%,transparent)] focus-visible:outline-none focus-visible:[outline-offset:-2px]"
-                >
-                    <PluginAvatar plugin={p} size={40} />
-                    <span className="min-w-0 flex-1">
-                        <PluginNameLine plugin={p} />
-                        <span className="mt-0.5 block">
-                            <SourceLine plugin={p} />
-                        </span>
-                    </span>
-                    <ChevronRight aria-hidden className="size-4 shrink-0 text-console-ink-4" />
-                </Link>
-            </div>
-        ));
 
     return (
         <div className="w-full py-8">
-            {/* ── Title row ── */}
+            {/* ── Title row — same face/size/weight as every other page title ── */}
             <div className="flex items-start justify-between">
-                <h1 className="font-[family-name:var(--font-display)] text-[34px] leading-none font-normal tracking-[-0.01em] text-console-ink">
+                <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
                     Plugins
                 </h1>
             </div>
@@ -212,7 +198,7 @@ export default function PluginLibrary() {
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
                         placeholder="Search"
-                        aria-label="Search plugins"
+                        aria-label="Search skills"
                         data-testid="plugin-search"
                         className="h-10 w-full rounded-[10px] border border-[color:var(--hairline)] bg-transparent pr-3 pl-9 font-app-body text-[14px] text-console-ink placeholder:text-console-ink-4 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
                     />
@@ -293,118 +279,113 @@ export default function PluginLibrary() {
                 </DialogContent>
             </Dialog>
 
+            {/* ── One table: every skill of every plugin ── */}
             <div className="mt-8">
-                {/* ── Directory ── */}
-                <div className="min-w-0">
-                    {loading ? (
-                        <div className="space-y-4">
-                            {Array.from({ length: 3 }).map((_, i) => (
-                                <div key={i} className="h-16 animate-pulse rounded-none bg-console-recessed/30" />
-                            ))}
-                        </div>
-                    ) : fetchError ? (
-                        <div className="flex flex-col items-center justify-center py-12 text-center">
-                            <p className="font-app-body text-lg font-light text-console-ink">The Workspace could not reach the server.</p>
-                            <Button className="mt-4" variant="outline" onClick={loadPlugins}>Retry</Button>
-                        </div>
-                    ) : (
-                        <>
-                            {showRelativity && (
-                                <section>
-                                    <div className="flex items-baseline justify-between gap-4">
-                                        <h2 className="font-app-body text-[17px] font-light text-console-ink">Relativity plugins</h2>
-                                        <span className="font-app-body text-[13px] font-light text-console-ink-3">
-                                            Shipped, verified, read-only
-                                        </span>
-                                    </div>
-                                    {relativity.length === 0 ? (
-                                        <p className="mt-3 py-6 text-center font-app-body text-sm text-console-ink-3">
-                                            {lower ? "No Relativity plugins match that search." : "No built-in plugins found."}
-                                        </p>
-                                    ) : (
-                                        <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                                            {relativity.map((p) => (
-                                                <div
-                                                    key={p.id}
-                                                    className="group relative rounded-xl border border-[color:var(--hairline)] transition-colors hover:bg-[color-mix(in_srgb,var(--ink-primary)_5%,transparent)]"
-                                                >
-                                                    <Link
-                                                        to={`/plugins/${encodeURIComponent(p.id)}`}
-                                                        className="flex min-w-0 items-start gap-3.5 p-4 focus-visible:outline-none focus-visible:[outline-offset:-2px]"
-                                                    >
-                                                        <PluginAvatar plugin={p} className="size-16 sm:size-20 xl:size-24" />
-                                                        <span className="min-w-0 flex-1">
-                                                            {/* Newsreader regular — the display face never drops to the
-                                                                app's light (300) body weight on this page. */}
-                                                            <span className="font-[family-name:var(--font-display)] font-normal">
-                                                                <PluginNameLine plugin={p} size="lg" />
-                                                            </span>
-                                                            {/* Fades out where the copy runs past the card instead of a hard clamp line. */}
-                                                            <span className="mt-1 block max-h-[3.2em] overflow-hidden font-[family-name:var(--font-body)] text-[13px] font-light leading-snug text-console-ink-2 [mask-image:linear-gradient(to_bottom,#000_62%,transparent)]">
-                                                                {p.description}
-                                                            </span>
-                                                            <span className="mt-1.5 block">
-                                                                <SourceLine plugin={p} />
-                                                            </span>
-                                                        </span>
-                                                    </Link>
-                                                    {/* The screenshot's “+” — use in a new run, preselected. */}
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Start a run with ${p.display_name}`}
-                                                        onClick={() => navigate(`/new-run?plugin=${encodeURIComponent(p.id)}`)}
-                                                        className="absolute top-3 right-3 hidden size-8 items-center justify-center rounded-[8px] border border-[color:var(--hairline)] bg-[var(--surface-panel)] text-console-ink transition hover:border-console-ink-3 group-hover:flex focus-visible:flex focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40 sm:flex sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100"
-                                                    >
-                                                        <Plus className="size-4" />
-                                                    </button>
-                                                </div>
-                                            ))}
-                                        </div>
-                                    )}
-                                </section>
-                            )}
-
-                            {showYours && (
-                                <section className={cn(showRelativity && "mt-9")}>
-                                    <div className="flex items-baseline justify-between gap-4">
-                                        <h2 className="font-app-body text-[17px] font-light text-console-ink">Your plugins</h2>
-                                        {yours.length > 5 && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setShowAllYours((v) => !v)}
-                                                className="flex shrink-0 items-center gap-1 font-app-body text-[13px] text-console-ink-2 hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:ring-offset-2"
+                {loading ? (
+                    <div className="space-y-4">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                            <div key={i} className="h-12 animate-pulse rounded-none bg-console-recessed/30" />
+                        ))}
+                    </div>
+                ) : fetchError ? (
+                    <div className="flex flex-col items-center justify-center py-12 text-center">
+                        <p className="font-app-body text-lg font-light text-console-ink">The Workspace could not reach the server.</p>
+                        <Button className="mt-4" variant="outline" onClick={loadSkills}>Retry</Button>
+                    </div>
+                ) : rows.length === 0 ? (
+                    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
+                        <p className="font-app-body text-[15px] font-light text-console-ink">
+                            {lower || filter !== "all" ? "No skills match that search." : "No skills yet."}
+                        </p>
+                        {!lower && filter === "all" && (
+                            <>
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] font-light text-console-ink-2">
+                                    Import one from GitHub or upload a zip — its skills become available to every run.
+                                </p>
+                                <Button className="mt-4" size="sm" onClick={() => setUrlOpen(true)}>
+                                    <Plus className="size-4" /> Add plugin
+                                </Button>
+                            </>
+                        )}
+                    </div>
+                ) : (
+                    <div className="overflow-hidden rounded-[10px] border border-[color:var(--hairline)]">
+                        <Table>
+                            <TableHeader>
+                                <TableRow className="hover:bg-transparent">
+                                    <TableHead className={cn(HEAD_CLS, "w-12 pl-4")}>
+                                        <span className="sr-only">Skill logo</span>
+                                    </TableHead>
+                                    <TableHead className={HEAD_CLS}>Name</TableHead>
+                                    <TableHead className={HEAD_CLS}>Plugin</TableHead>
+                                    <TableHead className={cn(HEAD_CLS, "w-[30%]")}>Desc</TableHead>
+                                    <TableHead className={HEAD_CLS}>Type</TableHead>
+                                    <TableHead className={HEAD_CLS}>Support</TableHead>
+                                    <TableHead className={HEAD_CLS}>Last updated</TableHead>
+                                    <TableHead className={cn(HEAD_CLS, "pr-4")}>Source</TableHead>
+                                </TableRow>
+                            </TableHeader>
+                            <TableBody>
+                                {rows.map((s) => (
+                                    <TableRow key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
+                                        <TableCell className="pl-4">
+                                            <PluginAvatar
+                                                plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
+                                                size={32}
+                                            />
+                                        </TableCell>
+                                        <TableCell className={CELL_CLS}>
+                                            <Link
+                                                to={`/plugins/${encodeURIComponent(s.plugin.id)}?skill=${encodeURIComponent(s.id)}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title={s.id}
+                                                className="font-normal text-console-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
                                             >
-                                                {showAllYours ? "Show less" : "Show all"}
-                                                <ArrowRight className="size-3.5" aria-hidden />
-                                            </button>
-                                        )}
-                                    </div>
-                                    <div className="mt-2">
-                                        {yours.length === 0 ? (
-                                            <div className="flex flex-col items-start rounded-xl border border-dashed border-[color:var(--hairline)] px-5 py-8 text-center">
-                                                <p className="font-app-body text-[15px] font-light text-console-ink">
-                                                    {lower ? "No custom plugins match that search." : "No custom plugins yet."}
-                                                </p>
-                                                {!lower && (
-                                                    <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] font-light text-console-ink-2">
-                                                        Import one from GitHub or upload a zip — its skills become available to every run.
-                                                    </p>
+                                                {s.name}
+                                            </Link>
+                                        </TableCell>
+                                        <TableCell className={cn(CELL_CLS, "whitespace-nowrap")}>
+                                            <span className="inline-flex items-center gap-1.5">
+                                                {s.plugin.display_name}
+                                                {!!s.plugin.verified && (
+                                                    <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Built-in" />
                                                 )}
-                                                {!lower && (
-                                                    <Button className="mt-4" size="sm" onClick={() => setUrlOpen(true)}>
-                                                        <Plus className="size-4" /> Add plugin
-                                                    </Button>
+                                            </span>
+                                        </TableCell>
+                                        {/* One line that fades out instead of clamping hard. */}
+                                        <TableCell className="max-w-0">
+                                            <span className="block truncate font-app-body text-[13px] font-light whitespace-nowrap text-console-ink-2 [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
+                                                {s.description}
+                                            </span>
+                                        </TableCell>
+                                        <TableCell>
+                                            <Badge
+                                                variant="outline"
+                                                className={cn(
+                                                    "gap-1 border-[color:var(--hairline)] bg-transparent font-app-body font-light",
+                                                    s.plugin.origin === "relativity" ? "text-console-ink" : "text-console-ink-3",
                                                 )}
-                                            </div>
-                                        ) : (
-                                            rows(yoursVisible)
-                                        )}
-                                    </div>
-                                </section>
-                            )}
-                        </>
-                    )}
-                </div>
+                                            >
+                                                {s.plugin.origin === "relativity" && <BadgeCheck className="size-3.5 text-[var(--gh-blue)]" />}
+                                                {s.plugin.origin === "relativity" ? "Built-in" : "Custom"}
+                                            </Badge>
+                                        </TableCell>
+                                        <TableCell>
+                                            <MarketFlags country={s.plugin.country} />
+                                        </TableCell>
+                                        <TableCell className={cn(CELL_CLS, "whitespace-nowrap text-console-ink-2")}>
+                                            {s.plugin.version_date || s.plugin.updated_at?.slice(0, 10) || "—"}
+                                        </TableCell>
+                                        <TableCell className="pr-4">
+                                            <SourceIcons row={s} />
+                                        </TableCell>
+                                    </TableRow>
+                                ))}
+                            </TableBody>
+                        </Table>
+                    </div>
+                )}
             </div>
         </div>
     );

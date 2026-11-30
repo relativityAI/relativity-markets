@@ -1,0 +1,44 @@
+{
+  "name": "finance-skills",
+  "displayName": "Finance Skills",
+  "description": "A collection of skills for AI financial analysis.",
+  "version": "main@a085078",
+  "versionDate": "2026-10-25",
+  "license": "MIT",
+  "sources": [
+    {
+      "label": "github.com/himself65/finance-skills",
+      "url": "https://github.com/himself65/finance-skills"
+    }
+  ],
+  "sourceBranch": "main",
+  "sourceCommit": "a0850786e72aa23b92862f9f1635b0de506fe206",
+  "skillSources": {
+    "finance-sentiment": "plugins/data-providers/skills/finance-sentiment/SKILL.md",
+    "fintel-data": "plugins/data-providers/skills/fintel-data/SKILL.md",
+    "hormuz-strait": "plugins/data-providers/skills/hormuz-strait/SKILL.md",
+    "hyperliquid-reader": "plugins/data-providers/skills/hyperliquid-reader/SKILL.md",
+    "tradingview-mcp": "plugins/data-providers/skills/tradingview-mcp/SKILL.md",
+    "tradingview-reader": "plugins/data-providers/skills/tradingview-reader/SKILL.md",
+    "company-valuation": "plugins/market-analysis/skills/company-valuation/SKILL.md",
+    "earnings-preview": "plugins/market-analysis/skills/earnings-preview/SKILL.md",
+    "earnings-recap": "plugins/market-analysis/skills/earnings-recap/SKILL.md",
+    "estimate-analysis": "plugins/market-analysis/skills/estimate-analysis/SKILL.md",
+    "etf-premium": "plugins/market-analysis/skills/etf-premium/SKILL.md",
+    "options-payoff": "plugins/market-analysis/skills/options-payoff/SKILL.md",
+    "saas-valuation-compression": "plugins/market-analysis/skills/saas-valuation-compression/SKILL.md",
+    "sepa-strategy": "plugins/market-analysis/skills/sepa-strategy/SKILL.md",
+    "stock-correlation": "plugins/market-analysis/skills/stock-correlation/SKILL.md",
+    "stock-liquidity": "plugins/market-analysis/skills/stock-liquidity/SKILL.md",
+    "yfinance-data": "plugins/market-analysis/skills/yfinance-data/SKILL.md",
+    "skill-creator": "plugins/skill-creator/skills/skill-creator/SKILL.md",
+    "discord-reader": "plugins/social-readers/skills/discord-reader/SKILL.md",
+    "linkedin-reader": "plugins/social-readers/skills/linkedin-reader/SKILL.md",
+    "opencli-reader": "plugins/social-readers/skills/opencli-reader/SKILL.md",
+    "telegram-reader": "plugins/social-readers/skills/telegram-reader/SKILL.md",
+    "twitter-reader": "plugins/social-readers/skills/twitter-reader/SKILL.md",
+    "yc-reader": "plugins/social-readers/skills/yc-reader/SKILL.md",
+    "startup-analysis": "plugins/startup-tools/skills/startup-analysis/SKILL.md",
+    "generative-ui": "plugins/ui-tools/skills/generative-ui/SKILL.md"
+  }
+}

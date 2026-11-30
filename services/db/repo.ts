@@ -366,21 +366,6 @@ export function setRunPluginIds(id: string, pluginIds: string[]): void {
   getSqlite().prepare("UPDATE analysis_runs SET plugin_ids = ? WHERE id = ?").run(toJson(pluginIds), id);
 }
 
-/** Alert rules that predate the plugins column — including the empty-array
- *  rows an older backfill pass wrote before agent-id mapping existed. */
-export function listAlertRulesMissingPlugins(): { id: string; skill_ids: string[] | null; agent_id: string | null }[] {
-  return getSqlite()
-    .prepare(
-      "SELECT id, skill_ids, agent_id FROM alert_rules WHERE plugin_ids IS NULL OR (plugin_ids = '[]' AND agent_id IS NOT NULL AND agent_id != '')",
-    )
-    .all()
-    .map((r: any) => ({ ...r, skill_ids: fromJson<string[] | null>(r.skill_ids, null) })) as any;
-}
-
-export function setAlertRulePluginIds(id: string, pluginIds: string[]): void {
-  getSqlite().prepare("UPDATE alert_rules SET plugin_ids = ? WHERE id = ?").run(toJson(pluginIds), id);
-}
-
 /** Fail every PENDING/RUNNING row (in-process runs die with the process). */
 export function failStaleRunRows(error: string, olderThanMs: number): void {
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
@@ -392,134 +377,146 @@ export function failStaleRunRows(error: string, olderThanMs: number): void {
     .run(error, now(), olderThanMs, cutoff);
 }
 
-// ── Alert rules (a rule watches one symbol on a cadence) ────────────────────
+// ── Cron jobs (a payload on a schedule) ─────────────────────────────────────
+// State lives on the row: next run, run reservation, last-run outcome and
+// the failure streak the backoff ladder reads.
 
-export interface AlertRuleRow {
+export interface CronJobRow {
   id: string;
   user_id: string;
-  symbol: string;
-  share_name: string;
-  source: string;
-  agent_id: string | null;
-  model: string | null;
-  system_prompt: string | null;
-  skill_ids: string[] | null;
-  plugin_ids: string[] | null;
-  max_steps: number | null;
-  max_tokens: number | null;
-  time: string;
-  timezone: string;
-  frequency: string;
-  start_date: string | null;
-  last_fired_date: string | null;
-  last_run_id: string | null;
   enabled: number;
+  schedule_kind: string;
+  schedule_json: string;
+  payload_kind: string;
+  payload_json: string;
+  next_run_at_ms: number | null;
+  running_at_ms: number | null;
+  last_run_at_ms: number | null;
+  last_status: string | null;
+  last_error: string | null;
+  last_duration_ms: number | null;
+  last_run_id: string | null;
+  consecutive_errors: number;
   created_at: string;
+  updated_at: string;
 }
 
-function alertRuleRowOut(r: any): AlertRuleRow {
-  return { ...r, skill_ids: fromJson(r.skill_ids, null), plugin_ids: fromJson(r.plugin_ids, null) };
-}
-
-export async function insertAlertRuleRow(row: Record<string, any>): Promise<AlertRuleRow> {
-  const r: Record<string, any> = { ...row, skill_ids: toJson(row.skill_ids ?? null), plugin_ids: toJson(row.plugin_ids ?? null) };
+export function insertCronJobRow(row: Record<string, any>): CronJobRow {
+  const r: Record<string, any> = { ...row };
   if (!r.id) r.id = randomUUID();
   if (!r.created_at) r.created_at = now();
+  if (!r.updated_at) r.updated_at = now();
   const cols = Object.keys(r);
   getSqlite()
-    .prepare(`INSERT INTO alert_rules (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+    .prepare(`INSERT INTO cron_jobs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
     .run(...cols.map((c) => (r as Record<string, unknown>)[c] as SQLInputValue));
-  const out = getSqlite().prepare("SELECT * FROM alert_rules WHERE id = ?").get(r.id) as any;
-  return alertRuleRowOut(out);
+  return getSqlite().prepare("SELECT * FROM cron_jobs WHERE id = ?").get(r.id) as unknown as CronJobRow;
 }
 
-export async function listAlertRuleRows(userId: string): Promise<AlertRuleRow[]> {
+export function listCronJobRows(userId: string): CronJobRow[] {
   return getSqlite()
-    .prepare("SELECT * FROM alert_rules WHERE user_id = ? ORDER BY created_at DESC")
-    .all(userId)
-    .map(alertRuleRowOut);
+    .prepare("SELECT * FROM cron_jobs WHERE user_id = ? ORDER BY created_at DESC")
+    .all(userId) as unknown as CronJobRow[];
 }
 
-export async function listAllAlertRuleRows(): Promise<AlertRuleRow[]> {
-  return getSqlite().prepare("SELECT * FROM alert_rules").all().map(alertRuleRowOut);
+export function getCronJobRow(id: string): CronJobRow | null {
+  return (getSqlite().prepare("SELECT * FROM cron_jobs WHERE id = ?").get(id) as unknown as CronJobRow | undefined) ?? null;
 }
 
-export async function deleteAlertRuleRow(userId: string, id: string): Promise<void> {
-  getSqlite().prepare("DELETE FROM alert_rules WHERE id = ? AND user_id = ?").run(id, userId);
+export function deleteCronJobRow(userId: string, id: string): void {
+  getSqlite().prepare("DELETE FROM cron_jobs WHERE id = ? AND user_id = ?").run(id, userId);
 }
 
-export async function setAlertRuleEnabled(userId: string, id: string, enabled: boolean): Promise<void> {
-  getSqlite().prepare("UPDATE alert_rules SET enabled = ? WHERE id = ? AND user_id = ?").run(enabled ? 1 : 0, id, userId);
+export function updateCronJobRow(id: string, patch: Record<string, SQLInputValue>): void {
+  const keys = Object.keys(patch);
+  if (!keys.length) return;
+  getSqlite()
+    .prepare(`UPDATE cron_jobs SET ${keys.map((k) => `${k} = ?`).join(", ")}, updated_at = ? WHERE id = ?`)
+    .run(...keys.map((k) => patch[k]), now(), id);
 }
 
-/** Atomic per-day claim: true when this tick won the fire for `date`. */
-export function claimAlertRule(id: string, date: string): boolean {
-  const res = getSqlite()
+/** Jobs due right now: enabled, past their next run, unreserved. */
+export function listDueCronJobRows(nowMs: number): CronJobRow[] {
+  return getSqlite()
     .prepare(
-      "UPDATE alert_rules SET last_fired_date = ? WHERE id = ? AND (last_fired_date IS NULL OR last_fired_date <> ?)",
+      "SELECT * FROM cron_jobs WHERE enabled = 1 AND next_run_at_ms IS NOT NULL AND next_run_at_ms <= ? AND running_at_ms IS NULL",
     )
-    .run(date, id, date);
+    .all(nowMs) as unknown as CronJobRow[];
+}
+
+/** Atomic claim: only one dispatcher may hold a job's reservation. */
+export function reserveCronJob(id: string, atMs: number): boolean {
+  const res = getSqlite()
+    .prepare("UPDATE cron_jobs SET running_at_ms = ?, updated_at = ? WHERE id = ? AND running_at_ms IS NULL")
+    .run(atMs, now(), id);
   return res.changes > 0;
 }
 
-/** Remember which run a rule fired, so completion can become an alert. */
-export function setAlertRuleRun(id: string, runId: string): void {
-  getSqlite().prepare("UPDATE alert_rules SET last_run_id = ? WHERE id = ?").run(runId, id);
+/** Reservations die with the process — boot clears the leftovers, leaving an
+ *  "interrupted by restart" history row so a cut-off fire stays visible
+ *  (the job itself re-fires via the boot tick; this is the receipt). */
+export function clearStaleCronReservations(): void {
+  const db = getSqlite();
+  const stale = db
+    .prepare("SELECT id, user_id, running_at_ms FROM cron_jobs WHERE running_at_ms IS NOT NULL")
+    .all() as unknown as { id: string; user_id: string; running_at_ms: number }[];
+  const nowMs = Date.now();
+  for (const row of stale) {
+    insertCronRunRow({
+      job_id: row.id,
+      user_id: row.user_id,
+      trigger: "schedule",
+      status: "ERROR",
+      started_at_ms: row.running_at_ms,
+      finished_at_ms: nowMs,
+      duration_ms: nowMs - row.running_at_ms,
+      error: "interrupted by restart",
+    });
+  }
+  db.prepare("UPDATE cron_jobs SET running_at_ms = NULL WHERE running_at_ms IS NOT NULL").run();
 }
 
-// ── Alerts (fired verdicts, newest first, until read) ────────────────────────
+// ── Cron runs (history, newest first) ───────────────────────────────────────
 
-export interface AlertRow {
+export interface CronRunRow {
   id: string;
+  job_id: string;
   user_id: string;
-  rule_id: string;
+  trigger: string;
+  status: string;
+  started_at_ms: number;
+  finished_at_ms: number | null;
+  duration_ms: number | null;
+  error: string | null;
   run_id: string | null;
-  symbol: string;
-  share_name: string;
-  agent_name: string | null;
-  verdict: string;
   created_at: string;
-  read_at: string | null;
 }
 
-export async function insertAlertRow(row: Record<string, any>): Promise<AlertRow> {
+export function insertCronRunRow(row: Record<string, any>): void {
   const r: Record<string, any> = { ...row };
   if (!r.id) r.id = randomUUID();
   if (!r.created_at) r.created_at = now();
   const cols = Object.keys(r);
   getSqlite()
-    .prepare(`INSERT INTO alerts (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
+    .prepare(`INSERT INTO cron_runs (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
     .run(...cols.map((c) => (r as Record<string, unknown>)[c] as SQLInputValue));
-  const out = getSqlite().prepare("SELECT * FROM alerts WHERE id = ?").get(r.id) as any;
-  return out as AlertRow;
 }
 
-export async function listAlertRows(userId: string, limit = 50): Promise<AlertRow[]> {
+export function listCronRunRows(jobId: string, limit = 20): CronRunRow[] {
   return getSqlite()
-    .prepare("SELECT * FROM alerts WHERE user_id = ? ORDER BY created_at DESC LIMIT ?")
-    .all(userId, limit) as unknown as AlertRow[];
+    .prepare("SELECT * FROM cron_runs WHERE job_id = ? ORDER BY started_at_ms DESC LIMIT ?")
+    .all(jobId, limit) as unknown as CronRunRow[];
 }
 
-/** Has this run already produced an alert? Failure alerts dedupe on it so a
- *  re-check of the same dead run can't stack copies. */
-export function alertExistsForRun(runId: string): boolean {
-  return !!getSqlite().prepare("SELECT 1 FROM alerts WHERE run_id = ? LIMIT 1").get(runId);
-}
-
-/** The rule's most recent alert verdict — the dedupe key for "changed?" */
-export function lastAlertVerdict(ruleId: string): string | null {
-  const r = getSqlite()
-    .prepare("SELECT verdict FROM alerts WHERE rule_id = ? ORDER BY created_at DESC LIMIT 1")
-    .get(ruleId) as { verdict: string } | undefined;
-  return r?.verdict ?? null;
-}
-
-export async function markAlertRead(userId: string, id: string): Promise<void> {
-  getSqlite().prepare("UPDATE alerts SET read_at = ? WHERE id = ? AND user_id = ? AND read_at IS NULL").run(now(), id, userId);
-}
-
-export async function markAllAlertsRead(userId: string): Promise<void> {
-  getSqlite().prepare("UPDATE alerts SET read_at = ? WHERE user_id = ? AND read_at IS NULL").run(now(), userId);
+/** History cap: keep the newest `keep` rows per job (finalize trims). */
+export function pruneCronRunRows(jobId: string, keep: number): void {
+  getSqlite()
+    .prepare(
+      `DELETE FROM cron_runs WHERE job_id = ? AND id NOT IN (
+         SELECT id FROM cron_runs WHERE job_id = ? ORDER BY started_at_ms DESC, id DESC LIMIT ?
+       )`,
+    )
+    .run(jobId, jobId, keep);
 }
 
 // ── Watchlists ───────────────────────────────────────────────────────────────

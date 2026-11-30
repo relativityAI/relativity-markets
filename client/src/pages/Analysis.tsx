@@ -2,7 +2,8 @@ import { Flex, Text, Spinner, Box } from "@/compat/ui";
 import { useEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AnalysisService, API_BASE, PluginService, TaxonomyService, runPluginLabel, type AlertRuleRow, type GroupDetail, type McpSource, type PluginSummary, type SkillSummary } from "@/db";
+import { AnalysisService, API_BASE, PluginService, TaxonomyService, runPluginLabel, scheduleLabel, type CronJobRow, type GroupDetail, type McpSource, type PluginSummary, type ScheduleSpec, type SkillSummary } from "@/db";
+import { SkillLinks, skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { type RunStep, runProgressPct } from "./shared/RunStatus";
@@ -15,7 +16,7 @@ import { mcpServerState, MCP_STATE_DOT, requiredIssue } from "@/lib/mcp";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Trash2, X } from "lucide-react";
+import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle } from "lucide-react";
 import { toaster } from "@/compat/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
@@ -31,7 +32,6 @@ import {
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { cn, errorCopy } from "@/lib/utils";
-import ScheduleCalendar from "@/components/ScheduleCalendar";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { DateTimePicker, type DateTimeValue, toDateKey } from "./shared/DateTimePicker";
 
@@ -40,49 +40,32 @@ const MAX_POLL_RETRIES = 600;
 type StatusType = "EMPTY" | "PENDING" | "COMPLETED" | "ERROR";
 
 type RunMode = "once" | "scheduled";
-type Frequency = "daily" | "weekly" | "biweekly" | "monthly";
-const FREQ_LABEL: Record<string, string> = { daily: "Daily", weekly: "Weekly", biweekly: "Biweekly", monthly: "Monthly" };
-/** The badge phrase: how the schedule actually reads — "Every Sunday at 9:00 AM",
- *  "Every month on the 22nd at 9:00 AM"… never claims "every day" it doesn't do. */
-function schedulePhrase(s: { frequency: string; time: string; start_date?: string | null }): string {
-    const at = `at ${humanTime(s.time)}`;
-    // start_date pins the weekday (weekly) / day-of-month (monthly) the rule runs on.
-    const start = s.start_date ? new Date(`${s.start_date}T00:00:00Z`) : null;
-    const day = start ? WEEKDAYS[start.getUTCDay()] : null;
-    const dom = start ? start.getUTCDate() : NaN;
-    switch (s.frequency) {
-        case "daily":
-            return `Every day ${at}`;
-        case "weekly":
-            return day ? `Every ${day} ${at}` : `Every week ${at}`;
-        case "biweekly":
-            return day ? `Every 2 weeks on ${day} ${at}` : `Every 2 weeks ${at}`;
-        case "monthly":
-            return Number.isNaN(dom) ? `Every month ${at}` : `Every month on the ${ordinal(dom)} ${at}`;
-        case "weekdays":
-            return `Weekdays ${at}`;
-        case "weekends":
-            return `Weekends ${at}`;
-        case "once":
-            return start ? `Once on ${start.toISOString().slice(0, 10)} ${at}` : `Once ${at}`;
-        default:
-            // Unknown frequency: say it as-is rather than lie with "every day".
-            return `${s.frequency.charAt(0).toUpperCase()}${s.frequency.slice(1)} ${at}`;
-    }
-}
-const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-function ordinal(n: number): string {
-    const s = ["th", "st", "nd", "rd"];
-    const v = n % 100;
-    return n + (s[(v - 20) % 10] || s[v] || s[0]);
-}
-
-/** "09:00" → "9:00 AM" (the badge reads like a person would say it). */
-function humanTime(hhmm: string): string {
-    const [h, m] = hhmm.split(":").map(Number);
-    if (Number.isNaN(h)) return hhmm;
-    return `${h % 12 || 12}:${String(m || 0).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
-}
+/** Which spec shape the picker's preset builds. */
+type ScheduleKind = "cron" | "every" | "at";
+/** Presets in the order an investor thinks about them — each compiles down to
+ *  the same ScheduleSpec the raw field would have written. */
+const SCHEDULE_FREQS = [
+    { id: "trading", label: "Every trading day" },
+    { id: "daily", label: "Daily" },
+    { id: "weekly", label: "Weekly" },
+    { id: "monthly", label: "Monthly" },
+    { id: "once", label: "Once" },
+    { id: "every", label: "Repeat every…" },
+    { id: "cron", label: "Custom" },
+] as const;
+type ScheduleFreq = (typeof SCHEDULE_FREQS)[number]["id"];
+/** Draft validation: a stale/foreign preset id must not leave no chip selected. */
+const FREQ_IDS: ReadonlySet<string> = new Set(SCHEDULE_FREQS.map((f) => f.id));
+/** Week chips — cron's numbering (0 = Sunday). */
+const WEEKDAY_CHIPS = [
+    { i: 1, l: "Mon" },
+    { i: 2, l: "Tue" },
+    { i: 3, l: "Wed" },
+    { i: 4, l: "Thu" },
+    { i: 5, l: "Fri" },
+    { i: 6, l: "Sat" },
+    { i: 0, l: "Sun" },
+];
 
 /** The rows /api/analysis returns for a schedule's last-run verdict. */
 interface ActiveRunRow {
@@ -97,6 +80,10 @@ interface ActiveRunRow {
     started_at?: string | null;
     created_at?: string;
 }
+
+/** The home page's card shell — the run form wears the same one. */
+const CARD_CLS =
+    "rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)]";
 
 /** The header menu on a schedule card — same rounding the watchlist uses. */
 const MENU_CLS = "rounded-[12px] [&_[data-slot=dropdown-menu-item]]:rounded-[8px]";
@@ -119,57 +106,59 @@ function tzLabel(tz: string): string {
  *  the two actions (pause/resume is the primary, delete lives in the menu).
  *  The title link stretches over the whole card, so a click anywhere opens the
  *  run history — buttons and menu sit above it (z-10) and stop at their own
- *  click. `busy` is this rule's action in flight (disabled + aria-busy). */
+ *  click. `busy` is this job's action in flight (disabled + aria-busy).
+ *  Command jobs render the command itself instead of a symbol. */
 function ScheduleCard({
-    rule,
+    job,
     plugins,
     runs,
-    occs,
     now,
     busy,
     onToggle,
     onRunNow,
     onDelete,
 }: {
-    rule: AlertRuleRow;
+    job: CronJobRow;
     plugins: PluginSummary[];
     runs: ActiveRunRow[];
-    occs: { rule_id: string; at: number }[];
     now: number;
     busy: boolean;
     onToggle: () => void;
     onRunNow: () => void;
     onDelete: () => void;
 }) {
-    const name = rule.share_name || rule.symbol;
-    const label = runPluginLabel(rule.plugin_ids, plugins, null) || "Scheduled run";
-    const paused = !rule.enabled;
+    const payload = job.payload;
+    const isAgent = payload.kind === "agentTurn";
+    const name = isAgent ? payload.share_name || payload.symbol : payload.command;
+    // The scheduled skill(s), not the plugin they ship under.
+    const skillIdx = useSkillIndex();
+    const skillIds = isAgent ? payload.skills ?? [] : [];
+    const label = isAgent
+        ? skillLabel(skillIds, skillIdx, runPluginLabel(payload.plugin_ids, plugins, null) || "Scheduled run")
+        : "Command";
+    const paused = !job.enabled;
 
-    // Next / last fire: the occurrence instants the calendars already fetch,
-    // split on now — exact on the rule's own clock, no timezone math here.
-    const times = occs.filter((o) => o.rule_id === rule.id).map((o) => o.at).sort((a, b) => a - b);
-    const nextAt = times.find((t) => t > now);
-    const past = times.filter((t) => t <= now);
-    const lastAt = past[past.length - 1];
-    const fired = Boolean(rule.last_fired_date || rule.last_run_id);
-    const lastRun = rule.last_run_id ? runs.find((r) => r.id === rule.last_run_id) : undefined;
+    // Next / last fire come straight from the persisted scheduler state —
+    // exact on the job's own clock, no timezone math here.
+    const nextAt = job.state.nextRunAtMs;
+    const lastAt = job.state.lastRunAtMs;
+    const fired = Boolean(lastAt);
+    const lastRun = job.state.lastRunId ? runs.find((r) => r.id === job.state.lastRunId) : undefined;
     const lastWord = lastRun
         ? runVerdict(lastRun)?.label ||
           ((lastRun.status || "").toUpperCase() === "ERROR" ? "Failed" : null)
-        : null;
+        : job.state.lastStatus === "ERROR"
+          ? "Failed"
+          : null;
 
-    // This rule's symbol + plugins running right now = the Running state.
-    const running = runs.some(
-        (r) =>
-            (r.status || "").toUpperCase() === "RUNNING" &&
-            r.symbol === rule.symbol &&
-            (!rule.plugin_ids?.length || (r.plugin_ids || []).some((p) => rule.plugin_ids?.includes(p))),
-    );
+    // The engine's reservation is the honest "running" signal.
+    const running = job.state.runningAtMs != null;
     const state = running
         ? { word: "Running", dot: "var(--signal-live)" }
         : paused
           ? { word: "Paused", dot: "var(--ink-tertiary)" }
           : { word: "Active", dot: "var(--signal-positive)" };
+    const tz = job.schedule.kind === "cron" && job.schedule.timezone ? ` (${tzLabel(job.schedule.timezone)})` : "";
 
     return (
         <div
@@ -183,20 +172,38 @@ function ScheduleCard({
             )}
         >
             <div className="flex items-start gap-2.5">
-                <TickerLogo symbol={rule.symbol} size={26} />
+                {isAgent ? (
+                    <TickerLogo symbol={payload.symbol} size={26} />
+                ) : (
+                    <span className="flex size-[26px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)]">
+                        <Terminal className="size-3.5 text-console-ink-2" aria-hidden />
+                    </span>
+                )}
                 <div className="min-w-0 flex-1">
-                    <Link
-                        to={`/analysis?q=${encodeURIComponent(rule.symbol)}`}
-                        className="block truncate font-app-body text-[15px] leading-tight font-normal text-console-ink after:absolute after:inset-0 after:content-[''] hover:text-console-ink"
-                    >
-                        {name}
-                        {rule.symbol && rule.symbol !== name && (
-                            <span className="text-console-ink-3"> · {rule.symbol}</span>
-                        )}
-                    </Link>
+                    {isAgent ? (
+                        <Link
+                            to={`/analysis?q=${encodeURIComponent(payload.symbol)}`}
+                            className="block truncate font-app-body text-[15px] leading-tight font-normal text-console-ink after:absolute after:inset-0 after:content-[''] hover:text-console-ink"
+                        >
+                            {name}
+                            {payload.symbol && payload.symbol !== name && (
+                                <span className="text-console-ink-3"> · {payload.symbol}</span>
+                            )}
+                        </Link>
+                    ) : (
+                        <span className="block truncate font-app-body text-[15px] leading-tight font-normal text-console-ink" title={name}>
+                            {name}
+                        </span>
+                    )}
                     <p className="mt-1 flex min-w-0 items-center gap-1.5 font-app-body text-[12.5px] font-normal text-console-ink-2">
-                        <PluginAvatar plugin={rule.plugin_ids?.[0] || label} size={16} />
-                        <span className="truncate">{label}</span>
+                        <PluginAvatar plugin={isAgent ? payload.plugin_ids?.[0] || label : label} size={16} />
+                        <span className="relative z-10 truncate">
+                            {isAgent && skillIds.length ? (
+                                <SkillLinks ids={skillIds} fallback={label} className="hover:underline" />
+                            ) : (
+                                label
+                            )}
+                        </span>
                     </p>
                 </div>
                 <Badge
@@ -239,8 +246,22 @@ function ScheduleCard({
 
             <Badge className="mt-2.5 max-w-full justify-start bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300">
                 <CalendarDays aria-hidden />
-                <span className="truncate">{schedulePhrase(rule)} ({tzLabel(rule.timezone)})</span>
+                <span className="truncate">{scheduleLabel(job.schedule)}{tz}</span>
             </Badge>
+
+            {/* Dying-job check-engine light: a disabled or exhausted job must
+                never be a silent non-outcome. */}
+            {job.state.consecutiveErrors >= 2 && (
+                <p
+                    className="mt-1 flex items-center gap-1.5 font-app-body text-[12.5px] font-normal text-amber-600 dark:text-amber-400"
+                    title={job.state.lastError ?? undefined}
+                >
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                    <span className="truncate">
+                        {job.state.consecutiveErrors} consecutive failures — {job.state.lastError || "see run history"}
+                    </span>
+                </p>
+            )}
 
             <p className="mt-1 flex flex-wrap items-center gap-x-1.5 font-app-body text-[12.5px] font-normal text-console-ink-2">
                 {fired ? (
@@ -293,22 +314,34 @@ function ScheduleCard({
     );
 }
 
-/** Every field bar wears the entity search bar's chrome: a raised pill with a
- *  soft drop shadow that deepens on focus. `pl-8` leaves room for a leading
- *  icon, matching EntitySearch's icon slot. */
+/** Every field bar wears the entity search bar's chrome: a raised pill, flat
+ *  (no drop shadow). `pl-8` leaves room for a leading icon, matching
+ *  EntitySearch's icon slot. */
 const FIELD_BAR =
     // `!` because Input's own dark:bg-input/30 would otherwise out-rank the
     // raised shade — the bars must read as the entity search bar's colour.
-    "h-8 w-full min-w-0 rounded-full border border-transparent bg-[var(--surface-raised)]! text-sm text-console-ink shadow-[0_8px_24px_rgba(0,0,0,0.14)] outline-none transition-shadow placeholder:text-console-ink-4 focus-visible:ring-0 focus-visible:shadow-[0_8px_24px_rgba(0,0,0,0.3)]";
+    "h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
 const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
 const SELECT_CLS = `${FIELD_BAR} cursor-pointer appearance-none pl-3.5 pr-8 [option]:bg-[var(--surface-raised)] [option]:text-console-ink`;
 /** The skill search bar: the same pill, with the magnifier in EntitySearch's slot. */
 const SKILL_INPUT = `${FIELD_BAR} pr-14 pl-8`;
 /** Panel under a bar — EntitySearch's floating card. */
 const BAR_PANEL =
-    "rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)] shadow-[0_16px_40px_rgba(0,0,0,0.18)]";
+    "rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)]";
 
 /** Field label sitting above its control (label → filled box). */
+/** One totals row in the Scheduled-runs card: big serif number + label. */
+function StatLine({ label, value, color }: { label: string; value: number; color: string }) {
+    return (
+        <div className="flex items-baseline gap-2.5">
+            <span className={`font-[family-name:var(--font-display)] text-[30px] leading-none font-normal tabular-nums ${color}`}>
+                {value}
+            </span>
+            <span className="font-app-body text-[17px] font-normal text-[var(--ink-primary)]">{label}</span>
+        </div>
+    );
+}
+
 function FieldLabel({ children }: { children: ReactNode }) {
     return <div className="mb-1.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">{children}</div>;
 }
@@ -625,17 +658,17 @@ function RunFooter({
     return (
         <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px">
             <Flex align="center" gap={2} minW={0} flex={1}>
-                {status === "EMPTY" && (
+                {status === "EMPTY" && statusLine && (
                     <Text
                         fontSize="12px"
                         fontWeight={300}
-                        color={statusLine ? "var(--ink-secondary)" : "var(--ink-tertiary)"}
+                        color="var(--ink-secondary)"
                         minW={0}
                         overflow="hidden"
                         textOverflow="ellipsis"
                         whiteSpace="nowrap"
                     >
-                        {statusLine || "Select a company to enable the run"}
+                        {statusLine}
                     </Text>
                 )}
                 {status === "PENDING" && (
@@ -714,10 +747,59 @@ function RunFooter({
     );
 }
 
+/* ── New-run draft ────────────────────────────────────────────────────────
+   The form asks for a lot — entity, skills, MCP servers, model, schedule —
+   and none of it should be re-entered after a refresh or a trip around the
+   app. The draft is read once on mount and written back a beat after every
+   change. Only a blank form touches it: /analysis/:id loads a run's own
+   settings and neither reads nor overwrites the draft. */
+const DRAFT_KEY = "relativity:new-run-draft";
+
+type NewRunDraft = {
+    config: { source: string; share: string; shareName: string };
+    pickedStock: { symbol: string; exchange?: string } | null;
+    pickedGroup: GroupDetail | null;
+    model: string;
+    maxSteps: string;
+    maxTokens: string;
+    skills: string[];
+    /** null = never chosen (fall back to the Settings → MCP defaults);
+     *  [] = the user turned every server off. */
+    mcp: string[] | null;
+    runMode: RunMode;
+    sched: {
+        freq: ScheduleFreq;
+        atTime: string;
+        weekdays: number[];
+        monthDay: number;
+        cronExpr: string;
+        everyN: number;
+        everyUnit: "minutes" | "hours" | "days";
+        at: DateTimeValue;
+    };
+};
+
+/** The saved draft — null for a loaded run, a first visit, or a payload we
+ *  can't read (an older shape, private mode, corrupt JSON). */
+function readDraft(id?: string): Partial<NewRunDraft> | null {
+    if (id) return null;
+    try {
+        const raw = localStorage.getItem(DRAFT_KEY);
+        if (!raw) return null;
+        const parsed: unknown = JSON.parse(raw);
+        return parsed && typeof parsed === "object" ? (parsed as Partial<NewRunDraft>) : null;
+    } catch {
+        return null;
+    }
+}
+
 export default function Analysis() {
     const { id } = useParams();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
+    // Re-read when the route gains/loses an id (the same component serves
+    // /new-run and /analysis/:id).
+    const draft = useMemo(() => readDraft(id), [id]);
 
     const [correlationId, setCorrelationId] = useState<string>(id || "");
     const [status, setStatus] = useState<StatusType>("EMPTY");
@@ -742,7 +824,7 @@ export default function Analysis() {
     // `cli.ts --real --symbol --model --max-steps --max-tokens`.
     // Market is fixed to SEC (the CLI's --source default); the persona comes
     // from the server's seeded default agent — the CLI has no --agent either.
-    const [config, setConfig] = useState({
+    const [config, setConfig] = useState(draft?.config ?? {
         source: "SEC",
         share: "",
         shareName: "",
@@ -750,13 +832,13 @@ export default function Analysis() {
 
     // Entity picker dropdown state + the picked stock row's display metadata.
     const [pickerOpen, setPickerOpen] = useState(false);
-    const [pickedStock, setPickedStock] = useState<{ symbol: string; exchange?: string } | null>(null);
+    const [pickedStock, setPickedStock] = useState<{ symbol: string; exchange?: string } | null>(draft?.pickedStock ?? null);
 
-    const [model, setModel] = useState("");
+    const [model, setModel] = useState(draft?.model ?? "");
     const [availableModels, setAvailableModels] = useState<string[]>([]);
     const [modelError, setModelError] = useState<string | null>(null);
-    const [maxSteps, setMaxSteps] = useState("");
-    const [maxTokens, setMaxTokens] = useState("");
+    const [maxSteps, setMaxSteps] = useState(draft?.maxSteps ?? "");
+    const [maxTokens, setMaxTokens] = useState(draft?.maxTokens ?? "");
     // Available plugins — the skill picker searches every plugin's skills.
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     // A failed fetch must not look like "no plugins yet".
@@ -766,11 +848,11 @@ export default function Analysis() {
     // Skills of every plugin, keyed by plugin id — fetched once the list lands.
     const [pluginSkills, setPluginSkills] = useState<Record<string, SkillSummary[]>>({});
     // The run's skills, picked directly — the owning plugins follow the skills.
-    const [selectedSkills, setSelectedSkills] = useState<Set<string>>(new Set());
+    const [selectedSkills, setSelectedSkills] = useState<Set<string>>(() => new Set(draft?.skills ?? []));
     // The picked entity — a stock (config.share = ticker) or a group
     // (config.share = taxonomy key). `pickedGroup` drives the badge, the
     // icon line and the industry-category skill filter; category is inferred.
-    const [pickedGroup, setPickedGroup] = useState<GroupDetail | null>(null);
+    const [pickedGroup, setPickedGroup] = useState<GroupDetail | null>(draft?.pickedGroup ?? null);
     // The picked entity picks the category — a stock is equity, a sector or
     // industry is industry. Nothing picked yet → no category: the badge stays
     // empty and every skill is on offer (disabled ones marked, not hidden).
@@ -798,7 +880,10 @@ export default function Analysis() {
     // can't run instead of filtering them out of the menu.
     // Per-run MCP toggles; default = every configured server enabled.
     const [mcpSources, setMcpSources] = useState<McpSource[]>([]);
-    const [mcpEnabled, setMcpEnabled] = useState<string[]>([]);
+    const [mcpEnabled, setMcpEnabled] = useState<string[]>(() => draft?.mcp ?? []);
+    // True once the server list has landed — until then an empty mcpEnabled
+    // means "not asked yet", not "nothing on", so the draft isn't written yet.
+    const mcpLoaded = useRef(false);
 
     const loadPlugins = useCallback(() => {
         setPluginsError(false);
@@ -817,11 +902,13 @@ export default function Analysis() {
         PluginService.mcpSources()
             .then(({ servers }) => {
                 setMcpSources(servers);
-                // Settings → MCP decides the default; the toggles still change it per run.
-                setMcpEnabled(servers.filter((m) => m.enabled).map((m) => m.name));
+                mcpLoaded.current = true;
+                // Settings → MCP decides the default; the toggles still change it
+                // per run. A restored draft keeps the pick it already had.
+                setMcpEnabled((prev) => (draft?.mcp ? prev : servers.filter((m) => m.enabled).map((m) => m.name)));
             })
             .catch(() => {});
-    }, [loadPlugins]);
+    }, [loadPlugins, draft]);
 
     // Load every plugin's skill list (cached per id; failures cached as empty
     // so a down API can't retry-loop the effect).
@@ -908,16 +995,22 @@ export default function Analysis() {
     // Category changed (stock ↔ group): drop skills whose plugin serves the
     // other category so a stale selection can't ride along. Before an entity is
     // picked there's no category to prune against — nothing gets dropped.
+    // Once every plugin's skill list has landed, ids the directory no longer
+    // knows (a deleted plugin, an old draft) go too — they would ride along into
+    // the payload with no owning plugin to derive plugin_ids from.
+    const skillsReady = plugins.length > 0 && plugins.every((p) => pluginSkills[p.id] !== undefined);
     useEffect(() => {
-        if (!category) return;
+        if (!category && !skillsReady) return;
         setSelectedSkills((prev) => {
             const next = new Set([...prev].filter((id) => {
                 const owner = skillOwner.get(id);
-                return !owner?.agent_category || owner.agent_category === category;
+                if (category && owner?.agent_category && owner.agent_category !== category) return false;
+                if (skillsReady && !owner) return false;
+                return true;
             }));
             return next.size === prev.size ? prev : next;
         });
-    }, [category, skillOwner]);
+    }, [category, skillOwner, skillsReady]);
 
     // /models is already filtered by the user's added API keys.
     useEffect(() => {
@@ -961,32 +1054,127 @@ export default function Analysis() {
         setStatus("ERROR");
     }, []);
     // "New alert" on the workspace opens ?mode=alert — alert mode preselected.
-    const [runMode, setRunMode] = useState<RunMode>(() => (searchParams.get("mode") === "alert" ? "scheduled" : "once"));
-    const [frequency, setFrequency] = useState<Frequency>("daily");
-    const [scheduleAt, setScheduleAt] = useState<DateTimeValue>(() => ({ date: toDateKey(new Date()), time: "09:00" }));
+    // The URL still wins; otherwise the draft's mode comes back.
+    const [runMode, setRunMode] = useState<RunMode>(() =>
+        searchParams.get("mode") === "alert" ? "scheduled" : draft?.runMode === "scheduled" ? "scheduled" : "once",
+    );
+    // Schedule picker: friendly presets → ScheduleSpec. "trading" (weekdays
+    // at 09:00) is the default — the median investor intent — and "Custom"
+    // keeps the raw cron field for anyone who wants it. Everything below
+    // comes back from the draft when there is one.
+    const savedSched = draft?.sched;
+    const [freq, setFreq] = useState<ScheduleFreq>(() =>
+        savedSched?.freq && FREQ_IDS.has(savedSched.freq) ? savedSched.freq : "trading",
+    );
+    const [atTime, setAtTime] = useState(savedSched?.atTime ?? "09:00");
+    const [weekdays, setWeekdays] = useState<number[]>(() => {
+        const d = savedSched?.weekdays;
+        const valid = Array.isArray(d) ? d.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6) : [];
+        return valid.length ? valid : [1, 2, 3, 4, 5];
+    });
+    const [monthDay, setMonthDay] = useState(() => Math.min(31, Math.max(1, Number(savedSched?.monthDay) || 1)));
+    const [cronExpr, setCronExpr] = useState(savedSched?.cronExpr ?? "0 9 * * *");
+    const [everyN, setEveryN] = useState(() => Math.max(1, Number(savedSched?.everyN) || 15));
+    const [everyUnit, setEveryUnit] = useState<"minutes" | "hours" | "days">(() =>
+        savedSched?.everyUnit === "hours" || savedSched?.everyUnit === "days" ? savedSched.everyUnit : "minutes",
+    );
+    // A "Once" date is only useful ahead of us: keep a saved future date,
+    // otherwise today.
+    const [scheduleAt, setScheduleAt] = useState<DateTimeValue>(() => {
+        const today = toDateKey(new Date());
+        const at = savedSched?.at;
+        return { date: at?.date && at.date >= today ? at.date : today, time: at?.time ?? "09:00" };
+    });
+    /** Which spec shape the picked preset builds. */
+    const scheduleKind: ScheduleKind = freq === "every" ? "every" : freq === "once" ? "at" : "cron";
 
-    // ── Scheduled Agents: the alert rules (with CRUD) + what's running now ──
-    const [alertRules, setAlertRules] = useState<AlertRuleRow[]>([]);
-    const [ruleToStop, setRuleToStop] = useState<AlertRuleRow | null>(null);
-    const loadAlertRules = useCallback(() => {
-        AnalysisService.listAlertRules().then((r) => { if (Array.isArray(r)) setAlertRules(r); }).catch(() => {});
+    /** Keep the draft in step with the form. The payload is rebuilt into a ref
+     *  on every render so one debounced write covers every field (a long
+     *  dependency list would only invite a missed one), and a loaded run
+     *  nulls the ref so it never overwrites the draft. */
+    const draftRef = useRef<NewRunDraft | null>(null);
+    draftRef.current = id
+        ? null
+        : {
+              config,
+              pickedStock,
+              // constituents can be hundreds of rows and nothing here reads them.
+              pickedGroup: pickedGroup ? { ...pickedGroup, constituents: [] } : null,
+              model,
+              maxSteps,
+              maxTokens,
+              skills: [...selectedSkills],
+              // Until the server list lands an empty list means "not asked yet".
+              mcp: mcpLoaded.current ? mcpEnabled : null,
+              runMode,
+              sched: { freq, atTime, weekdays, monthDay, cronExpr, everyN, everyUnit, at: scheduleAt },
+          };
+    useEffect(() => {
+        const payload = draftRef.current;
+        if (!payload) return;
+        const t = setTimeout(() => {
+            try {
+                localStorage.setItem(DRAFT_KEY, JSON.stringify(payload));
+            } catch {
+                // Private mode or a full quota: the draft is a convenience,
+                // never a reason for the form to fail.
+            }
+        }, 250);
+        return () => clearTimeout(t);
+    });
+
+    /** The picker's current selection as the engine's schedule shape. Presets
+     *  compile into the cron expression the raw field would have written. */
+    const scheduleFromForm = (): ScheduleSpec => {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        if (freq === "every") {
+            const unitMs = everyUnit === "minutes" ? 60_000 : everyUnit === "hours" ? 3_600_000 : 86_400_000;
+            return { kind: "every", intervalMs: Math.max(1, Number(everyN) || 1) * unitMs };
+        }
+        if (freq === "once") {
+            return { kind: "at", atMs: +new Date(`${scheduleAt.date}T${scheduleAt.time}`) };
+        }
+        if (freq === "cron") {
+            return { kind: "cron", expression: cronExpr.trim() || "0 9 * * *", timezone: tz };
+        }
+        const [hh, mm] = atTime.split(":");
+        const h = Math.min(23, Math.max(0, Number(hh) || 0));
+        const m = Math.min(59, Math.max(0, Number(mm) || 0));
+        const day = Math.min(31, Math.max(1, Number(monthDay) || 1));
+        const days = [...weekdays].sort((a, b) => a - b).join(",") || "1";
+        const expression =
+            freq === "trading"
+                ? `${m} ${h} * * 1-5`
+                : freq === "daily"
+                  ? `${m} ${h} * * *`
+                  : freq === "weekly"
+                    ? `${m} ${h} * * ${days}`
+                    : `${m} ${h} ${day} * *`;
+        return { kind: "cron", expression, timezone: tz };
+    };
+
+    // ── Scheduled Agents: the cron jobs (with CRUD) + what's running now ───
+    const [jobs, setJobs] = useState<CronJobRow[]>([]);
+    const [jobToDelete, setJobToDelete] = useState<CronJobRow | null>(null);
+    const loadJobs = useCallback(() => {
+        AnalysisService.listCronJobs().then((r) => { if (Array.isArray(r)) setJobs(r); }).catch(() => {});
     }, []);
 
     useEffect(() => {
-        loadAlertRules();
+        loadJobs();
         // Every create/delete/enable pokes this event — the list never goes stale.
-        window.addEventListener("alert-rules-changed", loadAlertRules);
-        return () => window.removeEventListener("alert-rules-changed", loadAlertRules);
-    }, [loadAlertRules]);
+        window.addEventListener("cron-jobs-changed", loadJobs);
+        return () => window.removeEventListener("cron-jobs-changed", loadJobs);
+    }, [loadJobs]);
 
-    /** The rule whose pause / run-now is in flight — its card shows the
+    /** The job whose pause / run-now is in flight — its card shows the
      *  spinner and both of its buttons go disabled. */
     const [busyId, setBusyId] = useState<string | null>(null);
 
-    const toggleRule = async (rule: AlertRuleRow) => {
-        setBusyId(rule.id);
+    const toggleJob = async (job: CronJobRow) => {
+        setBusyId(job.id);
         try {
-            await AnalysisService.setAlertRuleEnabled(rule.id, !rule.enabled);
+            await AnalysisService.setCronJobEnabled(job.id, !job.enabled);
         } catch {
             toaster.create({ title: "Couldn't update the schedule", type: "error" });
         } finally {
@@ -994,23 +1182,14 @@ export default function Analysis() {
         }
     };
 
-    /** Run Now: the same POST /analysis the form posts, with the rule's stored
-     *  config — no new endpoint, and the run page opens like any other run. */
-    const runNow = async (rule: AlertRuleRow) => {
-        setBusyId(rule.id);
+    /** Run Now: the manual trigger (cron.run) — dispatched through the engine
+     *  so it lands in the job's history like a scheduled fire. */
+    const runNow = async (job: CronJobRow) => {
+        setBusyId(job.id);
         try {
-            const result = await AnalysisService.runAnalysis({
-                symbol: rule.symbol,
-                source: rule.source,
-                plugin_ids: rule.plugin_ids || [],
-                skills: rule.skill_ids?.length ? rule.skill_ids : undefined,
-                model: rule.model || undefined,
-                system_prompt: rule.system_prompt || undefined,
-                max_steps: rule.max_steps ?? undefined,
-                max_tokens: rule.max_tokens ?? undefined,
-            });
-            if (result?.id) navigate(`/runs/${result.id}`);
-            else toaster.create({ title: "The run could not be started", type: "error" });
+            await AnalysisService.runCronJob(job.id);
+            const name = job.payload.kind === "agentTurn" ? job.payload.share_name || job.payload.symbol : job.payload.command;
+            toaster.create({ title: "Run started", description: name, type: "success" });
         } catch (error) {
             toaster.create({
                 title: "Couldn't run it now",
@@ -1044,25 +1223,6 @@ export default function Analysis() {
         };
         void tick();
         return () => { alive = false; clearTimeout(timer); };
-    }, []);
-
-    // Occurrence instants (last/next fire per rule) for a padded window either
-    // side of today — biweekly is the widest cadence, so 14 days back.
-    const [occs, setOccs] = useState<{ rule_id: string; at: number }[]>([]);
-    useEffect(() => {
-        let alive = true;
-        const fmt = (d: Date) =>
-            `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
-        const load = () => {
-            const from = fmt(new Date(Date.now() - 14 * 86_400_000));
-            const to = fmt(new Date(Date.now() + 60 * 86_400_000));
-            AnalysisService.listOccurrences(from, to)
-                .then((rows) => { if (alive && Array.isArray(rows)) setOccs(rows); })
-                .catch(() => {});
-        };
-        load();
-        window.addEventListener("alert-rules-changed", load);
-        return () => { alive = false; window.removeEventListener("alert-rules-changed", load); };
     }, []);
 
     // "now" for the relative labels: re-render every 30s so "in 5m" stays true.
@@ -1107,37 +1267,38 @@ export default function Analysis() {
         }
     };
 
-    const createAlert = async () => {
+    const createSchedule = async () => {
         if (starting || status !== "EMPTY" || !config.share || !pluginIds.length) return;
 
         setStarting(true);
         setRunError(null);
         try {
-            const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-            await AnalysisService.createAlertRule({
-                symbol: config.share,
-                share_name: config.shareName || config.share,
-                source: config.source,
-                model: model.trim(),
-                plugin_ids: pluginIds,
-                skills: selectedSkillIds,
-                max_steps: maxSteps ? Number(maxSteps) : undefined,
-                max_tokens: maxTokens ? Number(maxTokens) : undefined,
-                frequency,
-                start_date: scheduleAt.date,
-                time: scheduleAt.time,
-                timezone,
+            const schedule = scheduleFromForm();
+            await AnalysisService.createCronJob({
+                schedule,
+                payload: {
+                    kind: "agentTurn",
+                    symbol: config.share,
+                    share_name: config.shareName || config.share,
+                    source: config.source,
+                    plugin_ids: pluginIds,
+                    skills: selectedSkillIds,
+                    model: model.trim() || undefined,
+                    max_steps: maxSteps ? Number(maxSteps) : undefined,
+                    max_tokens: maxTokens ? Number(maxTokens) : undefined,
+                    mcp_enabled: mcpEnabled,
+                },
             });
             toaster.create({
-                title: `${FREQ_LABEL[frequency]} schedule created`,
-                description: `${config.shareName || config.share} · from ${scheduleAt.date} at ${scheduleAt.time} (${timezone})`,
+                title: "Schedule created",
+                description: `${config.shareName || config.share} · ${scheduleLabel(schedule)}`,
                 type: "success",
             });
             // Clear the skills so the button disables — a second click
             // can't silently create a duplicate schedule.
             setSelectedSkills(new Set());
         } catch (error) {
-            console.error("Alert error:", error);
+            console.error("Schedule error:", error);
             toaster.create({
                 title: "Couldn't set the schedule",
                 description: errorCopy(error, "The schedule could not be created."),
@@ -1243,7 +1404,12 @@ export default function Analysis() {
         isConfigComplete &&
         selectedSkillIds.length > 0 &&
         !skillsLoading &&
-        (runMode === "once" || (!!scheduleAt.date && !!scheduleAt.time));
+        (runMode === "once" ||
+            (scheduleKind === "at"
+                ? !!scheduleAt.date && !!scheduleAt.time
+                : scheduleKind === "every"
+                  ? Number(everyN) >= 1
+                  : freq !== "cron" || cronExpr.trim().length > 0));
     // One line naming what's still missing while the run button is disabled.
     const runHint = canRunAnalysis
         ? ""
@@ -1255,7 +1421,7 @@ export default function Analysis() {
                     ? "Loading skills…"
                     : "Choose at least one skill";
     const statusLine = config.share
-        ? `${config.shareName || config.share} · ${config.source} · ${runMode === "scheduled" ? `${FREQ_LABEL[frequency]} from ${scheduleAt.date} at ${scheduleAt.time}` : "Single run"}`
+        ? `${config.shareName || config.share} · ${config.source} · ${runMode === "scheduled" ? scheduleLabel(scheduleFromForm()) : "Single run"}`
         : "";
 
     return (
@@ -1284,9 +1450,11 @@ export default function Analysis() {
                 </Box>
             )}
             <Box py={{ base: 4, md: 6 }}>
-                {/* Two columns: the form, and this month's schedule beside it. */}
+                {/* Two columns: this month's schedule on the left, the form on
+                    the right at 70%. `order` swaps them only at lg — stacked
+                    (below lg) the form still comes first in reading order. */}
                 <div className="flex flex-col gap-8 lg:flex-row lg:items-start">
-                <div className="min-w-0 flex-1">
+                <div className="order-2 min-w-0 flex-1 lg:w-[70%] lg:flex-none lg:shrink-0">
                 <AnimatePresence initial={false}>
                     {status === "ERROR" && runError && (
                         <Box
@@ -1306,63 +1474,191 @@ export default function Analysis() {
                     )}
                 </AnimatePresence>
 
-                {/* One flat form: title, quiet sections, action bar — spacing only, no rules. */}
-                <Box>
-                    <div className="px-4 pt-2 pb-1">
-                        <h1 className="rel-run-title font-app-body text-[30px] leading-none font-light tracking-tight">
-                            {"New Run".split("").map((ch, i) => (
-                                <span
-                                    key={i}
-                                    className="rel-run-letter"
-                                    style={{ animationDelay: `${i * 0.1}s` }}
-                                >
-                                    {ch === " " ? "\u00A0" : ch}
-                                </span>
-                            ))}
-                        </h1>
-                    </div>
+                {/* One flat form in the home card's shell: quiet sections,
+                    action bar — spacing only, no rules. */}
+                <Box className={CARD_CLS}>
 
-                    <FormSection>
+                    {/* First section sits flush with the card's top edge: it has
+                        no heading, so it needs none of FormSection's top pad. */}
+                    <>
                         <FormRow label="Mode">
-                            <div className="flex flex-wrap gap-2">
-                                {(["once", "scheduled"] as const).map((m) => (
-                                    <ModeButton
-                                        key={m}
-                                        selected={runMode === m}
-                                        onClick={() => setRunMode(m)}
-                                        testId={m === "scheduled" ? "mode-alert" : undefined}
-                                    >
-                                        {m === "once" ? "Single" : <><Clock className="size-3.5" aria-hidden /> Scheduled</>}
-                                    </ModeButton>
-                                ))}
+                            {/* Two option cards, not chips: each says what it
+                                does for you, and Scheduled carries the
+                                recommendation — recurring runs are the point. */}
+                            <div className="grid gap-2 sm:grid-cols-2">
+                                {([
+                                    { id: "once", title: "Single run", sub: "Analyse once, get one report", icon: Play, accent: "var(--signal-live)", recommended: false },
+                                    { id: "scheduled", title: "Scheduled run", sub: "Set it up once — runs on its own, every trading day", icon: Clock, accent: "var(--signal-caution)", recommended: true },
+                                ] as const).map((m) => {
+                                    const Icon = m.icon;
+                                    const selected = runMode === m.id;
+                                    return (
+                                        <button
+                                            key={m.id}
+                                            type="button"
+                                            aria-pressed={selected}
+                                            onClick={() => setRunMode(m.id)}
+                                            data-testid={m.id === "scheduled" ? "mode-alert" : undefined}
+                                            className={cn(
+                                                "cursor-pointer rounded-[8px] border px-3 py-2.5 text-left transition-colors",
+                                                !selected && "hover:[background-color:var(--surface-raised-hover)]",
+                                            )}
+                                            style={{
+                                                borderColor: selected ? m.accent : "var(--hairline)",
+                                                backgroundColor: selected
+                                                    ? `color-mix(in srgb, ${m.accent} 12%, transparent)`
+                                                    : undefined,
+                                            }}
+                                        >
+                                            <span className="flex items-center gap-2">
+                                                <Icon size={15} style={{ color: selected ? m.accent : "var(--ink-primary)" }} aria-hidden />
+                                                <span className="text-[14px] font-normal text-[var(--ink-primary)]">{m.title}</span>
+                                                {m.recommended && (
+                                                    <span
+                                                        className="rounded-full px-1.5 py-0.5 text-[10px] font-normal"
+                                                        style={{
+                                                            color: "var(--signal-caution-text)",
+                                                            background: "color-mix(in srgb, var(--signal-caution) 16%, transparent)",
+                                                        }}
+                                                    >
+                                                        Recommended
+                                                    </span>
+                                                )}
+                                            </span>
+                                            <span className="mt-1 block text-[12px] font-normal text-[var(--ink-primary)]">{m.sub}</span>
+                                        </button>
+                                    );
+                                })}
                             </div>
                         </FormRow>
                         {runMode === "scheduled" && (
                             <FormRow label="Schedule">
-                                {/* Frequency + first check side by side, like the modal's two-up schedule. */}
-                                <div className="grid gap-3 sm:grid-cols-2">
-                                <div className="relative">
-                                    <select
-                                        value={frequency}
-                                        onChange={(e) => setFrequency(e.target.value as Frequency)}
-                                        aria-label="Frequency"
-                                        data-testid="run-frequency"
-                                        className={SELECT_CLS}
-                                    >
-                                        {(["daily", "weekly", "biweekly", "monthly"] as const).map((f) => (
-                                            <option key={f} value={f}>{FREQ_LABEL[f]}</option>
-                                        ))}
-                                    </select>
-                                    <ChevronDown
-                                        className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
-                                        aria-hidden
-                                    />
+                                {/* Presets first — what an investor means, not
+                                    how cron reads. Every preset stores the same
+                                    cron the raw field would have written. */}
+                                <div className="flex flex-wrap gap-1.5">
+                                    {SCHEDULE_FREQS.map((f) => (
+                                        <ModeButton
+                                            key={f.id}
+                                            selected={freq === f.id}
+                                            onClick={() => setFreq(f.id)}
+                                            testId={f.id === "cron" ? "run-schedule-kind" : undefined}
+                                        >
+                                            {f.label}
+                                        </ModeButton>
+                                    ))}
                                 </div>
-                                    <DateTimePicker value={scheduleAt} onChange={setScheduleAt} />
+
+                                <div className="flex flex-wrap items-center gap-2">
+                                    {(freq === "trading" || freq === "daily" || freq === "weekly" || freq === "monthly") && (
+                                        <>
+                                            <div className="w-32 shrink-0">
+                                                <input
+                                                    type="time"
+                                                    value={atTime}
+                                                    onChange={(e) => setAtTime(e.target.value)}
+                                                    aria-label="Time of day"
+                                                    data-testid="run-schedule-time"
+                                                    className={FIELD_INPUT}
+                                                />
+                                            </div>
+                                            {freq === "weekly" && (
+                                                <div className="flex flex-wrap gap-1">
+                                                    {WEEKDAY_CHIPS.map((d) => (
+                                                        <button
+                                                            key={d.i}
+                                                            type="button"
+                                                            aria-pressed={weekdays.includes(d.i)}
+                                                            onClick={() =>
+                                                                setWeekdays((prev) =>
+                                                                    prev.includes(d.i)
+                                                                        ? prev.length > 1
+                                                                            ? prev.filter((w) => w !== d.i)
+                                                                            : prev
+                                                                        : [...prev, d.i],
+                                                                )
+                                                            }
+                                                            className={cn(
+                                                                "cursor-pointer rounded-[6px] border px-2 py-1 font-app-body text-[12px] font-normal transition-colors",
+                                                                weekdays.includes(d.i)
+                                                                    ? "border-[var(--hairline)] bg-[var(--surface-raised)] text-[var(--ink-primary)]"
+                                                                    : "border-transparent text-[var(--ink-primary)] hover:[background-color:var(--surface-raised-hover)]",
+                                                            )}
+                                                        >
+                                                            {d.l}
+                                                        </button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                            {freq === "monthly" && (
+                                                <div className="w-20 shrink-0">
+                                                    <input
+                                                        type="number"
+                                                        min={1}
+                                                        max={31}
+                                                        value={monthDay}
+                                                        onChange={(e) => setMonthDay(Number(e.target.value))}
+                                                        aria-label="Day of month"
+                                                        data-testid="run-month-day"
+                                                        className={FIELD_INPUT}
+                                                    />
+                                                </div>
+                                            )}
+                                        </>
+                                    )}
+                                    {freq === "once" && <DateTimePicker value={scheduleAt} onChange={setScheduleAt} />}
+                                    {freq === "every" && (
+                                        <div className="flex gap-2">
+                                            <div className="w-24 shrink-0">
+                                                <input
+                                                    type="number"
+                                                    min={1}
+                                                    value={everyN}
+                                                    onChange={(e) => setEveryN(Number(e.target.value))}
+                                                    aria-label="Interval amount"
+                                                    data-testid="run-every-n"
+                                                    className={FIELD_INPUT}
+                                                />
+                                            </div>
+                                            <div className="relative w-36 shrink-0">
+                                                <select
+                                                    value={everyUnit}
+                                                    onChange={(e) => setEveryUnit(e.target.value as "minutes" | "hours" | "days")}
+                                                    aria-label="Interval unit"
+                                                    data-testid="run-every-unit"
+                                                    className={SELECT_CLS}
+                                                >
+                                                    <option value="minutes">minutes</option>
+                                                    <option value="hours">hours</option>
+                                                    <option value="days">days</option>
+                                                </select>
+                                                <ChevronDown
+                                                    className="pointer-events-none absolute top-1/2 right-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                                                    aria-hidden
+                                                />
+                                            </div>
+                                        </div>
+                                    )}
+                                    {freq === "cron" && (
+                                        <input
+                                            value={cronExpr}
+                                            onChange={(e) => setCronExpr(e.target.value)}
+                                            placeholder="0 9 * * * — min hour day month weekday"
+                                            aria-label="Cron expression"
+                                            data-testid="run-cron-expression"
+                                            className={FIELD_INPUT}
+                                        />
+                                    )}
+                                </div>
+
+                                {/* Plain-English preview — the same label the
+                                    footer and the calendar already show. */}
+                                <div className="font-app-body text-[12px] font-normal text-[var(--ink-primary)]">
+                                    {scheduleLabel(scheduleFromForm())}
                                 </div>
                             </FormRow>
                         )}
-                    </FormSection>
+                    </>
 
                     <FormSection>
                         {/* Category is inferred from the picked entity — no select.
@@ -1536,9 +1832,8 @@ export default function Analysis() {
                         </FormRow>
                     </FormSection>
 
-                    {/* Schedules don't carry mcp_enabled (alert_rules has no
-                        column), so don't show toggles that would be ignored. */}
-                    {runMode === "once" && (
+                    {/* MCP allowlist is stored on the schedule's payload, so
+                        the toggles apply to scheduled runs too. */}
                     <FormSection title="MCP tools">
                         <FormRow label="Servers">
                             {/* Same shape, side by side; the warning spans both. */}
@@ -1602,7 +1897,6 @@ export default function Analysis() {
                             </div>
                         </FormRow>
                     </FormSection>
-                    )}
 
                     <RunFooter
                         status={status}
@@ -1611,7 +1905,7 @@ export default function Analysis() {
                         canRun={canRunAnalysis && !starting}
                         hint={runHint}
                         scheduled={runMode === "scheduled"}
-                        onRun={runMode === "scheduled" ? createAlert : runAnalysis}
+                        onRun={runMode === "scheduled" ? createSchedule : runAnalysis}
                         onReset={() => {
                             navigate("/new-run");
                             setStatus("EMPTY");
@@ -1683,27 +1977,34 @@ export default function Analysis() {
 
                 {/* ── Scheduled Agents: running + scheduled cards — CRUD for
                     schedules lives here now (the workspace's old rail). ── */}
-                <aside className="w-full lg:w-[560px] lg:shrink-0">
-                    <h2 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                        Scheduled runs
-                    </h2>
-                    <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                        {alertRules.map((s) => (
+                <aside className="order-1 w-full lg:w-auto lg:flex-1">
+                    {/* Totals card — the counts answer "is anything running?"
+                        before the list does. */}
+                    <div className={`${CARD_CLS} px-4 py-3`}>
+                        <div className="text-[15px] font-normal text-[var(--ink-primary)]">Scheduled runs</div>
+                        <div className="mt-3 flex flex-col gap-2.5">
+                            <StatLine label="Total" value={jobs.length} color="text-[var(--primary)]" />
+                            <StatLine label="Enabled" value={jobs.filter((j) => j.enabled).length} color="text-green-600 dark:text-green-400" />
+                            <StatLine label="Disabled" value={jobs.filter((j) => !j.enabled).length} color="text-amber-600 dark:text-amber-400" />
+                        </div>
+                    </div>
+
+                    <div className="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-1">
+                        {jobs.map((s) => (
                             <ScheduleCard
                                 key={s.id}
-                                rule={s}
+                                job={s}
                                 plugins={plugins}
                                 runs={runRows}
-                                occs={occs}
                                 now={now}
                                 busy={busyId === s.id}
-                                onToggle={() => void toggleRule(s)}
+                                onToggle={() => void toggleJob(s)}
                                 onRunNow={() => void runNow(s)}
-                                onDelete={() => setRuleToStop(s)}
+                                onDelete={() => setJobToDelete(s)}
                             />
                         ))}
 
-                        {alertRules.length === 0 && (
+                        {jobs.length === 0 && (
                             <p className="col-span-full rounded-xl border border-dashed border-[color:var(--hairline)] px-4 py-6 text-center font-app-body text-[13px] font-light text-console-ink-3">
                                 Nothing scheduled yet — set the mode to Scheduled and create one from the form.
                             </p>
@@ -1711,28 +2012,23 @@ export default function Analysis() {
                     </div>
 
                     <ConfirmDialog
-                        open={!!ruleToStop}
+                        open={!!jobToDelete}
                         title="Delete schedule?"
-                        message={`The ${FREQ_LABEL[ruleToStop?.frequency ?? "daily"].toLowerCase()} check for ${ruleToStop?.share_name || ruleToStop?.symbol || ""} will stop. This can't be undone.`}
+                        message={`The ${scheduleLabel(jobToDelete?.schedule ?? { kind: "every", intervalMs: 86_400_000 }).toLowerCase()} check for ${
+                            jobToDelete?.payload.kind === "agentTurn"
+                                ? jobToDelete.payload.share_name || jobToDelete.payload.symbol
+                                : jobToDelete?.payload.command || ""
+                        } will stop. This can't be undone.`}
                         confirmLabel="Delete"
-                        onCancel={() => setRuleToStop(null)}
+                        onCancel={() => setJobToDelete(null)}
                         onConfirm={() => {
-                            const target = ruleToStop;
-                            setRuleToStop(null);
+                            const target = jobToDelete;
+                            setJobToDelete(null);
                             if (!target) return;
-                            AnalysisService.deleteAlertRule(target.id)
+                            AnalysisService.deleteCronJob(target.id)
                                 .catch(() => toaster.create({ title: "Couldn't delete the schedule", type: "error" }));
                         }}
                     />
-
-                    {/* Month schedule — the same calendar as the home rail, one
-                        level of detail up. */}
-                    <h2 className="mt-10 font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                        This month
-                    </h2>
-                    <div className="mt-4">
-                        <ScheduleCalendar view="month" />
-                    </div>
                 </aside>
                 </div>
             </Box>

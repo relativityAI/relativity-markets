@@ -27,7 +27,7 @@ import { promptDoc, shouldSaveWorkspace } from "./config.js";
 import { applyVariables, datedPrompt, hasSeriesTool, type SystemPrompt } from "./prompts.js";
 import { sectionContractMarkdown, plotReferenceMarkdown } from "./report/reference.js";
 import { reportStructureOf, type HarnessSkill } from "./skills.js";
-import { pluginSkillsDir } from "./plugins.js";
+import { pluginSkillsDir, stagePluginTools } from "./plugins.js";
 import type { InterruptOn } from "./store.js";
 import type { Budget, TraceEvent } from "./types.js";
 import { friendlyError } from "./types.js";
@@ -384,6 +384,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   if (o.initialWorkspace && Object.keys(o.initialWorkspace).length) {
     hydrateWorkspace(workspaceDir, o.initialWorkspace);
   }
+  stagePluginTools(workspaceDir, o.pluginIds);
   const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
   const agentsPath = join(workspaceDir, "AGENTS.md");
   if (agentsDoc && !existsSync(agentsPath)) {
