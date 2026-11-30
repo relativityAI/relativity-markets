@@ -108,7 +108,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                 <button
                     type="button"
                     data-testid="schedule-datetime"
-                    className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-transparent bg-[var(--surface-raised)] px-3.5 text-sm text-console-ink shadow-[0_8px_24px_rgba(0,0,0,0.14)] outline-none transition-shadow focus-visible:shadow-[0_8px_24px_rgba(0,0,0,0.3)]"
+                    className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-3.5 text-sm text-console-ink outline-none"
                 >
                     <Calendar className="size-4 shrink-0 text-[var(--ink-tertiary)]" aria-hidden />
                     <span className="min-w-0 flex-1 truncate text-left">{summary}</span>

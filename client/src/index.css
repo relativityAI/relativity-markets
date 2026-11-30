@@ -749,6 +749,72 @@ html.dark .sectoral-title {
   --fc-pulse-event: transparent;
 }
 
+/* Home rail: the toolbar (‹ › · title · today) must stay on one line in the
+   narrow right column. v7 mangles class names, so target structure — the
+   toolbar is the first child of the calendar root — and shrink its buttons. */
+.rel-cal--mini > div:first-child,
+.rel-cal--mini > div:first-child > * {
+  flex-wrap: nowrap !important;
+}
+.rel-cal--mini > div:first-child {
+  gap: 6px;
+}
+.rel-cal--mini > div:first-child > * {
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.rel-cal--mini > div:first-child button {
+  height: 30px;
+  min-height: 30px;
+  padding-inline: 8px;
+  font-size: 12px;
+}
+.rel-cal--mini > div:first-child > *:nth-child(2) {
+  flex: 1 1 auto;
+  text-align: center;
+  font-size: 15px;
+}
+
+/* Home rail calendar: collapse the empty time gutter to zero width — NOT
+   display:none, the slot rows take their height from these cells. Four
+   gutter cells are left (v7's hashed classes, pinned FullCalendar):
+   the slot-label cells, the day-header corner, the "Timed" section label and
+   the all-day row's label. Hourly rules drop to a whisper; day separators
+   stay. The white logo plate needs no inversion, so the mono-dark flip is
+   off here. */
+.rel-cal--mini .rel-cal-axis {
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+}
+.rel-cal--mini div:has(> .rel-cal-axis:only-child),
+.rel-cal--mini div:has(> .fc-bx:only-child),
+.rel-cal--mini .fc-eN > .fc-bx:first-child,
+.rel-cal--mini [class*="fc-86"] > :first-child {
+  width: 0 !important;
+  min-width: 0 !important;
+  max-width: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: 0 !important;
+  overflow: hidden !important;
+  white-space: nowrap !important;
+}
+.rel-cal--mini .rel-cal-lane {
+  border-top-color: color-mix(in srgb, var(--hairline) 35%, transparent) !important;
+}
+.rel-cal--mini img[data-mono-dark] {
+  filter: none !important;
+}
+
 /* The calendar sits on the app canvas in both themes, not FullCalendar's white. */
 :root,
 [data-color-scheme="light"] {
@@ -801,23 +867,6 @@ html.dark .sectoral-title {
 /* New Run title: each letter rides the hue cycle on its own delay, so a band
    of colour travels across the word instead of the whole word pulsing in
    lockstep. Every letter is fully opaque ink at the cycle edges. */
-@keyframes rel-letter-hue {
-  0%, 100% { color: var(--ink-primary); }
-  25% { color: color-mix(in srgb, var(--signal-live) 80%, var(--ink-primary)); }
-  50% { color: color-mix(in srgb, var(--signal-positive-text) 80%, var(--ink-primary)); }
-  75% { color: color-mix(in srgb, var(--signal-caution-text) 80%, var(--ink-primary)); }
-}
-.rel-run-title {
-  display: inline-block;
-}
-.rel-run-letter {
-  display: inline-block;
-  animation: rel-letter-hue 2.4s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rel-run-letter { animation: none; color: var(--ink-primary); }
-}
-
 /* The first-watchlist arrow (src/assets/rotated-right-arrow.svg) tinted with
    the surrounding text colour — an <img> can't inherit currentColor, so the
    shape is a mask over a currentColor fill. */

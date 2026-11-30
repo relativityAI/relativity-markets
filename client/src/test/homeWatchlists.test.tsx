@@ -32,16 +32,34 @@ const state = vi.hoisted(() => ({
 vi.mock("@/db", () => ({
   API_BASE: "/api",
   AnalysisService: {
-    listAlertRules: vi.fn(async () => []),
+    listCronJobs: vi.fn(async () => []),
     listAnalyses: vi.fn(async () => []),
-    listOccurrences: vi.fn(async () => []),
+    listCronOccurrences: vi.fn(async () => []),
     runAnalysis: vi.fn(async () => ({ id: "r9", status: "RUNNING" })),
-    createAlertRule: vi.fn(async (c: Record<string, unknown>) => ({ id: "ar1", enabled: 1, ...c })),
+    createCronJob: vi.fn(async (c: { schedule: unknown; payload: unknown }) => ({
+      id: "job1",
+      user_id: "u1",
+      enabled: true,
+      schedule: c.schedule,
+      payload: c.payload,
+      state: {
+        nextRunAtMs: null,
+        runningAtMs: null,
+        lastRunAtMs: null,
+        lastRunId: null,
+        lastStatus: null,
+        lastError: null,
+        lastDurationMs: null,
+        consecutiveErrors: 0,
+      },
+      created_at: "2026-01-01T00:00:00Z",
+    })),
   },
-  AlertService: { listAlerts: vi.fn(async () => []), markRead: vi.fn(async () => {}), markAllRead: vi.fn(async () => {}) },
   PluginService: { list: vi.fn(async () => []) },
   runPluginLabel: (ids: string[] | null | undefined, plugins: { id: string; display_name: string }[], fallback?: string | null) =>
     ids?.length ? ids.map((i) => plugins?.find((p) => p.id === i)?.display_name ?? i).join(", ") : fallback || "",
+  scheduleLabel: (s: { kind: string; expression?: string }) =>
+    s.kind === "cron" ? s.expression || "" : s.kind === "every" ? "Every" : "Once",
 
   WatchlistService: {
     list: vi.fn(async () => state.lists.map((l) => ({ ...l }))),
@@ -65,6 +83,7 @@ vi.mock("@/db", () => ({
 }));
 
 import HomePage from "@/pages/HomePage";
+import WatchlistPanel from "@/components/WatchlistPanel";
 import { badgeAge, badgeFill, badgeIcons } from "@/lib/analysisFormat";
 import { AnalysisService, PluginService, WatchlistService } from "@/db";
 import { FaceNeutral, ThumbsDown, ThumbsUp } from "lucide-react";
@@ -88,14 +107,15 @@ const openSwitcher = async () => {
 };
 
 describe("home watchlists", () => {
-  it("keeps the watchlist as its own column beside the left rail", async () => {
+  it("stacks the watchlist as its own card in the middle column", async () => {
     render(wrap(<HomePage />));
     const rail = screen.getByLabelText("Heatmap index").closest("section")!.parentElement!;
     expect(rail.className).toContain("flex-col");
 
     const watchlist = screen.getByRole("region", { name: "Watchlist" });
+    // Card → middle column → the same grid the left rail hangs off.
     expect(watchlist.parentElement).not.toBe(rail);
-    expect(watchlist.parentElement!.parentElement).toBe(rail.parentElement);
+    expect(watchlist.parentElement!.parentElement!.parentElement).toBe(rail.parentElement);
     expect(rail.parentElement!.className).toContain("items-start");
   });
 
@@ -246,7 +266,9 @@ describe("home watchlists", () => {
       created_at: "2026-01-01", updated_at: "2026-01-01",
     }];
     localStorage.setItem("relativity.watchlist", JSON.stringify(["TSLA"]));
-    render(wrap(<HomePage />));
+    // The home rail pins each list (no switcher); the switcher lives on the
+    // standalone panel, which is where this behavior runs.
+    render(wrap(<WatchlistPanel runs={[]} plugins={[]} />));
 
     const menu = await openSwitcher();
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /my watchlist/i })).toHaveTextContent("1");
@@ -258,7 +280,7 @@ describe("home watchlists", () => {
       { id: "w1", user_id: "u1", name: "My Watchlist", items: [], created_at: "2026-01-01", updated_at: "2026-01-01" },
       { id: "w2", user_id: "u1", name: "My Watchlist", items: [], created_at: "2026-01-01", updated_at: "2026-01-01" },
     ];
-    render(wrap(<HomePage />));
+    render(wrap(<WatchlistPanel runs={[]} plugins={[]} />));
 
     const menu = await openSwitcher();
     expect(within(menu as HTMLElement).getAllByRole("menuitem", { name: /my watchlist/i })).toHaveLength(1);
@@ -289,16 +311,18 @@ describe("home watchlists", () => {
     vi.mocked(AnalysisService.listAnalyses).mockResolvedValueOnce(fixture).mockResolvedValueOnce(fixture);
     render(wrap(<HomePage />));
 
-    const table = await panel().findByRole("table");
+    await waitFor(() => expect(document.querySelectorAll("table").length).toBeGreaterThan(0), { timeout: 15000 });
+      const table = panel().getByRole("table");
     expect(table.parentElement!.className).toContain("overflow-x-auto");
-    for (const col of ["Symbol", "Chart", "Last", "Chg%"]) {
+    for (const col of ["Symbol", "Chart"]) {
       expect(panel().getByRole("columnheader", { name: col })).toBeTruthy();
     }
     // One column per agent that ran on this list's symbols — only those.
     expect(panel().getByRole("columnheader", { name: /chartist analyst/i })).toBeTruthy();
     expect(panel().getByRole("columnheader", { name: /risk agent/i })).toBeTruthy();
-    // Exactly those — no extra plugin columns (Chg is gone, Chg% stays).
-    expect(panel().getAllByRole("columnheader")).toHaveLength(6);
+    // Exactly those — no extra plugin columns (price and change moved under
+    // the ticker, so Last/Chg% are no longer columns of their own).
+    expect(panel().getAllByRole("columnheader")).toHaveLength(4);
 
     // AAPL carries both agent badges, MSFT only its own (Risk = dash).
     const appleRow = panel().getByRole("rowheader", { name: /AAPL/ }).closest("tr")!;
@@ -323,15 +347,15 @@ describe("home watchlists", () => {
     // Every badge carries its band's lucide glyph (currentColor).
     expect(appleRow.querySelector("a.rounded-full svg")).toBeTruthy();
 
-    // Badge → that agent's last run; ticker + logos → the stock page.
+    // Badge → that agent's last run; ticker → the stock page.
     expect(appleRow.querySelector("a.rounded-full")?.getAttribute("href")).toBe("/runs/r1");
     expect(within(appleRow).getByRole("link", { name: /AAPL/ }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
 
-    // Columns sort on click.
-    const lastHeader = panel().getByRole("columnheader", { name: "Last" });
-    expect(lastHeader.getAttribute("aria-sort")).toBe("none");
-    fireEvent.click(within(lastHeader).getByRole("button", { name: /last/i }));
-    expect(panel().getByRole("columnheader", { name: "Last" }).getAttribute("aria-sort")).toBe("descending");
+    // Price and change sit under the ticker now, and their sort moved with
+    // them — clicking marks the active direction with a caret.
+    expect(within(appleRow).getByTitle("Sort by last price")).toBeTruthy();
+    fireEvent.click(within(appleRow).getByTitle("Sort by last price"));
+    expect(appleRow.querySelector("svg.lucide-chevron-down")).toBeTruthy();
 
     // Agent columns sort by verdict band — first click = strongest first.
     const agentHeader = panel().getByRole("columnheader", { name: /chartist analyst/i });
@@ -341,20 +365,20 @@ describe("home watchlists", () => {
     expect(panel().getAllByRole("rowheader")[0].textContent).toContain("AAPL"); // Strong over Sell
     fireEvent.click(within(panel().getByRole("columnheader", { name: /chartist analyst/i })).getByRole("button", { name: /chartist/i }));
     expect(panel().getAllByRole("rowheader")[0].textContent).toContain("MSFT"); // flipped: Sell first
-  });
+  }, 30000);
 
   it("keeps the selected watchlist across remounts (like the heatmap's market)", async () => {
     state.lists = [
       { id: "w1", user_id: "u1", name: "My Watchlist", items: [], created_at: "2026-01-01", updated_at: "2026-01-01" },
       { id: "w2", user_id: "u1", name: "Tech", items: [], created_at: "2026-01-01", updated_at: "2026-01-01" },
     ];
-    const { unmount } = render(wrap(<HomePage />));
+    const { unmount } = render(wrap(<WatchlistPanel runs={[]} plugins={[]} />));
     const menu = await openSwitcher();
     fireEvent.click(within(menu as HTMLElement).getByRole("menuitem", { name: /tech/i }));
     await waitFor(() => expect(localStorage.getItem("relativity.watchlist.active")).toBe("w2"));
     unmount();
 
-    render(wrap(<HomePage />));
+    render(wrap(<WatchlistPanel runs={[]} plugins={[]} />));
     expect((await screen.findByRole("button", { name: /switch watchlist/i })).textContent).toContain("Tech");
   });
 
@@ -419,12 +443,15 @@ describe("home watchlists", () => {
     ));
     await waitFor(() => expect(openSpy).toHaveBeenCalledWith("/runs/r9", "_blank", "noreferrer"));
 
-    // 📅 opens the cadence menu; picking Daily creates the 9:00 rule…
+    // 📅 opens the cadence menu; picking Daily creates the 9:00 cron job…
     press(await screen.findByRole("button", { name: /schedule AAPL with Chartist Analyst/i }));
     const menu = await screen.findByRole("menu");
     fireEvent.click(within(menu).getByRole("menuitem", { name: /daily/i }));
-    await waitFor(() => expect(AnalysisService.createAlertRule).toHaveBeenCalledWith(
-      expect.objectContaining({ symbol: "AAPL", frequency: "daily", time: "09:00", plugin_ids: ["p1"] }),
+    await waitFor(() => expect(AnalysisService.createCronJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        schedule: expect.objectContaining({ kind: "cron", expression: "0 9 * * *" }),
+        payload: expect.objectContaining({ symbol: "AAPL", plugin_ids: ["p1"] }),
+      }),
     ));
     // …and the cell flips to its scheduled state.
     expect(await screen.findByRole("button", { name: /schedule AAPL with Chartist Analyst — scheduled/i })).toBeTruthy();

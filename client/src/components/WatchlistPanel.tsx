@@ -4,10 +4,11 @@ import { motion } from "motion/react";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
 import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, Download, Loader2, Pencil, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
-import { AnalysisService, API_BASE, WatchlistService, runPluginLabel, type AlertRuleRow, type PluginSummary, type WatchlistRow, type WatchlistItem } from "@/db";
+import { AnalysisService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
+import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { badgeAge, badgeFill, badgeIcons, verdictTone } from "@/lib/analysisFormat";
+import { badgeAge, badgeIcons, verdictTone } from "@/lib/analysisFormat";
 import { DropdownItem } from "@/pages/shared/AnalysisControls";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -246,12 +247,12 @@ const ACTION_BTN =
 /** The badge's row-hover sidekicks: ↻ relaunches this agent on this symbol,
  *  📅 sets a cadence (9:00 AM local, starting today). Icons only appear for
  *  agents whose run config we can re-fire (plugin or skill ids). */
-function AgentActions({ row, agent, rule, onScheduled }: {
+function AgentActions({ row, agent, job, onScheduled }: {
     row: RowData;
     agent: Agent;
-    /** This symbol+agent's existing alert rule, when it has one. */
-    rule?: AlertRuleRow;
-    onScheduled: (r: AlertRuleRow) => void;
+    /** This symbol+agent's existing cron job, when it has one. */
+    job?: CronJobRow;
+    onScheduled: (j: CronJobRow) => void;
 }) {
     const navigate = useNavigate();
     const [busy, setBusy] = useState(false);
@@ -281,18 +282,30 @@ function AgentActions({ row, agent, rule, onScheduled }: {
         }
     };
 
+    /** The quick-set cadence as a ScheduleSpec: daily/weekly/monthly are cron
+     *  expressions at 9:00 local; biweekly has no cron shape, so it rides an
+     *  anchored14-day interval. */
+    const scheduleFor = (freq: string): ScheduleSpec => {
+        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const today = new Date();
+        if (freq === "weekly") return { kind: "cron", expression: `0 9 * * ${today.getDay()}`, timezone: tz };
+        if (freq === "monthly") return { kind: "cron", expression: `0 9 ${today.getDate()} * *`, timezone: tz };
+        if (freq === "biweekly") return { kind: "every", intervalMs: 14 * 86_400_000 };
+        return { kind: "cron", expression: "0 9 * * *", timezone: tz };
+    };
+
     const schedule = async (freq: string) => {
         try {
-            const created = await AnalysisService.createAlertRule({
-                symbol: row.symbol,
-                share_name: row.name,
-                source: String(row.source || "SEC").toUpperCase(),
-                plugin_ids: agent.pluginIds || [],
-                skills: agent.skills,
-                frequency: freq,
-                start_date: new Date().toISOString().slice(0, 10),
-                time: "09:00",
-                timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+            const created = await AnalysisService.createCronJob({
+                schedule: scheduleFor(freq),
+                payload: {
+                    kind: "agentTurn",
+                    symbol: row.symbol,
+                    share_name: row.name,
+                    source: String(row.source || "SEC").toUpperCase(),
+                    plugin_ids: agent.pluginIds || [],
+                    skills: agent.skills,
+                },
             });
             onScheduled(created);
             const label = SCHEDULE_FREQS.find(([v]) => v === freq)?.[1] || freq;
@@ -323,21 +336,21 @@ function AgentActions({ row, agent, rule, onScheduled }: {
                 <DropdownMenuTrigger asChild>
                     <button
                         type="button"
-                        aria-label={rule
+                        aria-label={job
                             ? `Schedule ${row.symbol} with ${agent.agent || "agent"} — scheduled`
                             : `Schedule ${row.symbol} with ${agent.agent || "agent"}`}
-                        title={rule ? `Scheduled — ${rule.frequency} at ${rule.time}` : "Schedule"}
+                        title={job ? `Scheduled — ${scheduleLabel(job.schedule)}` : "Schedule"}
                         className={ACTION_BTN}
                     >
-                        {rule
+                        {job
                             ? <CalendarCheck size={14} aria-hidden="true" />
                             : <CalendarClock size={14} aria-hidden="true" />}
                     </button>
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className={`min-w-[190px] ${MENU_CLS}`}>
-                    {rule && (
-                        <div className="px-2.5 py-1.5 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">
-                            Scheduled — {rule.frequency} at {rule.time}
+                    {job && (
+                        <div className="px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-primary)]">
+                            Scheduled — {scheduleLabel(job.schedule)}
                         </div>
                     )}
                     {SCHEDULE_FREQS.map(([value, label]) => (
@@ -354,7 +367,7 @@ function AgentActions({ row, agent, rule, onScheduled }: {
     );
 }
 
-function SortTh({ label, k, sort, onSort, align = "right" }: {
+function SortTh({ label, k, sort, onSort, align = "center" }: {
     label: ReactNode;
     k: SortKey;
     sort: { k: SortKey; dir: 1 | -1 } | null;
@@ -366,12 +379,12 @@ function SortTh({ label, k, sort, onSort, align = "right" }: {
         <th
             scope="col"
             aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
-            className={`py-2 pl-3 ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}
+            className={`py-2 px-2.5 ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}
         >
             <button
                 type="button"
                 onClick={() => onSort(k)}
-                className="inline-flex items-center gap-1.5 font-app-body text-[11px] font-light text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)]"
+                className="inline-flex items-center gap-1.5 font-app-body text-[11px] font-normal text-[var(--ink-primary)] transition-colors hover:text-[var(--ink-primary)]"
             >
                 {label}
                 {on && <ChevronDown size={11} className={sort!.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />}
@@ -388,7 +401,7 @@ const changeColor = (n: number | null) =>
 /** Stock-search result row (shared with the navbar's picker shape). */
 type StockRow = { ticker?: string; SYMBOL?: string; name?: string; NAME?: string; source?: string };
 
-export default function WatchlistPanel({ runs, plugins, page = false }: { runs: any[]; plugins: PluginSummary[]; page?: boolean }) {
+export default function WatchlistPanel({ runs, plugins, page = false, listId }: { runs: any[]; plugins: PluginSummary[]; page?: boolean; listId?: string }) {
     const [lists, setLists] = useState<WatchlistRow[]>([]);
     const [activeId, setActiveId] = useState<string | null>(() => {
         try { return localStorage.getItem(ACTIVE_KEY); } catch { return null; }
@@ -408,17 +421,21 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     /** Highlighted row of the search results — moved with ArrowUp/ArrowDown. */
     const [cursor, setCursor] = useState(-1);
     const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 } | null>(null);
-    /** Alert rules — so a scheduled cell shows its check instead of re-asking. */
-    const [rules, setRules] = useState<AlertRuleRow[]>([]);
+    /** Cron jobs — so a scheduled cell shows its check instead of re-asking. */
+    const [jobs, setJobs] = useState<CronJobRow[]>([]);
+    /** Skill id → name: agent columns read as skills, not plugins. */
+    const skillIdx = useSkillIndex();
     const searchRef = useRef<HTMLDivElement>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const abortRef = useRef<AbortController | null>(null);
 
-    const active = lists.find((l) => l.id === activeId) || lists[0];
+    // `listId` pins one list (the home rail stacks every watchlist); without
+    // it the last-opened list wins.
+    const active = listId ? lists.find((l) => l.id === listId) ?? null : lists.find((l) => l.id === activeId) || lists[0];
 
     useEffect(() => {
-        AnalysisService.listAlertRules()
-            .then((r) => { if (Array.isArray(r)) setRules(r); })
+        AnalysisService.listCronJobs()
+            .then((r) => { if (Array.isArray(r)) setJobs(r); })
             .catch(() => {});
     }, []);
 
@@ -608,7 +625,8 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         const agents: Agent[] = [];
         const seen = new Set<string>();
         for (const r of rs) {
-            const a = runPluginLabel(r.plugin_ids, plugins, null) || r.agent_name || r.agent || "Plugin";
+            const ids = Array.isArray(r.skill_ids) ? r.skill_ids.map(String) : [];
+            const a = skillLabel(ids, skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || r.agent_name || r.agent || "Plugin");
             if (seen.has(a)) continue;
             seen.add(a);
             agents.push({
@@ -758,21 +776,42 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         </button>
                     </div>
                 ) : loading ? (
-                    <div role="status" aria-label="Loading watchlists" className="flex h-8 items-center gap-2 text-[var(--ink-tertiary)]">
+                    <div role="status" aria-label="Loading watchlists" className="flex h-8 items-center gap-2 text-[var(--ink-primary)]">
                         <Loader2 size={16} className="animate-spin" />
-                        <span className="font-app-body text-[13px] font-light">Loading watchlists…</span>
+                        <span className="font-app-body text-[13px] font-normal">Loading watchlists…</span>
+                    </div>
+                ) : listId ? (
+                    // Pinned list (home rail): avatar, name, count under it.
+                    <div className="flex min-w-0 items-center gap-2.5 px-2 py-1">
+                        <ListAvatar seed={active?.id || "watchlist"} size={26} />
+                        <div className="flex min-w-0 flex-col gap-1.5">
+                            <span className="truncate text-[16px] leading-none font-normal text-[var(--ink-primary)]">
+                                {active?.name || "Watchlist"}
+                            </span>
+                            <span className="text-[12px] leading-none font-normal" style={{ color: "var(--gh-blue)" }}>
+                                {active?.items.length ?? 0} stocks
+                            </span>
+                        </div>
                     </div>
                 ) : (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
                                 type="button" aria-label="Switch watchlist" title="Switch watchlist"
-                                className="group flex min-w-0 items-center gap-2 rounded-[8px] px-1.5 py-1 text-left transition-colors hover:bg-[var(--surface-recessed)]"
+                                className="group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1 text-left transition-colors hover:[background-color:var(--surface-raised-hover)]"
                             >
-                                <ListAvatar seed={active?.id || "watchlist"} size={24} />
-                                <span className="truncate font-app-body text-[20px] font-light leading-none text-[var(--ink-primary)]">
-                                    {active?.name || "Watchlist"}
+                                <ListAvatar seed={active?.id || "watchlist"} size={26} />
+                                <span className="flex min-w-0 flex-col gap-1.5">
+                                    <span className="truncate text-[16px] leading-none font-normal text-[var(--ink-primary)]">
+                                        {active?.name || "Watchlist"}
+                                    </span>
+                                    <span className="text-[12px] leading-none font-normal" style={{ color: "var(--gh-blue)" }}>
+                                        {active?.items.length ?? 0} stocks
+                                    </span>
                                 </span>
+                                {/* The title IS the menu trigger — without the
+                                    caret it reads as plain text (the home rail
+                                    keeps the static, caret-less version). */}
                                 <ChevronDown size={15} className="shrink-0 text-[var(--ink-tertiary)] transition-colors group-hover:text-[var(--ink-primary)]" aria-hidden="true" />
                             </button>
                         </DropdownMenuTrigger>
@@ -785,15 +824,15 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                     className="gap-2.5"
                                 >
                                     <ListAvatar seed={l.id} size={20} />
-                                    <span className="min-w-0 flex-1 truncate font-light">{l.name}</span>
-                                    <span className="shrink-0 font-light text-[11px] text-[var(--ink-tertiary)]">{l.items.length}</span>
+                                    <span className="min-w-0 flex-1 truncate font-normal">{l.name}</span>
+                                    <span className="shrink-0 font-normal text-[11px] text-[var(--ink-primary)]">{l.items.length}</span>
                                 </DropdownMenuItem>
                             ))}
                             <DropdownMenuItem onSelect={startCreate} className="gap-2.5">
                                 <span className="flex h-5 w-5 shrink-0 items-center justify-center" aria-hidden="true">
                                     <Plus size={14} />
                                 </span>
-                                <span className="min-w-0 flex-1 truncate font-light">New watchlist</span>
+                                <span className="min-w-0 flex-1 truncate font-normal">New watchlist</span>
                             </DropdownMenuItem>
                         </DropdownMenuContent>
                     </DropdownMenu>
@@ -804,7 +843,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         against the + it is pointing at. */}
                     {showFirstHint && (
                         <span className="rel-hint mr-1.5 flex select-none items-center gap-1 whitespace-nowrap">
-                            <span className="font-app-body text-[13px] font-light text-[var(--ink-tertiary)]">
+                            <span className="font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
                                 add stocks to watchlist
                             </span>
                             <span
@@ -889,10 +928,10 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                     {query.trim() !== "" && (
                         <div id="watchlist-stock-listbox" role="listbox" aria-label="Stock results" className="listbox-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-[280px] w-full overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-canvas)] py-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
                             {searching && (
-                                <div className="px-3 py-2.5 font-[family-name:var(--font-body)] text-xs text-[var(--ink-tertiary)]">Searching…</div>
+                                <div className="px-3 py-2.5 font-[family-name:var(--font-body)] text-xs font-normal text-[var(--ink-primary)]">Searching…</div>
                             )}
                             {!searching && results.length === 0 && (
-                                <div className="px-3 py-2.5 font-[family-name:var(--font-body)] text-xs text-[var(--ink-tertiary)]">
+                                <div className="px-3 py-2.5 font-[family-name:var(--font-body)] text-xs font-normal text-[var(--ink-primary)]">
                                     Nothing matches “{query}”.
                                 </div>
                             )}
@@ -927,10 +966,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                     <table className="w-full min-w-[720px] border-collapse text-left">
                         <thead>
                             <tr className="border-b border-[var(--hairline)]">
-                                <th scope="col" className="py-2 pr-2 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">Symbol</th>
-                                <th scope="col" className="py-2 pr-2 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">Chart</th>
-                                <SortTh label="Last" k="last" sort={sort} onSort={onSort} />
-                                <SortTh label="Chg%" k="pct" sort={sort} onSort={onSort} />
+                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-primary)]">Symbol</th>
+                                <th scope="col" className="py-2 px-2 text-center font-app-body text-[11px] font-normal text-[var(--ink-primary)]">Chart</th>
+                                {/* Last / Chg% are no longer columns: price and
+                                    change sit under the ticker in the Symbol
+                                    cell, which pulls the verdict columns in. */}
                                 {agentColumns.map((name) => (
                                     <SortTh
                                         key={name}
@@ -946,81 +986,122 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                         }
                                     />
                                 ))}
+                                {/* Trailing spacer — it soaks up every spare
+                                    pixel so the real columns stay packed at
+                                    their content width instead of each one
+                                    ballooning to fill the card. Row hairlines
+                                    still span the full width. */}
+                                <td className="w-full p-0" aria-hidden="true" />
                             </tr>
                         </thead>
                         <tbody>
                             {sorted.map((row, i) => {
                                 const q = quoteOf(row);
-                                const latest = row.agents.find((a) => a.verdict);
-                                const dot = badgeFill(latest?.verdict);
                                 return (
                                     <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group border-b border-[var(--hairline)] transition-colors hover:bg-[var(--surface-recessed)]">
-                                        <th scope="row" className="py-2.5 pr-2 align-middle font-light">
-                                            <div className="flex items-center gap-2">
-                                                <Link
-                                                    to={row.href} target="_blank" rel="noreferrer" data-solid=""
-                                                    title={row.name}
-                                                    className="flex min-w-0 items-center gap-2 hover:opacity-80"
-                                                >
-                                                    <FlagLogo source={row.source} size={20} />
-                                                    <TickerLogo symbol={row.symbol} size={30} />
-                                                    <span className="truncate font-app-body text-[17px] font-medium text-[var(--ink-primary)]">
+                                        {/* One block per row: the logo at poster
+                                            size, ticker over price over change
+                                            beside it — the stack is as tall as
+                                            the logo, so the row breathes and the
+                                            verdict columns sit that much closer
+                                            to the eye. */}
+                                        <th scope="row" className="py-3 px-2 text-left align-middle font-normal">
+                                            <div className="flex items-center gap-3">
+                                                <TickerLogo symbol={row.symbol} size={56} />
+                                                <div className="flex min-w-0 flex-col gap-1 leading-tight">
+                                                    <Link
+                                                        to={row.href} target="_blank" rel="noreferrer" data-solid=""
+                                                        title={row.name}
+                                                        className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                    >
                                                         {row.symbol}
-                                                    </span>
-                                                    <span
-                                                        aria-hidden="true"
-                                                        title={latest?.verdict ? `Latest verdict: ${latest.verdict}` : "No runs yet"}
-                                                        className="h-2 w-2 shrink-0 rounded-full"
-                                                        style={{ background: dot }}
-                                                    />
-                                                </Link>
+                                                    </Link>
+                                                    {/* Price and change keep their
+                                                        sort, folded into the row
+                                                        header now that they have
+                                                        no column of their own. */}
+                                                    <button
+                                                        type="button"
+                                                        title="Sort by last price"
+                                                        onClick={() => onSort("last")}
+                                                        className="flex cursor-pointer items-center gap-1.5 text-left font-app-tabular text-[15px] text-[var(--ink-primary)] transition-opacity hover:opacity-70"
+                                                    >
+                                                        {q?.last != null ? fmtLast(q.last) : "—"}
+                                                        {sort?.k === "last" && (
+                                                            <ChevronDown size={11} className={sort.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />
+                                                        )}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        title="Sort by change"
+                                                        onClick={() => onSort("pct")}
+                                                        className="flex cursor-pointer items-center gap-1.5 text-left font-app-tabular text-[13px] transition-opacity hover:opacity-70"
+                                                        style={{ color: changeColor(q?.pct ?? null) }}
+                                                    >
+                                                        {q?.pct != null ? fmtPct(q.pct) : "—"}
+                                                        {sort?.k === "pct" && (
+                                                            <ChevronDown size={11} className={sort.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />
+                                                        )}
+                                                    </button>
+                                                </div>
                                                 <button
                                                     type="button"
                                                     aria-label={`Remove ${row.symbol} from watchlist`}
                                                     title="Remove from watchlist"
                                                     onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
-                                                    className="shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+                                                    className="ml-auto shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
                                                 >
                                                     <X size={16} />
                                                 </button>
                                             </div>
                                         </th>
-                                        <td className="py-2.5 pr-2 align-middle">
-                                            {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-7 w-16" aria-hidden="true" />}
-                                        </td>
-                                        <td className="py-2.5 pl-3 text-right align-middle font-app-tabular text-[15px] text-[var(--ink-primary)]">
-                                            {q?.last != null ? fmtLast(q.last) : "—"}
-                                        </td>
-                                        <td className="py-2.5 pl-3 text-right align-middle font-app-tabular text-[15px]" style={{ color: changeColor(q?.pct ?? null) }}>
-                                            {q?.pct != null ? fmtPct(q.pct) : "—"}
+                                        <td className="py-3 px-2 align-middle">
+                                            <div className="flex justify-center">
+                                                {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-7 w-16" aria-hidden="true" />}
+                                            </div>
                                         </td>
                                         {agentColumns.map((name) => {
                                             const hit = row.agents.find((a) => (a.agent || "Plugin") === name);
-                                            const rule = hit && rules.find((r) =>
-                                                r.enabled !== 0
-                                                && r.symbol === row.symbol
-                                                && (r.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
+                                            const job = hit && jobs.find((j) =>
+                                                j.enabled
+                                                && j.payload.kind === "agentTurn"
+                                                && j.payload.symbol === row.symbol
+                                                && (j.payload.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
                                             const canFire = !!hit && (!!hit.pluginIds?.length || !!hit.skills?.length);
                                             return (
-                                                <td key={name} className="py-2.5 pl-3 align-middle">
-                                                    <div className="flex items-center justify-center gap-1.5">
-                                                        {hit
-                                                            ? <VerdictBadge agent={hit} />
-                                                            : <span className="font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">—</span>}
-                                                        {hit && canFire && (
-                                                            <span className="flex shrink-0 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                                                <td key={name} className="py-3 px-2.5 align-middle">
+                                                    {/* Badge over its actions, both
+                                                        centred: the columns are
+                                                        packed to content width, so
+                                                        side-by-side hover actions
+                                                        would land on top of the
+                                                        badge. The action row's
+                                                        height is reserved in every
+                                                        cell so badges and dashes
+                                                        share one baseline down the
+                                                        column. */}
+                                                    <div className="flex flex-col items-center gap-1">
+                                                        <div className="flex items-center justify-center">
+                                                            {hit
+                                                                ? <VerdictBadge agent={hit} />
+                                                                : <span className="font-app-body text-[11px] font-normal text-[var(--ink-primary)]">—</span>}
+                                                        </div>
+                                                        <span className="flex h-7 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
+                                                            {hit && canFire && (
                                                                 <AgentActions
                                                                     row={row}
                                                                     agent={hit}
-                                                                    rule={rule}
-                                                                    onScheduled={(r) => setRules((prev) => [...prev.filter((x) => x.id !== r.id), r])}
+                                                                    job={job}
+                                                                    onScheduled={(j) => setJobs((prev) => [...prev.filter((x) => x.id !== j.id), j])}
                                                                 />
-                                                            </span>
-                                                        )}
+                                                            )}
+                                                        </span>
                                                     </div>
                                                 </td>
                                             );
                                         })}
+                                        {/* Mirrors the header's spacer column. */}
+                                        <td className="w-full p-0" aria-hidden="true" />
                                     </tr>
                                 );
                             })}

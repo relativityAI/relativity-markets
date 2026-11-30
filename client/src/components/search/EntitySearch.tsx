@@ -502,7 +502,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="h-8 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] shadow-[0_8px_24px_rgba(0,0,0,0.14)] outline-none focus:shadow-[0_8px_24px_rgba(0,0,0,0.3)]"
+                    className="h-8 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] pr-16 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] outline-none"
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {querying && (
@@ -537,7 +537,7 @@ export default function EntitySearch({
                     id={listId}
                     role="listbox"
                     aria-label="Search results"
-                    className="absolute top-[calc(100%+6px)] left-1/2 z-50 max-h-[600px] w-[560px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)] py-2 shadow-[0_16px_40px_rgba(0,0,0,0.18)]"
+                    className="absolute top-[calc(100%+6px)] left-1/2 z-50 max-h-[600px] w-[560px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)] py-2"
                 >
                     {showTabs && (
                         <div className="flex items-center gap-5 border-b border-[var(--hairline)] px-4">

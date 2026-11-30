@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useParams, useSearchParams } from "react-router-dom";
-import { useColorMode } from "@/components/ui/color-mode";
 import { AnalysisService } from "@/db";
 import { verdictInk } from "@/lib/analysisFormat";
 import PluginAvatar from "@/components/shared/PluginAvatar";
+import { SkillLinks, skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
 
 function timeAgo(dateStr?: string): string {
     if (!dateStr) return "";
@@ -17,64 +17,7 @@ function timeAgo(dateStr?: string): string {
     return new Date(dateStr).toLocaleDateString();
 }
 
-/**
- * One TradingView embed. The script reads its own text as config and React
- * never executes injected <script>s, so build it imperatively — same
- * StrictMode guard as the homepage heatmap (the embed crashes if detached
- * before it runs).
- */
-function TvWidget({ src, config, className }: { src: string; config: Record<string, unknown>; className?: string }) {
-    const boxRef = useRef<HTMLDivElement>(null);
-    const pendingRef = useRef<HTMLScriptElement | null>(null);
-    const { colorMode } = useColorMode();
-    const cfg = JSON.stringify(config);
-
-    useEffect(() => {
-        const box = boxRef.current;
-        if (!box) return;
-        let dead = false;
-        const inject = () => {
-            if (dead) return;
-            box.replaceChildren();
-            const holder = document.createElement("div");
-            holder.className = "tradingview-widget-container__widget";
-            holder.style.height = "100%";
-            const script = document.createElement("script");
-            script.type = "text/javascript";
-            script.async = true;
-            script.src = src;
-            script.textContent = JSON.stringify({
-                locale: "en",
-                colorTheme: colorMode === "dark" ? "dark" : "light",
-                isTransparent: false,
-                width: "100%",
-                height: "100%",
-                ...JSON.parse(cfg),
-            });
-            pendingRef.current = script;
-            const settled = () => { if (pendingRef.current === script) pendingRef.current = null; };
-            script.addEventListener("load", settled, { once: true });
-            script.addEventListener("error", settled, { once: true });
-            box.append(holder, script);
-        };
-        const pending = pendingRef.current;
-        if (pending) {
-            pending.addEventListener("load", inject, { once: true });
-            pending.addEventListener("error", inject, { once: true });
-        } else {
-            inject();
-        }
-        return () => { dead = true; };
-    }, [src, cfg, colorMode]);
-
-    return (
-        <div className={`overflow-hidden bg-[var(--surface-canvas)] ${className ?? ""}`}>
-            <div ref={boxRef} className="tradingview-widget-container h-full w-full" />
-        </div>
-    );
-}
-
-const EMBED = (name: string) => `https://s3.tradingview.com/external-embedding/embed-widget-${name}.js`;
+import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 
 export default function Stock() {
     const { symbol = "" } = useParams();
@@ -94,13 +37,16 @@ export default function Stock() {
     }, [symbol, source]);
 
     // Latest real run per agent for this ticker, newest first.
+    const skillIdx = useSkillIndex();
     const agentRuns = (runs?.key === `${symbol}|${source}` ? runs.rows : [])
         .filter((r) => r.symbol === symbol
             && (!source || !r.source || String(r.source).toUpperCase() === source.toUpperCase()))
         .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
     const seenAgents = new Set<string>();
     const visibleRuns = agentRuns.filter((r) => {
-        const name = r.agent_name || r.agent || "Plugin";
+        // One card per skill (fallback: the legacy agent label).
+        const ids = runSkillIds(r);
+        const name = skillLabel(ids, skillIdx, r.agent_name || r.agent || "Plugin");
         if (seenAgents.has(name)) return false;
         seenAgents.add(name);
         return true;
@@ -183,7 +129,8 @@ export default function Stock() {
                                     {runs == null ? "" : `No runs for ${symbol} yet.`}
                                 </p>
                             ) : visibleRuns.map((r) => {
-                                const agent = r.agent_name || r.agent || "Plugin";
+                                const ids = runSkillIds(r);
+                                const agent = skillLabel(ids, skillIdx, r.agent_name || r.agent || "Plugin");
                                 const verdict = r.verdict || r.status || "Run";
                                 const runId = r.id || r.analysis_id;
                                 return (
@@ -194,10 +141,12 @@ export default function Stock() {
                                         className="agent-cell flex items-center gap-3 p-4 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                     >
                                         <span className="agent-cell-body flex min-w-0 flex-1 items-center gap-4">
-                                            <PluginAvatar plugin={agent} size={64} />
+                                            <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={64} />
                                             <span className="min-w-0 flex-1">
                                                 <span className="flex items-baseline gap-3">
-                                                    <span className="min-w-0 truncate font-[family-name:var(--font-display)] text-[24px] leading-tight font-normal text-[var(--ink-primary)]">{agent}</span>
+                                                    <span className="min-w-0 truncate font-[family-name:var(--font-display)] text-[24px] leading-tight font-normal text-[var(--ink-primary)]">
+                                                        <SkillLinks ids={ids} fallback={agent} />
+                                                    </span>
                                                     <span className="ml-auto shrink-0 font-[family-name:var(--font-display)] text-[34px] leading-none font-medium" style={{ color: verdictInk(verdict) ?? "var(--ink-secondary)" }}>
                                                         {verdict}
                                                     </span>
