@@ -8,6 +8,7 @@
   ],
   "overrides": {
     "@opentelemetry/api": "^1.10.0",
+    "cross-spawn": "^7.1.0",
     "@assistant-ui/tap": "0.9.19",
     "@assistant-ui/react": {
       "@assistant-ui/store": "0.2.14",
