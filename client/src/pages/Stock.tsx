@@ -21,10 +21,6 @@ function timeAgo(dateStr?: string): string {
     return new Date(dateStr).toLocaleDateString();
 }
 
-/** The new-run page's card shell (same const in Analysis.tsx / HomePage.tsx). */
-const CARD_CLS =
-    "rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)]";
-
 /** Icon-only control: its name on an instant hover popup — the home rail's
  *  radix Tooltip (delayDuration 0) pattern. */
 function IconTip({ label, trigger }: { label: string; trigger: ReactNode }) {
@@ -190,7 +186,7 @@ export default function Stock() {
                         {/* Header card — the new-run page's totals card: count
                             in a chip, the three actions as icon buttons with
                             instant hover popups. */}
-                        <div className={`${CARD_CLS} flex items-center justify-between gap-3 px-4 py-3`}>
+                        <div className="flex items-center justify-between gap-3 rounded-[8px] bg-[var(--surface-floating)] px-4 py-3">
                             <h2 className="flex min-w-0 items-center gap-2 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)]">
                                 Agent runs
                                 <span

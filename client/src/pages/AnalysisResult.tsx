@@ -437,6 +437,17 @@ export default function AnalysisResult() {
         }
     };
 
+    /** The failed-run Resume: continue the same run from its checkpoint — one
+     *  bounded "write the report now" round that keeps everything gathered. */
+    const resumeRun = async () => {
+        try {
+            await AnalysisService.resumeAnalysis(id!);
+            reload();
+        } catch (e: any) {
+            toaster.create({ title: "Couldn't resume the run", description: e?.message, type: "error" });
+        }
+    };
+
     // U4: the Report tab is not populated while a run is in progress.
     const reportAvailable = isComplete;
 
@@ -582,7 +593,7 @@ export default function AnalysisResult() {
     // completed skill-era rows — a canceled run is always harness-era, even
     // if its final write hasn't landed yet.
     if (isRunning || analysis.report_document || statusKey === "canceled" || statusKey === "cancelled") {
-        return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} />;
+        return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} />;
     }
 
     const s = (analysis.status || "").toLowerCase();
@@ -1112,6 +1123,26 @@ function RetryButton({ onRetry }: { onRetry: () => void | Promise<void> }) {
     );
 }
 
+/** The banner's Resume — continues the run from its checkpoint (one bounded
+ *  "write the report now" round) instead of relaunching it from scratch. */
+function ResumeButton({ onResume }: { onResume: () => void | Promise<void> }) {
+    const [resuming, setResuming] = useState(false);
+    return (
+        <Button
+            variant="solid"
+            size="sm"
+            loading={resuming}
+            onClick={() => {
+                if (resuming) return;
+                setResuming(true);
+                void Promise.resolve(onResume()).finally(() => setResuming(false));
+            }}
+        >
+            Resume
+        </Button>
+    );
+}
+
 /** The 6px circle that separates items on the report identity line. */
 function IdDot() {
     return (
@@ -1129,7 +1160,7 @@ function IdDot() {
     );
 }
 
-function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void> }) {
+function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void> }) {
     // The canvas snapshot is the document of record while a run is live; a row
     // whose canvas never flushed (a retry, or an older harness) only carries
     // `report` — render that instead of an empty hero.
@@ -1348,6 +1379,12 @@ function HarnessRunView({ run, onRetry }: { run: any; tags?: string[]; onRetry?:
                                 <Text fontSize="12.5px" color="var(--ink-tertiary)">
                                     Check Settings → API keys, then retry.
                                 </Text>
+                            )}
+                            {/* Resume continues THIS run from its checkpoint
+                                (keeps the gathered evidence and written
+                                sections); Retry relaunches it fresh. */}
+                            {(failed || canceled || issueNotes.some((l) => /before the plan was finished/i.test(l))) && onResume && (
+                                <ResumeButton onResume={onResume} />
                             )}
                             {failed && onRetry && <RetryButton onRetry={onRetry} />}
                         </Flex>

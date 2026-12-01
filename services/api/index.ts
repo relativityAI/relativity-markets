@@ -70,7 +70,7 @@ import {
   type ReportDocument,
   type Verdict,
 } from "../harness/index.js";
-import { abortRun, resumePausedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
+import { abortRun, resumePausedRun, resumeUnfinishedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
 import { startCronService, stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "./cron.js";
 import { extractText } from "./upload.js";
 import multer from "multer";
@@ -257,8 +257,8 @@ app.get("/user/settings", requireAuth, async (req, res) => {
     const llmKeysMasked: Record<string, string> = {};
     if (data.llm_keys_encrypted && typeof data.llm_keys_encrypted === "object") {
       for (const [k, v] of Object.entries(data.llm_keys_encrypted)) {
-        // Legacy orphan: Tavily support is gone — never surface its key.
-        if (k === "tavily") continue;
+        // Tavily is included (masked): the client reads its presence to decide
+        // whether the "add Tavily key" nag should show.
         try {
           const raw = decrypt(v);
           // An empty stored value is not a key — don't mask it into a truthy string.
@@ -506,8 +506,7 @@ app.get("/mcp-sources", requireAuth, async (req, res) => {
 
     // What the run will see: live tools narrowed by the config's allow-list;
     // the static list (allow, else every catalog tool this name prefixes)
-    // only when the probe couldn't reach the server (or, like SearXNG's
-    // liveness check, reached it without a tools/list).
+    // only when the probe couldn't reach the server.
     const toolsFor = (entry: McpSourceConfig, probe: (typeof probes)[string] | undefined) => {
       const live = probe?.status === "up" && probe.tools.length ? probe.tools : null;
       if (!live) {
@@ -802,6 +801,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
     const runId = await startAnalysisRun({
       userId,
       symbol,
+      shareName: body.share_name ? String(body.share_name) : undefined,
       source,
       pluginIds: pluginIds.length ? pluginIds : undefined,
       skillIds,
@@ -821,16 +821,23 @@ app.post("/analysis", requireAuth, async (req, res) => {
 // Human-in-the-loop: apply approval decisions to a paused run and continue it.
 // decisions: one per pending actionRequest, in order —
 //   { type: "approve" } | { type: "reject", message? } | { type: "edit", editedAction: { name, args } }
+// No decisions → nudge-resume a failed/canceled run: the agent gets one
+// bounded "write the report now" round on its existing checkpoint.
 app.post("/analysis/:id/resume", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
+    const runId = String(req.params.id);
     const decisions = req.body?.decisions;
-    if (!Array.isArray(decisions) || !decisions.length) {
-      return res.status(400).json({ error: "decisions array is required (one per pending action request)" });
+    if (Array.isArray(decisions) && decisions.length) {
+      const result = await resumePausedRun(userId, runId, decisions as any[]);
+      if (!result) return res.status(404).json({ error: "Run not found" });
+      res.json({ id: result.runId, status: result.status, document: result.document, errors: result.errors });
+      return;
     }
-    const result = await resumePausedRun(userId, String(req.params.id), decisions as any[]);
-    if (!result) return res.status(404).json({ error: "Run not found" });
-    res.json({ id: result.runId, status: result.status, document: result.document, errors: result.errors });
+    const outcome = await resumeUnfinishedRun(userId, runId);
+    if (outcome === "missing") return res.status(404).json({ error: "Run not found" });
+    if (outcome === "running") return res.status(409).json({ error: "Run is still running — stop it first if you want to resume" });
+    res.json({ ok: true });
   } catch (e: any) {
     console.error("POST /analysis/:id/resume ERROR:", e);
     res.status(503).json({ error: e?.message || "Resume failed" });
@@ -1187,17 +1194,19 @@ app.get("/sources", (_req, res) => {
   res.json(getSources());
 });
 
-// Curated catalog size per provider — the Settings "Models" column.
-// ponytail: curated models.yaml counts only; live-discovered models from a
-// provider's /v1/models aren't counted. Merge /models per keyed provider if
-// the column ever needs to track discovery.
+// Curated catalog per provider — the Settings table's model count line and
+// the model list the key popup shows.
+// ponytail: curated models.yaml only; live-discovered models from a
+// provider's /v1/models aren't included.
 app.get("/models/catalog", (_req, res) => {
   const counts: Record<string, number> = {};
+  const models: Record<string, string[]> = {};
   for (const m of getModels()) {
     const p = m.id.split("/")[0];
     counts[p] = (counts[p] || 0) + 1;
+    (models[p] ||= []).push(m.id);
   }
-  res.json(counts);
+  res.json({ counts, models });
 });
 
 app.get("/models", requireAuth, async (req, res) => {
@@ -1618,7 +1627,7 @@ const server = app.listen(config.port, host, async () => {
   log.info("[api]", `listening on ${host}:${config.port}`);
   log.info(
     "[api]",
-    `config: mode=${config.authMode} db=${config.sqlitePath} yfinanceMcp=${config.mcpYfinanceUrl || "off"} rateLimit=${config.rateLimitPerMin}/min logLevel=${process.env.LOG_LEVEL || "info"}`,
+    `config: mode=${config.authMode} db=${config.sqlitePath} rateLimit=${config.rateLimitPerMin}/min logLevel=${process.env.LOG_LEVEL || "info"}`,
   );
   // Runs execute in-process, so nothing survives a restart: anything left
   // PENDING/RUNNING from a previous process is dead. Clear it, then keep

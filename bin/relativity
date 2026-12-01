@@ -170,10 +170,10 @@ case ${1:-up} in
 
     # Something else already owns :8501 — a local `npm run dev`. Starting the
     # app container would fight it for the port, so bring up only the toolbox
-    # (SearXNG + MCPs) that local dev depends on.
+    # (the TradingView MCP) that local dev depends on.
     if [ -z "$running" ] && listening 8501; then
-      echo "Local dev app detected on $URL — starting the toolbox only (SearXNG + MCPs)."
-      compose up -d searxng searxng-mcp tvmcp yfmcp
+      echo "Local dev app detected on $URL — starting the toolbox only (TradingView MCP)."
+      compose up -d tvmcp
       echo "Toolbox is up. Stop everything with:  relativity stop"
       exit 0
     fi

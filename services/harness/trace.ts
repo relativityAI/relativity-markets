@@ -81,6 +81,7 @@ export class TraceMapper {
       this.stats.tokens += outTok;
       if (inTok > this.stats.peakInput) this.stats.peakInput = inTok;
     }
+    this.usageWatch();
     const text = typeof msg.content === "string" ? msg.content.trim() : textFromBlocks(msg.content);
     if (text && text !== this.lastThoughtText) {
       this.lastThoughtText = text;
@@ -99,7 +100,11 @@ export class TraceMapper {
     const tool = (msg as { name?: string }).name || call?.tool || msg.tool_call_id;
     const durationMs = call ? Date.now() - call.t0 : 0;
     this.pending.delete(msg.tool_call_id);
-    const result = parseResult(msg.content);
+    // The full result rides `artifact` when the evidence guard digested the
+    // in-context copy (the model sees a short head; the harness keeps the
+    // receipts for the trace, the source ledger and chart tokens).
+    const full = (msg as { artifact?: unknown }).artifact ?? msg.content;
+    const result = parseResult(full);
     const status: "ok" | "error" = msg.status === "error" ? "error" : "ok";
     this.push({
       type: "tool_result",
@@ -128,6 +133,41 @@ export class TraceMapper {
   private push(e: TraceEvent): void {
     this.events.push(e);
     this.emit(e);
+  }
+
+  // ── live token burn (milestones, not spam) ────────────────────────────────
+
+  private usageMilestone = 0;
+  private pressureFired = false;
+
+  /** Every 250K cumulative input tokens → one usage row + one visible log
+   *  line; first time a single call's context crosses ~100K → a pressure
+   *  warning. The final tally row is appended by the API layer. */
+  private usageWatch(): void {
+    const STEP = 250_000;
+    while (this.stats.inputTokens >= (this.usageMilestone + 1) * STEP) {
+      this.usageMilestone += 1;
+      this.push({
+        type: "usage",
+        tokensIn: this.stats.inputTokens - this.usageMilestone * STEP + STEP,
+        tokensOut: this.stats.tokens,
+        totalIn: this.stats.inputTokens,
+        peakInput: this.stats.peakInput,
+        steps: this.stats.steps,
+        toolCalls: this.stats.toolCalls,
+      });
+      this.push({
+        type: "log",
+        text: `⚡ Token burn: ${Math.round(this.stats.inputTokens / 1000)}K input tokens used so far (peak context ${Math.round(this.stats.peakInput / 1000)}K across ${this.stats.steps} model calls, ${this.stats.toolCalls} tool calls). Big tool results are digested; keep calls batched and go write once you have enough evidence.`,
+      });
+    }
+    if (!this.pressureFired && this.stats.peakInput >= 100_000) {
+      this.pressureFired = true;
+      this.push({
+        type: "log",
+        text: `🧠 Context pressure: a model call just carried ~${Math.round(this.stats.peakInput / 1000)}K tokens — old tool results are now being cleared from context. Your evidence receipts stay on disk (/evidence/…) and in the workspace; re-read a slice with read_file only if you truly need it.`,
+      });
+    }
   }
 }
 

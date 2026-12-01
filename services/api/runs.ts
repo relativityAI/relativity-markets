@@ -113,6 +113,18 @@ function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInp
 
 /** Harness loop/canvas event → the snake_case fields every UI trace consumer reads. */
 function serverTraceFields(e: any): Omit<TraceRowEvent, "seq" | "ts" | "type" | "key"> {
+  if (e.type === "usage") {
+    return {
+      value: {
+        tokens_in: Math.max(0, Math.round(e.tokensIn ?? 0)),
+        tokens_out: Math.max(0, Math.round(e.tokensOut ?? 0)),
+        total_in: Math.max(0, Math.round(e.totalIn ?? 0)),
+        peak_input: Math.max(0, Math.round(e.peakInput ?? 0)),
+        steps: Math.max(0, Math.round(e.steps ?? 0)),
+        tool_calls: Math.max(0, Math.round(e.toolCalls ?? 0)),
+      },
+    };
+  }
   return {
     text:
       e.type === "canvas_block"
@@ -246,8 +258,9 @@ export async function runHarnessSymbol(
   // compileProfile's budget IS the built-ins (clampBudget({})), so it goes first
   // and must not shadow the config file — that field was silently dead before.
   const budget: Budget = clampBudget({ ...compiled.budget, ...resolved.budget, ...o.budgetOverride });
-  // No wall-clock backstop: maxMs stays off unless a config sets it. Runs end
-  // on the step/token budget or the workspace kill switch (abortRun).
+  // Wall-clock backstop: maxMs defaults to 12 minutes (DEFAULT_BUDGET), which
+  // also arms the run's half/final time-pressure reminders. Runs end on the
+  // wall clock, the step/token budget, or the workspace kill switch (abortRun).
   // Settings → MCP: the user's own servers join the toolbox, the ones they
   // switched off drop out of the default allowlist.
   const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
@@ -313,8 +326,10 @@ export async function runHarnessSymbol(
       const { tools, close, skipped } = await buildRunTools(toolsCfg, process.env, {
         symbol,
         source,
-        // Per-server credentials for keyFrom entries (custom MCP keys).
+        // Per-server credentials for keyFrom entries (custom MCP keys) and
+        // the user's Tavily key (absent → DuckDuckGo search / Jina Reader).
         ...mcpKeyContext(mcpEntries, llmKeys),
+        tavilyKey: llmKeys["tavily"] || undefined,
         mcpEnabled,
       });
       toolsSkipped = skipped;
@@ -405,7 +420,8 @@ export async function runHarnessSymbol(
   const payload = {
     status: stopped ? "CANCELED" : paused ? "RUNNING" : legacyStatus,
     symbol,
-    share_name: symbol,
+    // share_name deliberately absent: the update path must not clobber the
+    // real company name stored at insert with the bare symbol.
     agent_name: label,
     model: modelId,
     source,
@@ -430,6 +446,7 @@ export async function runHarnessSymbol(
     id: runId,
     user_id: userId,
     ...payload,
+    share_name: symbol, // insert path only — updates keep the stored name
     plugin_ids: pluginIds,
     skill_ids: compiled.skills.map((s) => s.id),
     mcp_enabled: o.mcpEnabled ?? null,
@@ -453,6 +470,40 @@ export async function resumePausedRun(
   runId: string,
   decisions: ReviewDecision[],
 ): Promise<HarnessRunResult | null> {
+  return resumeRun(userId, runId, decisions);
+}
+
+/** Resume a failed/canceled run WITHOUT decisions — the result page's Resume
+ *  button. The agent gets one bounded "write the report now" round on the same
+ *  checkpointer thread; evidence already gathered and sections already written
+ *  are kept. Sentinels: "missing" (no row), "running" (still live or paused on
+ *  an interrupt — that row resumes through the decisions flow), "started". */
+export async function resumeUnfinishedRun(
+  userId: string,
+  runId: string,
+): Promise<"missing" | "running" | "started"> {
+  const row = await getRunRow(userId, runId);
+  if (!row) return "missing";
+  if (String(row.status || "") === "RUNNING") return "running";
+  // Flip to RUNNING before launching so a second click hits the 409 while the
+  // resume is in flight; the UI polls the row like a fresh run.
+  await updateRunRow(runId, { status: "RUNNING", updated_at: new Date().toISOString() });
+  void resumeRun(userId, runId, undefined).catch(async (e: any) => {
+    console.error(`resume run ${runId} failed:`, e);
+    await updateRunRow(runId, { status: "ERROR", error: e?.message || "resume failed" }).catch(() => {});
+  });
+  return "started";
+}
+
+/** Shared resume path: rebuild the toolbox + agent on the run's checkpointer
+ *  thread, then apply human decisions (interrupt resumes) or send the
+ *  write-the-report nudge (unfinished resumes), and persist the stitch. */
+async function resumeRun(
+  userId: string,
+  runId: string,
+  decisions?: ReviewDecision[],
+): Promise<HarnessRunResult | null> {
+  const nudged = !decisions?.length;
   const row = await getRunRow(userId, runId);
   if (!row) return null;
   const symbol = String(row.symbol ?? "");
@@ -477,6 +528,7 @@ export async function resumePausedRun(
     symbol,
     source,
     ...mcpKeyContext(mcpEntries, llmKeys),
+    tavilyKey: llmKeys["tavily"] || undefined,
     mcpEnabled: row.mcp_enabled ?? defaultMcpEnabled(mcpEntries, prefs),
   });
   if (skipped.length) {
@@ -505,6 +557,9 @@ export async function resumePausedRun(
       systemPromptName: systemPrompt ?? undefined,
       symbol,
       source,
+      // The previous attempt's stitched report — restored onto the canvas so a
+      // resumed partial run keeps every section it already shipped.
+      initialDocument: (row.report ?? null) as ResumeOptions["initialDocument"],
       onEvent: (e) => {
         const ev = e as any;
         collector.push(ev.type, ev.taskId ?? ev.tool ?? ev.type, serverTraceFields(ev));
@@ -517,11 +572,15 @@ export async function resumePausedRun(
   }
   await collector.flush().catch(() => {});
 
+  // A nudge resume keeps the run's earlier timeline ahead of the new events so
+  // the workspace still tells the whole story; an interrupt resume starts its
+  // trace at the decision point (existing behavior).
+  const priorTrace = nudged && Array.isArray(row.trace) ? row.trace : [];
   const legacyStatus = result.status === "failed" ? "ERROR" : "COMPLETED";
   await updateRunRow(runId, {
     status: legacyStatus,
     report: result.document,
-    trace: [...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
+    trace: [...priorTrace, ...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
     error: result.errors.length ? result.errors.join("\n") : null,
@@ -534,6 +593,8 @@ export async function resumePausedRun(
 export interface StartAnalysisRunOpts {
   userId: string;
   symbol: string;
+  /** Company display name ("NVIDIA") — stored as share_name so list search can match it. */
+  shareName?: string;
   source: string;
   /** Selected plugins (the UI requires ≥1). */
   pluginIds?: string[];
@@ -571,7 +632,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     user_id: o.userId,
     status: "RUNNING",
     symbol: o.symbol,
-    share_name: o.symbol,
+    share_name: o.shareName || o.symbol,
     agent_name: label,
     model: o.model || null,
     source: o.source,

@@ -1,12 +1,13 @@
-import { useEffect, useState, type ReactNode, type ComponentType } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode, type ComponentType } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Clock, Play, Earth, LayoutGrid, CalendarDays } from "lucide-react";
+import { Clock, Play, Earth, LayoutGrid, CalendarDays, ArrowRight, RotateCcwClock } from "lucide-react";
 import { AnalysisService, API_BASE, PluginService, WatchlistService, type CronJobRow, type PluginSummary } from "@/db";
 import sp500Logo from "@/assets/indices/s-and-p-500.svg";
 import nasdaq100Logo from "@/assets/indices/nasdaq-100.svg";
 import sensexLogo from "@/assets/indices/bse-sensex.svg";
 import ScheduleCalendar from "@/components/ScheduleCalendar";
 import WatchlistPanel from "@/components/WatchlistPanel";
+import { TickerLogo } from "@/lib/sourceLogos";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 import { Tooltip } from "radix-ui";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
@@ -224,8 +225,7 @@ function MarketPanel() {
 }
 
 /** Shared card shell: the composer and every watchlist on the home rail. */
-const CARD_CLS =
-    "rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)]";
+const CARD_CLS = "rounded-[8px] bg-[var(--surface-floating)]";
 
 /** Homepage card order for the watchlists — a local layout preference, so it
  *  lives in localStorage rather than a column on the row. Unknown/new ids
@@ -248,6 +248,15 @@ export default function HomePage() {
     // watchlist column); the icon is the toggle.
     const [calOpen, setCalOpen] = useState(false);
     const navigate = useNavigate();
+
+    // Latest runs — the three most recent run symbols (the cluster the navbar
+    // used to carry), now a card beside the run composer. Same sort/filter
+    // the navbar used: newest first, only runs that have a symbol.
+    const latestRuns = runs
+        .filter((r) => r?.symbol)
+        .sort((a, b) => +new Date(b.created_at || 0) - +new Date(a.created_at || 0))
+        .slice(0, 3)
+        .map((r) => ({ id: String(r.id || r.analysis_id || ""), symbol: String(r.symbol) }));
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
     useEffect(() => {
@@ -308,43 +317,84 @@ export default function HomePage() {
 
                     {/* Middle — the run composer, then the watchlists. */}
                     <div className="order-2 flex min-w-0 flex-col gap-4 pb-12">
-                        {/* Start a run — one line: the action on the left, the two
-                            run modes in a segmented button on the right. */}
-                        <div className={`rel-run-cta ${CARD_CLS} flex items-center justify-between gap-3 p-2.5`}>
-                            <button
-                                type="button"
-                                onClick={() => navigate("/new-run")}
-                                className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-[8px] px-1.5 py-1.5 text-left transition-colors hover:[background-color:var(--surface-raised-hover)]"
-                            >
-                                <span className="rel-cta-chip flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--signal-live)] text-white">
-                                    <Play size={20} fill="currentColor" />
-                                </span>
-                                <span className="truncate text-[18px] font-normal text-[var(--ink-primary)]">
-                                    Start a run…
-                                </span>
-                            </button>
-                            {/* Hover fill via arbitrary property, not hover:bg-* —
-                                index.css has a global [class*="hover:bg"] { background:
-                                transparent !important } that kills every hover:bg utility
-                                (that's why the highlight "disappeared"). Neutral token:
-                                darker than the card in light, brighter in dark. */}
-                            {/* Scheduled leads and carries the resting tint —
-                                recurring runs are the point; Single is the
-                                quiet fallback. Both keep the neutral hover. */}
-                            <div className="flex shrink-0 items-center gap-1.5">
-                                <Link
-                                    to="/new-run?mode=alert"
-                                    className="flex cursor-pointer items-center gap-2 rounded-[8px] border border-[color-mix(in_srgb,var(--signal-caution)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-caution)_14%,transparent)] px-3 py-2 text-[14px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                        {/* Composer row — Start a run, and to its right the
+                            latest runs (the cluster the navbar used to carry):
+                            the three most recent symbols, one link to the
+                            past-runs page. The composer keeps the lion's share
+                            (flex-basis 320px, grows); the runs card wraps below
+                            it only when the column is too narrow to share. */}
+                        <div className="flex flex-wrap items-stretch gap-4">
+                            <div className={`rel-run-cta ${CARD_CLS} flex min-w-0 flex-[1_1_320px] items-center justify-between gap-3 p-2.5`}>
+                                <button
+                                    type="button"
+                                    onClick={() => navigate("/new-run")}
+                                    className="flex min-w-0 flex-1 cursor-pointer items-center gap-3 rounded-[8px] px-1.5 py-1.5 text-left transition-colors hover:[background-color:var(--surface-raised-hover)]"
                                 >
-                                    <Clock size={16} style={{ color: "var(--signal-caution)" }} /> Scheduled run
-                                </Link>
-                                <Link
-                                    to="/new-run"
-                                    className="flex cursor-pointer items-center gap-2 rounded-[8px] px-3 py-2 text-[14px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
-                                >
-                                    <Play size={16} style={{ color: "var(--signal-live)" }} /> Single run
-                                </Link>
+                                    <span className="rel-cta-chip flex size-11 shrink-0 items-center justify-center rounded-full bg-[var(--signal-live)] text-white">
+                                        <Play size={20} fill="currentColor" />
+                                    </span>
+                                    <span className="truncate text-[18px] font-normal text-[var(--ink-primary)]">
+                                        Start a run…
+                                    </span>
+                                </button>
+                                {/* Hover fill via arbitrary property, not hover:bg-* —
+                                    index.css has a global [class*="hover:bg"] { background:
+                                    transparent !important } that kills every hover:bg utility
+                                    (that's why the highlight "disappeared"). Neutral token:
+                                    darker than the card in light, brighter in dark. */}
+                                {/* Scheduled leads and carries the resting tint —
+                                    recurring runs are the point; Single is the
+                                    quiet fallback. Both keep the neutral hover. */}
+                                <div className="flex shrink-0 items-center gap-1.5">
+                                    <Link
+                                        to="/new-run?mode=alert"
+                                        className="flex cursor-pointer items-center gap-2 rounded-[8px] bg-[color-mix(in_srgb,var(--signal-caution)_14%,transparent)] px-3 py-2 text-[14px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                                    >
+                                        <Clock size={16} style={{ color: "var(--signal-caution)" }} /> Scheduled run
+                                    </Link>
+                                    <Link
+                                        to="/new-run"
+                                        className="flex cursor-pointer items-center gap-2 rounded-[8px] px-3 py-2 text-[14px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                                    >
+                                        <Play size={16} style={{ color: "var(--signal-live)" }} /> Single run
+                                    </Link>
+                                </div>
                             </div>
+
+                            {/* Latest runs — a history icon plus the three most
+                                recent symbols as an overlapping tile stack,
+                                newest rightmost and on top. Resting = collapsed;
+                                hovering the card fans the tiles apart a little,
+                                navbar data-source style. One link to /runs. */}
+                            {latestRuns.length > 0 && (
+                                <Link
+                                    to="/runs"
+                                    aria-label="Latest runs"
+                                    className={`${CARD_CLS} group/runs relative flex shrink-0 cursor-pointer items-center gap-4 px-4 transition-colors hover:[background-color:var(--surface-raised-hover)]`}
+                                >
+                                    <RotateCcwClock size={24} aria-hidden="true" style={{ color: "var(--ink-primary)" }} />
+                                    <span className="flex items-center">
+                                        {[...latestRuns].reverse().map((r, i) => (
+                                            <span
+                                                key={r.id || i}
+                                                className={`relative flex shrink-0 transition-transform duration-300 ease-in-out delay-150 will-change-transform group-hover/runs:delay-0 group-hover/runs:[transform:translateX(calc((var(--i)_-_1)_*_12px))] ${i > 0 ? "-ml-2" : ""}`}
+                                                style={{ "--i": i } as CSSProperties}
+                                            >
+                                                <TickerLogo symbol={r.symbol} size={40} />
+                                            </span>
+                                        ))}
+                                    </span>
+                                    <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)]">
+                                        <ArrowRight size={14} aria-hidden="true" />
+                                    </span>
+                                    {/* Quick popup on hover/focus — same treatment as
+                                        the navbar's data-source chips: floats below,
+                                        Anek Latin regular. */}
+                                    <span className="pointer-events-none invisible absolute left-1/2 top-full z-40 mt-1.5 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-canvas)] px-2 py-1 font-[family-name:var(--font-body)] text-xs font-normal text-[var(--ink-primary)] opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-all duration-150 group-hover/runs:delay-150 group-hover/runs:visible group-hover/runs:opacity-100 group-focus-within/runs:visible group-focus-within/runs:opacity-100 group-focus-within/runs:delay-0 group-active/runs:visible group-active/runs:opacity-100">
+                                        Latest runs
+                                    </span>
+                                </Link>
+                            )}
                         </div>
 
                         {/* Watchlist — every list in its own card, one below the other.

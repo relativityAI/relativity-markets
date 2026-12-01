@@ -7,6 +7,7 @@
  */
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
+import { Search } from "lucide-react";
 import { Box, Flex, Spinner, Text } from "@/compat/ui";
 import { TaxonomyService, type SectorRow } from "@/db";
 import { FlagLogo } from "@/lib/sourceLogos";
@@ -36,6 +37,8 @@ export default function Sectors() {
     const [market, setMarket] = useState<"NSE" | "SEC">("NSE");
     const [level, setLevel] = useState("sector");
     const [rows, setRows] = useState<SectorRow[] | null>(null);
+    // Client-side filter over whatever the current market + level loaded.
+    const [q, setQ] = useState("");
 
     const levels = Object.values(LEVELS[market]);
     const childWord = levels.find((l) => l.value === level)?.child || "";
@@ -52,10 +55,19 @@ export default function Sectors() {
         setLevel("sector"); // levels differ per market — start at the top
     };
 
+    const needle = q.trim().toLowerCase();
+    const filtered = needle
+        ? (rows || []).filter((s) =>
+              `${s.name} ${s.code || ""} ${s.key || ""}`.toLowerCase().includes(needle)
+          )
+        : rows;
+
     return (
         <Box bg="var(--surface-canvas)" minH="100vh" fontFamily="var(--font-body)">
-            <Box py={{ base: 4, md: 6 }} maxW="1200px" mx="auto" px={4}>
-                <div className="px-2">
+            {/* No max-width/centering/padding of its own — App's wrapper already
+                carries the navbar's 1.5rem gutter, so this page lines up with it. */}
+            <Box py={{ base: 4, md: 6 }}>
+                <div>
                     <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
                         Sectors &amp; Industries
                     </h1>
@@ -65,8 +77,9 @@ export default function Sectors() {
                 </div>
 
                 {/* Market toggle with flags, then the level pills below it —
-                    same pill treatment as the market buttons. */}
-                <div className="mt-5 flex max-w-[560px] flex-col gap-2 px-2">
+                    same pill treatment as the market buttons — and the search
+                    box filtering whatever the current selection loaded. */}
+                <div className="mt-5 flex max-w-[560px] flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                         {MARKETS.map((m) => (
                             <button
@@ -105,6 +118,20 @@ export default function Sectors() {
                             </button>
                         ))}
                     </div>
+                    <div className="relative">
+                        <Search
+                            aria-hidden
+                            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4"
+                        />
+                        <input
+                            type="text"
+                            value={q}
+                            onChange={(e) => setQ(e.target.value)}
+                            placeholder="Search groups…"
+                            aria-label="Search groups"
+                            className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
+                        />
+                    </div>
                 </div>
 
                 {!rows && (
@@ -115,22 +142,22 @@ export default function Sectors() {
                 )}
 
                 {rows && (
-                    <div className="mt-5 grid gap-3 px-2 sm:grid-cols-2 lg:grid-cols-3">
-                        {rows.map((s) => (
+                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                        {(filtered || []).map((s) => (
                             <Link
                                 key={s.key}
                                 to={`/group/${encodeURIComponent(s.key)}`}
                                 data-testid={`sector-card-${s.code}`}
-                                className="group/card rounded-xl border border-[color:var(--hairline)] p-4 transition-colors hover:bg-[color-mix(in_srgb,var(--ink-primary)_4%,transparent)]"
+                                className="group/card rounded-xl bg-[var(--surface-raised)] p-4 transition-colors hover:[background-color:var(--surface-raised-hover)]"
                                 style={{ textDecoration: "none" }}
                             >
                                 <div className="flex items-start gap-3">
                                     <GroupMark level={s.level} market={s.market} size={38} variant="compact" />
                                     <div className="min-w-0">
-                                        <div className="truncate font-app-body text-[15px] font-normal text-console-ink group-hover/card:text-console-ink">
+                                        <div className="truncate font-app-body text-[15px] font-normal text-console-ink">
                                             {s.name}
                                         </div>
-                                        <div className="mt-1 font-app-body text-[12px] text-console-ink-3">
+                                        <div className="mt-1 font-app-body text-[12px] font-normal text-console-ink">
                                             {childWord && s.children > 0
                                                 ? `${s.children} ${childWord} · ${s.count} stocks`
                                                 : `${s.count} stocks`}
@@ -139,9 +166,9 @@ export default function Sectors() {
                                 </div>
                             </Link>
                         ))}
-                        {rows.length === 0 && (
-                            <p className="col-span-full rounded-xl border border-dashed border-[color:var(--hairline)] px-4 py-6 text-center font-app-body text-[13px] font-normal text-console-ink-3">
-                                No groups at this level for this market.
+                        {(filtered || []).length === 0 && (
+                            <p className="col-span-full rounded-xl bg-[var(--surface-raised)] px-4 py-6 text-center font-app-body text-[13px] font-normal text-console-ink">
+                                {needle ? "No groups match your search." : "No groups at this level for this market."}
                             </p>
                         )}
                     </div>

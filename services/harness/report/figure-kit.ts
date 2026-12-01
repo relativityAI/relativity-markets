@@ -50,17 +50,27 @@ const esc = (s: unknown) =>
   String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
- * Hover layer — CSS baked into the SVG. Works whenever the SVG is inlined
- * into a DOM (the report renderer, the demo); native <title> tooltips cover
- * standalone files. Selectors are figure-namespaced so the document-wide
+ * Hover/figure layer — CSS baked into the SVG. Works whenever the SVG is
+ * inlined into a DOM (the report renderer, the demo); native <title> tooltips
+ * cover standalone files. Selectors are figure-namespaced so the document-wide
  * cascade of an inlined <style> never leaks.
+ *
+ * The readout text style lives HERE once, not per element: a 250-point chart
+ * previously shipped its full inline style ~1,300 times (~350 chars each) —
+ * that was the entire 260K-SVG failure. Elements inside .fig-seg write plain
+ * attributes and inherit these rules.
  */
-const HOVER_CSS =
+const FIG_CSS =
   "<style>" +
   ".fig-hit{fill:transparent}" +
   ".fig-seg .fig-ro{opacity:0;transition:opacity .06s;pointer-events:none}" +
   ".fig-seg:hover .fig-ro{opacity:1}" +
   ".fig-row:hover .fig-bar{opacity:.8}" +
+  ".fig-ro text{font-family:var(--font-body,'Anek Latin',system-ui,sans-serif);font-size:11px;font-weight:300;paint-order:stroke;stroke:var(--bg,#FAFAF9);stroke-width:3px;stroke-linejoin:round;font-variant-numeric:tabular-nums lining-nums}" +
+  ".fig-wick{stroke:var(--mid,#5A6270);stroke-width:1}" +
+  ".fig-up{fill:var(--economy-ink,#2A45A8)}" +
+  ".fig-dn{fill:var(--people-ink,#A63C71)}" +
+  ".fig-cy{fill:var(--c,#3A5BD0)}" +
   "</style>";
 
 function txt(
@@ -107,6 +117,61 @@ const line = (x1: number, y1: number, x2: number, y2: number, stroke: string, wi
 
 const svgOpen = (w: number, h: number, label?: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${rr(w)} ${rr(h)}" width="${rr(w)}" height="${rr(h)}" role="img"${label ? ` aria-label="${esc(label)}"` : ""}>`;
+
+/** Plain readout text — inherits .fig-ro text from FIG_CSS; only the fill rides inline. */
+function roTxt(x: number, y: number, s: string, o: { anchor?: "start" | "middle" | "end"; fill: string; size?: number; serif?: boolean }): string {
+  const style = [`fill:${o.fill}`, o.serif ? "font-family:var(--font-display,'Newsreader',Georgia,serif)" : "", o.size && o.size !== 11 ? `font-size:${o.size}px` : ""].filter(Boolean).join(";");
+  return `<text x="${rr(x)}" y="${rr(y)}" text-anchor="${o.anchor ?? "start"}" style="${style}">${esc(s)}</text>`;
+}
+
+/**
+ * Downsample a series to ≤ MAX_PTS evenly spaced points, endpoints always kept.
+ * The renderer's contract: charts carry the story, not the raw tape — 2 years
+ * of daily bars draw identically at 120 points, and every downstream element
+ * (paths, hover strips, labels) scales with the sample, not the source.
+ */
+const MAX_PTS = 120;
+
+export function downsamplePoints<T>(points: T[], max = MAX_PTS): T[] {
+  if (points.length <= max) return points;
+  const out: T[] = [];
+  let lastIdx = -1;
+  for (let k = 0; k < max; k++) {
+    const i = Math.round((k * (points.length - 1)) / (max - 1));
+    if (i !== lastIdx) {
+      out.push(points[i]);
+      lastIdx = i;
+    }
+  }
+  return out;
+}
+
+/**
+ * OHLC buckets for candles — downsample by AGGREGATING (first open, max high,
+ * min low, last close), never by dropping bars: a dropped bar loses its wick,
+ * an aggregated bucket is a real (wider) candle. Exported for the document
+ * diet: the stored spec must match what the SVG drew.
+ */
+export function bucketCandles(
+  points: { t: number; v: number; o?: number; h?: number; l?: number }[],
+  max = MAX_PTS,
+) {
+  if (points.length <= max) return points;
+  const bucket = Math.ceil(points.length / max);
+  const out: { t: number; v: number; o?: number; h?: number; l?: number }[] = [];
+  for (let i = 0; i < points.length; i += bucket) {
+    const seg = points.slice(i, i + bucket);
+    if (!seg.length) continue;
+    out.push({
+      t: seg[0].t,
+      v: seg[seg.length - 1].v,
+      o: seg[0].o ?? seg[0].v,
+      h: Math.max(...seg.map((p) => p.h ?? p.v)),
+      l: Math.min(...seg.map((p) => p.l ?? p.v)),
+    });
+  }
+  return out;
+}
 
 /** Values → text: real minus, thousands grouping (lakh grouping for ₹), ≤2 decimals. */
 export function fmtNum(v: number, unit = ""): string {
@@ -174,14 +239,17 @@ function niceTicks(lo: number, hi: number, count = 4): { lo: number; hi: number;
   return { lo: nlo, hi: nhi, step, ticks };
 }
 
-/** Smooth cubic path through the points (the kit's house curve). */
+/** Smooth cubic path through the points (the kit's house curve). Path
+ *  coordinates carry one decimal — at a 1040px artboard that's sub-pixel
+ *  honest and cuts ~15% of every path's bytes. */
 function smooth(pts: [number, number][]): string {
+  const r = (n: number) => Math.round(n * 10) / 10;
   if (!pts.length) return "";
-  if (pts.length < 2) return `M ${rr(pts[0][0])} ${rr(pts[0][1])}`;
-  let d = `M ${rr(pts[0][0])} ${rr(pts[0][1])}`;
+  if (pts.length < 2) return `M ${r(pts[0][0])} ${r(pts[0][1])}`;
+  let d = `M ${r(pts[0][0])} ${r(pts[0][1])}`;
   for (let i = 1; i < pts.length; i++) {
-    const cx = (pts[i - 1][0] + pts[i][0]) / 2;
-    d += ` C ${rr(cx)} ${rr(pts[i - 1][1])}, ${rr(cx)} ${rr(pts[i][1])}, ${rr(pts[i][0])} ${rr(pts[i][1])}`;
+    const cx = r((pts[i - 1][0] + pts[i][0]) / 2);
+    d += ` C ${cx} ${r(pts[i - 1][1])}, ${cx} ${r(pts[i][1])}, ${r(pts[i][0])} ${r(pts[i][1])}`;
   }
   return d;
 }
@@ -228,7 +296,27 @@ const widthOf = (i: number, n: number) => (i === 0 ? (n === 1 ? 3 : 3.2) : i ===
  * crosshair per x segment: vertical hairline + date + each series' value.
  */
 function lineSvg(series: Series[], o: FigureOpts): string | null {
-  const { xs, xLabels, seriesLabels, data } = alignSeries(series);
+  // Renderer-side downsampling — every future chart, whatever the source series.
+  series = series.map((s) => ({ ...s, points: downsamplePoints(s.points) }));
+  const aligned = alignSeries(series);
+  const seriesLabels = aligned.seriesLabels;
+  // Thin the SHARED axis to ≤120 stamps: constant-hold fill can still union
+  // several 120-point series into more stamps than any one series has —
+  // the axis, not the series, is what paths/hover/labels all scale with.
+  let view = { xs: aligned.xs, xLabels: aligned.xLabels, data: aligned.data };
+  if (view.xs.length > MAX_PTS) {
+    const idxs: number[] = [];
+    let last = -1;
+    for (let k = 0; k < MAX_PTS; k++) {
+      const i = Math.round((k * (view.xs.length - 1)) / (MAX_PTS - 1));
+      if (i !== last) {
+        idxs.push(i);
+        last = i;
+      }
+    }
+    view = { xs: idxs.map((i) => view.xs[i]), xLabels: idxs.map((i) => view.xLabels[i]), data: view.data.map((d) => idxs.map((i) => d[i])) };
+  }
+  const { xs, xLabels, data } = view;
   const all = data.flat().filter(Number.isFinite);
   if (!xs.length || !all.length) return null;
   const w = o.w ?? 1040;
@@ -309,7 +397,10 @@ function lineSvg(series: Series[], o: FigureOpts): string | null {
 
   // hover crosshair — one transparent hit-strip per x point; the readout
   // (hairline + date + one value line per series) is hidden until hover.
-  const stride = Math.max(1, Math.ceil(xs.length / 220));
+  // Capped at ~24 strips (a readout every ~5th stamp) — hover is for reading,
+  // not for replaying the tape, and each strip is SVG bytes that ride the
+  // stored report forever.
+  const stride = Math.max(1, Math.ceil(xs.length / 24));
   for (let i = 0; i < xs.length; i += stride) {
     const x = X(i);
     const left = i === 0 ? padL : (X(Math.max(0, i - stride)) + x) / 2;
@@ -318,25 +409,144 @@ function lineSvg(series: Series[], o: FigureOpts): string | null {
     const ax = flip ? x - 9 : x + 9;
     const anchor = flip ? "end" : "start";
     const parts: string[] = [line(x, padT, x, h - padB, C.mid, 1, "2 3")];
-    parts.push(txt(ax, padT + 12, xLabels[i], { anchor, size: 10.5, fill: C.dim, halo: true }));
+    parts.push(roTxt(ax, padT + 12, xLabels[i], { anchor, fill: C.dim }));
     data.forEach((vals, si) => {
       const v = vals[i];
       if (!Number.isFinite(v)) return;
-      parts.push(`<circle cx="${rr(x)}" cy="${rr(Y(v))}" r="3.4" style="fill:${colorOf(si, ink)}"/>`);
       const label = data.length === 1 ? fmtNum(v, o.unit ?? "") : `${seriesLabels[si]}  ${fmtNum(v, o.unit ?? "")}`;
       parts.push(
-        txt(ax, padT + 30 + si * 15, label, {
+        roTxt(ax, padT + 30 + si * 15, label, {
           anchor,
-          size: data.length === 1 ? 13 : 11,
-          weight: 300,
           fill: colorOf(si, ink),
-          halo: true,
+          size: data.length === 1 ? 13 : 11,
           serif: data.length === 1,
-          extra: "font-variant-numeric:tabular-nums lining-nums",
         }),
       );
     });
     const tip = `${xLabels[i]} · ` + data.map((vals, si) => `${seriesLabels[si]} ${fmtNum(vals[i], o.unit ?? "")}`).join(", ");
+    g.push(
+      `<g class="fig-seg">` +
+        `<rect class="fig-hit" x="${rr(left)}" y="${padT}" width="${rr(Math.max(2, right - left))}" height="${rr(plotH)}"><title>${esc(tip)}</title></rect>` +
+        `<g class="fig-ro">${parts.join("")}</g>` +
+        `</g>`,
+    );
+  }
+  g.push("</svg>");
+  return g.join("");
+}
+
+/**
+ * Candlestick chart (kind: "candle") — series[0] as OHLC candles (aggregated
+ * to ≤120 by bucketCandles when longer), further series drawn as overlay
+ * lines (the sma overlay case). The canonical uptrend visual: body up/down
+ * inked, wicks honest, y axis hugging the data, last close labelled.
+ * Markup is class-driven (.fig-wick/.fig-up/.fig-dn) — bytes per candle.
+ */
+function candleSvg(series: Series[], o: FigureOpts): string | null {
+  const main = series[0];
+  if (!main || main.points.length < 2) return null;
+  const pts = bucketCandles(main.points);
+  if (pts.length < 2) return null;
+  const w = o.w ?? 1040;
+  const h = o.h ?? 520;
+  const ink = o.ink ?? C.c;
+
+  const padT = 30;
+  const padB = 46;
+  // y domain: candle wicks first, overlay lines ride along
+  let lo0 = Math.min(...pts.map((p) => p.l ?? Math.min(p.v, p.o ?? p.v)));
+  let hi0 = Math.max(...pts.map((p) => p.h ?? Math.max(p.v, p.o ?? p.v)));
+  const overlays = series.slice(1).map((s) => ({ ...s, points: downsamplePoints(s.points) }));
+  const overlayVals = overlays.flatMap((s) => s.points.map((p) => p.v)).filter(Number.isFinite);
+  if (overlayVals.length) {
+    lo0 = Math.min(lo0, ...overlayVals);
+    hi0 = Math.max(hi0, ...overlayVals);
+  }
+  const pad = (hi0 - lo0) * 0.05 || Math.abs(hi0) * 0.04 || 1;
+  const { lo, hi, step, ticks } = niceTicks(lo0 - pad, hi0 + pad, 4);
+  const ylab = tickFmt(step, Math.max(Math.abs(lo), Math.abs(hi)), o.unit);
+  const labelW = Math.max(...ticks.map((t) => ylab(t).length)) * 6.6;
+  const padL = labelW + 16;
+  const padR = 64;
+
+  const X = (i: number) => padL + (i / (pts.length - 1)) * (w - padL - padR);
+  const Y = (v: number) => h - padB - ((v - lo) / (hi - lo)) * (h - padT - padB);
+  const plotH = h - padT - padB;
+  const bw = Math.max(2.5, ((w - padL - padR) / pts.length) * 0.55);
+
+  const g: string[] = [svgOpen(w, h, o.label)];
+  for (const t of ticks) {
+    const y = Y(t);
+    if (t !== ticks[0] && t !== ticks[ticks.length - 1]) g.push(line(padL, y, w - padR, y, C.grid, 1));
+    g.push(txt(padL - 8, y + 4, ylab(t), { anchor: "end", size: 11, fill: C.dim }));
+  }
+  const dateLabels = pts.map((p) => new Date(p.t < 1e12 ? p.t * 1000 : p.t).toISOString().slice(0, 10));
+  const everyX = Math.max(1, Math.ceil(pts.length / 8));
+  dateLabels.forEach((lab, i) => {
+    if (i % everyX === 0 || i === pts.length - 1) g.push(txt(X(i), h - padB + 20, lab, { anchor: "middle", size: 11, fill: C.mid }));
+  });
+
+  for (let i = 0; i < pts.length; i++) {
+    const p = pts[i];
+    const x = X(i);
+    const up = p.v >= (p.o ?? p.v);
+    const hiY = Y(p.h ?? Math.max(p.v, p.o ?? p.v));
+    const loY = Y(p.l ?? Math.min(p.v, p.o ?? p.v));
+    const bodyTop = Y(Math.max(p.v, p.o ?? p.v));
+    const bodyBot = Y(Math.min(p.v, p.o ?? p.v));
+    // wick + body — plain attributes; fills come from the FIG_CSS classes
+    g.push(`<line class="fig-wick" x1="${rr(x)}" y1="${rr(hiY)}" x2="${rr(x)}" y2="${rr(loY)}"/>`);
+    g.push(`<rect class="${up ? "fig-up" : "fig-dn"}" x="${rr(x - bw / 2)}" y="${rr(bodyTop)}" width="${rr(bw)}" height="${rr(Math.max(1, bodyBot - bodyTop))}"/>`);
+  }
+
+  // overlay lines (e.g. a moving average over the candles)
+  for (const ov of overlays) {
+    const byT = new Map(ov.points.map((p) => [p.t, p.v]));
+    const line_pts: [number, number][] = [];
+    let lastV: number | undefined;
+    for (let i = 0; i < pts.length; i++) {
+      const v = byT.get(pts[i].t) ?? lastV;
+      if (v !== undefined) line_pts.push([X(i), Y(v)]);
+      lastV = v;
+    }
+    if (line_pts.length >= 2) {
+      g.push(`<path d="${smooth(line_pts)}" fill="none" style="stroke:${C.ink};stroke-width:2;stroke-linecap:round;stroke-linejoin:round"/>`);
+    }
+  }
+
+  // last close — the one label a price chart owes the reader
+  const last = pts[pts.length - 1];
+  g.push(`<circle cx="${rr(X(pts.length - 1))}" cy="${rr(Y(last.v))}" r="4" class="fig-cy"/>`);
+  g.push(
+    txt(X(pts.length - 1) + 10, Y(last.v) + 4, fmtNum(last.v, o.unit ?? ""), {
+      size: 13,
+      weight: 300,
+      fill: ink,
+      halo: true,
+      serif: true,
+    }),
+  );
+
+  // hover strips: OHLC readout per ~6-candle window
+  const stride = Math.max(1, Math.ceil(pts.length / 48));
+  for (let i = 0; i < pts.length; i += stride) {
+    const x = X(i);
+    const left = i === 0 ? padL : (X(Math.max(0, i - stride)) + x) / 2;
+    const right = i + stride >= pts.length ? w - padR : (x + X(Math.min(i + stride, pts.length - 1))) / 2;
+    const flip = x > (padL + w - padR) / 2;
+    const ax = flip ? x - 9 : x + 9;
+    const anchor = flip ? "end" : "start";
+    const p = pts[i];
+    const parts: string[] = [line(x, padT, x, h - padB, C.mid, 1, "2 3")];
+    parts.push(roTxt(ax, padT + 12, dateLabels[i], { anchor, fill: C.dim }));
+    parts.push(
+      roTxt(ax, padT + 30, `O ${fmtNum(p.o ?? p.v, o.unit ?? "")}  H ${fmtNum(p.h ?? p.v, o.unit ?? "")}  L ${fmtNum(p.l ?? p.v, o.unit ?? "")}  C ${fmtNum(p.v, o.unit ?? "")}`, {
+        anchor,
+        fill: C.ink,
+        size: 11,
+      }),
+    );
+    const tip = `${dateLabels[i]} · O ${p.o ?? p.v} H ${p.h ?? p.v} L ${p.l ?? p.v} C ${p.v}`;
     g.push(
       `<g class="fig-seg">` +
         `<rect class="fig-hit" x="${rr(left)}" y="${padT}" width="${rr(Math.max(2, right - left))}" height="${rr(plotH)}"><title>${esc(tip)}</title></rect>` +
@@ -874,7 +1084,7 @@ function statSparkSvg(spec: ChartSpec, o: FigureOpts): string | null {
 export function renderFigure(spec: ChartSpec, o: FigureOpts = {}): string | null {
   const out = renderKind(spec, o);
   if (!out) return null;
-  return /fig-(seg|row)/.test(out) ? out.slice(0, -6) + HOVER_CSS + "</svg>" : out;
+  return /fig-(seg|row)/.test(out) ? out.slice(0, -6) + FIG_CSS + "</svg>" : out;
 }
 
 function renderKind(spec: ChartSpec, o: FigureOpts): string | null {
@@ -883,6 +1093,8 @@ function renderKind(spec: ChartSpec, o: FigureOpts): string | null {
   if (spec.kind === "stat-spark") return statSparkSvg(spec, o);
   if (spec.kind === "table") return tableSvg(spec, o);
   if (spec.kind === "matrix") return matrixSvg(spec, o);
+  const series = (spec.series ?? []).filter((s) => s.points.length);
+  if (spec.kind === "candle") return series.length ? candleSvg(series, o) : null;
   if ((spec.groups?.length ?? 0) >= 2 && spec.categories?.length) {
     const groups = spec.groups!;
     if (spec.kind === "vbar") return pairedColumnsSvg(spec.categories, groups, o);
@@ -893,7 +1105,6 @@ function renderKind(spec: ChartSpec, o: FigureOpts): string | null {
     // hbar — and the honest fallback for any categorical shape
     return hBarsSvg(spec.categories, spec.values, o);
   }
-  const series = (spec.series ?? []).filter((s) => s.points.length);
   if (!series.length) return null;
   if (spec.kind === "vbar") {
     const { xLabels, data } = alignSeries(series);

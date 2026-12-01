@@ -29,8 +29,6 @@ export async function fetchUserKeys(
     const llmKeys: Record<string, string> = {};
     if (data.llm_keys_encrypted && typeof data.llm_keys_encrypted === "object") {
       for (const [k, v] of Object.entries(data.llm_keys_encrypted)) {
-        // Legacy orphan: Tavily support is gone — never surface or route its key.
-        if (k === "tavily") continue;
         try { llmKeys[k] = decrypt(v); } catch { llmKeys[k] = ""; }
       }
     }

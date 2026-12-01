@@ -18,7 +18,7 @@
 import { join } from "node:path";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { createDeepAgent, FilesystemBackend, CompositeBackend, LocalShellBackend } from "deepagents";
-import { createMiddleware, todoListMiddleware } from "langchain";
+import { createMiddleware, todoListMiddleware, contextEditingMiddleware, ClearToolUsesEdit, summarizationMiddleware } from "langchain";
 import { Command } from "@langchain/langgraph";
 import type { BaseLanguageModel } from "@langchain/core/language_models/base";
 import type { StructuredTool } from "@langchain/core/tools";
@@ -106,6 +106,19 @@ export interface RunResult {
 
 // ── Run filesystem ──────────────────────────────────────────────────────────
 
+/**
+ * The write-the-report nudge — appended as a fresh user message when a run
+ * ended cleanly with ZERO sections on the canvas. Run eab86620 died exactly
+ * here: the final report_write call was truncated mid-JSON, LangGraph saw no
+ * tool call, and the stream closed "normally" with nothing stitched.
+ */
+const RESUME_NUDGE =
+  "You reached the end of the run without writing any report sections. Do NOT gather more evidence. " +
+  "Write the report NOW: call report_write once per section — one section per call, small calls " +
+  "complete while one giant call gets cut off — using only the evidence already in this " +
+  "conversation and the workspace. If a planned section has no evidence, write it with what you " +
+  "have and state what is missing.";
+
 export function runWorkspaceDir(runId: string): string {
   return join(process.cwd(), "data", "runs", runId, "workspace");
 }
@@ -157,6 +170,91 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
 let langfuseHandlers: unknown[] = [];
 
 /**
+ * Evidence boundary — the context diet, at the only chokepoint every tool
+ * result passes through. A result over the threshold is stored VERBATIM as a
+ * receipt file in the run workspace (/evidence/eN.json) and attached to the
+ * ToolMessage as `artifact` (never sent to the model); the in-context copy
+ * the model sees is a short digest with a pointer. The model keeps
+ * conclusions, the harness keeps receipts: trace mining (sources, chart
+ * tokens) still reads the full payload via the artifact, and the agent can
+ * re-read a slice with read_file instead of re-fetching.
+ *
+ * This is the structural fix for replay bloat — a 20K-char web page fetched
+ * at step 10 no longer rides every later model call. The LangChain
+ * context-editing middleware below is the second layer: once context still
+ * grows past 40K, older tool results (now small digests or receipts) clear
+ * with a placeholder, keeping the last few for continuity.
+ */
+const EVIDENCE_THRESHOLD = 4_000; // chars — below this the model sees everything
+const EVIDENCE_KEEP = 2_600; // head chars the model sees of a big result
+
+function createEvidenceGuard(workspaceDir: string, emit?: (e: TraceEvent) => void) {
+  const evidenceDir = join(workspaceDir, "evidence");
+  let n = 0;
+  return createMiddleware({
+    name: "EvidenceGuard",
+    wrapToolCall: async (request, handler) => {
+      const result = await handler(request);
+      if (!(result instanceof ToolMessage) || result.status === "error") return result;
+      const full = typeof result.content === "string" ? result.content : JSON.stringify(result.content);
+      if (full.length <= EVIDENCE_THRESHOLD) return result;
+      const id = `e${++n}`;
+      try {
+        mkdirSync(evidenceDir, { recursive: true });
+        writeFileSync(join(evidenceDir, `${id}.json`), full);
+      } catch {
+        return result; // no receipt possible — better to keep the full copy than lose data
+      }
+      const digest =
+        full.slice(0, EVIDENCE_KEEP) +
+        `\n\n📦 [Result too big for context — ${full.length.toLocaleString()} chars total. The FULL result is saved at /evidence/${id}.json — use read_file (offset/limit) for more. Don't re-fetch this data.]`;
+      emit?.({ type: "log", text: `📦 Evidence: ${request.toolCall?.name ?? "tool"} result (${full.length.toLocaleString()} chars) stored as /evidence/${id}.json — the model received a ${EVIDENCE_KEEP.toLocaleString()}-char digest.` });
+      return new ToolMessage({
+        content: digest,
+        tool_call_id: result.tool_call_id,
+        name: result.name,
+        status: result.status,
+        // The receipt rides along — never sent to the model, the harness reads it.
+        artifact: full,
+      } as never);
+    },
+  });
+}
+
+/**
+ * Context editing (LangChain's model-agnostic version of Anthropic's
+ * clear_tool_uses): past the trigger, older tool results are replaced with a
+ * placeholder, keeping the most recent few. Excluded: report_write (canvas
+ * confirmations) and write_todos (plan state) — both are tiny and load-bearing.
+ * Defense-in-depth behind the evidence guard above.
+ */
+function createContextEditingMiddleware() {
+  return contextEditingMiddleware({
+    edits: [
+      new ClearToolUsesEdit({
+        trigger: { tokens: 40_000 },
+        keep: { messages: 4 },
+        excludeTools: ["report_write", "write_todos"],
+        placeholder: "[cleared — result was processed earlier; the full receipt is in /evidence/ or the workspace]",
+      }),
+    ],
+  });
+}
+
+/**
+ * Summarization backstop — if a run STILL grows past 80K tokens of history,
+ * the oldest messages compress into one summary with the run's own model.
+ * Rarely fires once the evidence guard + clearing are active.
+ */
+function createSummarizationMiddleware(model: BaseChatModel) {
+  return summarizationMiddleware({
+    model,
+    trigger: { tokens: 80_000 },
+    keep: { messages: 16 },
+  });
+}
+
+/**
  * Tool errors are RESULTS, not loop crashes — a flaky MCP endpoint (or a
  * tool bug) must surface to the model as an error ToolMessage and the loop
  * keeps going, exactly like the old registry's behavior. The domain tools
@@ -167,8 +265,8 @@ let langfuseHandlers: unknown[] = [];
  * built-in search used to wrap results itself; MCP tools don't.
  */
 const WEB_TOOLS = new Set([
-  "searxng_web_search", "web_url_read",
-  "yfinance_get_ticker_news", "financial_news", "market_sentiment", "combined_analysis",
+  "web_search", "web_read", "search",
+  "financial_news", "market_sentiment", "combined_analysis",
 ]);
 
 const toolErrorGuard = createMiddleware({
@@ -206,9 +304,16 @@ const toolErrorGuard = createMiddleware({
  * Time-pressure nudges — the old prepareStep deadline escalation, as
  * middleware. Half the budget gone with nothing on the canvas → "start
  * writing"; 80% gone → final warning. Fires once per threshold, only when
- * the agent hasn't written a single section.
+ * the agent hasn't written a single section. Each nudge is ALSO emitted to
+ * the trace as a log line, so the agent workspace shows exactly what the
+ * agent was told (silent instruction = invisible run).
  */
-function createTimePressureMiddleware(canvas: ReportCanvas, budgetMs: number, t0: number) {
+function createTimePressureMiddleware(
+  canvas: ReportCanvas,
+  budgetMs: number,
+  t0: number,
+  emit?: (e: TraceEvent) => void,
+) {
   const fired = { half: false, final: false };
   return createMiddleware({
     name: "TimePressure",
@@ -218,15 +323,21 @@ function createTimePressureMiddleware(canvas: ReportCanvas, budgetMs: number, t0
       // Persistent trailing reminder, like the old harness's prepareStep: the
       // model sees it on EVERY model call past the threshold until it writes.
       if (elapsed >= budgetMs * 0.8) {
-        if (!fired.final) console.log("[engine] time-pressure: final phase reminder active");
-        fired.final = true;
+        if (!fired.final) {
+          fired.final = true;
+          emit?.({ type: "log", text: "⏳ Time check: the run is nearly out of time and nothing is written — the agent was told: \"Your next tool calls should be report_write calls with the evidence you have — partial sections beat no report.\"" });
+        }
+        console.log("[engine] time-pressure: final phase reminder active");
         return {
           messages: [new HumanMessage("⏳ REMINDER (final phase): the run is nearly out of time and no sections are written. Your next tool calls should be report_write calls with the evidence you have — partial sections beat no report.")],
         };
       }
       if (elapsed >= budgetMs * 0.5) {
-        if (!fired.half) console.log("[engine] time-pressure: half-budget reminder active");
-        fired.half = true;
+        if (!fired.half) {
+          fired.half = true;
+          emit?.({ type: "log", text: "⏳ Time check: half the budget is used and no sections are written — the agent was told: \"Stop researching — call report_write now with the evidence you have.\"" });
+        }
+        console.log("[engine] time-pressure: half-budget reminder active");
         return {
           messages: [new HumanMessage("⏳ REMINDER: half the budget is used and no sections are written yet. Stop researching — call report_write now with the evidence you have.")],
         };
@@ -305,6 +416,7 @@ function buildSystemPrompt(o: {
   const budgetNote = [
     "## Run budget",
     `You have about ${o.budget.maxSteps} tool rounds${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""} for the whole run. Research efficiently — batch your tool calls — and begin writing sections with report_write once you have enough evidence. Reserve the final third of the budget for writing: an unreported analysis is a failed run.`,
+    "Write sections one report_write call at a time as you go — several small calls beat one giant call, which risks being cut off and lost.",
     "Keep the plan current: call write_todos to mark an item completed (and the next one in_progress) as soon as you finish it — the live plan display reads those updates and shows nothing until you do.",
   ].join("\n");
   // No soul/philosophy block: an agent's behavior comes from the prompt doc,
@@ -318,6 +430,8 @@ async function createRunAgent(
   canvas: ReportCanvas,
   notify: () => void,
   sources: () => Source[],
+  /** Trace emitter — time-pressure nudges surface in the agent workspace. */
+  emit?: (e: TraceEvent) => void,
 ) {
   const { backend, skills } = backendFor(runWorkspaceDir(o.runId), o.pluginIds);
   const interruptOn: InterruptOn | undefined = o.agent.interruptOn;
@@ -328,10 +442,15 @@ async function createRunAgent(
     backend,
     ...(skills.length ? { skills } : {}),
     middleware: [
+      // Evidence guard FIRST — outermost tool wrapper, so it digests the final
+      // (untrusted-wrapped) content and everything downstream sees receipts.
+      createEvidenceGuard(runWorkspaceDir(o.runId), emit),
       todoListMiddleware(),
       toolErrorGuard,
       // Time pressure only means something when a wall-clock cap exists.
-      ...(o.budget.maxMs ? [createTimePressureMiddleware(canvas, o.budget.maxMs, Date.now())] : []),
+      ...(o.budget.maxMs ? [createTimePressureMiddleware(canvas, o.budget.maxMs, Date.now(), emit)] : []),
+      createContextEditingMiddleware(),
+      createSummarizationMiddleware(o.model),
     ],
     checkpointer: await getCheckpointer(),
     name: o.agent.name,
@@ -410,7 +529,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     : o.tools;
   const notify = () => o.onCanvas?.(canvas);
 
-  const agent = await createRunAgent({ ...o, tools: baseTools }, toolNames, canvas, notify, () => extractSources(trace));
+  const agent = await createRunAgent({ ...o, tools: baseTools }, toolNames, canvas, notify, () => extractSources(trace), emit);
   const mapper = new TraceMapper(emit);
 
   const userPrompt = datedPrompt(
@@ -427,8 +546,8 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   // below keeps whatever the agent already wrote (partial run).
   const wallClock = new AbortController();
   const wallClockTimer = o.budget.maxMs ? setTimeout(() => wallClock.abort(), o.budget.maxMs) : null;
-  try {
-    const stream = await agent.stream(input, runConfig({ ...o, abortSignal: o.abortSignal ?? wallClock.signal }) as never);
+  // updates-mode chunk pump, shared by the run and its write-the-report resume.
+  const consumeStream = async (stream: AsyncIterable<unknown>) => {
     for await (const chunk of stream) {
       // streamMode arrays yield [mode, data] tuples; a single mode yields raw data.
       const [mode, data] = Array.isArray(chunk) && typeof chunk[0] === "string" ? chunk : ([undefined, chunk] as const);
@@ -437,6 +556,12 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       if (Array.isArray(interrupts) && interrupts.length) endedOnInterrupt = true;
       mapper.feed(data);
     }
+  };
+  let streamEnded = false;
+  try {
+    const stream = await agent.stream(input, runConfig({ ...o, abortSignal: o.abortSignal ?? wallClock.signal }) as never);
+    await consumeStream(stream);
+    streamEnded = true;
     budgetUsed.steps = mapper.stats.steps;
     budgetUsed.tokens = mapper.stats.tokens;
     budgetUsed.inputTokens = mapper.stats.inputTokens;
@@ -447,14 +572,37 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     const aborted = wallClock.signal.aborted || e?.name === "AbortError";
     emit({ type: "log", text: stopped ? "stopped by the user — keeping what was written" : aborted ? "run hit the wall-clock budget — keeping what was written" : `agent loop crashed — ${friendlyError(e?.message || String(e))}` });
     if (!aborted && e?.stack) console.error("[engine] crash stack:", e.stack);
-  } finally {
-    if (wallClockTimer) clearTimeout(wallClockTimer);
   }
+
+  // The agent ended "normally" but wrote nothing: one resume round-trip on the
+  // same checkpointer thread, nudging it to write the report from the evidence
+  // it already gathered (run eab86620 lost 8 minutes exactly here). Skipped on
+  // interrupts (the resume flow owns those), user stops, and wall-clock stops.
+  if (
+    streamEnded &&
+    !endedOnInterrupt &&
+    !o.abortSignal?.aborted &&
+    !wallClock.signal.aborted &&
+    canvas.sectionCount() === 0
+  ) {
+    emit({ type: "log", text: "🔁 No sections were written — the harness resumes the run once with this instruction: \"Write the report NOW: call report_write once per section, one section per call, using only the evidence already gathered.\"" });
+    try {
+      const resumeStream = await agent.stream(
+        { messages: [new HumanMessage(RESUME_NUDGE)] },
+        runConfig({ ...o, abortSignal: o.abortSignal ?? wallClock.signal, budget: { ...o.budget, maxSteps: Math.min(o.budget.maxSteps, 8) } }) as never,
+      );
+      await consumeStream(resumeStream);
+    } catch (e: any) {
+      emit({ type: "log", text: `resume attempt crashed — ${friendlyError(e?.message || String(e))}` });
+    }
+  }
+  if (wallClockTimer) clearTimeout(wallClockTimer);
   Object.assign(budgetUsed, mapper.stats);
   notify();
 
   // ── STITCH — sections land exactly as the agent wrote them. ───────────────
   canvas.setSources(extractSources(trace));
+  canvas.pruneToCitedSources();
   const document = canvas.document();
   attachChartData(document, trace, undefined, await chartPreload(o));
   renderFigures(document);
@@ -560,6 +708,9 @@ export interface ResumeOptions {
   systemPromptName?: string;
   symbol: string;
   source: string;
+  /** The run's previously stitched document — its sections are restored onto
+   *  the canvas so a resumed partial run keeps what was already written. */
+  initialDocument?: ReportDocument | null;
   onEvent?: (event: TraceEvent) => void;
   onCanvas?: (canvas: ReportCanvas) => void;
   onWorkspace?: (snapshot: Record<string, string>) => void;
@@ -573,15 +724,31 @@ export type ReviewDecision =
   | { type: "edit"; editedAction: { name: string; args: Record<string, unknown> } }
   | { type: "respond"; message?: string };
 
-/** Resume a paused run with human decisions and drive it to completion. */
-export async function resumeAgent(o: ResumeOptions, decisions: ReviewDecision[]): Promise<RunResult> {
+/** Resume a paused run with human decisions — or, with no decisions, nudge an
+ *  unfinished run to write its report now (the Resume button on failed runs). */
+export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]): Promise<RunResult> {
   const trace: TraceEvent[] = [];
   const emit = (e: TraceEvent) => {
     trace.push(e);
     o.onEvent?.(e);
   };
-  const canvas = new ReportCanvas(o.symbol);
+  const nudged = !decisions?.length;
+  const initialDoc = o.initialDocument;
+  const canvas = new ReportCanvas(
+    o.symbol,
+    initialDoc && typeof initialDoc.title === "string" ? initialDoc.title : undefined,
+    initialDoc?.subtitle,
+  );
+  // Restore the previous attempt's sections first — a resumed partial run must
+  // not ship a report that dropped what it had already written.
+  if (Array.isArray(initialDoc?.sections) && initialDoc!.sections.length) {
+    canvas.appendSections(initialDoc!.title?.trim() || "Report", initialDoc!.sections);
+  }
   const notify = () => o.onCanvas?.(canvas);
+  // Nudge resumes write the report: 8 rounds. HITL resumes drive to completion.
+  const resumeBudget: Budget = nudged
+    ? { maxSteps: 8, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 }
+    : { maxSteps: 100, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 };
   const agent = await createRunAgent(
     {
       runId: o.runId,
@@ -597,18 +764,33 @@ export async function resumeAgent(o: ResumeOptions, decisions: ReviewDecision[])
       symbol: o.symbol,
       source: o.source,
       prompt: "",
-      budget: { maxSteps: 100, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 },
+      budget: resumeBudget,
       grade: false,
     },
     o.tools.map((t) => t.name),
     canvas,
     notify,
     () => extractSources(trace),
+    emit,
   );
-  emit({ type: "phase", phase: "run", label: "Resumed", detail: "Human decisions applied — continuing the run" });
+  emit({
+    type: "phase",
+    phase: "run",
+    label: "Resumed",
+    detail: nudged ? "Continuing the run — writing the report from the evidence gathered" : "Human decisions applied — continuing the run",
+  });
+  emit({
+    type: "log",
+    text: nudged
+      ? "▶️ Resumed by the user — the agent continues with this instruction: \"Write the report NOW: call report_write once per section, one section per call, using only the evidence already gathered.\""
+      : `▶️ Resumed by the user — ${decisions!.length} human decision(s) applied, the run continues.`,
+  });
   const mapper = new TraceMapper(emit);
+  const resumeInput: unknown = nudged
+    ? { messages: [new HumanMessage(RESUME_NUDGE)] }
+    : new Command({ resume: { decisions } });
   try {
-    const stream = await agent.stream(new Command({ resume: { decisions } }), runConfig({ ...o, runId: o.runId, budget: { maxSteps: 100, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 } }) as never);
+    const stream = await agent.stream(resumeInput as never, runConfig({ ...o, runId: o.runId, budget: resumeBudget }) as never);
     for await (const chunk of stream) {
       mapper.feed(chunk);
     }
@@ -618,6 +800,7 @@ export async function resumeAgent(o: ResumeOptions, decisions: ReviewDecision[])
   notify();
 
   canvas.setSources(extractSources(trace));
+  canvas.pruneToCitedSources();
   const document = canvas.document();
   attachChartData(document, trace, undefined, await chartPreload(o));
   renderFigures(document);

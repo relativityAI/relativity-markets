@@ -5,13 +5,6 @@
   "source": "SEC",
   "tools": {
     "mcp": [
-      { "name": "yfinance", "urlEnv": "MCP_YFINANCE_URL", "required": true },
-      {
-        "name": "searxng",
-        "urlEnv": "MCP_SEARXNG_MCP_URL",
-        "required": true,
-        "allow": ["searxng_web_search", "web_url_read", "searxng_search_suggestions", "searxng_instance_info"]
-      },
       {
         "name": "tradingview",
         "urlEnv": "MCP_TRADINGVIEW_URL",

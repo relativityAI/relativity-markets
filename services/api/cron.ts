@@ -348,6 +348,7 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
     startAnalysisRun({
       userId,
       symbol: payload.symbol,
+      shareName: payload.share_name,
       source: payload.source,
       pluginIds: payload.plugin_ids,
       skillIds: payload.skills,

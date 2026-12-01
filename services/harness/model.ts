@@ -104,6 +104,15 @@ export function assertProviderKeyAvailable(provider: string, key: string | undef
  */
 const opencodeSessionId = process.env.OPENCODE_SESSION_ID || `ses_${randomUUID()}`;
 
+/**
+ * Per-call output cap for the gateway. Unset max_tokens falls back to the
+ * provider's small default (~4k for deepseek) — on run eab86620 a reasoning
+ * turn burned 2.3k thinking tokens and the final report_write call was cut
+ * off mid-JSON, which silently ended the run with zero sections. 8k gives
+ * reasoning + one full tool call room to land.
+ */
+const OPENCODE_MAX_OUTPUT_TOKENS = 8_192;
+
 function openCodeConfiguration(key: string) {
   const base = (process.env.OPENCODE_BASE_URL || "https://opencode.ai/inference/go").replace(/\/+$/, "");
   return {
@@ -163,7 +172,12 @@ export function buildModel(modelId: string, keys: LlmKeys, apiKey?: string, temp
     case "anthropic":
       return new ChatAnthropic({ ...opts, apiKey: key });
     case "opencode":
-      return new ChatOpenAI({ ...opts, configuration: openCodeConfiguration(key!) });
+      return new ChatOpenAI({
+        model: name,
+        temperature,
+        maxTokens: maxTokens ?? OPENCODE_MAX_OUTPUT_TOKENS,
+        configuration: openCodeConfiguration(key!),
+      });
     case "gemini":
       return new ChatGoogle({
         model: name,

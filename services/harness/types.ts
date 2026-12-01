@@ -19,6 +19,10 @@ export interface Budget {
 export const DEFAULT_BUDGET: Budget = {
   maxSteps: 20,
   maxTokens: 200_000,
+  /** 12 minutes. The wall-clock cap also arms the half/final "stop researching,
+   *  write now" time-pressure reminders — without it the agent had no clock and
+   *  ran eab86620 for 8 minutes into a truncated final write. */
+  maxMs: 720_000,
   cbSessions: 3,
   cbSessionSteps: 8,
 };
@@ -31,10 +35,13 @@ function clampNum(value: number | undefined, def: number, lo: number, hi: number
 
 export function clampBudget(partial: Partial<Budget> | undefined): Budget {
   const b = { ...DEFAULT_BUDGET, ...(partial ?? {}) };
+  // maxMs: explicit 0 keeps "off" (a config may opt out of the clock); absent
+  // falls to the 12-minute default, clamped to a sane range.
+  const maxMs = b.maxMs === 0 ? undefined : clampNum(b.maxMs, DEFAULT_BUDGET.maxMs!, 30_000, 3_600_000);
   return {
     maxSteps: clampNum(b.maxSteps, DEFAULT_BUDGET.maxSteps, 1, 200),
     maxTokens: clampNum(b.maxTokens, DEFAULT_BUDGET.maxTokens, 1_000, 2_000_000),
-    ...(b.maxMs && b.maxMs > 0 ? { maxMs: b.maxMs } : {}),
+    ...(maxMs ? { maxMs } : {}),
     cbSessions: clampNum(b.cbSessions, DEFAULT_BUDGET.cbSessions, 1, 10),
     cbSessionSteps: clampNum(b.cbSessionSteps, DEFAULT_BUDGET.cbSessionSteps, 1, 20),
   };
@@ -54,7 +61,19 @@ export type TraceEvent =
   /** A report_write's sections landed (or failed) on the canvas. */
   | { type: "canvas_block"; taskId: string; taskTitle: string; status: "done" | "failed"; sectionCount: number; error?: string; durationMs?: number; summary?: string; agent?: string }
   /** Workspace file count/bytes changed after a tool call (advisory). */
-  | { type: "kb"; files: number; bytes: number; agent?: string };
+  | { type: "kb"; files: number; bytes: number; agent?: string }
+  /** Live token burn checkpoint (milestones during the run; the final tally
+   *  is appended by the API as its own usage row). */
+  | {
+      type: "usage";
+      tokensIn: number;
+      tokensOut: number;
+      totalIn: number;
+      peakInput: number;
+      steps: number;
+      toolCalls: number;
+      agent?: string;
+    };
 
 /** Error patterns worth a fresh key/model attempt (key rotation lives in api/runs).
  *  413/"too large" is model-specific context overflow — rotation to another model fixes it. */

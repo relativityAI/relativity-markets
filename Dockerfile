@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-# One image = web app + API in one process on :8501. Web search (SearXNG) runs
+# One image = web app + API in one process on :8501. Web search (Tavily) and
+# market data (yahoo-finance2) run in-process; only the TradingView MCP runs
 # as a separate container via docker-compose.yml.
 #
 # Build stages are pinned to $BUILDPLATFORM: npm/tsc/vite run natively on the

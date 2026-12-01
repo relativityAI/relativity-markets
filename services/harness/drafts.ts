@@ -49,7 +49,7 @@ function searchResultsFromTrace(events: TraceEvent[]): { query: string; title: s
     const query = args?.query || text.slice(0, 60);
     for (const m of text.matchAll(/https?:\/\/[^\s)\"']+/g)) {
       const url = m[0].replace(/[.,]+$/, "");
-      if (!/^https?:\/\//.test(url) || url.includes("searxng") || seen.has(url)) continue;
+      if (!/^https?:\/\//.test(url) || seen.has(url)) continue;
       seen.add(url);
       let fallback = url;
       try {
@@ -602,7 +602,6 @@ export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraft
       const text = typeof ev.result === "string" ? ev.result : String((ev.result as any)?.content ?? "");
       for (const m of text.matchAll(/https?:\/\/[^\s)\"']+/g)) {
         const url = m[0].replace(/[.,]+$/, "");
-        if (/searxng/.test(url)) continue;
         searchResults.push({ query: (ev as any).args?.query || "", title: "", url });
       }
     }

@@ -21,14 +21,6 @@ export interface AgentConfig {
     spillThresholdChars: number;
     spillHeadChars: number;
   };
-  /** Local SearXNG web search — see tools/search.ts (absent keys fall back to defaults). */
-  web: {
-    baseUrl: string;
-    timeoutMs: number;
-    maxAttempts: number;
-    minIntervalMs: number;
-    maxConcurrent: number;
-  };
   run: {
     saveWorkspace: boolean;
   };
@@ -39,7 +31,6 @@ export const AGENT_CONFIG_DEFAULT: AgentConfig = {
     agents: "prompts/AGENTS.md",
   },
   limits: { spillThresholdChars: 8_000, spillHeadChars: 2_000 },
-  web: { baseUrl: "http://localhost:8888", timeoutMs: 15_000, maxAttempts: 2, minIntervalMs: 750, maxConcurrent: 3 },
   run: { saveWorkspace: false },
 };
 
@@ -63,7 +54,6 @@ export function loadAgentConfig(dir?: string): AgentConfig {
     return {
       prompts: { ...AGENT_CONFIG_DEFAULT.prompts, ...(y.prompts ?? {}) },
       limits: { ...AGENT_CONFIG_DEFAULT.limits, ...(y.limits ?? {}) },
-      web: { ...AGENT_CONFIG_DEFAULT.web, ...(y.web ?? {}) },
       run: { ...AGENT_CONFIG_DEFAULT.run, ...(y.run ?? {}) },
     };
   } catch (e: any) {

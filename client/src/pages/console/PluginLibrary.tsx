@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { BadgeCheck, ChevronRight, Globe, Link2, Plus, Search, Upload } from "lucide-react";
+import { BadgeCheck, ChevronRight, Globe, Link2, List, PenLine, Plus, Search, Upload, type LucideIcon } from "lucide-react";
 import { PluginService, type PluginSkillRow } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { MarketFlags } from "@/lib/sourceLogos";
@@ -20,31 +20,33 @@ import { cn } from "@/lib/utils";
 /**
  * Plugins — one table of every SKILL across every plugin (denormalized: the
  * plugin's identity rides on each skill row). Same title/typography as the
- * other pages; search + origin chips + Add ▾ sit above the table.
+ * other pages; search + origin toggle + Add ▾ sit above the table.
  */
 
 const FIELD_INPUT =
     "h-9 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-sm shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent";
-const CHIP_CLS = "cursor-pointer rounded-full px-3 py-1 font-app-body text-[13px] font-normal transition-colors";
-const HEAD_CLS = "font-app-body text-[13px] font-normal text-console-ink";
+const HEAD_CLS = "font-app-body text-[13px] font-normal whitespace-nowrap text-console-ink";
+/** Header cells — a touch more air than a data cell, never allowed to wrap
+ *  (a wrapped header would stretch the whole row). */
+const HEAD_TD_CLS = "py-2.5 pr-2 align-middle";
 const CELL_CLS = "font-app-body text-[14px] font-normal text-console-ink";
 const ROW_CLS =
-    "border-b border-[color:var(--hairline)] transition-colors last:border-b-0 hover:bg-[var(--surface-recessed)]";
+    "transition-colors hover:bg-[var(--surface-recessed)]";
 /** The New Run page's field bar (Analysis' FIELD_BAR): a raised pill. */
 const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
+    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
 /** The Built-in badge — GitHub blue, tinted. */
 const BUILTIN_CLS =
-    "gap-1 border-[color-mix(in_srgb,var(--gh-blue)_45%,transparent)] bg-[color-mix(in_srgb,var(--gh-blue)_10%,transparent)] font-app-body font-normal text-[var(--gh-blue)]";
-const CUSTOM_CLS = "gap-1 border-[color:var(--hairline)] bg-transparent font-app-body font-normal text-console-ink";
-/** Every cell's padding — the group page's row rhythm. */
-const TD_CLS = "py-2.5 pr-2 align-middle";
+    "gap-1 border-0 bg-[color-mix(in_srgb,var(--gh-blue)_10%,transparent)] font-app-body font-normal text-[var(--gh-blue)]";
+const CUSTOM_CLS = "gap-1 border-0 bg-transparent font-app-body font-normal text-console-ink";
+/** Every cell's padding — tightened so rows stay compact. */
+const TD_CLS = "py-1.5 pr-2 align-middle";
 
 type Filter = "all" | "relativity" | "custom";
-const FILTERS: { value: Filter; label: string }[] = [
-    { value: "all", label: "All" },
-    { value: "relativity", label: "Built-in" },
-    { value: "custom", label: "Custom" },
+const FILTERS: { value: Filter; label: string; Icon: LucideIcon }[] = [
+    { value: "all", label: "All", Icon: List },
+    { value: "relativity", label: "Built-in", Icon: BadgeCheck },
+    { value: "custom", label: "Custom", Icon: PenLine },
 ];
 
 const GITHUB_RE = /^https:\/\/github\.com\//;
@@ -208,24 +210,36 @@ export default function PluginLibrary() {
                         className={SEARCH_CLS}
                     />
                 </div>
-                <div className="flex shrink-0 items-center rounded-[10px] border border-[color:var(--hairline)] p-0.5">
-                    {FILTERS.map((f) => (
-                        <button
-                            key={f.value}
-                            type="button"
-                            aria-pressed={filter === f.value}
-                            onClick={() => setFilter(f.value)}
-                            className={cn(
-                                CHIP_CLS,
-                                filter === f.value
-                                    ? "bg-[var(--surface-recessed)] text-console-ink"
-                                    : "text-console-ink-3 hover:text-console-ink",
-                            )}
-                            data-testid={`plugin-filter-${f.value}`}
-                        >
-                            {f.label}
-                        </button>
-                    ))}
+                {/* Origin toggle — a horizontal icon segmented control:
+                    recessed track, canvas-colored thumb with a soft shadow. */}
+                <div
+                    role="group"
+                    aria-label="Filter by origin"
+                    className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
+                >
+                    {FILTERS.map(({ value, label, Icon }) => {
+                        const on = filter === value;
+                        return (
+                            <button
+                                key={value}
+                                type="button"
+                                aria-pressed={on}
+                                aria-label={label}
+                                title={label}
+                                onClick={() => setFilter(value)}
+                                data-testid={`plugin-filter-${value}`}
+                                className={cn(
+                                    "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/50",
+                                    on
+                                        ? "bg-console-canvas text-console-ink shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
+                                        : "text-console-ink-4 hover:text-console-ink-2",
+                                )}
+                            >
+                                <Icon className="size-4" aria-hidden />
+                                <span className="sr-only">{label}</span>
+                            </button>
+                        );
+                    })}
                 </div>
                 <DropdownMenu>
                     <DropdownMenuTrigger asChild>
@@ -289,7 +303,7 @@ export default function PluginLibrary() {
                 {loading ? (
                     <div className="space-y-4">
                         {Array.from({ length: 5 }).map((_, i) => (
-                            <div key={i} className="h-12 animate-pulse rounded-none bg-console-recessed/30" />
+                            <div key={i} className="h-9 animate-pulse rounded-none bg-console-recessed/30" />
                         ))}
                     </div>
                 ) : fetchError ? (
@@ -318,26 +332,30 @@ export default function PluginLibrary() {
                         <table className="w-full border-collapse text-left">
                             <thead>
                                 <tr className="border-b border-[color:var(--hairline)]">
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "w-12 pl-4")}>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "w-12 pl-4")}>
                                         <span className="sr-only">Skill logo</span>
                                     </th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Name</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Plugin</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "w-[30%]")}>Desc</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Type</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Support</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS)}>Last updated</th>
-                                    <th scope="col" className={cn(HEAD_CLS, TD_CLS, "pr-4")}>Source</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Name</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Plugin</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "w-[30%]")}>Desc</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Type</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Support</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Last updated</th>
+                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "pr-4")}>Source</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {rows.map((s) => (
                                     <tr key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
+                                        {/* A block wrapper keeps the chip off the text
+                                            baseline, so it adds no extra row height. */}
                                         <td className={cn(TD_CLS, "pl-4")}>
-                                            <PluginAvatar
-                                                plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
-                                                size={40}
-                                            />
+                                            <span className="flex">
+                                                <PluginAvatar
+                                                    plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
+                                                    size={32}
+                                                />
+                                            </span>
                                         </td>
                                         <td className={cn(TD_CLS, CELL_CLS)}>
                                             <Link

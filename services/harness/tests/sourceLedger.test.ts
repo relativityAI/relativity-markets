@@ -92,7 +92,7 @@ describe("report_write — every section ships a citation list", () => {
     expect(cites && "refs" in cites ? cites.refs.length : 0).toBe(ledger.length);
   });
 
-  it("drops an unverifiable citation link and says so", async () => {
+  it("drops an unverifiable citation link and backfills from the ledger — never empty refs", async () => {
     const canvas = new ReportCanvas("MSFT");
     const tool = reportWriteTool({ canvas, sources: () => ledger });
     const res = (await tool.invoke({
@@ -108,7 +108,9 @@ describe("report_write — every section ships a citation list", () => {
       ],
     })) as Record<string, unknown>;
     expect(String(res.droppedRefs)).toContain("dropped");
+    // The invented link never reaches the report — but the section does not
+    // ship a sourceless either: the verified ledger backfills the block.
     const cites = canvas.document().sections[0].blocks.find((b) => b.type === "citations");
-    expect(cites && "refs" in cites ? cites.refs : []).toEqual([]);
+    expect(cites && "refs" in cites ? cites.refs.length : 0).toBe(ledger.length);
   });
 });

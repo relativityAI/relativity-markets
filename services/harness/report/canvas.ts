@@ -21,6 +21,7 @@ import {
   type Source,
 } from "./document.js";
 import { barTime } from "./builder.js";
+import { urlKey } from "./sources.js";
 
 export interface CanvasEntry {
   id: string;
@@ -166,6 +167,35 @@ export class ReportCanvas {
     return this.registry;
   }
 
+  /**
+   * Drop registry entries no section actually cites — the Sources panel shows
+   * what backs the report, not everything the run ever touched (a news search
+   * sprays dozens of nav links into the trace; none of them is evidence).
+   * Label-only citations keep their match by label.
+   */
+  pruneToCitedSources(): void {
+    const urls = new Set<string>();
+    const labels = new Set<string>();
+    for (const e of this.entries) {
+      for (const s of e.sections) {
+        for (const b of s.blocks) {
+          if (b.type !== "citations") continue;
+          for (const r of b.refs) {
+            if (typeof r === "string") {
+              labels.add(r.trim().toLowerCase());
+            } else {
+              if (r.url) urls.add(urlKey(r.url));
+              labels.add(r.source.trim().toLowerCase());
+            }
+          }
+        }
+      }
+    }
+    this.registry = this.registry.filter(
+      (s) => (s.url && urls.has(urlKey(s.url))) || labels.has(s.label.trim().toLowerCase()),
+    );
+  }
+
   /** Section-groups (id → title) — what report_remove may target. */
   groups(): { id: string; title: string; sections: number }[] {
     return this.entries.map((e) => ({ id: e.id, title: e.title, sections: e.sections.length }));
@@ -177,6 +207,26 @@ export class ReportCanvas {
     if (i < 0) return false;
     this.entries.splice(i, 1);
     return true;
+  }
+
+  /** Fix-in-place: swap the first section whose heading matches (case-insensitive,
+   *  exact text) with `section`. False when no match — report_write's `replace`
+   *  op turns "correction to an earlier line" notes into real edits. */
+  replaceSection(headingText: string, section: Section): boolean {
+    const key = headingText.trim().toLowerCase();
+    for (const e of this.entries) {
+      const i = e.sections.findIndex((s) => s.heading.text.trim().toLowerCase() === key);
+      if (i >= 0) {
+        e.sections[i] = section;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Section headings on the canvas (write order) — for actionable tool errors. */
+  headings(): string[] {
+    return this.entries.flatMap((e) => e.sections.map((s) => s.heading.text));
   }
 
   sectionCount(): number {

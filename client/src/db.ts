@@ -432,6 +432,13 @@ export const AnalysisService = {
         return response.data;
     },
 
+    /** Continue a failed/canceled run from its checkpoint — one bounded
+     *  "write the report now" round; evidence already gathered is kept. */
+    async resumeAnalysis(id: string): Promise<{ ok: boolean }> {
+        const response = await axios.post(`${API_BASE}/analysis/${encodeURIComponent(id)}/resume`);
+        return response.data;
+    },
+
     /** Stop a run that is still pending/running. */
     async cancelAnalysis(id: string): Promise<{ canceled: boolean }> {
         const response = await axios.post(`${API_BASE}/analysis/${encodeURIComponent(id)}/cancel`);
@@ -687,8 +694,9 @@ export const SettingsService = {
         return response.data;
     },
 
-    /** Curated model count per provider — the Settings table's "Models" column. */
-    async getModelCatalog(): Promise<Record<string, number>> {
+    /** Curated model ids (+ counts) per provider — the Settings table's count
+     *  line and the model list inside the key popup. */
+    async getModelCatalog(): Promise<{ counts: Record<string, number>; models: Record<string, string[]> }> {
         const response = await axios.get(`${API_BASE}/models/catalog`);
         return response.data;
     }

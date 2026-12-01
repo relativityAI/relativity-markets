@@ -1,20 +1,16 @@
 import { useState, useEffect, useRef } from "react";
 import {
-    Flex, Text, Box
+    Flex, Box
 } from "@/compat/ui";
 import {
     Check, Eye, EyeOff, X, Trash2, Plus, Pencil, ExternalLink,
-    Search, CircleArrowDown, SlidersHorizontal, RefreshCw,
+    Search, RefreshCw,
     ChevronsUpDown, ArrowUp, ArrowDown,
     ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { Input as UIInput } from "@/components/ui/input";
-import {
-    DropdownMenu, DropdownMenuTrigger, DropdownMenuContent,
-    DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuCheckboxItem,
-} from "@/components/ui/dropdown-menu";
 import { toaster } from "@/components/ui/toaster";
 import { SettingsService } from "@/db";
 import { McpPanel } from "./McpPanel";
@@ -48,16 +44,24 @@ interface KeyDialogProps {
     value: string;
     label: string;
     connected: boolean;
+    /** Model ids the provider can route to — listed inside the popup. */
+    models: string[];
     onSave: (value: string, key: string) => Promise<void>;
     onRemove: (value: string) => Promise<void>;
 }
 
-/**
- * Key editor popup — one component shared by every AI Providers table row.
+/** Search-bar field (New Run's pill input) reused by every popup field. */
+const POPUP_FIELD =
+    "h-9 w-full rounded-full border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:border-[var(--accent-primary)]";
+
+/** Field label above a popup input. */
+const POPUP_LEGEND =
+    "font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
+
+/** Key editor popup — one component shared by every AI Providers table row.
  * Draft state lives here and is cleared on close, so opening
- * a different provider always starts clean.
- */
-function KeyDialog({ open, onOpenChange, value, label, connected, onSave, onRemove }: KeyDialogProps) {
+ * a different provider always starts clean. */
+function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave, onRemove }: KeyDialogProps) {
     const [draft, setDraft] = useState("");
     const [showKey, setShowKey] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -100,18 +104,18 @@ function KeyDialog({ open, onOpenChange, value, label, connected, onSave, onRemo
 
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
-            <DialogContent showCloseButton={false} className="sm:max-w-xl">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-console-ink">
-                    <ModelLogo model={value} size={22} />
+            <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                    <ModelLogo model={value} size={26} />
                     <span className="truncate">{label}</span>
-                    <span className="ml-auto text-[11px] font-light text-console-ink-3">
+                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
                         {connected ? "Key stored" : "No key"}
                     </span>
                 </DialogTitle>
 
                 {confirmRemove ? (
                     <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-console-ink">
+                        <p className="text-[12.5px] text-[var(--ink-primary)]">
                             Remove the {label} key? Runs will stop using it immediately.
                         </p>
                         <div className="flex gap-2">
@@ -126,9 +130,7 @@ function KeyDialog({ open, onOpenChange, value, label, connected, onSave, onRemo
                 ) : (
                     <div className="flex flex-col gap-3">
                         <div className="flex flex-col gap-1.5">
-                            <span className="font-app-body text-[11px] font-light tracking-[0.08em] text-console-ink-3 uppercase">
-                                API key
-                            </span>
+                            <span className={POPUP_LEGEND}>API key</span>
                             <div className="relative">
                                 <UIInput
                                     type={showKey ? "text" : "password"}
@@ -137,18 +139,18 @@ function KeyDialog({ open, onOpenChange, value, label, connected, onSave, onRemo
                                     onChange={(e) => setDraft(e.target.value)}
                                     onKeyDown={(e) => { if (e.key === "Enter") handleSave(); }}
                                     autoFocus
-                                    className="h-9 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 pr-9 text-sm shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent"
+                                    className={`${POPUP_FIELD} pr-10`}
                                 />
                                 <button
                                     type="button"
                                     aria-label={showKey ? "Hide key" : "Show key"}
                                     onClick={() => setShowKey((v) => !v)}
-                                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-[4px] p-1 text-console-ink-3 hover:text-console-ink"
+                                    className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded-[4px] p-1 text-[var(--ink-primary)]"
                                 >
                                     {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                                 </button>
                             </div>
-                            <span className="text-[11.5px] text-console-ink-4">
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
                                 Stored locally on this device.
                             </span>
                         </div>
@@ -163,13 +165,34 @@ function KeyDialog({ open, onOpenChange, value, label, connected, onSave, onRemo
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-console-ink-3 hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
                                     onClick={() => setConfirmRemove(true)}
                                     disabled={busy}
                                 >
                                     <Trash2 size={14} /> Remove
                                 </UIButton>
                             )}
+                        </div>
+
+                        {/* Everything this provider can route to, listed out. */}
+                        <div className="flex flex-col gap-1.5">
+                            <span className={POPUP_LEGEND}>Available models</span>
+                            <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5">
+                                {models.length ? (
+                                    models.map((m) => (
+                                        <span key={m} className="font-app-mono text-[12.5px] text-[var(--ink-primary)]">
+                                            {m}
+                                        </span>
+                                    ))
+                                ) : (
+                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                        No models listed for this provider yet.
+                                    </span>
+                                )}
+                            </div>
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
+                                {models.length} model{models.length === 1 ? "" : "s"} available
+                            </span>
                         </div>
                     </div>
                 )}
@@ -334,22 +357,22 @@ function CustomProviderDialog({
         }
     };
 
-    const field = "h-9 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-[13.5px] text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-console-accent/40";
-    const legend = "font-app-body text-[11px] font-light tracking-[0.08em] text-console-ink-3 uppercase";
+    const field = POPUP_FIELD;
+    const legend = POPUP_LEGEND;
 
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
-            <DialogContent showCloseButton={false} className="sm:max-w-xl">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-light text-console-ink">
+            <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add provider"}</span>
-                    <span className="ml-auto text-[11px] font-light text-console-ink-3">
+                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
                         {initial ? "Custom provider" : "OpenAI-compatible"}
                     </span>
                 </DialogTitle>
 
                 {confirmDelete ? (
                     <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-console-ink">
+                        <p className="text-[12.5px] text-[var(--ink-primary)]">
                             Remove {initial?.name}? Its models disappear from every model picker.
                         </p>
                         <div className="flex gap-2">
@@ -371,7 +394,7 @@ function CustomProviderDialog({
                                         key={p.label}
                                         type="button"
                                         onClick={() => { setName(p.name); setBaseURL(p.url); setFetchErr(""); }}
-                                        className="rounded-full border border-[color:var(--hairline)] px-2.5 py-0.5 font-app-body text-[12px] font-light text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]"
+                                        className="rounded-full border border-[color:var(--hairline)] px-2.5 py-0.5 font-app-body text-[12px] font-normal text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]"
                                     >
                                         {p.label}
                                     </button>
@@ -389,7 +412,7 @@ function CustomProviderDialog({
                                 className={field}
                             />
                             {!initial && (
-                                <span className="text-[11.5px] text-console-ink-4">
+                                <span className="text-[11.5px] text-[var(--ink-primary)]">
                                     Provider id: <span className="font-app-mono">{slugify(name) || "…"}</span> — models route as{" "}
                                     <span className="font-app-mono">{slugify(name) || "…"}/model-id</span>
                                 </span>
@@ -405,7 +428,7 @@ function CustomProviderDialog({
                                 placeholder="http://localhost:11434/v1"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-console-ink-4">
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
                                 Any OpenAI-compatible endpoint — Ollama, vLLM, LM Studio, LiteLLM, OpenRouter…
                             </span>
                         </div>
@@ -425,12 +448,12 @@ function CustomProviderDialog({
                                     type="button"
                                     aria-label={showKey ? "Hide key" : "Show key"}
                                     onClick={() => setShowKey((v) => !v)}
-                                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-[4px] p-1 text-console-ink-3 hover:text-console-ink"
+                                    className="absolute top-1/2 right-1.5 -translate-y-1/2 rounded-[4px] p-1 text-[var(--ink-primary)]"
                                 >
                                     {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                                 </button>
                             </div>
-                            <span className="text-[11.5px] text-console-ink-4">Stored locally on this device.</span>
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">Stored locally on this device.</span>
                         </div>
 
                         <div className="flex flex-col gap-1.5">
@@ -463,12 +486,12 @@ function CustomProviderDialog({
                                 onChange={(e) => setModels(e.target.value)}
                                 rows={3}
                                 placeholder={"llama3.2\nqwen2.5:14b"}
-                                className="w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 py-2 font-app-mono text-[12.5px] text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-console-accent/40"
+                                className="w-full rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5 font-app-mono text-[12.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
                             />
                             {fetchErr ? (
                                 <span className="text-[11.5px] text-[var(--signal-negative-text)]">{fetchErr}</span>
                             ) : (
-                                <span className="text-[11.5px] text-console-ink-4">
+                                <span className="text-[11.5px] text-[var(--ink-primary)]">
                                     One per line or comma-separated — the names the endpoint serves.
                                 </span>
                             )}
@@ -485,7 +508,7 @@ function CustomProviderDialog({
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-console-ink-3 hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
                                     onClick={() => setConfirmDelete(true)}
                                     disabled={busy}
                                 >
@@ -500,7 +523,7 @@ function CustomProviderDialog({
     );
 }
 
-type SortKey = "name" | "models" | "status" | "updated";
+type SortKey = "name" | "status";
 
 interface ProviderRow {
     value: string;
@@ -509,8 +532,6 @@ interface ProviderRow {
     connected: boolean;
     /** Curated catalog size; undefined = catalog not loaded yet. */
     models?: number;
-    /** ISO timestamp of the last key save; "" when never saved. */
-    updated: string;
     /** Set when the row is a user-added OpenAI-compatible provider. */
     custom?: CustomProvider;
     /** Standing entry for a provider not yet added (Ollama) — opens the dialog prefilled. */
@@ -536,7 +557,7 @@ function SortTh({
             <button
                 type="button"
                 onClick={() => onSort(k)}
-                className="inline-flex items-center gap-1 text-[13px] font-light text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]"
+                className="inline-flex items-center gap-1 text-[13px] font-normal text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
             >
                 {label}
                 {active ? (
@@ -550,34 +571,27 @@ function SortTh({
 }
 
 /**
- * The app zeroes --radius-sm/md (client's square-controls brief), so dropdown
- * panels and their rows opt back into rounded corners here.
- */
-const MENU_ROUNDED =
-    "rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-checkbox-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-radio-item]]:rounded-[6px]";
-
-/**
- * The "AI Providers" card: toolbar + sortable, filterable, paginated table of
+ * The "AI Providers" card: a search field + sortable, paginated table of
  * every provider the backend can route to, each row opening the shared key
  * editor. Mirrors the reference design; type and colour stay in app tokens.
  */
 function ModelProvidersPanel({
-    savedKeys, prefs, catalog, onSave, onRemove, onSaveCustom, onDeleteCustom,
+    savedKeys, prefs, catalog, modelIds, onSave, onRemove, onSaveCustom, onDeleteCustom,
 }: {
     savedKeys: Record<string, string>;
     prefs: Record<string, string>;
     catalog: Record<string, number>;
+    /** Model ids per provider — what the key popup lists. */
+    modelIds: Record<string, string[]>;
     onSave: (value: string, key: string) => Promise<void>;
     onRemove: (value: string) => Promise<void>;
     onSaveCustom: (custom: CustomProvider, apiKey: string) => Promise<void>;
     onDeleteCustom: (custom: CustomProvider) => Promise<void>;
 }) {
     const [query, setQuery] = useState("");
-    const [status, setStatus] = useState<"all" | "connected" | "pending">("all");
     const [sort, setSort] = useState<{ key: SortKey; dir: "asc" | "desc" } | null>(null);
     const [page, setPage] = useState(0);
     const [perPage, setPerPage] = useState(10);
-    const [cols, setCols] = useState({ models: true, status: true, updated: true });
     const [editing, setEditing] = useState<string | null>(null);
     const [open, setOpen] = useState(false);
     const [customDlg, setCustomDlg] = useState<{ open: boolean; initial: CustomProvider | null; preset?: (typeof PRESETS)[number] }>({
@@ -593,12 +607,11 @@ function ModelProvidersPanel({
         // Rides first so it lands on page 1 of the paginated table.
         ...(customs.some((c) => c.id === "ollama")
             ? []
-            : [{ value: "ollama", label: "Ollama", connected: false, updated: "", preset: PRESETS[0] }]),
+            : [{ value: "ollama", label: "Ollama", connected: false, preset: PRESETS[0] }]),
         ...MODEL_PROVIDERS.map((p) => ({
             ...p,
             connected: !!savedKeys[p.value],
             models: catalog[p.value],
-            updated: prefs[`key_ts_${p.value}`] || "",
         })),
         // A custom provider is configured by virtue of existing: you do not
         // add a base URL you never intend to call.
@@ -607,17 +620,12 @@ function ModelProvidersPanel({
             label: c.name,
             connected: true,
             models: c.models.length,
-            updated: prefs[`key_ts_${c.id}`] || "",
             custom: c,
         })),
     ];
 
     const q = query.trim().toLowerCase();
-    const filtered = rows.filter(
-        (r) =>
-            (!q || r.label.toLowerCase().includes(q) || r.value.includes(q)) &&
-            (status === "all" || r.connected === (status === "connected")),
-    );
+    const filtered = rows.filter((r) => !q || r.label.toLowerCase().includes(q) || r.value.includes(q));
 
     // Connected providers ride the top by default; an explicit column sort
     // runs over this base order (Array#sort is stable, so ties keep it).
@@ -625,21 +633,17 @@ function ModelProvidersPanel({
 
     if (sort) {
         const dir = sort.dir === "asc" ? 1 : -1;
-        const cmp = (a: ProviderRow, b: ProviderRow) => {
-            switch (sort.key) {
-                case "models": return (a.models ?? -1) - (b.models ?? -1);
-                case "status": return Number(a.connected) - Number(b.connected);
-                case "updated": return (a.updated || "").localeCompare(b.updated || "");
-                default: return a.label.localeCompare(b.label);
-            }
-        };
+        const cmp = (a: ProviderRow, b: ProviderRow) =>
+            sort.key === "status"
+                ? Number(a.connected) - Number(b.connected)
+                : a.label.localeCompare(b.label);
         filtered.sort((a, b) => cmp(a, b) * dir);
     }
 
     const pageCount = Math.max(1, Math.ceil(filtered.length / perPage));
     const safePage = Math.min(page, pageCount - 1);
     const pageRows = filtered.slice(safePage * perPage, safePage * perPage + perPage);
-    const colCount = 1 + Number(cols.models) + Number(cols.status) + Number(cols.updated) + 1;
+    const colCount = 3;
 
     const onSort = (key: SortKey) =>
         setSort((s) =>
@@ -670,28 +674,16 @@ function ModelProvidersPanel({
             transition={{ duration: dur.base, ease }}
             className="py-5 md:py-6"
         >
-            {/* Card header - title + subtitle + Add provider */}
-            <div className="flex items-start justify-between gap-x-4">
-                <div className="min-w-0 flex-1">
-                    <h2 className="font-app-body text-[26px] leading-[1.1] font-light tracking-[-0.02em] text-[var(--ink-primary)] md:text-[30px]">
-                        AI Providers
-                    </h2>
-                </div>
-                <button
-                    type="button"
-                    onClick={() => setCustomDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-light text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
-                >
-                    <Plus size={15} /> Add provider
-                </button>
-            </div>
-
-            {/* Toolbar — search, status filter, view toggles */}
-            <div className="mt-4 flex flex-wrap items-center gap-2">
-                <div className="relative">
+            {/* Title on top; search + add on the line below. */}
+            <div className="flex flex-col gap-3">
+                <h2 className="font-app-body shrink-0 text-[17px] leading-none font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                    AI Providers
+                </h2>
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative min-w-0 flex-1">
                     <Search
                         aria-hidden
-                        className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-primary)]"
                     />
                     <input
                         type="search"
@@ -699,83 +691,33 @@ function ModelProvidersPanel({
                         aria-label="Search providers"
                         value={query}
                         onChange={(e) => setQuery(e.target.value)}
-                        className="h-9 w-[230px] max-w-full rounded-[8px] border border-[var(--hairline)] bg-transparent pr-3 pl-8 text-[13.5px] text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-tertiary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                        className="h-8 w-full max-w-[260px] rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
                     />
                 </div>
-
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <button
-                            type="button"
-                            className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] px-3 text-[13.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-recessed)]"
-                        >
-                            <CircleArrowDown size={15} className="text-[var(--ink-tertiary)]" />
-                            {status === "all" ? "Status" : status === "connected" ? "Connected" : "Not configured"}
-                        </button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent align="start" className={MENU_ROUNDED}>
-                        <DropdownMenuRadioGroup
-                            value={status}
-                            onValueChange={(v) => { setStatus(v as typeof status); setPage(0); }}
-                        >
-                            <DropdownMenuRadioItem value="all">All</DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="connected">Connected</DropdownMenuRadioItem>
-                            <DropdownMenuRadioItem value="pending">Not configured</DropdownMenuRadioItem>
-                        </DropdownMenuRadioGroup>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-
-                <div className="ml-auto">
-                    <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                            <button
-                                type="button"
-                                className="inline-flex h-9 items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] px-3 text-[13.5px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-recessed)]"
-                            >
-                                <SlidersHorizontal size={15} className="text-[var(--ink-tertiary)]" />
-                                View
-                            </button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end" className={MENU_ROUNDED}>
-                            <DropdownMenuCheckboxItem
-                                checked={cols.models}
-                                onCheckedChange={(c) => setCols((s) => ({ ...s, models: !!c }))}
-                            >
-                                Models
-                            </DropdownMenuCheckboxItem>
-                            <DropdownMenuCheckboxItem
-                                checked={cols.status}
-                                onCheckedChange={(c) => setCols((s) => ({ ...s, status: !!c }))}
-                            >
-                                Status
-                            </DropdownMenuCheckboxItem>
-                            <DropdownMenuCheckboxItem
-                                checked={cols.updated}
-                                onCheckedChange={(c) => setCols((s) => ({ ...s, updated: !!c }))}
-                            >
-                                Last updated
-                            </DropdownMenuCheckboxItem>
-                        </DropdownMenuContent>
-                    </DropdownMenu>
+                <button
+                    type="button"
+                    onClick={() => setCustomDlg({ open: true, initial: null })}
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
+                >
+                    <Plus size={15} /> Add provider
+                </button>
                 </div>
             </div>
 
             {/* Table */}
-            <div className="mt-3 overflow-x-auto rounded-[8px] border border-[var(--hairline)]">
-                <table className="w-full min-w-[620px] border-collapse text-[14px]">
+            <div className="mt-3">
+                <table className="w-full border-collapse text-[14px]">
                     <thead>
-                        <tr className="border-b border-[var(--hairline)]">
+                        <tr>
                             <SortTh label="Name" k="name" sort={sort} onSort={onSort} />
-                            {cols.models && <SortTh label="Models" k="models" sort={sort} onSort={onSort} className="w-[110px]" />}
-                            {cols.status && <SortTh label="Status" k="status" sort={sort} onSort={onSort} className="w-[180px]" />}
-                            {cols.updated && <SortTh label="Last updated" k="updated" sort={sort} onSort={onSort} className="w-[130px]" />}
+                            <SortTh label="Status" k="status" sort={sort} onSort={onSort} className="w-[180px]" />
                             <th scope="col" className="w-[52px] px-2" />
                         </tr>
                     </thead>
                     <tbody>
                         {pageRows.length === 0 ? (
                             <tr>
-                                <td colSpan={colCount} className="px-4 py-10 text-center text-[13.5px] text-[var(--ink-tertiary)]">
+                                <td colSpan={colCount} className="px-4 py-10 text-center text-[13.5px] text-[var(--ink-primary)]">
                                     No providers match.
                                 </td>
                             </tr>
@@ -784,21 +726,16 @@ function ModelProvidersPanel({
                                 <tr
                                     key={r.value}
                                     onClick={() => openEditor(r)}
-                                    className="cursor-pointer border-b border-[var(--hairline)] transition-colors last:border-0 hover:bg-[var(--surface-recessed)]"
+                                    className="cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]"
                                 >
                                     <td className="px-4 py-3">
                                         <div className="flex items-center gap-2.5">
-                                            <ModelLogo model={r.value} size={26} />
+                                            <ModelLogo model={r.value} size={30} />
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                    <span className="truncate font-app-body text-[14.5px] font-light text-[var(--ink-primary)]">
+                                                    <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
                                                         {r.label}
                                                     </span>
-                                                    {r.custom && (
-                                                        <span className="shrink-0 rounded-full border border-[var(--hairline)] px-1.5 py-px font-app-body text-[10px] leading-[1.4] font-light text-[var(--ink-tertiary)]">
-                                                            Custom
-                                                        </span>
-                                                    )}
                                                     {r.url && (
                                                         <a
                                                             href={r.url}
@@ -807,52 +744,38 @@ function ModelProvidersPanel({
                                                             title={`Get your ${r.label} API key`}
                                                             aria-label={`Get your ${r.label} API key`}
                                                             onClick={(e) => e.stopPropagation()}
-                                                            className="text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)]"
+                                                            className="text-[var(--ink-primary)] transition-opacity hover:opacity-60"
                                                         >
                                                             <ExternalLink size={13} />
                                                         </a>
                                                     )}
                                                 </div>
-                                                <div className="truncate font-app-mono text-[10.5px] tracking-[0.06em] text-[var(--ink-tertiary)] uppercase">
-                                                    {r.preset ? r.preset.url : r.custom ? r.custom.baseURL : `${r.value.toUpperCase()}_API_KEY`}
-                                                </div>
+                                                {r.models != null && (
+                                                    <div className="truncate font-app-body text-[12.5px] font-normal text-[var(--signal-live)]">
+                                                        {r.models} model{r.models === 1 ? "" : "s"} available
+                                                    </div>
+                                                )}
                                             </div>
                                         </div>
                                     </td>
 
-                                    {cols.models && (
-                                        <td className="px-4 py-3 text-[14px] tabular-nums text-[var(--ink-secondary)]">
-                                            {r.models != null ? `${r.models} model${r.models === 1 ? "" : "s"}` : "—"}
-                                        </td>
-                                    )}
-
-                                    {cols.status && (
-                                        <td className="px-4 py-3">
-                                            {r.connected ? (
-                                                <span
-                                                    className="inline-flex items-center rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-light"
-                                                    style={{
-                                                        background: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
-                                                        color: "var(--signal-positive-text)",
-                                                    }}
-                                                >
-                                                    Connected
-                                                </span>
-                                            ) : (
-                                                <span className="text-[13.5px] text-[var(--ink-tertiary)]">
-                                                    Not configured yet
-                                                </span>
-                                            )}
-                                        </td>
-                                    )}
-
-                                    {cols.updated && (
-                                        <td className="px-4 py-3 text-[13.5px] tabular-nums text-[var(--ink-secondary)]">
-                                            {r.connected && r.updated
-                                                ? new Date(r.updated).toLocaleDateString("en-GB")
-                                                : "–"}
-                                        </td>
-                                    )}
+                                    <td className="px-4 py-3">
+                                        {r.connected ? (
+                                            <span
+                                                className="inline-flex items-center rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
+                                                style={{
+                                                    background: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
+                                                    color: "var(--signal-positive-text)",
+                                                }}
+                                            >
+                                                Connected
+                                            </span>
+                                        ) : (
+                                            <span className="text-[13.5px] text-[var(--ink-primary)]">
+                                                Not configured yet
+                                            </span>
+                                        )}
+                                    </td>
 
                                     <td className="px-2 py-3 text-right">
                                         <button
@@ -890,8 +813,8 @@ function ModelProvidersPanel({
                         </select>
                     </label>
                     <span className="text-[var(--ink-primary)]">
-                        Page <span className="font-light tabular-nums">{safePage + 1}</span> of{" "}
-                        <span className="font-light tabular-nums">{pageCount}</span>
+                        Page <span className="font-normal tabular-nums">{safePage + 1}</span> of{" "}
+                        <span className="font-normal tabular-nums">{pageCount}</span>
                     </span>
                     <div className="flex items-center gap-1.5">
                         {([
@@ -921,6 +844,7 @@ function ModelProvidersPanel({
                 value={target?.value ?? ""}
                 label={target?.label ?? ""}
                 connected={target ? !!savedKeys[target.value] : false}
+                models={target ? modelIds[target.value] ?? [] : []}
                 onSave={onSave}
                 onRemove={onRemove}
             />
@@ -958,6 +882,7 @@ export default function Settings() {
     const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
     const [prefs, setPrefs] = useState<Record<string, string>>({});
     const [catalog, setCatalog] = useState<Record<string, number>>({});
+    const [modelIds, setModelIds] = useState<Record<string, string[]>>({});
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
 
@@ -974,9 +899,12 @@ export default function Settings() {
             .catch(() => setLoadError(true))
             .finally(() => setLoading(false));
         // Model counts are cosmetic — a failed catalog fetch leaves the
-        // column blank rather than blocking the page.
+        // count line blank rather than blocking the page.
         SettingsService.getModelCatalog()
-            .then(setCatalog)
+            .then(({ counts, models }) => {
+                setCatalog(counts || {});
+                setModelIds(models || {});
+            })
             .catch(() => undefined);
     };
 
@@ -1073,24 +1001,12 @@ export default function Settings() {
         }
     };
 
-    const connectedCount = Object.keys(savedKeys).length;
-
     return (
-        <Box bg="var(--surface-canvas)" minH="100%">
+        <Box bg="var(--surface-canvas)" minH="100%" className="font-normal">
             {/* No horizontal padding of its own: the route wrapper's 1.5rem is
                 the navbar's px-6, so the content column lands on the same
                 edges as the nav (every other page does the same). */}
             <Flex direction="column" gap={6} w="full" py={6}>
-                {/* Header — flat masthead, same title/subtitle treatment as the Runs and New Run pages */}
-                <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
-                    <h1 className="font-app-body min-w-0 text-[26px] leading-[1.1] font-light tracking-[-0.02em] text-[var(--ink-primary)] md:text-[30px]">
-                        Settings
-                    </h1>
-                    <Text fontSize="11.5px" color="var(--ink-tertiary)" whiteSpace="nowrap">
-                        {connectedCount} KEY{connectedCount === 1 ? "" : "S"} STORED
-                    </Text>
-                </header>
-
                 {/* One column at full layout width: the MCP section (which took
                     the account rail's place) sits above the keys. */}
                 <Box display="flex" flexDirection="column" gap={6}>
@@ -1106,7 +1022,7 @@ export default function Settings() {
                                         <button
                                             type="button"
                                             onClick={loadSettings}
-                                            className="font-app-body ml-auto cursor-pointer text-[13px] font-light text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
+                                            className="font-app-body ml-auto cursor-pointer text-[13px] font-normal text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
                                         >
                                             Retry
                                         </button>
@@ -1124,6 +1040,7 @@ export default function Settings() {
                                         savedKeys={savedKeys}
                                         prefs={prefs}
                                         catalog={catalog}
+                                        modelIds={modelIds}
                                         onSave={handleSaveKey}
                                         onRemove={handleRemoveKey}
                                         onSaveCustom={handleSaveCustom}

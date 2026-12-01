@@ -27,9 +27,9 @@ describe("probeEntry offline branches", () => {
     const orig = globalThis.fetch;
     globalThis.fetch = (async () => new Response("", { status: 401 })) as typeof fetch;
     try {
-      const r = await probeEntry({ name: "searxng", url: "http://searxng.test/mcp" });
+      const r = await probeEntry({ name: "remote", url: "http://remote.test/mcp" });
       expect(r.status).toBe("needs-auth");
-      expect(r.error).toContain("401");
+      expect(r.error).toMatch(/authentication failed|401/i);
     } finally {
       globalThis.fetch = orig;
     }

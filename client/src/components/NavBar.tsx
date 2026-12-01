@@ -1,23 +1,34 @@
 import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Moon, Sun, Check, TriangleAlert, ArrowRight, Settings as SettingsIcon, House, Play, Factory, List, Bookmark, SquarePen } from "lucide-react";
+import { Moon, Sun, Check, TriangleAlert, Settings as SettingsIcon, House, Play, Factory, List, Bookmark, SquarePen } from "lucide-react";
 import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
-import { AnalysisService, API_BASE } from "@/db";
-import { TickerLogo } from "@/lib/sourceLogos";
+import { AnalysisService, API_BASE, SettingsService } from "@/db";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { isOngoingStatus, ongoingLabel } from "@/lib/runStatus";
 import { cn } from "@/lib/utils";
 
-// Navbar data-source chips — rendered from GET /health/sources, which the
-// server derives from harness config (one probe per configured MCP server,
-// cached a minute; key-gated sources are skipped there).
+// Navbar data-source chips — the MCP servers come from GET /health/sources,
+// which the server derives from harness config (one probe per configured MCP
+// server, cached a minute; key-gated sources are skipped there).
 type SourceStatus = { ok?: boolean; href?: string; label?: string };
+
+// The two built-in tools run in-process (Tavily web search, yfinance market
+// data) — there is no server to probe, so they carry a permanent status here
+// and are merged with the fetched ones below.
+const BUILTIN_SOURCES: Record<string, SourceStatus> = {
+  tavily: { ok: true, href: "https://www.tavily.com", label: "Tavily" },
+  yfinance: { ok: true, href: "https://pypi.org/project/yfinance/", label: "Yahoo Finance" },
+};
+
+// Logos shipped as solid black — invisible on the dark canvas until inverted.
+// (Tavily's mark is multi-colour and needs no help; it does both themes.)
+const BLACK_MARKS = new Set(["tradingview"]);
 
 // Logos are chrome, keyed by server name (shared with the Settings cards);
 // unknown servers get an initial.
 // Stable chip order regardless of fetch/merge order.
-const CHIP_ORDER = ["searxng", "tradingview", "yfinance"];
+const CHIP_ORDER = ["tavily", "yfinance", "tradingview"];
 const chipRank = (id: string) => {
   const i = CHIP_ORDER.indexOf(id);
   return i === -1 ? 99 : i;
@@ -36,12 +47,18 @@ export default function NavBar() {
   const navigate = useNavigate();
   const [sources, setSources] = useState<Record<string, SourceStatus>>({});
 
+  // Built-ins first (they never change), then whatever the probe returned.
+  const allSources = useMemo<Record<string, SourceStatus>>(
+    () => ({ ...BUILTIN_SOURCES, ...sources }),
+    [sources],
+  );
+
   const dataSources = useMemo<{ id: string; name: string; img?: string }[]>(
     () =>
-      Object.entries(sources)
+      Object.entries(allSources)
         .sort(([a], [b]) => chipRank(a) - chipRank(b))
         .map(([id, s]) => ({ id, name: s.label ?? id, img: MCP_LOGOS[id] })),
-    [sources],
+    [allSources],
   );
 
   useEffect(() => {
@@ -50,6 +67,25 @@ export default function NavBar() {
       .then((r) => r.json())
       .then((d) => {
         if (alive && d?.sources) setSources(d.sources);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  // Setup nag: a missing LLM key (no model provider configured) shows as a
+  // small amber dot on the settings icon; hovering names what's missing. A
+  // failed check (logged out, API down) stays silent — same as the source
+  // chips above. Tavily is deliberately not nagged: free search runs on
+  // DuckDuckGo, so a Tavily key is optional.
+  const [setupWarn, setSetupWarn] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    SettingsService.getSettings()
+      .then(({ llm_keys }) => {
+        const hasLlm = Object.entries(llm_keys || {}).some(([k, v]) => k !== "tavily" && v);
+        if (alive) setSetupWarn(hasLlm ? null : "Setup incomplete — missing: LLM key");
       })
       .catch(() => {});
     return () => {
@@ -73,10 +109,8 @@ export default function NavBar() {
     }
   };
 
-  // Level-2 "latest runs" cluster: the three most recent run symbols and an
-  // arrow — no details. Same poll feeds the level-1 "ongoing" badge, so one
-  // list fetch serves both (10s cadence, paused while the tab is hidden).
-  const [latestRuns, setLatestRuns] = useState<{ id: string; symbol: string }[]>([]);
+  // Level-1 "ongoing" badge: one list poll (10s cadence, paused while the
+  // tab is hidden). The homepage's latest-runs card reads the same feed.
   const [ongoingCount, setOngoingCount] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -92,13 +126,6 @@ export default function NavBar() {
           created_at?: string;
           status?: string;
         }[] = rows;
-        setLatestRuns(
-          [...list]
-            .sort((a, b) => +new Date(b.created_at || 0) - +new Date(a.created_at || 0))
-            .filter((r) => r.symbol)
-            .slice(0, 3)
-            .map((r) => ({ id: String(r.id || r.analysis_id || ""), symbol: String(r.symbol) })),
-        );
         setOngoingCount(list.filter((r) => isOngoingStatus(r.status)).length);
       } catch {
         // Transient — the next tick retries.
@@ -145,7 +172,7 @@ export default function NavBar() {
               aria-label="Data sources"
             >
               {dataSources.map((s, i) => {
-                const st = sources[s.id];
+                const st = allSources[s.id];
                 const down = st?.ok === false;
                 const href = st?.href;
                 const label = `${s.name} — ${st == null ? "checking" : down ? "not connected" : "connected"}`;
@@ -166,8 +193,8 @@ export default function NavBar() {
                         className={cn(
                           "h-full w-full object-contain",
                           down && "grayscale opacity-40",
-                          // The TradingView SVG is solid black — invert on dark so it stays visible.
-                          s.id === "tradingview" && colorMode === "dark" && "invert",
+                          // Solid-black marks (TradingView) — invert on dark so they stay visible.
+                          BLACK_MARKS.has(s.id) && colorMode === "dark" && "invert",
                         )}
                       />
                     ) : (
@@ -211,7 +238,7 @@ export default function NavBar() {
             plugins, runs); centered between the mast and the account controls
             on md+, own row on phones. */}
         <div className="relative order-3 flex basis-full items-center justify-center pb-3 md:order-none md:basis-auto md:flex-1 md:pb-0">
-          <div className="w-52 md:w-64">
+          <div className="w-72 md:w-96">
             <EntitySearch
               open={searchOpen}
               onOpenChange={setSearchOpen}
@@ -233,11 +260,11 @@ export default function NavBar() {
               onClick={() => navigate("/runs?ongoing=1")}
               title={ongoingLabel(ongoingCount)}
               aria-label={`${ongoingLabel(ongoingCount)} — open runs`}
-              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-2.5 text-[11px] font-normal text-[var(--ink-primary)] transition-opacity hover:opacity-70"
+              className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-[12px] font-medium text-[var(--ink-primary)] transition-opacity hover:opacity-70"
             >
               <span
                 aria-hidden="true"
-                className="inline-block size-3 animate-spin rounded-full border-2 border-current border-t-transparent text-[#C49A6C]"
+                className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[#E8A33D]"
               />
               <span className="whitespace-nowrap">{ongoingLabel(ongoingCount)}</span>
             </button>
@@ -251,15 +278,25 @@ export default function NavBar() {
             {colorMode === "dark" ? <Moon size={18} /> : <Sun size={18} />}
           </button>
 
-          {/* Settings — the account menu went away with the avatar; one icon, one destination. */}
+          {/* Settings — the account menu went away with the avatar; one icon, one destination.
+              The amber dot marks incomplete setup (missing LLM key). */}
           <button
             type="button"
-            aria-label="Settings"
-            title="Settings"
+            aria-label={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
+            title={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
             onClick={() => navigate("/settings")}
-            className="cursor-pointer text-[var(--ink-primary)] transition-opacity hover:opacity-60"
+            className="relative cursor-pointer text-[var(--ink-primary)] transition-opacity hover:opacity-60"
           >
             <SettingsIcon size={18} />
+            {setupWarn && (
+              <span
+                aria-hidden="true"
+                className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full"
+                style={{ background: "var(--signal-warning)", boxShadow: "0 0 0 2px var(--surface-canvas)" }}
+              >
+                <TriangleAlert size={9} strokeWidth={2.5} className="fill-[var(--surface-canvas)] text-[var(--surface-canvas)]" />
+              </span>
+            )}
           </button>
 
         </div>
@@ -314,28 +351,6 @@ export default function NavBar() {
             ))}
           </div>
 
-          {/* Latest runs — three stock logos plus a separate arrow circle,
-              one link to the past-runs page. Hidden below md: it needs
-              ~180px and level 2 already scrolls on phones. */}
-          {latestRuns.length > 0 && (
-            <Link to="/runs" className="ml-auto hidden shrink-0 cursor-pointer items-center gap-2 pl-6 md:flex">
-              <span className="text-[11px] font-normal text-[var(--ink-primary)]">Latest runs</span>
-              <span className="flex items-center gap-0.5">
-                {latestRuns.map((r, i) => (
-                  <span
-                    key={r.id || i}
-                    className="inline-flex rounded-full"
-                    style={{ boxShadow: "0 0 0 2px var(--surface-canvas)" }}
-                  >
-                    <TickerLogo symbol={r.symbol} size={22} />
-                  </span>
-                ))}
-              </span>
-              <span className="ml-1.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)]">
-                <ArrowRight size={14} aria-hidden="true" />
-              </span>
-            </Link>
-          )}
         </div>
       </div>
 

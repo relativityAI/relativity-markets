@@ -1,10 +1,9 @@
 /**
  * Live probes for MCP servers — the one health source behind the navbar
  * chips and the Settings/Run catalogs. A probe is one honest upstream call
- * (a tools/list; SearXNG gets its own search endpoint so the chip can't
- * disagree with the search tool), never throws: a dead source is just
- * `status:"down"` with the reason. Results cache per server for a minute
- * so a page load can't hammer the MCPs.
+ * (a tools/list), never throws: a dead source is just `status:"down"` with
+ * the reason. Results cache per server for a minute so a page load can't
+ * hammer the MCPs.
  */
 import { MultiServerMCPClient, type StreamableHTTPConnection } from "@langchain/mcp-adapters";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
@@ -33,11 +32,6 @@ const TTL_MS = 60_000;
 
 const shortErr = (e: unknown): string => String((e as Error)?.message || e).slice(0, 160);
 
-/** SearXNG liveness — the chip must not disagree with the search tool. */
-function searxngUrl(): string {
-  return `${(process.env.SEARXNG_URL || "http://localhost:8888").replace(/\/+$/, "")}/search?q=news&format=json`;
-}
-
 type ProbeBody = Omit<ProbeResult, "at">;
 
 const cache = new Map<string, { at: number; body: ProbeBody }>();
@@ -51,18 +45,6 @@ async function probeOnce(entry: McpSourceConfig, url: string, key?: string): Pro
       ? { status: "needs-auth", error: msg, tools: [] }
       : { status: "down", error: msg, tools: [] };
 
-  if (entry.name === "searxng") {
-    // The MCP wrapper can be up while its searxng backend is down — probe
-    // the endpoint the search tool actually calls.
-    try {
-      const r = await fetch(searxngUrl(), { signal: AbortSignal.timeout(TIMEOUT_MS), headers: { accept: "application/json" } });
-      if (r.ok) return { status: "up", tools: [] };
-      const error = `HTTP ${r.status}`;
-      return r.status === 401 || r.status === 403 ? { status: "needs-auth", error, tools: [] } : { status: "down", error, tools: [] };
-    } catch (e) {
-      return { status: "down", error: shortErr(e), tools: [] };
-    }
-  }
   try {
     let connection: StreamableHTTPConnection = { url, transport: "http" };
     if (key) connection = { ...connection, headers: { Authorization: `Bearer ${key}` } };
@@ -104,9 +86,7 @@ export async function probeAll(entries: McpSourceConfig[], opts: ProbeOptions = 
 
 /** Doc links for the navbar chip tooltip (server-name keyed). */
 const HREFS: Record<string, string> = {
-  searxng: "https://github.com/ihor-sokoliuk/mcp-searxng",
   tradingview: "https://github.com/atilaahmettaner/tradingview-mcp",
-  yfinance: "https://github.com/narumiruna/yfinance-mcp",
 };
 
 export interface SourceStatus {

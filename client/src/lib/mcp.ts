@@ -1,13 +1,20 @@
 import type { McpSource } from "@/db";
-import searxngLogo from "@/assets/searxng.svg";
-import yahooLogo from "@/assets/yahoo_finance.png";
 import tradingviewLogo from "@/assets/tradingview.svg";
+import tavilyLogo from "@/assets/tavily-color.svg";
+import yahooLogo from "@/assets/yahoo_finance.png";
+import duckduckgoLogo from "@/assets/duckduckgo.png";
+import jinaLogo from "@/assets/jina.png";
 
-/** Server-name → logo (navbar chips and Settings cards share one map). */
+/** Server-name → logo (navbar chips and Settings cards share one map).
+ *  `tavily` / `yfinance` are the built-in tools, not MCP servers — the navbar
+ *  shows them alongside the probed ones. `duckduckgo` / `jina` are the free
+ *  web-search lanes (settings row + new-run form render them directly). */
 export const MCP_LOGOS: Record<string, string> = {
-    searxng: searxngLogo,
     tradingview: tradingviewLogo,
+    tavily: tavilyLogo,
     yfinance: yahooLogo,
+    duckduckgo: duckduckgoLogo,
+    jina: jinaLogo,
 };
 
 /** The one truth for a server chip: user intent × live probe. */

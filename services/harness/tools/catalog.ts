@@ -4,33 +4,27 @@
  * prompts, GET /tool-catalog, the skill-author TOOL_LIST).
  *
  * Hand-maintained: change it when buildRunTools' allow-lists change.
- * Deliberately static — connecting to the MCPs per request would keep four
- * containers warm just to render a reference page.
+ * Deliberately static — probing the MCPs per request would keep the one
+ * remaining container warm just to render a reference page.
  */
 
 export const TOOL_CATALOG: { name: string; description: string }[] = [
-  // yfinance MCP server (docker: narumi/yfinance-mcp)
-  { name: "yfinance_search", description: "Search Yahoo Finance for stocks, ETFs, and news." },
-  { name: "yfinance_get_ticker_info", description: "Company profile, price, valuation, and trading metrics for a ticker." },
-  { name: "yfinance_get_price_history", description: "Historical OHLCV data; optional candlestick/VWAP/volume-profile chart." },
-  { name: "yfinance_get_financials", description: "Income statement, balance sheet, and cash flow (annual/quarterly/ttm)." },
-  { name: "yfinance_get_ticker_news", description: "Recent news articles and press releases for a ticker." },
-  { name: "yfinance_get_analyst_price_targets", description: "Analyst consensus price targets (low/high/mean/median)." },
-  { name: "yfinance_get_analyst_estimates", description: "EPS/revenue estimates, revision trends, recommendations." },
-  { name: "yfinance_get_upgrades_downgrades", description: "Analyst upgrades, downgrades, initiations, price-target changes." },
-  { name: "yfinance_get_holders", description: "Major, institutional, and mutual-fund holders plus insider transactions." },
-  { name: "yfinance_get_fund_data", description: "ETF/mutual-fund composition, holdings, exposures, and ratings." },
-  { name: "yfinance_get_option_dates", description: "Available option expiration dates for a ticker." },
-  { name: "yfinance_get_option_chain", description: "Option chain with strikes, prices, IV, and open interest." },
-  { name: "yfinance_get_top", description: "Top ETFs, funds, or companies within a market sector." },
-  { name: "yfinance_screen", description: "Run a Yahoo Finance screener (predefined or custom query tree)." },
-  { name: "yfinance_screen_gappers", description: "Prebuilt screener for opening-session bullish gap-ups." },
+  // Web search (DuckDuckGo free, Tavily with key — no container).
+  { name: "web_search", description: "Search the open web (topic=news for recent news). Returns url, title, content, score." },
+  { name: "web_read", description: "Read one URL's content as plain text (Jina Reader; no PDFs)." },
 
-  // SearXNG MCP server (docker: isokoliuk/mcp-searxng in front of searxng)
-  { name: "searxng_web_search", description: "Search the open web via the local SearXNG instance (categories=news for news; time_range=day|week|month|year)." },
-  { name: "web_url_read", description: "Read one URL's content as markdown/text; supports PDFs and section extraction." },
-  { name: "searxng_search_suggestions", description: "Autocomplete a partial query using SearXNG suggestions." },
-  { name: "searxng_instance_info", description: "Inspect the SearXNG instance's categories, engines, and defaults." },
+  // Market data (yahoo-finance2, in-process — no yfmcp container).
+  { name: "search", description: "Search Yahoo Finance instruments, companies, and related news by symbol, name, or keyword." },
+  { name: "quote", description: "Real-time quote data for one or more Yahoo Finance symbols." },
+  { name: "quoteSummary", description: "Quote summary modules: price, summaryDetail, defaultKeyStatistics, assetProfile, financialData, earnings, upgradeDowngradeHistory, holders, fundProfile (pass modules)." },
+  { name: "chart", description: "Chart-ready historical price, dividend, split, and earnings data (pass period1, interval)." },
+  { name: "historical", description: "Historical price, dividend, or split records (pass period1, interval)." },
+  { name: "options", description: "Options chain: expirations, calls, puts, strikes, IV, open interest." },
+  { name: "screener", description: "Run a Yahoo Finance screener (predefined id like day_gainers, or a custom query)." },
+  { name: "trendingSymbols", description: "Trending symbols for a region (US, GB, DE…)." },
+  { name: "recommendationsBySymbol", description: "Related/similar stock recommendations for one or more symbols." },
+  { name: "insights", description: "Yahoo analyst insights, reports, significant developments, and events." },
+  { name: "fundamentalsTimeSeries", description: "Financial statement time series (income, balance sheet, cash flow; pass period1 + module)." },
 
   // Local stock TA (yahoo OHLCV) — the TradingView MCP has no India NSE/BSE TA.
   { name: "stock_technical_analysis", description: "Full stock TA: EMA10/20/50/200, RSI14, MACD, Bollinger, ATR14, VWAP, 15 candlestick patterns, BUY/SELL/HOLD bias. Use exchange=NSE or BSE for India." },
@@ -54,8 +48,6 @@ export const TOOL_CATALOG: { name: string; description: string }[] = [
 
 /** Server-name → human label for the New Run MCP toggles (GET /mcp-sources). */
 export const MCP_LABELS: Record<string, string> = {
-  yfinance: "Yahoo Finance data (yfinance)",
-  searxng: "Web search (SearXNG)",
   tradingview: "TradingView",
 };
 

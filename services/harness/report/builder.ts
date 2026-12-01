@@ -15,7 +15,7 @@ import {
   type Series,
 } from "./document.js";
 import type { TraceEvent } from "../trace.js";
-import { renderFigure } from "./figure-kit.js";
+import { renderFigure, downsamplePoints, bucketCandles } from "./figure-kit.js";
 import { jsonrepair } from "jsonrepair";
 
 export function extractJson(text: string): unknown | null {
@@ -282,6 +282,14 @@ export function renderFigures(doc: ReportDocument): void {
   for (const block of allBlocks(doc)) {
     if (block.type !== "chart") continue;
     const specs = [block.spec, ...(block.panels ?? [])];
+    // The stored spec ships the same diet the SVG draws — a 250-point series
+    // is the raw tape; 120 points is the story (and the CSV download). Candles
+    // aggregate into wider bars instead of dropping them.
+    for (const sp of specs) {
+      if (sp.series?.length) {
+        sp.series = sp.series.map((s) => ({ ...s, points: sp.kind === "candle" ? bucketCandles(s.points) : downsamplePoints(s.points) }));
+      }
+    }
     const svgs = specs.map((sp) => renderFigure(sp, { label: block.title, unit: block.measure, ink: block.color }));
     if (svgs.length && svgs.every((x): x is string => x != null)) block.svgs = svgs;
   }

@@ -22,6 +22,12 @@ Evidence over opinion.
 - No evidence checklists in reports.
 - Never use your own format.
 
+## Budgets
+- Research phase: at most ~12 tool calls before your first report_write. When the skill's score components are covered, you have enough evidence.
+- Each section: at most ~120 words. One idea per section. Charts carry the detail, not prose.
+- If a tool call fails, retry ONCE with corrected arguments; if it fails again, move on and state the gap in the section — never improvise with bash/curl for market data.
+- Never read skill scripts (.py) or run them — use your mounted market/web tools and the skill's instructions.
+
 ## Tools (use these, not alternatives)
 - `report_write`: one heading + its blocks; end the report's last section with the `citations` block ({ source, url } refs).
 
