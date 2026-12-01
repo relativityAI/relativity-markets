@@ -201,7 +201,12 @@ function VerdictBadge({ agent }: { agent: Agent }) {
                 <Link
                     to={`/runs/${agent.runId}`}
                     target="_blank" rel="noreferrer"
-                    className={`verdict-badge flex max-w-[190px] shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-left ${toneCls}`}
+                    // `relative` pins the sr-only span (absolutely positioned
+                    // by Tailwind) to the badge — without a positioned
+                    // ancestor its containing block is the body, so it
+                    // escapes main's clip and adds dead scroll past the page
+                    // end that shoves the navbar up.
+                    className={`relative verdict-badge flex max-w-[190px] shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-left ${toneCls}`}
                 >
                     {/* The glyph carries the verdict down the column — big
                         enough to read before the word. Icon and text share one

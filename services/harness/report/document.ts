@@ -41,6 +41,7 @@ export const ChartSpecSchema = z.object({
     "line",
     "multiline",
     "area",
+    "candle",
     "hbar",
     "vbar",
     "gbar",

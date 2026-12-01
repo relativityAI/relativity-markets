@@ -5,21 +5,59 @@
  * are rejected per-section (valid ones still land), so one malformed block
  * never costs the rest of the write. Citations are enforced HERE, where the
  * evidence is still fresh: refs are validated against the run's verified
- * source ledger, and a section that lands without a citations block gets one
- * backfilled from the sources gathered so far — every section ships a
- * per-section source list, never empty. A deepagents `tool()` — plain
- * tool-calling, works on any gateway (the opencode-compatible one rejects
- * response_format, so structured output is not an option here).
+ * source ledger, and a section whose refs all drop (or that never had a
+ * citations block) gets one backfilled from the sources gathered so far —
+ * every section ships a per-section source list, never empty.
+ *
+ * The schema is the quality bar, not the prompt: `qualityGate` rejects
+ * placeholder sections ("Test citation retention") and chart blocks with no
+ * caption, and `replace` lets the agent FIX an already-written section
+ * instead of shipping an inline "correction to an earlier line" — the wrong
+ * number is replaced, not annotated.
  */
 import { tool } from "langchain";
 import { z } from "zod";
 import type { StructuredTool } from "@langchain/core/tools";
 import { validateComposed, type ReportCanvas } from "../report/canvas.js";
 import { resolveRefs } from "../report/sources.js";
-import type { Source } from "../report/document.js";
+import type { Section, Source } from "../report/document.js";
 
 /** Backfill cap: the freshest sources at write time are the likeliest relevant. */
 const BACKFILL = 8;
+
+/** Plots (chart kinds that draw data — cards excluded) need a reading line. */
+const CARD_KINDS = new Set(["kpi-card", "stat-spark"]);
+
+/**
+ * The quality gate — errors that the schema can't see but the report format
+ * demands. Returns one message per failing section; each names the fix.
+ */
+function qualityGate(sections: Section[]): string[] {
+  const problems: string[] = [];
+  for (const [i, s] of sections.entries()) {
+    const h = (s.heading.text ?? "").trim();
+    if (h.length < 3 || /^(test|citation test|placeholder|untitled|todo|draft|wip)\b/i.test(h)) {
+      problems.push(
+        `sections[${i}] ("${h}"): heading looks like a placeholder or test — sections ship to the user verbatim; give it a real title (or fold its content into an existing section)`,
+      );
+    }
+    for (const b of s.blocks) {
+      if (b.type === "chart" && !CARD_KINDS.has(b.spec.kind) && !(b.caption ?? "").trim()) {
+        problems.push(
+          `sections[${i}] ("${h}"): chart "${b.title ?? "?"}" has no caption — every plot carries a one-line "how to read this" (block.caption)`,
+        );
+      }
+    }
+    const hasPlot = s.blocks.some((b) => b.type === "chart" && !CARD_KINDS.has(b.spec.kind));
+    const last = s.blocks[s.blocks.length - 1];
+    if (hasPlot && last?.type !== "citations") {
+      problems.push(
+        `sections[${i}] ("${h}"): ends without a citations block — a section that plots outside data ends with citations ({ source, url } refs copied from your tool results)`,
+      );
+    }
+  }
+  return problems;
+}
 
 export function reportWriteTool(o: {
   canvas: ReportCanvas;
@@ -28,7 +66,7 @@ export function reportWriteTool(o: {
   sources?: () => Source[];
 }): StructuredTool {
   return tool(
-    async ({ title, sections }) => {
+    async ({ title, sections, replace }) => {
       const v = validateComposed({ sections });
       if (!v.sections.length) {
         return {
@@ -36,14 +74,27 @@ export function reportWriteTool(o: {
           rejected: v.invalid,
         };
       }
+      // Quality gate AFTER schema grading — schema-valid ≠ report-quality.
+      const gate = qualityGate(v.sections);
+      const kept = gate.length ? v.sections.filter((_, i) => !gate.some((g) => g.startsWith(`sections[${i}]`))) : v.sections;
+      if (!kept.length) {
+        return {
+          error: `all sections rejected by the quality gate:\n${gate.join("\n")}`,
+          rejected: [...v.invalid, ...gate],
+        };
+      }
       const ledger = o.sources?.() ?? o.canvas.sources();
       let dropped = 0;
-      for (const s of v.sections) {
+      for (const s of kept) {
         const cites = s.blocks.find((b) => b.type === "citations");
         if (cites?.type === "citations") {
           const before = cites.refs.length;
           cites.refs = resolveRefs(cites.refs, ledger);
           dropped += before - cites.refs.length;
+          if (!cites.refs.length && ledger.length) {
+            // Every ref dropped or none given — backfill from the verified ledger.
+            cites.refs = ledger.slice(-BACKFILL).map((src) => ({ source: src.label, url: src.url }));
+          }
         } else if (ledger.length) {
           // No citations block — attach the verified sources gathered so far.
           s.blocks.push({
@@ -52,12 +103,26 @@ export function reportWriteTool(o: {
           });
         }
       }
-      o.canvas.appendSections(title, v.sections);
+
+      // Fix-in-place: swap an already-written section instead of annotating it.
+      let replaced: string | undefined;
+      if (replace?.trim()) {
+        if (!o.canvas.replaceSection(replace, kept[0])) {
+          const heads = o.canvas.headings();
+          return {
+            error: `no section titled "${replace}" to replace. Sections on the canvas: ${heads.slice(0, 20).map((x) => `"${x}"`).join(", ")}. Use replace with an EXACT existing heading.`,
+            rejected: v.invalid,
+          };
+        }
+        replaced = replace.trim();
+      } else {
+        o.canvas.appendSections(title, kept);
+      }
       o.notify?.();
       return {
-        added: v.sections.length,
-        rejected: v.invalid,
+        ...(replaced ? { replaced } : { added: kept.length }),
         totalSections: o.canvas.sectionCount(),
+        ...(gate.length ? { rejected: [...v.invalid, ...gate] } : v.invalid.length ? { rejected: v.invalid } : {}),
         ...(dropped
           ? { droppedRefs: `${dropped} citation link(s) were dropped — only URLs from your own tool results survive. Cite sources exactly as the tool returned them.` }
           : {}),
@@ -66,10 +131,14 @@ export function reportWriteTool(o: {
     {
       name: "report_write",
       description:
-        "Write one section-group of the report onto the report canvas. Each section is a COMPLETE unit: { heading: {level,text}, blocks: [...] } — one heading, then any mix of text/figure blocks (see the full-section contract), ending with a citations block. Call repeatedly; each call appends. The final document is compiled from every call. The active skill's Report structure (BINDING) governs what you write — its section list, summary box, sentence-length and table rules — not a generic format.",
+        "Write one section-group of the report onto the report canvas, or FIX an existing one with `replace`. Each section is a COMPLETE unit: { heading: {level,text}, blocks: [...] } — one heading, then any mix of text/figure blocks (see the full-section contract), ending with a citations block. Call repeatedly; each call appends. When a section you already wrote needs a correction (a wrong number, a better chart), pass `replace` with its EXACT heading text — do not write 'correction to an earlier line' notes. The active skill's Report structure (BINDING) governs what you write — its section list, summary box, sentence-length and table rules — not a generic format.",
       schema: z.object({
         title: z.string().describe("Short section-group label (2–5 words), e.g. 'What's new' — a label only, not a heading"),
         sections: z.array(z.any()).min(1).describe("Full sections — each { heading: {level, text}, blocks: [...] } per the output-format contract"),
+        replace: z
+          .string()
+          .optional()
+          .describe("EXACT heading text of an existing section to REPLACE with sections[0] — the fix-in-place op. Omit to append normally."),
         sources: z.array(z.any()).optional().describe("Deprecated — ignored. Cite sources in the section's citations block instead: refs of { source, url } copied from your tool results."),
       }),
     },

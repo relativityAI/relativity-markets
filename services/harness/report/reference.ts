@@ -84,6 +84,7 @@ const PLOT_NOTES: Record<string, string> = {
   line: "single time-series — ONE `series` (or one `data` token). Tall plot, tight y-axis that hugs the data, serif end label, hover crosshair (date + value). ALWAYS name the line (`spec.names` positional, or the series `label`). Not for comparisons — use `multiline`.",
   multiline: "2–4 time-series on one axis — `series` or comma `data` tokens (e.g. \"price, sma200\"); lead = story ink, rival = ink, rest grey. Name EVERY line via `spec.names`. Hover shows date + every series' value. Never more than 4 lines.",
   area: "time-series with weight — same data as `line`, drawn as the line itself.",
+  candle: "OHLC price bars — `series[0]` with o/h/l on the points (the `price` token carries them; never hand-write candles). Overlay a moving average as a second series (\"price, sma50\"). THE price-structure chart: use it for trend, ranges, support/resistance stories; aggregates to readable buckets automatically. Don't repeat a `multiline` price chart in the same report — pick one price chart and make it this.",
   hbar: "compact ranked list — left label column, bars from a zero baseline (negatives grow left, positives right, inked by sign), the signed value always printed in a right-hand column. No legend — the values carry it. Content-sized width. Rankings, sector days, top/bottom lists.",
   vbar: "paired vertical columns — `groups` with TWO series: primary period totals (ink columns, serif value labels) alongside secondary negative peak/drawdown markers (warm dashes + labels); legend on top, compact width, signed axis. A single series (`categories`+`values`) draws plain columns.",
   gbar: "grouped columns — `categories` + `groups` (2–4 of `{name, values}`); ONE group per series, every group aligned to the same categories. Legend, compact width, serif value labels when ≤2 groups. The comparison chart: returns by period across indices/sectors, plan vs actual.",
@@ -92,6 +93,16 @@ const PLOT_NOTES: Record<string, string> = {
   "kpi-card": "big-number card — accented top border, category label, prominent serif headline value with a small unit beside it, contextual sub-line. `categories[0]` label, `values[0]` value, `measure` the unit text, `categories[1]` sub-line. For THE one number that matters.",
   "stat-spark": "KPI card with an inline sparkline — headline metric (sign-coloured serif), sub-line, spark path with an endpoint marker dot. `categories[0]` label, `values[0]` value, `measure` unit, `categories[1]` sub-line, `series` (or a `data` token) the spark. Put sibling cards in `panels` — they render as one card row.",
 };
+
+/** How to CHOOSE a plot — the data-shape → chart-kind mapping the vocabulary alone doesn't teach. */
+const PLOT_CHOICE_RULES = [
+  "Match the chart to the data's SHAPE, and make the charts differ from each other:",
+  "- A story over TIME (breadth history, quarterly trend, price) → a LINE (`line`/`multiline`/`candle`), never four static numbers as bars.",
+  "- A comparison across categories (returns by period, peer multiples) → `gbar`/`hbar`/`matrix`.",
+  "- Parts of a whole or a level map → annotate the price line or use a table — a zero-baseline bar of levels (support 763 vs resistance 833) is meaningless; bars must start at a real zero.",
+  "- Volume claims need a `volume` chart — a sentence about drying volume with no volume plot is an unsupported claim.",
+  "- At most ONE chart of each kind per report; at least three DISTINCT kinds; no more than one kpi-card. Repeating the same bar treatment makes a report feel templated.",
+].join("\n");
 
 /** The report_write contract: the section envelope + every block with a copyable JSON example. */
 export function sectionContractMarkdown(): string {
@@ -110,6 +121,8 @@ export function plotReferenceMarkdown(hasSeriesTool: boolean): string {
     "Every chart's data nests under `spec` — `kind` lives INSIDE `spec`:",
     "",
     ...kinds.map((k) => `- \`${k}\` — ${PLOT_NOTES[k] ?? "see the renderer"}`),
+    "",
+    PLOT_CHOICE_RULES,
     "",
     "Data shapes:",
     `- bars: \`{ "type": "chart", "measure": "%", "spec": { "kind": "hbar", "categories": ["FMCG", "Pharma", "IT"], "values": [-0.8, -1.2, 0.6] } }\` — inked by sign, value printed at the row end`,

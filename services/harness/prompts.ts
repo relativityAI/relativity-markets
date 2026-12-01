@@ -87,8 +87,9 @@ export function applyVariables(text: string, vars: Record<string, string | undef
 
 /** Data tools that only return text — nothing for the plot reference to promise. */
 export const TEXT_TOOLS = new Set([
-  "searxng_web_search", "web_url_read",
-  "yfinance_search", "yfinance_get_ticker_news",
+  "web_search", "web_read",
+  "search", "quote", "quoteSummary", "options", "screener", "trendingSymbols",
+  "recommendationsBySymbol", "insights", "fundamentalsTimeSeries",
 ]);
 
 /** True when at least one data tool can return series for the plot reference. */

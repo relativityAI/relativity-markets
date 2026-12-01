@@ -1,11 +1,11 @@
 import { useState, useEffect, useCallback } from "react";
 import { Box } from "@/compat/ui";
-import { Check, X, Trash2, Plus, Pencil, Wrench, ChevronRight, Search } from "lucide-react";
+import { Check, X, Trash2, Plus, Pencil, Search, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
 import { PluginService, SettingsService, type McpSource } from "@/db";
-import { mcpServerState, MCP_STATE_DOT, MCP_STATE_LABEL, MCP_LOGOS } from "@/lib/mcp";
+import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
 import { useColorMode } from "@/components/ui/color-mode";
 import { motion } from "motion/react";
 import { dur, ease } from "@/lib/motion";
@@ -28,6 +28,12 @@ function parseMcpPrefs(prefs: Record<string, string>): McpPref[] {
         return [];
     }
 }
+
+/** Shared by both dialogs: pill input field and small uppercase label. */
+const field =
+    "h-9 w-full rounded-full border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:border-[var(--accent-primary)]";
+const legend =
+    "font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
 
 /**
  * Add/edit a remote MCP server - the custom-connector form: name, url and
@@ -125,22 +131,19 @@ function McpServerDialog({
         }
     };
 
-    const field = "h-9 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-[13.5px] text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-console-accent/40";
-    const legend = "font-app-body text-[11px] font-light tracking-[0.08em] text-console-ink-3 uppercase";
-
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
-            <DialogContent showCloseButton={false} className="sm:max-w-xl">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-light text-console-ink">
+            <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add custom connector"}</span>
-                    <span className="ml-auto text-[11px] font-light text-console-ink-3">
+                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
                         {initial ? "Edit server" : "Remote MCP"}
                     </span>
                 </DialogTitle>
 
                 {confirmDelete ? (
                     <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-console-ink">
+                        <p className="text-[12.5px] text-[var(--ink-primary)]">
                             Remove {initial?.name}? Runs lose its tools immediately.
                         </p>
                         <div className="flex gap-2">
@@ -154,7 +157,7 @@ function McpServerDialog({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-3">
-                        <p className="text-[12.5px] leading-relaxed text-[var(--ink-tertiary)]">
+                        <p className="text-[12.5px] text-[var(--ink-primary)]">
                             Connect the agent to your data and tools. Only add connectors from developers you trust.
                         </p>
 
@@ -179,7 +182,7 @@ function McpServerDialog({
                                 placeholder="https://example.com/mcp"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-console-ink-4">
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
                                 Streamable HTTP endpoint - http:// or https://.
                             </span>
                             <div className="flex items-center gap-2">
@@ -213,7 +216,7 @@ function McpServerDialog({
                                 autoComplete="off"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-console-ink-4">
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
                                 Sent as Authorization: Bearer — leave blank for open servers.
                             </span>
                         </div>
@@ -229,7 +232,7 @@ function McpServerDialog({
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-console-ink-3 hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
                                     onClick={() => setConfirmDelete(true)}
                                     disabled={busy}
                                 >
@@ -239,6 +242,123 @@ function McpServerDialog({
                         </div>
                     </div>
                 )}
+            </DialogContent>
+        </Dialog>
+    );
+}
+
+/**
+ * Key entry for a keyed tool (built-in web search, keyed MCP servers) — a
+ * small popup, the Cursor/Linear pattern: the card stays clean, credentials
+ * live in a dialog. The stored key is never re-displayed.
+ */
+function ToolKeyDialog({
+    open, onOpenChange, source, onSave, onRemove,
+}: {
+    open: boolean;
+    onOpenChange: (open: boolean) => void;
+    source: McpSource | null;
+    onSave: (keyName: string, key: string) => Promise<boolean>;
+    onRemove: (keyName: string) => Promise<boolean>;
+}) {
+    const [key, setKey] = useState("");
+    const [show, setShow] = useState(false);
+    const [busy, setBusy] = useState(false);
+
+    if (!source) return null;
+    const isTavily = source.name === "tavily";
+
+    const save = async () => {
+        const k = key.trim();
+        if (!k || !source.keyName) return;
+        setBusy(true);
+        try {
+            if (await onSave(source.keyName, k)) {
+                setKey("");
+                onOpenChange(false);
+                toaster.create({ title: isTavily ? "Tavily key saved" : "Key saved", type: "success" });
+            }
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    const remove = async () => {
+        if (!source.keyName) return;
+        setBusy(true);
+        try {
+            if (await onRemove(source.keyName)) {
+                onOpenChange(false);
+                toaster.create({ title: isTavily ? "Tavily key removed" : "Key removed", type: "success" });
+            }
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Dialog open={open} onOpenChange={onOpenChange}>
+            <DialogContent showCloseButton={false} className="sm:max-w-md font-normal">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                    {MCP_LOGOS[source.name] ? (
+                        <img src={MCP_LOGOS[source.name]} alt="" aria-hidden="true" className="size-4 shrink-0 object-contain" />
+                    ) : (
+                        <KeyRound size={16} className="shrink-0 text-[var(--ink-tertiary)]" />
+                    )}
+                    <span className="truncate">{isTavily ? "Web search" : source.name}</span>
+                    <span className="ml-auto shrink-0 text-[11px] font-normal text-[var(--ink-primary)]">
+                        {source.hasKey ? "Key saved" : "No key"}
+                    </span>
+                </DialogTitle>
+
+                <div className="flex flex-col gap-3">
+                    <div className="flex flex-col gap-1.5">
+                        <label className={legend} htmlFor="tool-key">
+                            API key{source.hasKey ? " (saved — type to replace)" : " (optional)"}
+                        </label>
+                        <div className="relative">
+                            <input
+                                id="tool-key"
+                                type={show ? "text" : "password"}
+                                autoFocus
+                                value={key}
+                                onChange={(e) => setKey(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") save(); }}
+                                placeholder={source.hasKey ? "••••••••" : isTavily ? "tvly-…" : "Bearer token, if the server needs one"}
+                                autoComplete="off"
+                                className={`${field} pr-9`}
+                            />
+                            <button
+                                type="button"
+                                aria-label={show ? "Hide key" : "Show key"}
+                                onClick={() => setShow((v) => !v)}
+                                className="absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)]"
+                            >
+                                {show ? <EyeOff size={14} /> : <Eye size={14} />}
+                            </button>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                        <UIButton size="sm" onClick={save} disabled={busy || !key.trim()}>
+                            <Check size={14} /> {source.hasKey ? "Replace key" : "Save key"}
+                        </UIButton>
+                        <UIButton size="sm" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+                            Cancel
+                        </UIButton>
+                        {source.hasKey && (
+                            <UIButton
+                                size="sm"
+                                variant="ghost"
+                                className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
+                                onClick={remove}
+                                disabled={busy}
+                            >
+                                <Trash2 size={14} /> Remove
+                            </UIButton>
+                        )}
+                    </div>
+                </div>
             </DialogContent>
         </Dialog>
     );
@@ -258,11 +378,17 @@ export function McpPanel({ prefs, savePrefs }: {
     const [failed, setFailed] = useState(false);
     const [query, setQuery] = useState("");
     const [dlg, setDlg] = useState<{ open: boolean; initial: McpSource | null }>({ open: false, initial: null });
-    /** Tool lists start collapsed — a 15-tool server would drown the card. */
-    const [openTools, setOpenTools] = useState<Record<string, boolean>>({});
-    /** Per-server key drafts (blank = nothing typed). */
-    const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
+    /** Built-in web search: whether the user has a Tavily key (null = unknown). */
+    const [searchHasKey, setSearchHasKey] = useState<boolean | null>(null);
+    /** The key-entry popup: which tool's key is being edited. */
+    const [keyDlg, setKeyDlg] = useState<{ open: boolean; source: McpSource | null }>({ open: false, source: null });
     const { colorMode } = useColorMode();
+
+    useEffect(() => {
+        SettingsService.getSettings()
+            .then((s) => setSearchHasKey(!!s.llm_keys?.tavily))
+            .catch(() => setSearchHasKey(null));
+    }, []);
 
     const load = useCallback((refresh = false) => {
         PluginService.mcpSources(refresh)
@@ -289,32 +415,20 @@ export function McpPanel({ prefs, savePrefs }: {
         }
     };
 
-    const toggle = async (s: McpSource) => {
-        const list = parseMcpPrefs(prefs);
-        const i = list.findIndex((e) => e.name === s.name);
-        const enabled = !s.enabled;
-        await write(
-            i >= 0
-                ? list.map((e, j) => (j === i ? { ...e, enabled } : e))
-                : [...list, { name: s.name, enabled }],
-        );
-    };
-
-    /** Store/remove a server's API key in llm_keys (encrypted at rest),
-     *  then re-probe with a cache bust — the new key changes the status. */
-    const persistKey = async (keyName: string, key: string | null) => {
+    /** Store/remove a tool's API key in llm_keys (encrypted at rest), then
+     *  re-probe with a cache bust — the new key changes the status. Returns
+     *  success so the key dialog only closes on a real save. */
+    const persistKey = async (keyName: string, key: string | null): Promise<boolean> => {
         try {
             if (key) await SettingsService.updateSettings({ llm_keys: { [keyName]: key } });
             else await SettingsService.deleteLLMKey(keyName);
+            if (keyName === "tavily") setSearchHasKey(!!key);
             load(true);
+            return true;
         } catch {
             toaster.create({ title: key ? "Key not saved" : "Key not removed", type: "error" });
+            return false;
         }
-    };
-
-    const removeKey = async (s: McpSource) => {
-        if (!s.keyName) return;
-        await persistKey(s.keyName, null);
     };
 
     const saveCustom = async (initial: McpSource | null, name: string, url: string, key: string) => {
@@ -332,8 +446,38 @@ export function McpPanel({ prefs, savePrefs }: {
         await write(parseMcpPrefs(prefs).filter((e) => e.name !== name));
     };
 
+    /** The two built-in web-search rows — free DuckDuckGo (always on) and the
+     *  Tavily-keyed upgrade — in the same table as the MCP servers. */
+    const builtins: McpSource[] = [
+        {
+            name: "websearch-free",
+            label: "Web search",
+            required: false,
+            url: "",
+            urlEnv: "",
+            enabled: true,
+            custom: false,
+            status: "up",
+            tools: ["web_search", "web_read"],
+            keyName: null,
+        },
+        {
+            name: "tavily",
+            label: "Web search (Tavily)",
+            required: false,
+            url: "",
+            urlEnv: "",
+            enabled: true,
+            custom: false,
+            status: "up",
+            tools: ["web_search", "web_read"],
+            keyName: "tavily",
+            hasKey: searchHasKey ?? false,
+        },
+    ];
+
     const q = query.trim().toLowerCase();
-    const visible = (servers ?? []).filter(
+    const visible = (servers === null ? [] : [...builtins, ...servers]).filter(
         (s) =>
             !q ||
             s.name.toLowerCase().includes(q) ||
@@ -349,36 +493,34 @@ export function McpPanel({ prefs, savePrefs }: {
             transition={{ duration: dur.base, ease }}
             className="py-5 md:py-6"
         >
-            {/* Card header - identical geometry to the AI Providers button */}
-            <div className="flex items-start justify-between gap-x-4">
-                <div className="min-w-0 flex-1">
-                    <h2 className="font-app-body text-[26px] leading-[1.1] font-light tracking-[-0.02em] text-[var(--ink-primary)] md:text-[30px]">
-                        MCP Servers
-                    </h2>
+            {/* Title on top; search + add on the line below. */}
+            <div className="flex flex-col gap-3">
+                <h2 className="font-app-body shrink-0 text-[17px] leading-none font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                    Tools and Integrations
+                </h2>
+                <div className="flex flex-wrap items-center gap-3">
+                    <div className="relative min-w-0 flex-1">
+                    <Search
+                        aria-hidden
+                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-primary)]"
+                    />
+                    <input
+                        type="search"
+                        placeholder="Search tools..."
+                        aria-label="Search tools"
+                        value={query}
+                        onChange={(e) => setQuery(e.target.value)}
+                        className="h-8 w-full max-w-[260px] rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
+                    />
                 </div>
                 <button
                     type="button"
                     onClick={() => setDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-light text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
                 >
                     <Plus size={15} /> Add MCP server
                 </button>
-            </div>
-
-            {/* Toolbar - the same search field as the AI Providers table */}
-            <div className="relative mt-4 mb-3">
-                <Search
-                    aria-hidden
-                    className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
-                />
-                <input
-                    type="search"
-                    placeholder="Search servers..."
-                    aria-label="Search MCP servers"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    className="h-9 w-[230px] max-w-full rounded-[8px] border border-[var(--hairline)] bg-transparent pr-3 pl-8 text-[13.5px] text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-tertiary)] focus:border-[var(--accent-primary)] focus:outline-none"
-                />
+                </div>
             </div>
 
             {failed && (
@@ -389,7 +531,7 @@ export function McpPanel({ prefs, savePrefs }: {
                     <button
                         type="button"
                         onClick={() => load(true)}
-                        className="font-app-body ml-auto cursor-pointer text-[13px] font-light text-[var(--ink-primary)] underline underline-offset-2"
+                        className="font-app-body ml-auto cursor-pointer text-[13px] font-normal text-[var(--ink-primary)] underline underline-offset-2"
                     >
                         Retry
                     </button>
@@ -401,182 +543,127 @@ export function McpPanel({ prefs, savePrefs }: {
             )}
             {servers && visible.length === 0 && !failed && (
                 <p className="text-[13.5px] text-[var(--ink-tertiary)]">
-                    {servers.length === 0 ? "No MCP servers configured." : "No servers match."}
+                    {servers.length === 0 ? "No MCP servers configured." : "No tools match."}
                 </p>
             )}
 
             {visible.length > 0 && (
-                <div className="flex flex-col gap-3">
-                    {visible.map((s) => {
-                        const state = mcpServerState(s);
-                        return (
-                        <div key={s.name} className="rounded-[8px] border border-[var(--hairline)] px-4 py-3.5">
-                            <div className="flex items-center gap-2.5">
-                                {MCP_LOGOS[s.name] ? (
-                                    <img
-                                        src={MCP_LOGOS[s.name]}
-                                        alt=""
-                                        aria-hidden="true"
-                                        className={`size-5 shrink-0 object-contain${s.name === "tradingview" && colorMode === "dark" ? " invert" : ""}`}
-                                    />
-                                ) : (
-                                    <span
-                                        aria-hidden="true"
-                                        className="flex size-5 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-[10px] text-[var(--ink-tertiary)]"
-                                    >
-                                        {s.name.slice(0, 1).toUpperCase()}
-                                    </span>
-                                )}
-                                <span
-                                    aria-hidden
-                                    className="size-2 shrink-0 rounded-full"
-                                    style={{ background: MCP_STATE_DOT[state] }}
-                                />
-                                <span className="truncate font-app-body text-[14.5px] font-light text-[var(--ink-primary)]">
-                                    {s.name}
-                                </span>
-                                <span className="shrink-0 rounded-full border border-[var(--hairline)] px-1.5 py-px font-app-body text-[10px] leading-[1.4] text-[var(--ink-tertiary)]">
-                                    {s.custom ? "Custom" : "Preconfigured"}
-                                </span>
-                                <span className="shrink-0 font-app-body text-[11px] font-light" style={{ color: MCP_STATE_DOT[state] }}>
-                                    {MCP_STATE_LABEL[state]}
-                                </span>
+                <table className="mt-3 w-full border-collapse text-[14px]">
+                    <thead>
+                        <tr>
+                            <th scope="col" className="px-4 py-2.5 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                                Name
+                            </th>
+                            <th scope="col" className="w-[180px] px-4 py-2.5 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                                Status
+                            </th>
+                            <th scope="col" className="w-[52px] px-2" />
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {visible.map((s) => {
+                            const state = mcpServerState(s);
+                            const connected =
+                                s.name === "websearch-free" ? true : s.name === "tavily" ? !!s.hasKey : state === "active";
+                            const canConfigure = s.custom || !!s.keyName;
+                            const configure = () => {
+                                if (s.custom) setDlg({ open: true, initial: s });
+                                else setKeyDlg({ open: true, source: s });
+                            };
+                            return (
+                                <tr
+                                    key={s.name}
+                                    onClick={canConfigure ? configure : undefined}
+                                    className={canConfigure ? "cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]" : ""}
+                                >
+                                    <td className="px-4 py-3">
+                                        <div className="flex items-center gap-3">
+                                            {s.name === "websearch-free" ? (
+                                                <span className="flex shrink-0 items-center gap-1" title="DuckDuckGo · Jina AI">
+                                                    <img src={MCP_LOGOS.duckduckgo} alt="" aria-hidden="true" className="size-9 object-contain" />
+                                                    <img src={MCP_LOGOS.jina} alt="" aria-hidden="true" className="h-9 w-auto object-contain" />
+                                                </span>
+                                            ) : MCP_LOGOS[s.name] ? (
+                                                <img
+                                                    src={MCP_LOGOS[s.name]}
+                                                    alt=""
+                                                    aria-hidden="true"
+                                                    className={`size-[34px] shrink-0 object-contain${s.name === "tradingview" && colorMode === "dark" ? " invert" : ""}`}
+                                                />
+                                            ) : (
+                                                <span
+                                                    aria-hidden="true"
+                                                    className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-[13px] text-[var(--ink-tertiary)]"
+                                                >
+                                                    {s.name.slice(0, 1).toUpperCase()}
+                                                </span>
+                                            )}
+                                            <div className="min-w-0">
+                                                <div className="flex items-center gap-2">
+                                                    <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                        {s.name === "websearch-free" ? "Web search" : s.name === "tavily" ? "Web search (Tavily)" : s.name}
+                                                    </span>
+                                                    {s.name === "websearch-free" && (
+                                                        <span
+                                                            className="shrink-0 rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
+                                                            style={{ background: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }}
+                                                        >
+                                                            Built-in
+                                                        </span>
+                                                    )}
+                                                </div>
+                                                {s.tools.length > 0 && (
+                                                    <span className="group relative w-fit">
+                                                        <span className="truncate font-app-body text-[12.5px] font-normal text-[var(--signal-live)]">
+                                                            {s.tools.length} tool{s.tools.length === 1 ? "" : "s"} available
+                                                        </span>
+                                                        {/* Mini hover popup — floats over the table, the row never shifts. */}
+                                                        <span className="pointer-events-none invisible absolute left-0 top-full z-20 flex flex-col gap-0.5 rounded-[8px] px-3 py-2 shadow-md opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto bg-[var(--surface-canvas)]">
+                                                            {s.tools.map((t) => (
+                                                                <span key={t} className="font-app-mono text-[11.5px] text-[var(--ink-primary)]">
+                                                                    {t}
+                                                                </span>
+                                                            ))}
+                                                        </span>
+                                                    </span>
+                                                )}
+                                            </div>
+                                        </div>
+                                    </td>
 
-                                <div className="ml-auto flex shrink-0 items-center gap-0.5">
-                                    {state === "down" && (
-                                        <button
-                                            type="button"
-                                            onClick={() => load(true)}
-                                            className="rounded-[6px] px-2 py-1 font-app-body text-[12.5px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]"
-                                        >
-                                            Retry
-                                        </button>
-                                    )}
-                                    <button
-                                        type="button"
-                                        role="switch"
-                                        aria-checked={s.enabled}
-                                        aria-label={`${s.enabled ? "Disable" : "Enable"} ${s.name}`}
-                                        onClick={() => toggle(s)}
-                                        className="inline-flex items-center gap-1 rounded-[6px] px-2 py-1 font-app-body text-[12.5px] transition-colors hover:bg-[var(--surface-recessed)]"
-                                        // Icon + state color only: the words live in
-                                        // the state label, so a not-connected server
-                                        // never claims "Enabled" next to "Needs key".
-                                        style={{ color: MCP_STATE_DOT[state] }}
-                                    >
-                                        {s.enabled ? <Check size={13} /> : <X size={13} />}
-                                    </button>
-                                    {s.custom && (
-                                        <>
+                                    <td className="px-4 py-3">
+                                        {connected ? (
+                                            <span
+                                                className="inline-flex items-center rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
+                                                style={{
+                                                    background: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
+                                                    color: "var(--signal-positive-text)",
+                                                }}
+                                            >
+                                                Connected
+                                            </span>
+                                        ) : (
+                                            <span className="text-[13.5px] text-[var(--ink-primary)]">Not connected yet</span>
+                                        )}
+                                    </td>
+
+                                    <td className="px-2 py-3 text-right">
+                                        {canConfigure && (
                                             <button
                                                 type="button"
-                                                aria-label={`Edit ${s.name}`}
-                                                onClick={() => setDlg({ open: true, initial: s })}
+                                                aria-label={`Configure ${s.name}`}
+                                                onClick={(e) => { e.stopPropagation(); configure(); }}
                                                 className="rounded-[6px] p-1.5 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)]"
                                             >
-                                                <Pencil size={14} />
+                                                <Pencil size={15} />
                                             </button>
-                                            <button
-                                                type="button"
-                                                aria-label={`Remove ${s.name}`}
-                                                onClick={() => removeCustom(s.name)}
-                                                className="rounded-[6px] p-1.5 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative)]"
-                                            >
-                                                <Trash2 size={14} />
-                                            </button>
-                                        </>
-                                    )}
-                                </div>
-                            </div>
-
-                            {s.tools.length > 0 && (
-                                <div className="mt-3">
-                                    <button
-                                        type="button"
-                                        aria-expanded={!!openTools[s.name]}
-                                        onClick={() => setOpenTools((v) => ({ ...v, [s.name]: !v[s.name] }))}
-                                        className="flex items-center gap-1.5 font-app-body text-[11px] tracking-[0.08em] text-[var(--ink-tertiary)] uppercase transition-colors hover:text-[var(--ink-primary)]"
-                                    >
-                                        <ChevronRight
-                                            size={12}
-                                            className={`transition-transform ${openTools[s.name] ? "rotate-90" : ""}`}
-                                        />
-                                        <Wrench size={12} /> Tools ({s.tools.length})
-                                    </button>
-                                    {openTools[s.name] && (
-                                        <div className="mt-1.5 flex flex-wrap gap-1.5">
-                                            {s.tools.map((t) => (
-                                                <span
-                                                    key={t}
-                                                    className="rounded-full border border-[var(--hairline)] px-2 py-0.5 font-app-mono text-[11px] text-[var(--ink-secondary)]"
-                                                >
-                                                    {t}
-                                                </span>
-                                            ))}
-                                        </div>
-                                    )}
-                                </div>
-                            )}
-
-                            <div className="mt-3 flex items-center gap-2 text-[11.5px] text-[var(--ink-tertiary)]">
-                                <span className="shrink-0 tracking-[0.08em] uppercase">
-                                    {s.custom ? "URL" : "Endpoint"}
-                                </span>
-                                <span className="truncate font-app-mono">
-                                    {s.url || (s.urlEnv ? `$${s.urlEnv}` : "-")}
-                                </span>
-                            </div>
-
-                            {s.keyName && (
-                                <div className="mt-3 flex flex-wrap items-center gap-2 text-[11.5px]">
-                                    <span className="shrink-0 tracking-[0.08em] uppercase text-[var(--ink-tertiary)]">API key</span>
-                                    <input
-                                        type="password"
-                                        aria-label={`API key for ${s.name}`}
-                                        value={keyDrafts[s.name] ?? ""}
-                                        onChange={(e) => setKeyDrafts((prev) => ({ ...prev, [s.name]: e.target.value }))}
-                                        placeholder={s.hasKey ? "Saved — type to replace" : "Enter key"}
-                                        autoComplete="off"
-                                        className="h-7 w-[190px] min-w-0 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2 text-[12.5px] text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-console-accent/40"
-                                    />
-                                    <button
-                                        type="button"
-                                        disabled={!(keyDrafts[s.name] ?? "").trim()}
-                                        onClick={async () => {
-                                            const v = (keyDrafts[s.name] ?? "").trim();
-                                            if (!v || !s.keyName) return;
-                                            await persistKey(s.keyName, v);
-                                            setKeyDrafts((prev) => {
-                                                const next = { ...prev };
-                                                delete next[s.name];
-                                                return next;
-                                            });
-                                        }}
-                                        className="rounded-[6px] px-2 py-1 font-app-body text-[12.5px] text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-recessed)] disabled:cursor-default disabled:text-[var(--ink-tertiary)] disabled:opacity-60"
-                                    >
-                                        Save
-                                    </button>
-                                    {s.hasKey && (
-                                        <button
-                                            type="button"
-                                            onClick={() => removeKey(s)}
-                                            className="rounded-[6px] px-2 py-1 font-app-body text-[12.5px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--signal-negative)]"
-                                        >
-                                            Remove
-                                        </button>
-                                    )}
-                                </div>
-                            )}
-
-                            {s.error && state !== "active" && state !== "disabled" && (
-                                <div className="mt-2 font-app-mono text-[11.5px] [overflow-wrap:anywhere]" style={{ color: MCP_STATE_DOT[state] }}>
-                                    {s.error}
-                                </div>
-                            )}
-                        </div>
-                        );
-                    })}
-                </div>
+                                        )}
+                                    </td>
+                                </tr>
+                            );
+                        })}
+                    </tbody>
+                </table>
             )}
 
             <McpServerDialog
@@ -587,6 +674,14 @@ export function McpPanel({ prefs, savePrefs }: {
                 existing={(servers ?? []).map((s) => s.name)}
                 onSave={(name, url, key) => saveCustom(dlg.initial, name, url, key)}
                 onDelete={removeCustom}
+            />
+            <ToolKeyDialog
+                key={keyDlg.source?.name ?? "none"}
+                open={keyDlg.open}
+                onOpenChange={(o) => setKeyDlg((v) => ({ ...v, open: o }))}
+                source={keyDlg.source}
+                onSave={persistKey}
+                onRemove={(keyName) => persistKey(keyName, null)}
             />
         </Box>
     );

@@ -29,7 +29,7 @@ function cleanUrl(raw: string): string {
 }
 
 /** Match key: scheme+host+path, query ignored (utm noise dedupes). */
-function urlKey(url: string): string {
+export function urlKey(url: string): string {
   return url.split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
 }
 
@@ -49,7 +49,7 @@ function labelFromUrl(url: string): string {
   }
 }
 
-/** Nearest title-like string written just before `idx` (searxng `Title:`,
+/** Nearest title-like string written just before `idx` (legacy `Title:`,
  *  JSON `"title"`, or an HTML `<title>`). */
 function titleAt(body: string, idx: number): string {
   const window = body.slice(Math.max(0, idx - 400), idx);

@@ -4,8 +4,9 @@
  *   - the shared tool guard + helpers other modules import,
  *   - the static tool catalog (drafts / GET /tool-catalog).
  *
- * All web search / market data is MCP now (sources.ts) — no built-in
- * SearXNG fetchers, no per-tool factories here.
+ * Web search (Tavily) and market data (yahoo-finance2) are built-in local
+ * tools — see tools/search.ts and tools/yahoo.ts. Only genuinely remote
+ * servers are MCP sources (sources.ts).
  */
 
 // ── Run composition + config ──────────────────────────────────────────────

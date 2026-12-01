@@ -14,7 +14,6 @@
     "plugin:sync": "tsx scripts/sync-plugin.ts",
     "export-legacy-store": "tsx scripts/export-legacy-store.ts",
     "smoke:mcp": "tsx scripts/mcp-smoke.ts",
-    "searxng": "docker compose -f ../docker-compose.yml up -d searxng",
     "db:reset": "rm -f data/relativity.db data/relativity.db-wal data/relativity.db-shm"
   },
   "dependencies": {

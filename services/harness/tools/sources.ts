@@ -20,6 +20,8 @@ import { MultiServerMCPClient, type StreamableHTTPConnection } from "@langchain/
 import type { StructuredTool } from "langchain";
 import { log } from "../../api/logger.js";
 import { stockTechnicalAnalysisTool } from "./stock-ta.js";
+import { yahooFinanceTools } from "./yahoo.js";
+import { webSearchTool, webReadTool } from "./search.js";
 import { resolveGroupTool } from "./taxonomy.js";
 
 export const McpSourceSchema = z
@@ -144,6 +146,19 @@ export async function buildRunTools(
       failOrSkip(required, `MCP source "${entry.name}" unreachable at ${url} — start the server or fix the url\n  ${e?.message || e}`);
     }
   }
+
+  // Built-in tools — in-process, no container: market data (yahoo-finance2's
+  // own MCP server bridged in memory) and web tools (free = DuckDuckGo search
+  // + Jina Reader; a Tavily key switches both to Tavily). Neither is gated by
+  // mcpEnabled: there is no process to save by switching them off.
+  try {
+    for (const t of await yahooFinanceTools()) push("yahoo", t);
+  } catch (e: any) {
+    log.warn("tools", `yahoo tools unavailable — ${e?.message || e}`);
+  }
+  const tavilyKey = (ctx.tavilyKey as string | undefined) || env.TAVILY_API_KEY || undefined;
+  push("local", webSearchTool(tavilyKey));
+  push("local", webReadTool(tavilyKey));
 
   // Stocks-only TA for markets the TradingView MCP can't reach (India
   // NSE/BSE). Local tool, so it stays available even if an MCP source is down.

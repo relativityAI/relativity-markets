@@ -154,7 +154,7 @@ relativity
 - Pulls the newest app image every run — no `git pull` needed
 - Full refresh (all images + the stack definition): `relativity update`
 - Works in cmd, PowerShell, Git Bash and any Unix shell
-- Dev mode: `npm install && npm run dev` → http://localhost:5173. Run `relativity` once for the toolbox it needs (SearXNG + MCP servers); `relativity stop` stops dev and Docker alike.
+- Dev mode: `npm install && npm run dev` → http://localhost:5173. Run `relativity` once for the toolbox it needs (TradingView MCP); `relativity stop` stops dev and Docker alike.
 
 > **Used the raw Docker options in Install?** The `relativity` command does not exist there. Start with `docker compose up -d`, stop with `docker compose down`.
 
@@ -188,7 +188,7 @@ Pages:
   </tr>
 </table>
 
-CLI (from `services/`, needs `npm run searxng` + `OPENCODE_API_KEY`):
+CLI (from `services/`, needs `OPENCODE_API_KEY`):
 
 ```bash
 npm run cli -- --symbol AAPL --model opencode/deepseek-v4.1-flash --max-steps 20 --skill investment-checklist
@@ -208,7 +208,7 @@ relativity uninstall
 Reclaim disk space:
 
 ```bash
-docker rmi ghcr.io/relativityai/relativity-markets ghcr.io/relativityai/relativity-searxng ghcr.io/relativityai/tradingview-mcp
+docker rmi ghcr.io/relativityai/relativity-markets ghcr.io/relativityai/tradingview-mcp
 ```
 
 **Raw Docker users:** `docker compose down` stops it; delete your folder to remove it.

@@ -190,7 +190,7 @@ DOCKER_LOG="$FAKE/docker-clean2.log" HOME="$FAKE/home" PATH="$FAKE/cleanstub:$PA
 [ ! -e "$FAKE/home/.local/bin/relativity" ] || fail "checkout uninstall left the command behind"
 [ -f "$ROOT/bin/relativity" ] || fail "uninstall deleted the checkout launcher"
 [ -f "$ROOT/docker-compose.yml" ] || fail "uninstall deleted the checkout compose file"
-[ -f "$ROOT/services/searxng/settings.yml" ] || fail "uninstall deleted checkout files"
+[ -f "$ROOT/services/harness.config.json" ] || fail "uninstall deleted checkout files"
 
 # Restore the install for the E2E steps below.
 HOME="$FAKE/home" bash "$ROOT/install.sh" >/dev/null
@@ -267,8 +267,8 @@ out=$("$FAKE/home/.local/bin/relativity" 2>&1)
 echo "$out" | grep -q "toolbox only" || fail "start did not detect local dev on :8501"
 [ -z "$(docker compose -f "$ROOT/docker-compose.yml" ps -q app)" ] ||
   fail "app container was started while local dev owns :8501"
-docker compose -f "$ROOT/docker-compose.yml" ps -q searxng | grep -q . ||
-  fail "toolbox (searxng) was not started for local dev"
+docker compose -f "$ROOT/docker-compose.yml" ps -q tvmcp | grep -q . ||
+  fail "toolbox (tradingview) was not started for local dev"
 kill $dummy
 "$FAKE/home/.local/bin/relativity" stop >/dev/null || fail "final stop failed"
 

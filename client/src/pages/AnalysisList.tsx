@@ -625,7 +625,7 @@ export default function AnalysisList() {
                             aria-label="Search runs"
                             value={query}
                             onChange={(e) => setQuery(e.target.value)}
-                            className="h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
+                            className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
                         />
                     </div>
                     <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
@@ -648,7 +648,7 @@ export default function AnalysisList() {
                         the grid row is as tall as the runs table, and the default
                         stretch would pad the card down to match it. Full width
                         below lg (the 22rem column caps it above lg). */}
-                    <div className="min-w-0 self-start rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)] p-5">
+                    <div className="min-w-0 self-start rounded-[8px] bg-[var(--surface-floating)] p-5">
                         <RunsInsights runs={uniqueAnalysis} labelPlugin={runAgentLabel} />
                     </div>
 

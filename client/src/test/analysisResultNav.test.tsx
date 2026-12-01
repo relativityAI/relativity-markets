@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, within } from "@testing-library/react";
+import { render, screen, fireEvent } from "@testing-library/react";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/db", () => ({
@@ -98,9 +98,10 @@ describe("AnalysisResult navbar", () => {
         const logo = document.querySelector('img[title="ACME"]') as HTMLImageElement;
         expect(logo).toBeTruthy();
         expect(logo.getAttribute("src")).toContain("/logo/ACME");
-        // The plate is 128px; the img sits inset (70%) so the circle never clips it.
+        // The logo is full-bleed in its 128px slot: rounded corners sit on
+        // the img itself (the 70% inset only made sense for the old circle clip).
         expect((logo.parentElement as HTMLElement).style.width).toBe("128px");
-        expect(parseFloat(logo.style.width)).toBeLessThan(128);
+        expect(parseFloat(logo.style.width)).toBe(128);
 
         // One identity line above the logo: ticker · full name · run date · duration.
         const identity = screen.getByRole("heading");

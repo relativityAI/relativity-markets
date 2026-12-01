@@ -319,7 +319,7 @@ function Row({
 
             // Web search / news — the assistant-ui web-search element.
             // A search that came back empty is a degraded search: the tool's own
-            // message (SearXNG down, no stories in window) renders as a ToolError
+            // message (search down, no stories in window) renders as a ToolError
             // instead of a bare "no sources found".
             const ws = SEARCHY.test(row.name) ? webSearchData(row.args, row.result) : null;
             if (ws) {

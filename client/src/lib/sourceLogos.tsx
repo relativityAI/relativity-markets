@@ -17,7 +17,7 @@ export const SOURCE_DEFS: Record<SourceKey, SourceDef> = {
     sec: { image: secLogo, label: "SEC", full: "U.S. Securities & Exchange Commission" },
     nse: { image: nseLogo, label: "NSE", full: "National Stock Exchange of India" },
     voyager: { image: voyagerLogo, label: "Voyager", full: "Voyager data engine" },
-    yahoo: { image: yahooLogo, label: "Yahoo", full: "Yahoo Finance (yfinance MCP)" },
+    yahoo: { image: yahooLogo, label: "Yahoo", full: "Yahoo Finance" },
     youtube: { image: youtubeLogo, label: "YouTube", full: "YouTube" },
     reddit: { image: redditLogo, label: "Reddit", full: "Reddit" },
     news: { icon: LuNewspaper, label: "News", full: "Market & ticker news" },
@@ -157,7 +157,11 @@ export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: numb
     // First host 404s on some tickers (logoapi.sh's gaps) — retry on the
     // other one before giving up and showing the letter.
     const [alt, setAlt] = useState(false);
-    const radius = "50%"; // circle, TradingView-style
+    // Simple rounded corners instead of a circle clip: circular logo art
+    // still reads as a circle (its own corners are transparent), square
+    // logos get soft corners. Radius scales with the slot (~20%) — no
+    // border, no plate behind it.
+    const radius = Math.max(3, Math.round(size * 0.2));
     if (!sym) return null;
     if (failed) {
         return (
@@ -195,7 +199,7 @@ export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: numb
                 alignItems: "center",
                 justifyContent: "center",
                 flexShrink: 0,
-                borderRadius: "50%",
+                borderRadius: radius,
                 overflow: "hidden",
                 // No plate: the logos are SVGs with their own art — render as-is.
             }}
@@ -220,13 +224,15 @@ export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: numb
                 }}
                 onError={() => (alt ? setFailed(true) : setAlt(true))}
                 style={{
-                    // 70% = the largest square whose corners fit inside the
-                    // wrapper circle (side = d/√2), so full-bleed SVGs are
-                    // never clipped by the plate.
-                    width: Math.round(size * 0.7),
-                    height: Math.round(size * 0.7),
+                    // Full-bleed in its slot — the 70% inset only made sense
+                    // for the old circle clip; the radius sits on the img
+                    // itself so a square logo's own corners round, while a
+                    // circular logo is untouched.
+                    width: size,
+                    height: size,
                     objectFit: "contain",
                     display: "inline-block",
+                    borderRadius: radius,
                 }}
             />
         </span>
@@ -262,10 +268,18 @@ const TOOL_SOURCES: Record<string, SourceKey[]> = {
     search_youtube: ["youtube"],
     get_youtube_transcript: ["youtube"],
     web_search: ["web"],
-    searxng_web_search: ["web"],
-    web_url_read: ["web"],
-    searxng_search_suggestions: ["web"],
-    searxng_instance_info: ["web"],
+    web_read: ["web"],
+    search: ["yahoo"],
+    quote: ["yahoo"],
+    quoteSummary: ["yahoo"],
+    chart: ["yahoo"],
+    historical: ["yahoo"],
+    options: ["yahoo"],
+    screener: ["yahoo"],
+    trendingSymbols: ["yahoo"],
+    recommendationsBySymbol: ["yahoo"],
+    insights: ["yahoo"],
+    fundamentalsTimeSeries: ["yahoo"],
     financial_news: ["tradingview"],
     market_sentiment: ["tradingview"],
     combined_analysis: ["tradingview"],
@@ -294,7 +308,6 @@ const TOOL_SOURCES: Record<string, SourceKey[]> = {
 // result card actually needs to distinguish SEC from NSE.
 export function sourceForTool(tool: string | undefined): SourceKey {
     const name = String(tool || "");
-    if (name.startsWith("yfinance_")) return "yahoo";
     const keys = TOOL_SOURCES[name] || [];
     const key = keys.find((k) => k !== "exchange") || keys[0] || "web";
     return key === "exchange" ? "sec" : key;
@@ -305,7 +318,7 @@ export function sourcesUsedForParam(calls: { tool_name?: string }[] | undefined)
     const out: SourceKey[] = [];
     for (const c of calls || []) {
         const name = String(c?.tool_name || "");
-        const keys = name.startsWith("yfinance_") ? (["yahoo"] as SourceKey[]) : TOOL_SOURCES[name] || [];
+        const keys = TOOL_SOURCES[name] || [];
         for (const k of keys) {
             if (!out.includes(k)) out.push(k);
         }

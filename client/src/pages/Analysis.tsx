@@ -12,11 +12,11 @@ import AgentActivity from "@/components/shared/AgentActivity";
 import { motion, AnimatePresence } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { mcpServerState, MCP_STATE_DOT, requiredIssue } from "@/lib/mcp";
+import { mcpServerState, MCP_LOGOS, MCP_STATE_DOT, requiredIssue } from "@/lib/mcp";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle, Zap, Info } from "lucide-react";
+import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle, Asterisk, Zap, Info } from "lucide-react";
 import { toaster } from "@/compat/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
@@ -348,8 +348,8 @@ const FIELD_BAR =
     "h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
 const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
 const SELECT_CLS = `${FIELD_BAR} cursor-pointer appearance-none pl-3.5 pr-8 [option]:bg-[var(--surface-raised)] [option]:text-console-ink`;
-/** The skill search bar: the same pill, with the magnifier in EntitySearch's slot. */
-const SKILL_INPUT = `${FIELD_BAR} pr-14 pl-8`;
+/** The skill search bar: the same pill without the border, magnifier in EntitySearch's slot. */
+const SKILL_INPUT = `${FIELD_BAR.replace("border border-[var(--hairline)] ", "")} pr-14 pl-8`;
 /** Panel under a bar — EntitySearch's floating card. */
 const BAR_PANEL =
     "rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)]";
@@ -447,14 +447,21 @@ function SkillPicker({
     // Only nag about a missing skill once the user has actually been here.
     const [touched, setTouched] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
-    // Click anywhere outside → the dropdown drops.
+    // Click anywhere outside → the dropdown drops. Escape → drops too.
     useEffect(() => {
         if (!open) return;
         const onDown = (e: MouseEvent) => {
             if (!rootRef.current?.contains(e.target as Node)) setOpen(false);
         };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === "Escape") setOpen(false);
+        };
         document.addEventListener("mousedown", onDown);
-        return () => document.removeEventListener("mousedown", onDown);
+        document.addEventListener("keydown", onKey);
+        return () => {
+            document.removeEventListener("mousedown", onDown);
+            document.removeEventListener("keydown", onKey);
+        };
     }, [open]);
     const lower = query.trim().toLowerCase();
     // A skill serves the entity when it's untagged or tagged with its kind —
@@ -516,19 +523,15 @@ function SkillPicker({
                         className={SKILL_INPUT}
                     />
                 </div>
-                {!lower && !open && (
+                {!lower && !open && !disabled && loading && (
                     <p className="mt-2 font-app-body text-[12px] font-light text-console-ink-3">
-                        {disabled
-                            ? "Choose an entity first — skills depend on what you're analysing."
-                            : loading
-                              ? "Loading skills…"
-                              : "Every plugin's skills — ones this entity can't run stay marked."}
+                        Loading skills…
                     </p>
                 )}
                 {!disabled && open && (
-                    <div className={`mt-2 max-h-[300px] divide-y divide-[color:var(--hairline)] overflow-y-auto overflow-x-hidden ${BAR_PANEL}`}>
+                    <div className={`mt-2 max-h-[300px] divide-y divide-[color:var(--hairline)] overflow-y-auto overflow-x-hidden px-2 ${BAR_PANEL}`}>
                         {visible.length === 0 && (
-                            <p className="px-2 py-3 font-app-body text-[12px] font-light text-console-ink-3">
+                            <p className="px-2 py-3 font-app-body text-[12px] font-normal text-console-ink">
                                 Nothing matches “{query}”.
                             </p>
                         )}
@@ -571,7 +574,7 @@ function SkillPicker({
                                     {ok ? (
                                         <span className="flex max-w-[45%] shrink-0 items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] py-1 pl-1 pr-2.5">
                                             <PluginAvatar plugin={plugin.id} size={24} />
-                                            <span className="truncate font-app-body text-[11px] text-console-ink-2">{plugin.display_name}</span>
+                                            <span className="truncate font-app-body text-[11px] text-console-ink">{plugin.display_name}</span>
                                         </span>
                                     ) : (
                                         <span
@@ -642,7 +645,6 @@ function ModeButton({ selected, onClick, children, testId }: { selected: boolean
 function RunFooter({
     status,
     resuming,
-    statusLine,
     canRun,
     hint,
     scheduled,
@@ -654,7 +656,6 @@ function RunFooter({
 }: {
     status: StatusType;
     resuming: boolean;
-    statusLine: string;
     canRun: boolean;
     hint: string;
     scheduled: boolean;
@@ -683,19 +684,6 @@ function RunFooter({
     return (
         <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px">
             <Flex align="center" gap={2} minW={0} flex={1}>
-                {status === "EMPTY" && statusLine && (
-                    <Text
-                        fontSize="12px"
-                        fontWeight={300}
-                        color="var(--ink-secondary)"
-                        minW={0}
-                        overflow="hidden"
-                        textOverflow="ellipsis"
-                        whiteSpace="nowrap"
-                    >
-                        {statusLine}
-                    </Text>
-                )}
                 {status === "PENDING" && (
                     <>
                         <Spinner size="sm" borderWidth="2px" color="var(--accent-primary)" />
@@ -1095,9 +1083,10 @@ export default function Analysis() {
         setStatus("ERROR");
     }, []);
     // "New alert" on the workspace opens ?mode=alert — alert mode preselected.
-    // The URL still wins; otherwise the draft's mode comes back.
+    // The URL is the only thing that preselects scheduled: a stale draft's
+    // mode must not hijack every later "New run" (stock-page shortcut bug).
     const [runMode, setRunMode] = useState<RunMode>(() =>
-        searchParams.get("mode") === "alert" ? "scheduled" : draft?.runMode === "scheduled" ? "scheduled" : "once",
+        searchParams.get("mode") === "alert" ? "scheduled" : "once",
     );
     // Schedule picker: friendly presets → ScheduleSpec. "trading" (weekdays
     // at 09:00) is the default — the median investor intent — and "Custom"
@@ -1436,7 +1425,7 @@ export default function Analysis() {
     }, [status, correlationId, navigate]);
 
     const isConfigComplete = config.share !== "" && !!model.trim();
-    // A required server (incl. the SearXNG web-search source) off for this
+    // A required server off for this
     // run is worth a quiet heads-up.
     const missingRequired = requiredIssue(mcpSources, mcpEnabled);
     const selectedSkillIds = [...selectedSkills];
@@ -1461,9 +1450,6 @@ export default function Analysis() {
                 : skillsLoading
                     ? "Loading skills…"
                     : "Choose at least one skill";
-    const statusLine = config.share
-        ? `${config.shareName || config.share} · ${config.source} · ${runMode === "scheduled" ? scheduleLabel(scheduleFromForm()) : "Single run"}`
-        : "";
 
     return (
         <Box
@@ -1523,13 +1509,12 @@ export default function Analysis() {
                         no heading, so it needs none of FormSection's top pad. */}
                     <>
                         <FormRow label="Mode">
-                            {/* Two option cards, not chips: each says what it
-                                does for you, and Scheduled carries the
+                            {/* Two option cards, not chips: Scheduled carries the
                                 recommendation — recurring runs are the point. */}
                             <div className="grid gap-2 sm:grid-cols-2">
                                 {([
-                                    { id: "once", title: "Single run", sub: "Analyse once, get one report", icon: Play, accent: "var(--signal-live)", recommended: false },
-                                    { id: "scheduled", title: "Scheduled run", sub: "Set it up once — runs on its own, every trading day", icon: Clock, accent: "var(--signal-caution)", recommended: true },
+                                    { id: "once", title: "Single run", icon: Play, accent: "var(--signal-live)", recommended: false },
+                                    { id: "scheduled", title: "Scheduled run", icon: Clock, accent: "var(--signal-caution)", recommended: true },
                                 ] as const).map((m) => {
                                     const Icon = m.icon;
                                     const selected = runMode === m.id;
@@ -1566,7 +1551,6 @@ export default function Analysis() {
                                                     </span>
                                                 )}
                                             </span>
-                                            <span className="mt-1 block text-[12px] font-normal text-[var(--ink-primary)]">{m.sub}</span>
                                         </button>
                                     );
                                 })}
@@ -1709,7 +1693,12 @@ export default function Analysis() {
                         <FormRow>
                             <div>
                                 <div className="mb-1.5 flex items-center justify-between">
-                                    <FieldLabel>Entity</FieldLabel>
+                                    <FieldLabel>
+                                        <span className="flex items-center gap-0.5">
+                                            Entity
+                                            <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
+                                        </span>
+                                    </FieldLabel>
                                     {category && (
                                         <span
                                             data-testid="run-category-badge"
@@ -1873,15 +1862,16 @@ export default function Analysis() {
                         </FormRow>
                     </FormSection>
 
-                    {/* MCP allowlist is stored on the schedule's payload, so
+                    {/* Agent tools = MCP servers + the built-in web search.
+                        The allowlist is stored on the schedule's payload, so
                         the toggles apply to scheduled runs too. */}
-                    <FormSection title="MCP tools">
+                    <FormSection title="Agent tools">
                         <FormRow label="Servers">
                             {/* Same shape, side by side; the warning spans both. */}
                             <div className="grid gap-2 sm:grid-cols-2">
                                 {mcpSources.length === 0 && (
                                     <Text fontSize="12px" fontWeight={400} fontFamily="var(--font-body)" color="var(--ink-tertiary)">
-                                        No MCP servers configured.
+                                        No agent tools configured.
                                     </Text>
                                 )}
                                 {mcpSources.map((m) => {
@@ -1937,12 +1927,36 @@ export default function Analysis() {
                                 )}
                             </div>
                         </FormRow>
+                        <FormRow label="Web search">
+                            {/* Built-in, always on: free lanes are DuckDuckGo
+                                (search) + Jina Reader (page reading); a Tavily
+                                key in Settings switches both to Tavily. */}
+                            <div className="flex items-center gap-3">
+                                <span className="flex shrink-0 items-center gap-1">
+                                    <img
+                                        src={MCP_LOGOS.duckduckgo}
+                                        alt="DuckDuckGo"
+                                        title="DuckDuckGo"
+                                        className="size-9 shrink-0 object-contain"
+                                    />
+                                    <img
+                                        src={MCP_LOGOS.jina}
+                                        alt="Jina AI"
+                                        title="Jina AI"
+                                        className="h-9 w-auto shrink-0 object-contain"
+                                    />
+                                </span>
+                                <span className="font-app-body text-[13px] text-console-ink">Web search &amp; page reading</span>
+                                <span className="font-app-body text-[11px]" style={{ color: MCP_STATE_DOT.active }}>
+                                    Free
+                                </span>
+                            </div>
+                        </FormRow>
                     </FormSection>
 
                     <RunFooter
                         status={status}
                         resuming={!!id && status === "EMPTY"}
-                        statusLine={statusLine}
                         canRun={canRunAnalysis && !starting}
                         hint={runHint}
                         scheduled={runMode === "scheduled"}
