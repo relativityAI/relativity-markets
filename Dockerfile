@@ -29,7 +29,10 @@ RUN apk add --no-cache git ca-certificates
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
 COPY services/package.json services/
-RUN --mount=type=cache,target=/root/.npm npm ci --workspace=services
+# better-sqlite3's musl prebuild downloads from GitHub releases; when that
+# flakes or rate-limits on a cold docker cache (seen on CI), node-gyp needs
+# python3/make/g++ to compile from source instead of failing the build.
+RUN --mount=type=cache,target=/root/.npm apk add --no-cache python3 make g++ && npm ci --workspace=services
 COPY services/ services/
 RUN npm run --workspace=services build
 
@@ -46,7 +49,9 @@ COPY --from=api /src/services/harness/agent-defaults ./harness/agent-defaults
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
 COPY services/package.json services/
-RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev --workspace=services
+# Same prebuild-download fallback as the api stage — but the tools are added
+# and removed in the SAME layer, so the final image carries none of them.
+RUN --mount=type=cache,target=/root/.npm apk add --no-cache python3 make g++ && npm ci --omit=dev --workspace=services && apk del python3 make g++
 # The workspace lock parks some services deps in services/node_modules, but the
 # built app sits at /app/dist — without this, `import "multer"` can't resolve.
 RUN ln -s ../services/node_modules dist/node_modules
