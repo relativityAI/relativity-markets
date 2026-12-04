@@ -295,11 +295,13 @@ describe("engine (tick → dispatch → finalize)", () => {
     }
 
     await tick();
+    await flush(); // dispatch lazy-loads runs.js before calling startAnalysisRun
     expect(h.startAnalysisRun).toHaveBeenCalledTimes(MAX_CONCURRENT_RUNS);
     expect(h.jobs.filter((j) => j.running_at_ms != null)).toHaveLength(MAX_CONCURRENT_RUNS);
 
     // Held jobs stay reserved — a second tick dispatches nothing more.
     await tick();
+    await flush();
     expect(h.startAnalysisRun).toHaveBeenCalledTimes(MAX_CONCURRENT_RUNS);
   });
 });

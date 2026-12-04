@@ -31,7 +31,6 @@ import {
   pruneCronRunRows,
   type CronJobRow,
 } from "../db/repo.js";
-import { startAnalysisRun } from "./runs.js";
 import { log } from "./logger.js";
 
 // ── Schema ──────────────────────────────────────────────────────────────────
@@ -342,8 +341,11 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
     const { ok, error } = await runCommand(payload);
     return { status: ok ? "OK" : "ERROR", error, startedAtMs };
   }
-  // agentTurn: startAnalysisRun returns immediately — completion (and the run
-  // id) arrives via the background harness's onDone.
+  // Lazy runs.ts loader — the heavy harness graph loads on the first actually
+  // due job, not at server boot. One shared import promise so concurrent
+  // dispatches don't each pay module resolution.
+  loadRuns ||= import("./runs.js");
+  const { startAnalysisRun } = await loadRuns;
   const completion = new Promise<{ err: Error | null; runId?: string }>((resolve) => {
     startAnalysisRun({
       userId,
@@ -371,6 +373,7 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
 /** In-process admission registry — jobs held here are already reserved. */
 const active = new Set<string>();
 let timer: ReturnType<typeof setInterval> | null = null;
+let loadRuns: Promise<typeof import("./runs.js")> | null = null;
 
 /** Failure alerting (OpenClaw's failureAlert analog): one ping when a streak
  *  crosses the threshold, one when it recovers — not per-error spam.

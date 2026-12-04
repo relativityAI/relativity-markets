@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { buildModel, customProviders, type LlmKeys } from "../model.js";
+import { customProviders, type LlmKeys } from "../model.js";
+import { buildModel } from "../model-build.js";
 
 describe("buildModel provider matrix", () => {
   it("builds every provider offered by /api/models", () => {

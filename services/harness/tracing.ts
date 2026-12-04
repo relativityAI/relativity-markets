@@ -28,3 +28,16 @@ export async function langfuseCallbacks(): Promise<BaseCallbackHandler[]> {
   }
   return cached ? [cached] : [];
 }
+
+// Handler cache populated by bootTracing (see engine.ts usage) — read per run
+// via getLangfuseHandlers so the engine module doesn't need to own the state.
+let langfuseHandlers: unknown[] = [];
+
+export function getLangfuseHandlers(): unknown[] {
+  return langfuseHandlers;
+}
+
+/** Load the Langfuse handler once (async) — call at server boot. */
+export async function bootTracing(): Promise<void> {
+  langfuseHandlers = await langfuseCallbacks();
+}

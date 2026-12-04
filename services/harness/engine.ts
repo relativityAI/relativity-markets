@@ -32,7 +32,10 @@ import type { InterruptOn } from "./store.js";
 import type { Budget, TraceEvent } from "./types.js";
 import { friendlyError } from "./types.js";
 import { TraceMapper, type RunStats } from "./trace.js";
-import { langfuseCallbacks } from "./tracing.js";
+import { langfuseCallbacks, bootTracing, getLangfuseHandlers } from "./tracing.js";
+// The barrel keeps exporting bootTracing for runs.ts compat; engine itself
+// only reads the handler list.
+export { bootTracing } from "./tracing.js";
 import { getCheckpointer } from "./checkpointer.js";
 import { ReportCanvas, validateComposed } from "./report/canvas.js";
 import { createRoundBudgetMiddleware, type RoundBudgetState } from "./round-budget.js";
@@ -167,8 +170,6 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
 }
 
 // ── deepagent assembly (shared by run + resume) ─────────────────────────────
-
-let langfuseHandlers: unknown[] = [];
 
 /**
  * Evidence boundary — the context diet, at the only chokepoint every tool
@@ -498,16 +499,11 @@ function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal
     // The old ×maxSteps+6 fired FIRST (run 5cde77d5: crash, zero sections) —
     // the +8 gives one full round of margin beyond the ceiling.
     recursionLimit: (o.budget.maxSteps + 8) * 6 + 6,
-    callbacks: langfuseHandlers,
+    callbacks: getLangfuseHandlers(),
     // The kill switch (abortRun) rides this signal; the wall-clock timer
     // passes its own when a maxMs cap exists.
     ...(o.abortSignal ? { signal: o.abortSignal } : {}),
   };
-}
-
-/** Load the Langfuse handler once (async) — call at server boot. */
-export async function bootTracing(): Promise<void> {
-  langfuseHandlers = await langfuseCallbacks();
 }
 
 // ── The run ─────────────────────────────────────────────────────────────────
