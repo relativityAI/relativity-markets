@@ -640,6 +640,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     errors.push(`every report_write was rejected (${rejectedSections} section(s)) — no valid section reached the canvas`);
   }
   if (!wroteAny && !errors.length) errors.push("agent finished without writing any sections");
+  const salvagedSections = trace
+    .filter((e) => e.type === "tool_result" && e.tool === "report_write")
+    .reduce((n, e) => n + (Number((e as any).result?.salvaged) || 0), 0);
   const status: RunStatus = endedOnInterrupt
     ? "partial"
     : !wroteAny
@@ -647,7 +650,10 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
       : rejectedSections > 0 || gate.length > 0
         ? "partial"
         : "completed";
-  emit({ type: "log", text: `Report stitched — ${document.sections.length} sections, ${status}` });
+  emit({
+    type: "log",
+    text: `Report stitched — ${document.sections.length} sections, ${status}${salvagedSections ? ` (${salvagedSections} section(s) auto-repaired to meet the section contract)` : ""}`,
+  });
 
   let verdict: Verdict | null = null;
   if (o.grade !== false && wroteAny && !o.abortSignal?.aborted) {

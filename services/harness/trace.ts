@@ -118,14 +118,17 @@ export class TraceMapper {
     // report_write lands sections on the canvas — same event vocabulary the
     // old canvas engine emitted so both read identically on a timeline.
     if (tool === "report_write" && status === "ok" && (result as any)?.added > 0) {
-      const r = result as { added: number; rejected?: unknown[] };
+      const r = result as { added: number; rejected?: unknown[]; salvaged?: number };
+      const parts = [`${r.added} section${r.added === 1 ? "" : "s"}`];
+      if (r.salvaged) parts.push(`${r.salvaged} repaired to meet the contract`);
+      if (r.rejected?.length) parts.push(`${r.rejected.length} rejected`);
       this.push({
         type: "canvas_block",
         taskId: tool,
         taskTitle: "report section",
         status: "done",
         sectionCount: r.added,
-        summary: r.rejected?.length ? `${r.added} sections · ${r.rejected.length} rejected` : `${r.added} sections written`,
+        summary: parts.join(" · "),
       });
     }
   }

@@ -33,7 +33,22 @@ export interface CanvasEntry {
 
 const HIGHLIGHT_KINDS = new Set(["number", "positive", "negative", "citation", "neutral"]);
 
-/** Coerce invented highlight kinds back into the enum before schema grading. */
+/** The composed block union — anything else the model invents gets repaired. */
+const KNOWN_BLOCK_TYPES = new Set(["text", "callout", "chart", "diagram", "compare", "metrics", "code", "citations"]);
+
+/** A table-shaped block has no composed schema — render it as plain text lines
+ *  so the DATA survives (run 5e7354fb lost a whole section to type:"table"). */
+function tableToText(b: any): { type: "text"; level: 1; text: string } {
+  const rows: unknown[] = Array.isArray(b.rows) ? b.rows : [];
+  const text = rows
+    .map((r: unknown) => (Array.isArray(r) ? r.map((c) => (c == null ? "" : String(c))).join(" | ") : String(r ?? "")))
+    .filter(Boolean)
+    .join("\n");
+  return { type: "text", level: 1, text: text || String(b.columns ?? "").toString() };
+}
+
+/** Coerce invented block types / highlight kinds back into the enum before
+ *  schema grading — deterministic shape inference, never invented content. */
 function repairSection(raw: any): any {
   if (raw && typeof raw === "object" && Array.isArray(raw.blocks)) {
     for (const b of raw.blocks) {
@@ -43,16 +58,20 @@ function repairSection(raw: any): any {
           if (h && typeof h === "object" && !HIGHLIGHT_KINDS.has(h.kind)) h.kind = "number";
         }
       }
-      // Missing `type` inferred from shape — deterministic, never guesses content.
-      if (b.type == null) {
-        if (Array.isArray(b.columns) && Array.isArray(b.rows)) b.type = "table";
-        else if (b.spec) b.type = "chart";
+      // Missing OR invented `type` inferred from shape — deterministic, never
+      // guesses content (run 5e7354fb: type "table"/"scorecard" invented; run
+      // f1300068: spec missing on a chart block).
+      if (b.type == null || !KNOWN_BLOCK_TYPES.has(b.type)) {
+        if (b.spec && typeof b.spec === "object") b.type = "chart";
         else if (Array.isArray(b.items)) b.type = "metrics";
+        else if (Array.isArray(b.columns) && Array.isArray(b.rows)) Object.assign(b, tableToText(b));
         else if (typeof b.text === "string" && b.variant) b.type = "callout";
         else if (typeof b.text === "string") {
           b.type = "text";
           if (b.level == null) b.level = 1;
         }
+        // Unrecognisable shape keeps its bogus type — the salvage pass in
+        // validateComposed drops exactly that block and keeps the section.
       }
       // Figure `sourceId` is legacy — no repair: the agent cites sources in the
       // citations block itself.
@@ -109,15 +128,46 @@ function repairSection(raw: any): any {
   return raw;
 }
 
-/** Validate + lenient-repair a report_write payload; keeps only schema-valid sections. */
+/** Validate + lenient-repair a report_write payload; keeps only schema-valid
+ *  sections — and SALVAGES the rest: a second repair pass, then drop the exact
+ *  blocks the validator names (runs f1300068/5e7354fb lost whole sections to
+ *  one malformed block while the other blocks were fine). */
 export function validateComposed(raw: { sections: unknown[] }): {
   sections: Section[];
   invalid: string[];
+  /** Sections that only landed because of the salvage pass. */
+  salvaged: number;
 } {
   const sections: Section[] = [];
   const invalid: string[] = [];
+  let salvaged = 0;
   for (const [i, s] of (raw.sections ?? []).entries()) {
-    const parsed = SectionSchema.safeParse(repairSection(s));
+    // Work on a clone — the salvage pass deletes blocks, and the original args
+    // are already recorded in the trace (the model's payload is never edited).
+    let candidate: unknown;
+    try {
+      candidate = JSON.parse(JSON.stringify(s ?? null));
+    } catch {
+      candidate = s;
+    }
+    let parsed = SectionSchema.safeParse(repairSection(candidate));
+    if (!parsed.success) {
+      // Pass 2: drop the blocks the validator named (paths like "blocks.2.spec")
+      // and re-grade — one unfixable block must not cost the whole section.
+      const drop = new Set<number>();
+      for (const issue of parsed.error.issues) {
+        const m = /^blocks\.(\d+)(\.|$)/.exec(issue.path.join("."));
+        if (m) drop.add(Number(m[1]));
+      }
+      if (drop.size && candidate && typeof candidate === "object" && Array.isArray((candidate as any).blocks)) {
+        (candidate as any).blocks = (candidate as any).blocks.filter((_: unknown, idx: number) => !drop.has(idx));
+        const retry = SectionSchema.safeParse(repairSection(candidate));
+        if (retry.success) {
+          parsed = retry;
+          salvaged += 1;
+        }
+      }
+    }
     if (parsed.success) sections.push(parsed.data);
     // Index + heading so the agent can map the failure to the section it just sent
     // (anonymous "spec: Required" had it re-writing already-accepted sections).
@@ -126,7 +176,7 @@ export function validateComposed(raw: { sections: unknown[] }): {
       invalid.push(`sections[${i}] ("${label}"): ${parsed.error.issues.slice(0, 3).map((x) => `${x.path.join(".") || "(root)"}: ${x.message}`).join("; ")}`);
     }
   }
-  return { sections, invalid };
+  return { sections, invalid, salvaged };
 }
 
 export class ReportCanvas {
