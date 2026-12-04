@@ -85,9 +85,7 @@ export async function probeAll(entries: McpSourceConfig[], opts: ProbeOptions = 
 }
 
 /** Doc links for the navbar chip tooltip (server-name keyed). */
-const HREFS: Record<string, string> = {
-  tradingview: "https://github.com/atilaahmettaner/tradingview-mcp",
-};
+const HREFS: Record<string, string> = {};
 
 export interface SourceStatus {
   ok: boolean;

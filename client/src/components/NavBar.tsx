@@ -21,14 +21,10 @@ const BUILTIN_SOURCES: Record<string, SourceStatus> = {
   yfinance: { ok: true, href: "https://pypi.org/project/yfinance/", label: "Yahoo Finance" },
 };
 
-// Logos shipped as solid black — invisible on the dark canvas until inverted.
-// (Tavily's mark is multi-colour and needs no help; it does both themes.)
-const BLACK_MARKS = new Set(["tradingview"]);
-
 // Logos are chrome, keyed by server name (shared with the Settings cards);
 // unknown servers get an initial.
 // Stable chip order regardless of fetch/merge order.
-const CHIP_ORDER = ["tavily", "yfinance", "tradingview"];
+const CHIP_ORDER = ["tavily", "yfinance"];
 const chipRank = (id: string) => {
   const i = CHIP_ORDER.indexOf(id);
   return i === -1 ? 99 : i;
@@ -193,8 +189,6 @@ export default function NavBar() {
                         className={cn(
                           "h-full w-full object-contain",
                           down && "grayscale opacity-40",
-                          // Solid-black marks (TradingView) — invert on dark so they stay visible.
-                          BLACK_MARKS.has(s.id) && colorMode === "dark" && "invert",
                         )}
                       />
                     ) : (

@@ -169,12 +169,10 @@ case ${1:-up} in
     mkdir -p "$DIR/services/data"
 
     # Something else already owns :8501 — a local `npm run dev`. Starting the
-    # app container would fight it for the port, so bring up only the toolbox
-    # (the TradingView MCP) that local dev depends on.
+    # app container would fight it for the port, so there is nothing to start
+    # (the MCP toolbox is whatever the dev server's config says it is).
     if [ -z "$running" ] && listening 8501; then
-      echo "Local dev app detected on $URL — starting the toolbox only (TradingView MCP)."
-      compose up -d tvmcp
-      echo "Toolbox is up. Stop everything with:  relativity stop"
+      echo "Local dev app detected on $URL — nothing to start; the app is already serving."
       exit 0
     fi
 

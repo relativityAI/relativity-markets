@@ -3,7 +3,7 @@ import { parseMcpPrefs, runMcpEntries, defaultMcpEnabled, mcpKeyContext } from "
 import type { McpSourceConfig } from "../../harness/tools/sources.js";
 
 const configured: McpSourceConfig[] = [
-  { name: "tradingview", urlEnv: "MCP_TRADINGVIEW_URL", required: false },
+  { name: "internal", urlEnv: "MCP_INTERNAL_URL", required: false },
 ];
 const prefs = (v: unknown) => ({ mcp_servers: JSON.stringify(v) });
 
@@ -18,27 +18,27 @@ describe("MCP prefs", () => {
     const entries = runMcpEntries(
       configured,
       prefs([
-        { name: "tradingview", url: "http://elsewhere/mcp", custom: true },
+        { name: "internal", url: "http://elsewhere/mcp", custom: true },
         { name: "notes", url: "https://example.com/mcp", custom: true },
         { name: "no-url", custom: true },
       ]),
     );
-    expect(entries.map((e) => e.name)).toEqual(["tradingview", "notes"]);
+    expect(entries.map((e) => e.name)).toEqual(["internal", "notes"]);
     expect(entries[0].url).toBeUndefined();
     expect(entries[1]).toMatchObject({ name: "notes", url: "https://example.com/mcp", required: false });
   });
 
   it("drops disabled servers from the default allowlist, and only then", () => {
     expect(defaultMcpEnabled(configured, {})).toBeUndefined();
-    expect(defaultMcpEnabled(configured, prefs([{ name: "tradingview" }]))).toBeUndefined();
+    expect(defaultMcpEnabled(configured, prefs([{ name: "internal" }]))).toBeUndefined();
     const off = prefs([
-      { name: "tradingview", enabled: false },
+      { name: "internal", enabled: false },
       { name: "notes", url: "https://example.com/mcp", custom: true, enabled: false },
     ]);
     const entries = runMcpEntries(configured, off);
     expect(defaultMcpEnabled(entries, off)).toEqual([]);
     // Everything preconfigured off → only the user's own server is left.
-    expect(defaultMcpEnabled(entries, prefs([{ name: "tradingview", enabled: false }, { name: "notes", url: "https://x/mcp", custom: true }]))).toEqual(["notes"]);
+    expect(defaultMcpEnabled(entries, prefs([{ name: "internal", enabled: false }, { name: "notes", url: "https://x/mcp", custom: true }]))).toEqual(["notes"]);
   });
 });
 

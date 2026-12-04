@@ -264,11 +264,9 @@ node -e 'require("http").createServer((q,s)=>s.end("ok")).listen(8501,"127.0.0.1
 dummy=$!
 sleep 1
 out=$("$FAKE/home/.local/bin/relativity" 2>&1)
-echo "$out" | grep -q "toolbox only" || fail "start did not detect local dev on :8501"
+echo "$out" | grep -q "already serving" || fail "start did not detect local dev on :8501"
 [ -z "$(docker compose -f "$ROOT/docker-compose.yml" ps -q app)" ] ||
   fail "app container was started while local dev owns :8501"
-docker compose -f "$ROOT/docker-compose.yml" ps -q tvmcp | grep -q . ||
-  fail "toolbox (tradingview) was not started for local dev"
 kill $dummy
 "$FAKE/home/.local/bin/relativity" stop >/dev/null || fail "final stop failed"
 

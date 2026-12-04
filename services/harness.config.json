@@ -4,27 +4,7 @@
   "model": "opencode/deepseek-v4.1-flash",
   "source": "SEC",
   "tools": {
-    "mcp": [
-      {
-        "name": "tradingview",
-        "urlEnv": "MCP_TRADINGVIEW_URL",
-        "required": false,
-        "allow": [
-          "financial_news",
-          "coin_analysis",
-          "multi_timeframe_analysis",
-          "combined_analysis",
-          "multi_agent_analysis",
-          "market_sentiment",
-          "stock_screener",
-          "stock_prices",
-          "backtest_strategy",
-          "compare_strategies",
-          "walk_forward_backtest_strategy",
-          "yahoo_price"
-        ]
-      }
-    ]
+    "mcp": []
   },
   "budget": {
     "maxSteps": 50,

@@ -1,5 +1,4 @@
 import type { McpSource } from "@/db";
-import tradingviewLogo from "@/assets/tradingview.svg";
 import tavilyLogo from "@/assets/tavily-color.svg";
 import yahooLogo from "@/assets/yahoo_finance.png";
 import duckduckgoLogo from "@/assets/duckduckgo.png";
@@ -10,7 +9,6 @@ import jinaLogo from "@/assets/jina.png";
  *  shows them alongside the probed ones. `duckduckgo` / `jina` are the free
  *  web-search lanes (settings row + new-run form render them directly). */
 export const MCP_LOGOS: Record<string, string> = {
-    tradingview: tradingviewLogo,
     tavily: tavilyLogo,
     yfinance: yahooLogo,
     duckduckgo: duckduckgoLogo,
