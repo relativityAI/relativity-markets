@@ -13,6 +13,10 @@ export default defineConfig({
     server: {
         host: true,  
         port: 5173,
+        // Fail loudly on a port conflict instead of silently starting a second
+        // dev server on 5174 (two Vite instances ≈ 800MB and you end up testing
+        // the stale one).
+        strictPort: true,
         proxy: {
             // No rewrite: Express strips /api itself (and flags apiPath so
             // apiOnly routes like /analysis know it's an API call, not a
