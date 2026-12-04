@@ -21,8 +21,8 @@ fetch "Newsreader" 400 0 Newsreader-Regular.ttf
 fetch "Newsreader" 400 1 Newsreader-Italic.ttf
 fetch "Newsreader" 600 0 Newsreader-SemiBold.ttf
 fetch "Newsreader" 700 0 Newsreader-Bold.ttf
-fetch "Anek Latin" 300 0 AnekLatin-Light.ttf
-fetch "Anek Latin" 400 0 AnekLatin-Regular.ttf
-fetch "Anek Latin" 500 0 AnekLatin-Medium.ttf
-fetch "Anek Latin" 600 0 AnekLatin-SemiBold.ttf
+fetch "Inter" 300 0 Inter-Light.ttf
+fetch "Inter" 400 0 Inter-Regular.ttf
+fetch "Inter" 500 0 Inter-Medium.ttf
+fetch "Inter" 600 0 Inter-SemiBold.ttf
 ls -la "$OUT"

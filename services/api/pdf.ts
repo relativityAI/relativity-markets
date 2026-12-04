@@ -2,7 +2,7 @@
 //
 // Report figures are the harness's own figure-kit SVGs — the exact drawings
 // the UI shows — rasterized to PNG with the vendored brand fonts and set in
-// the same two faces the app ships: Newsreader (display) + Anek Latin (body).
+// the same two faces the app ships: Newsreader (display) + Inter (body).
 
 import { createRequire } from "node:module";
 import type { ReportBlock } from "../harness/report/legacy-blocks.js";
@@ -1175,7 +1175,7 @@ function wordmark(margin: number[] = [0, 0, 0, 10]): PdfNode {
   return { text: "Relativity.", style: "wordmark", margin };
 }
 
-/** Shared page styles: Newsreader for display, Anek Latin for everything else. */
+/** Shared page styles: Newsreader for display, Inter for everything else. */
 const PDF_STYLES = {
   wordmark: { fontSize: 16, font: "Newsreader", color: "#16181B" },
   title: { fontSize: 26, font: "Newsreader", color: "#16181B" },
@@ -1511,7 +1511,7 @@ export async function buildReportPdf(run: any): Promise<Buffer> {
           ]
         : []),
     ],
-    defaultStyle: { font: "Anek" },
+    defaultStyle: { font: "Inter" },
     styles: {
       ...PDF_STYLES,
       verdictPill: { fontSize: 8, bold: true, color: "#4B5563", alignment: "right" },

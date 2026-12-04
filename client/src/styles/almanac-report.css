@@ -61,7 +61,7 @@ html.dark .almanac-report.dom-economy {
 }
 
 /* Extreme type contrast (rule 2): Newsreader heads at normal weight over
- * Anek body — Newsreader never renders light in the report. */
+ * Inter body — Newsreader never renders light in the report. */
 .almanac-report :is(h1, h2, h3, h4) {
   font-family: var(--font-display);
   font-weight: 400;
@@ -127,7 +127,7 @@ html.dark .almanac-report.dom-economy {
   flex-wrap: wrap;
 }
 
-/* Figure title: one line, one voice — Anek Latin light (the "My agents"
+/* Figure title: one line, one voice — Inter light (the "My agents"
    heading style), just bigger. Fig. N and the finding share font, size,
    weight, height and colour so they read as a single title. */
 .almanac-report .fig-n {

@@ -61,7 +61,7 @@ describe("print figures", () => {
 });
 
 describe("brand fonts", () => {
-  it("ships Newsreader + Anek Latin faces to pdfmake and resvg", () => {
+  it("ships Newsreader + Inter faces to pdfmake and resvg", () => {
     const vfs = pdfFontVfs();
     for (const face of Object.values(PDF_FONTS).flatMap((f) => Object.values(f))) {
       expect(vfs[face], `missing ${face}`).toBeTruthy();

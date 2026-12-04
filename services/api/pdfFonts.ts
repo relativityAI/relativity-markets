@@ -1,4 +1,4 @@
-// One font source for the PDF: Newsreader (display) + Anek Latin (body),
+// One font source for the PDF: Newsreader (display) + Inter (body),
 // the same two faces the app ships. TTFs are vendored in ./fonts (run
 // scripts/fetch-pdf-fonts.sh to refresh) so generation never hits the network.
 import { readFileSync } from "node:fs";
@@ -12,10 +12,10 @@ const FILES = [
   "Newsreader-Italic.ttf",
   "Newsreader-SemiBold.ttf",
   "Newsreader-Bold.ttf",
-  "AnekLatin-Light.ttf",
-  "AnekLatin-Regular.ttf",
-  "AnekLatin-Medium.ttf",
-  "AnekLatin-SemiBold.ttf",
+  "Inter-Light.ttf",
+  "Inter-Regular.ttf",
+  "Inter-Medium.ttf",
+  "Inter-SemiBold.ttf",
 ] as const;
 
 let cache: { vfs: Record<string, string>; paths: string[] } | null = null;
@@ -41,9 +41,9 @@ export function pdfFontVfs(): Record<string, string> {
 
 /** pdfmake `fonts` definition — family name → face filenames. */
 export const PDF_FONTS = {
-  Anek: {
-    normal: "AnekLatin-Regular.ttf",
-    bold: "AnekLatin-SemiBold.ttf",
+  Inter: {
+    normal: "Inter-Regular.ttf",
+    bold: "Inter-SemiBold.ttf",
     italics: "Newsreader-Italic.ttf",
     bolditalics: "Newsreader-SemiBold.ttf",
   },
@@ -57,5 +57,5 @@ export const PDF_FONTS = {
 
 /** Font file paths + family names for resvg (chart rasterization). */
 export function resvgFontOptions(): { fontFiles: string[]; defaultFontFamily: string; loadSystemFonts: boolean } {
-  return { fontFiles: load().paths, defaultFontFamily: "Anek Latin", loadSystemFonts: false };
+  return { fontFiles: load().paths, defaultFontFamily: "Inter", loadSystemFonts: false };
 }

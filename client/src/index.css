@@ -60,7 +60,7 @@
   --file-sheet: #107C41;
 
   /* Typography */
-  --font-body: 'Anek Latin', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   --font-mono: 'IBM Plex Mono', 'SF Mono', 'Menlo', monospace;
   --font-tabular: 'IBM Plex Mono', 'Inter', monospace;
   --font-display: 'Newsreader', 'Inter', Georgia, serif;
@@ -356,7 +356,7 @@ body {
      only), so nothing else sets a body face. Without this the whole app —
      including buttons, which do not inherit font-family — renders serif. */
   font-family: var(--font-body);
-  /* Anek Latin regular renders at Light (300) app-wide */
+  /* Inter Light (300) app-wide — body copy reads light */
   font-weight: 300;
 }
 
@@ -420,11 +420,11 @@ body {
   }
 }
 
-/* Landing page type: Anek Latin for body copy, Newsreader for important text.
+/* Landing page type: Inter for body copy, Newsreader for important text.
    Scoped so the app keeps Inter. Applied via the .landing wrapper only, with
    the logo's Newsreader mark defined globally through --font-display. */
 .landing {
-  --font-body: 'Anek Latin', 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 .landing {
@@ -695,7 +695,7 @@ html.dark .sectoral-title {
   background-color: var(--surface-recessed) !important;
 }
 
-/* FullCalendar (Pulse theme) in the house type: Anek Latin Light — the
+/* FullCalendar (Pulse theme) in the house type: Inter Light — the
    theme ships its own weights (600/700) and a white canvas; neither is ours.
    v7 has no .fc root class, so the calendar passes className="rel-cal". */
 .rel-cal,
