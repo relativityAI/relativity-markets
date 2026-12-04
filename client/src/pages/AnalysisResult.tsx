@@ -162,6 +162,16 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     const toolCalls = trace.filter((e) => e?.type === "tool_call");
 
     const tokens = traceTokens(run);
+    // Model rounds — the final usage row carries them (harness runs); the
+    // honest name for what the old "Max steps" form field set.
+    let rounds = 0;
+    for (let i = trace.length - 1; i >= 0; i--) {
+        const s = Number((trace[i] as any)?.value?.steps ?? 0);
+        if (s > 0) {
+            rounds = s;
+            break;
+        }
+    }
     const started = run?.started_at || run?.created_at || null;
     const duration = runDuration(run);
     const ts = (v: any) =>
@@ -175,6 +185,7 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     };
 
     push("Tool calls", trace.length ? String(toolCalls.length) : "—");
+    push("Model rounds", rounds ? String(rounds) : "—");
     push("Started", ts(started));
     push("Duration", duration);
     push("Tokens in", tokens ? formatTokens(tokens.input) : "—");

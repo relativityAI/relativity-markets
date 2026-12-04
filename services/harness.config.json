@@ -27,8 +27,8 @@
     ]
   },
   "budget": {
-    "maxSteps": 15,
-    "maxTokens": 200000,
+    "maxSteps": 50,
+    "maxTokens": 5000000,
     "maxCostUsd": 0.5,
     "maxIterations": 6,
     "cbSessions": 3,

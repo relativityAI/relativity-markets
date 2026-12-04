@@ -141,24 +141,30 @@ export class TraceMapper {
   // ── live token burn (milestones, not spam) ────────────────────────────────
 
   private usageMilestone = 0;
+  private usageStepsRow = 0;
   private pressureFired = false;
 
-  /** Every 250K cumulative input tokens → one usage row + one visible log
-   *  line; first time a single call's context crosses ~100K → a pressure
-   *  warning. The final tally row is appended by the API layer. */
+  /** One silent usage row per model round (the live gauges read the latest),
+   *  plus the visible ⚡ burn log every 250K cumulative input tokens; first
+   *  time a single call's context crosses ~100K → a pressure warning. The
+   *  final tally row is appended by the API layer. */
   private usageWatch(): void {
     const STEP = 250_000;
-    while (this.stats.inputTokens >= (this.usageMilestone + 1) * STEP) {
-      this.usageMilestone += 1;
+    // Per-round row — silent (no feed line), keeps "9/15 rounds" honest.
+    if (this.stats.steps > this.usageStepsRow) {
+      this.usageStepsRow = this.stats.steps;
       this.push({
         type: "usage",
-        tokensIn: this.stats.inputTokens - this.usageMilestone * STEP + STEP,
+        tokensIn: this.stats.inputTokens,
         tokensOut: this.stats.tokens,
         totalIn: this.stats.inputTokens,
         peakInput: this.stats.peakInput,
         steps: this.stats.steps,
         toolCalls: this.stats.toolCalls,
       });
+    }
+    while (this.stats.inputTokens >= (this.usageMilestone + 1) * STEP) {
+      this.usageMilestone += 1;
       this.push({
         type: "log",
         text: `⚡ Token burn: ${Math.round(this.stats.inputTokens / 1000)}K input tokens used so far (peak context ${Math.round(this.stats.peakInput / 1000)}K across ${this.stats.steps} model calls, ${this.stats.toolCalls} tool calls). Big tool results are digested; keep calls batched and go write once you have enough evidence.`,
@@ -211,7 +217,8 @@ export type TraceEventType =
   | "phase"
   | "kb"
   | "canvas_block"
-  | "usage";
+  | "usage"
+  | "budget";
 
 /** The persisted/SSE trace row shape (snake_case) the client timeline reads. */
 export interface TraceRowEvent {

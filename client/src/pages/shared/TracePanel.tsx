@@ -8,7 +8,7 @@ import { useSseTrace } from "@/lib/useSseTrace";
 export interface TraceEvent {
     seq: number;
     ts: number;
-    type: "thought" | "tool_call" | "tool_result" | "decision" | "step" | "log" | "phase" | "canvas_block" | "usage";
+    type: "thought" | "tool_call" | "tool_result" | "decision" | "step" | "log" | "phase" | "canvas_block" | "usage" | "budget";
     key: string;
     text?: string;
     tool?: string;
@@ -26,7 +26,7 @@ export interface TraceEvent {
     /** Pipeline phase for grouping (run | assemble). */
     phase?: string;
     /** usage event — the run's final LLM token tally (harness runs). */
-    value?: { tokens_in?: number; tokens_out?: number; peak_input?: number; tool_calls?: number };
+    value?: { tokens_in?: number; tokens_out?: number; peak_input?: number; tool_calls?: number; steps?: number; max_steps?: number; max_tokens?: number };
 }
 
 type Segment =
