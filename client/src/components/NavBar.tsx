@@ -105,13 +105,22 @@ export default function NavBar() {
     }
   };
 
-  // Level-1 "ongoing" badge: one list poll (10s cadence, paused while the
-  // tab is hidden). The homepage's latest-runs card reads the same feed.
+  // Level-1 "ongoing" badge: one list poll — fast (2.5s) while runs are live so
+  // the badge clears promptly when one completes, 10s once idle. Paused while
+  // the tab is hidden. The homepage's latest-runs card reads the same feed.
   const [ongoingCount, setOngoingCount] = useState(0);
   useEffect(() => {
     let alive = true;
+    let timer: number | undefined;
+    let live = 0; // last known ongoing count — picks the next tick's cadence
+    const schedule = () => {
+      timer = window.setTimeout(() => void load(), live > 0 ? 2500 : 10_000);
+    };
     const load = async () => {
-      if (document.hidden) return;
+      if (document.hidden) {
+        schedule();
+        return;
+      }
       try {
         const rows = await AnalysisService.listAnalyses();
         if (!alive || !Array.isArray(rows)) return;
@@ -122,22 +131,24 @@ export default function NavBar() {
           created_at?: string;
           status?: string;
         }[] = rows;
-        setOngoingCount(list.filter((r) => isOngoingStatus(r.status)).length);
+        live = list.filter((r) => isOngoingStatus(r.status)).length;
+        setOngoingCount(live);
       } catch {
         // Transient — the next tick retries.
+      } finally {
+        if (alive) schedule();
       }
     };
     void load();
-    const timer = setInterval(() => void load(), 10_000);
     return () => {
       alive = false;
-      clearInterval(timer);
+      if (timer != null) window.clearTimeout(timer);
     };
   }, []);
 
   return (
     <nav className="bg-[var(--surface-canvas)]">
-      <div className="max-w-[1200px] mx-auto">
+      <div className="max-w-[1400px] mx-auto">
         {/* Level 1 — mast (wraps: search drops to its own row below md).
             lg+: a 1fr / auto / 1fr grid, so the search sits dead centre of the
             navbar instead of centred in whatever space the two uneven side

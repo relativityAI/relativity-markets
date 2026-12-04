@@ -143,7 +143,7 @@ export function MenuDropdown({ value, placeholder, search, logo, disabled, child
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
                 whileTap={{ scale: 0.997 }}
-                className={`flex h-8 items-center gap-1.5 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-3.5 ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
+                className={`flex h-8 items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
                 style={{
                     outline: "none",
                 }}

@@ -1,9 +1,9 @@
 :root {
   /* Surfaces */
-  --surface-canvas: #FAFAF9;
+  --surface-canvas: #F4F2EE;
   --surface-panel: #FFFFFF;
   --surface-floating: #FFFFFF;
-  --surface-recessed: #F4F4F3;
+  --surface-recessed: #EBE8E2;
   /* Row/card highlight: resting and hover steps, plain values (no color-mix)
      so they render in every browser. */
   --surface-raised: #EBEBE8;
@@ -77,12 +77,12 @@ html.dark {
     filter: invert(1);
   }
 
-  --surface-canvas: #151515;
-  --surface-panel: #1F1F1F;
-  --surface-floating: #262626;
+  --surface-canvas: #1A1A1A;
+  --surface-panel: #212121;
+  --surface-floating: #212121;
   --surface-recessed: #121212;
-  --surface-raised: #262626;
-  --surface-raised-hover: #303030;
+  --surface-raised: #212121;
+  --surface-raised-hover: #2C2C2C;
   --surface-inverse: #0A0A0A;
   --hairline: #343B43;
   --grid-line: #414A54;
@@ -803,28 +803,6 @@ html.dark .sectoral-title {
 }
 @media (prefers-reduced-motion: reduce) {
   .rel-hint { animation: none; }
-}
-
-/* Home CTA: the play chip breathes a soft blue halo so the eye lands on it
-   the moment the page opens. Reduced motion keeps the chip, drops the halo. */
-@keyframes rel-cta-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--signal-live) 45%, transparent); }
-  50% { box-shadow: 0 0 0 14px color-mix(in srgb, var(--signal-live) 0%, transparent); }
-}
-.rel-run-cta .rel-cta-chip {
-  animation: rel-cta-breathe 2.4s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rel-run-cta .rel-cta-chip { animation: none; }
-}
-
-/* Fetch-models in the provider dialog: the same halo, so the next click in
-   the setup flow is the one the eye lands on. */
-.rel-fetch-cta {
-  animation: rel-cta-breathe 2.4s ease-in-out infinite;
-}
-@media (prefers-reduced-motion: reduce) {
-  .rel-fetch-cta { animation: none; }
 }
 
 /* New Run title: each letter rides the hue cycle on its own delay, so a band

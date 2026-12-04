@@ -10,7 +10,7 @@
  *
  * `hotkey` wires Ctrl/Cmd+K (navbar only — the New Run form omits it).
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Search, X } from "lucide-react";
 import {
     AnalysisService,
@@ -237,6 +237,7 @@ export default function EntitySearch({
     showTabs = true,
     hotkey = false,
     autoFocus = false,
+    picked,
 }: {
     open: boolean;
     /** Focus opens the dropdown; outside click / Escape / ✕ close it. */
@@ -246,6 +247,9 @@ export default function EntitySearch({
     showTabs?: boolean;
     hotkey?: boolean;
     autoFocus?: boolean;
+    /** Current selection chip — sits inside the bar while the query is empty
+     *  (select vibe: the bar shows what's picked; typing re-opens the search). */
+    picked?: ReactNode;
 }) {
     const [query, setQuery] = useState("");
     const [tab, setTab] = useState<"symbols" | "plugins" | "runs">("symbols");
@@ -267,6 +271,27 @@ export default function EntitySearch({
     useEffect(() => {
         if (open) setRecents(loadRecents());
     }, [open]);
+
+    // Viewport fit — the list never drops off the bottom of the screen:
+    // cap its height to the room below the bar, and flip it above the bar
+    // when that's the bigger half (deep zoom, short windows).
+    const [fit, setFit] = useState<{ above: number; below: number } | null>(null);
+    useLayoutEffect(() => {
+        if (!open) return;
+        const measure = () => {
+            const r = inputRef.current?.getBoundingClientRect();
+            if (r) setFit({ above: r.top, below: window.innerHeight - r.bottom });
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        window.addEventListener("scroll", measure, true);
+        return () => {
+            window.removeEventListener("resize", measure);
+            window.removeEventListener("scroll", measure, true);
+        };
+    }, [open]);
+    const flipUp = !!fit && fit.below < 220 && fit.above > fit.below;
+    const listMaxH = fit ? Math.min(680, Math.max(180, flipUp ? fit.above : fit.below)) : 680;
 
     // Click outside closes.
     useEffect(() => {
@@ -492,7 +517,7 @@ export default function EntitySearch({
                         setRecents(loadRecents());
                         onOpenChange(true);
                     }}
-                    placeholder={placeholder}
+                    placeholder={picked && !querying ? "" : placeholder}
                     aria-label={placeholder}
                     role="combobox"
                     aria-expanded={open}
@@ -500,7 +525,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="h-10 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none"
+                    className="h-10 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none dark:bg-[var(--surface-raised-hover)]"
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {querying && (
@@ -529,6 +554,16 @@ export default function EntitySearch({
                         <X size={14} aria-hidden />
                     </button>
                 </span>
+                {/* The picked entity, inside the bar — under the pointer it's
+                    still the input: clicking focuses and opens the picker. */}
+                {picked && !querying && (
+                    <span
+                        data-testid="entity-search-picked"
+                        className="pointer-events-none absolute top-1/2 left-9 flex max-w-[calc(100%-6rem)] -translate-y-1/2 items-center gap-2"
+                    >
+                        {picked}
+                    </span>
+                )}
             </div>
 
             {open && (
@@ -536,7 +571,11 @@ export default function EntitySearch({
                     id={listId}
                     role="listbox"
                     aria-label="Search results"
-                    className="absolute top-[calc(100%+6px)] left-1/2 z-50 max-h-[680px] w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] bg-[var(--surface-canvas)] py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)]"
+                    className={cn(
+                        "absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] bg-[var(--surface-canvas)] py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)]",
+                        flipUp ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
+                    )}
+                    style={{ maxHeight: listMaxH }}
                 >
                     {showTabs && (
                         <div className="flex items-center gap-5 mx-4 border-b border-[var(--hairline)]">

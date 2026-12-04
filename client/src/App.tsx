@@ -156,7 +156,10 @@ function AppRoutes() {
             This is the app's single <main> landmark (the console's inner
             container is a plain div so there is never a second one). */}
         <Box as="main" id="main-content" ref={scrollRef} w="100%" flex={1} overflowY="auto" overflowX="hidden" paddingX={0}>
-              <div key={isConsole ? "console" : location.pathname} style={{ height: "100%", maxWidth: "1200px", margin: "0 auto", paddingLeft: "1.5rem", paddingRight: "1.5rem" }}>
+              {/* Width cap shared with the NavBar's mast (max-w-[1400px]
+                  there) so page content and navbar content stay aligned on
+                  every page. */}
+              <div key={isConsole ? "console" : location.pathname} style={{ height: "100%", maxWidth: "1400px", margin: "0 auto", paddingLeft: "1.5rem", paddingRight: "1.5rem" }}>
                 <Suspense fallback={<PageFallback />}>
                   <Routes location={location}>
                     <Route path="/login" element={<Login />} />

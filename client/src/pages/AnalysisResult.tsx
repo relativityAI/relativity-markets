@@ -1352,6 +1352,24 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                 {failed ? "Run failed" : canceled ? "Run stopped" : "Report incomplete"}
                             </Button>
                         )}
+                        {/* Kill switch — armed only while the run is live. */}
+                        {drafting && (
+                            <Button
+                                variant="subtle"
+                                size="sm"
+                                onClick={() => void stopRun()}
+                                disabled={stopping}
+                                aria-label="Stop the analysis"
+                                style={{
+                                    color: "var(--signal-negative)",
+                                    background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
+                                    gap: 6,
+                                }}
+                            >
+                                <Square size={11} fill="currentColor" aria-hidden="true" />
+                                {stopping ? "Stopping…" : "Stop analysis"}
+                            </Button>
+                        )}
                         <DownloadButton runId={run.id} name={run.share_name || run.symbol} />
                     </HStack>
                 </Flex>
@@ -1369,10 +1387,9 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                             issueNotes.map((line) => (
                                 <Text
                                     key={line}
-                                    fontFamily="var(--font-mono)"
                                     whiteSpace="pre-wrap"
                                     wordBreak="break-word"
-                                    fontSize="12.5px"
+                                    fontSize="13px"
                                     lineHeight={1.6}
                                     color="var(--ink-secondary)"
                                     mb={1}
@@ -1386,8 +1403,8 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                             </Text>
                         )}
                         <Flex align="center" gap={3} mt={2} flexWrap="wrap">
-                            {keyIssue && (
-                                <Text fontSize="12.5px" color="var(--ink-tertiary)">
+                                            {keyIssue && (
+                                <Text fontSize="13px" color="var(--ink-tertiary)">
                                     Check Settings → API keys, then retry.
                                 </Text>
                             )}
@@ -1468,7 +1485,7 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                         )}
                                         {runAt && (
                                             <>
-                                                Ran {runDate}
+                                                {runDate}
                                                 <IdDot />
                                             </>
                                         )}
@@ -1487,7 +1504,8 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                                     to={skillLink}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    className="whitespace-nowrap text-[var(--ink-primary)] hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                    style={{ color: "var(--signal-live)" }}
+                                                    className="whitespace-nowrap hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                                 >
                                                     {skillName}
                                                 </Link>
@@ -1506,12 +1524,6 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                         rel="noopener noreferrer"
                                         className="shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                         aria-label={`Open ${ticker} stock page`}
-                                        // TickerLogo centres a 90px image inside its 128px plate, so the
-                                        // artwork sits 19px in from the column edge — pull the whole
-                                        // plate back so the visible logo is flush left with the line
-                                        // above it. The image stays centred in its clip circle, so no
-                                        // corner gets cut.
-                                        style={{ transform: "translateX(-19px)" }}
                                     >
                                         <TickerLogo symbol={ticker} size={128} />
                                     </Link>
@@ -1535,29 +1547,6 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
 
                     {/* ── Agent Workspace ── */}
                     <Tabs.Content value="agent workspace">
-                        {drafting && (
-                            <Flex align="center" justify="space-between" gap={3} mt={4} mb={2}>
-                                <Text fontSize="13px" color="var(--ink-secondary)">
-                                    Run in progress — reasoning and tool activity stream in here live.
-                                </Text>
-                                {/* Kill switch — armed only while the run is live. */}
-                                <Button
-                                    variant="subtle"
-                                    size="sm"
-                                    onClick={() => void stopRun()}
-                                    disabled={stopping}
-                                    aria-label="Stop the analysis"
-                                    style={{
-                                        color: "var(--signal-negative)",
-                                        background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
-                                        gap: 6,
-                                    }}
-                                >
-                                    <Square size={11} fill="currentColor" aria-hidden="true" />
-                                    {stopping ? "Stopping…" : "Stop analysis"}
-                                </Button>
-                            </Flex>
-                        )}
                         {hasTrace && (
                             <Box mt={4} mb={2}>
                                 <AgentActivity

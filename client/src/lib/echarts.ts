@@ -134,10 +134,10 @@ export function resolvedTheme(dark: boolean) {
             tertiary: read("--ink-tertiary", "#676E79"),
         },
         surface: {
-            canvas: read("--surface-canvas", "#FAFAF9"),
+            canvas: read("--surface-canvas", "#F4F2EE"),
             panel: surfacePanel,
             floating: read("--surface-floating", "#FFFFFF"),
-            recessed: read("--surface-recessed", "#F4F4F3"),
+            recessed: read("--surface-recessed", "#EBE8E2"),
         },
         hairline,
         gridLine: read("--grid-line", "#C7C7C2"),

@@ -63,7 +63,7 @@ export default function Group() {
 
     return (
         <Box bg="var(--surface-canvas)" minH="100vh" fontFamily="var(--font-body)">
-            <Box py={{ base: 4, md: 6 }} maxW="1200px" mx="auto" px={4}>
+            <Box py={{ base: 4, md: 6 }} maxW="1400px" mx="auto" px={4}>
                 {error && (
                     <Text fontSize="13px" color="var(--signal-negative-text)" px={2}>
                         {error}

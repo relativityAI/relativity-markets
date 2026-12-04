@@ -107,7 +107,7 @@ describe("AnalysisResult navbar", () => {
         const identity = screen.getByRole("heading");
         expect(identity.textContent).toContain("ACME");
         expect(identity.textContent).toContain("Acme Ltd");
-        expect(identity.textContent).toMatch(/Ran \d{1,2} \w{3} \d{4}/);
+        expect(identity.textContent).toMatch(/\d{1,2} \w{3} \d{4}/);
         expect(identity.textContent).toContain("42s");
         // Name link opens the stock page in a new tab.
         expect(screen.getByRole("link", { name: /Acme Ltd/i }).getAttribute("target")).toBe("_blank");

@@ -11,21 +11,20 @@ import { motion, AnimatePresence } from "motion/react";
 import { stagger, staggerItem } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
+import { Button as ChakraButton } from "@/compat/ui";
 import {
     DropdownMenu,
     DropdownMenuContent,
     DropdownMenuLabel,
-    DropdownMenuItem,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
-    DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { runVerdict } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
-import { Calendar, ChevronDown, Clock, MoreHorizontal, Plus, Search } from "lucide-react";
+import { Calendar, ChevronDown, Clock, Plus, Search, Square, Trash2 } from "lucide-react";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
 
@@ -318,6 +317,10 @@ export default function AnalysisList() {
     const [uniqueAnalysis, setUniqueAnalysis] = useState<any[]>([]);
     const [fetchError, setFetchError] = useState(false);
     const [loading, setLoading] = useState(false);
+    // Kill switch in flight — the row's run id, or null. Stays set after a
+    // successful stop until the 15s poll flips the row, so a double-click
+    // can't hit the 409 (same behavior as the result page's kill switch).
+    const [stoppingId, setStoppingId] = useState<string | null>(null);
     // Header controls: sort preset + single-select filters (GitHub's table header).
     const [sort, setSort] = useState("newest");
     const [agentFilter, setAgentFilter] = useState(ALL);
@@ -478,6 +481,20 @@ export default function AnalysisList() {
     const runAgentLabel = (a: any) =>
         runPluginLabel(a.plugin_ids, plugins, null) || agentName(a.agent_name || a.agent) || promptName(a.system_prompt);
 
+    // Kill switch — the same control as the result page's: cancel the run,
+    // toast the copy, stay disabled until the poll reflects the stop.
+    const stopRun = async (id: string) => {
+        if (stoppingId) return;
+        setStoppingId(id);
+        try {
+            await AnalysisService.cancelAnalysis(id);
+            toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
+        } catch (e: any) {
+            setStoppingId(null);
+            toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
+        }
+    };
+
     const sorted = useMemo(() => {
         // Free-text search across share, agent, skill and model.
         const q = query.trim().toLowerCase();
@@ -608,9 +625,10 @@ export default function AnalysisList() {
              * gutter, so this page adds no horizontal padding of its own —
              * the title lines up with the nav above it.
              */}
-            <div className="flex w-full flex-col gap-6 py-6">
-                {/* One line, Workspace-style: title, search pill, New Run. */}
-                <header className="flex flex-wrap items-center gap-3">
+            <div className="flex w-full flex-col">
+                {/* One line, Workspace-style — and sticky with it: title,
+                    search pill and New Run never scroll away. */}
+                <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-console-canvas pt-8 pb-3">
                     <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
                         Runs
                     </h1>
@@ -643,7 +661,7 @@ export default function AnalysisList() {
                  * Two columns: insights stacked on the left (one width each),
                  * the runs table taking the wide right half.
                  */}
-                <div className="grid grid-cols-1 gap-x-16 gap-y-8 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
+                <div className="mt-3 grid grid-cols-1 gap-x-16 gap-y-8 pb-8 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
                     {/* Left — insights in the home page's card shell. self-start:
                         the grid row is as tall as the runs table, and the default
                         stretch would pad the card down to match it. Full width
@@ -983,88 +1001,45 @@ export default function AnalysisList() {
                                                             </div>
                                                         </td>
 
-                                                        {/* Row actions — GitHub's kebab */}
-                                                        <td className="w-[44px] py-3 pr-3 text-right align-top">
-                                                            <DropdownMenu>
-                                                                <DropdownMenuTrigger asChild>
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label="Run actions"
-                                                                        onClick={(e) => e.stopPropagation()}
-                                                                        className="inline-flex size-7 items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                                                                    >
-                                                                        <MoreHorizontal
-                                                                            aria-hidden
-                                                                            className="size-4"
- />
-                                                                    </button>
-                                                                </DropdownMenuTrigger>
-                                                                <DropdownMenuContent
-                                                                    align="end"
-                                                                    className="min-w-[190px]"
-                                                                    /* Portaled menu items bubble through the
-                                                                       React tree into the row's onClick. */
-                                                                    onClick={(e) => e.stopPropagation()}
+                                                        {/* Row actions — no menu: Stop for ongoing
+                                                            runs, trash for the rest. The Stop
+                                                            control mirrors the result page's
+                                                            kill switch exactly. */}
+                                                        <td className="py-3 pr-3 text-right align-top">
+                                                            {(itemStatus === "pending" ||
+                                                                itemStatus === "running" ||
+                                                                itemStatus === "processing") ? (
+                                                                <ChakraButton
+                                                                    variant="subtle"
+                                                                    size="sm"
+                                                                    onClick={(e: React.MouseEvent) => {
+                                                                        e.stopPropagation();
+                                                                        void stopRun(id);
+                                                                    }}
+                                                                    disabled={stoppingId === id}
+                                                                    aria-label="Stop the analysis"
+                                                                    style={{
+                                                                        color: "var(--signal-negative)",
+                                                                        background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
+                                                                        gap: 6,
+                                                                    }}
                                                                 >
-                                                                    <DropdownMenuItem
-                                                                        className="text-[14px]"
-                                                                        onSelect={() => onRowClick(id)}
-                                                                    >
-                                                                        Open run
-                                                                    </DropdownMenuItem>
-                                                                    <DropdownMenuItem
-                                                                        className="text-[14px]"
-                                                                        onSelect={() =>
-                                                                            window.open(
-                                                                                "/runs/" + id,
-                                                                                "_blank"
-                                                                            )
-                                                                        }
-                                                                    >
-                                                                        Open in new tab
-                                                                    </DropdownMenuItem>
-                                                                    <DropdownMenuItem
-                                                                        className="text-[14px]"
-                                                                        onSelect={() =>
-                                                                            navigator.clipboard?.writeText(
-                                                                                `${window.location.origin}/runs/${id}`
-                                                                            )
-                                                                        }
-                                                                    >
-                                                                        Copy link
-                                                                    </DropdownMenuItem>
-                                                                    {(itemStatus === "pending" ||
-                                                                        itemStatus === "running" ||
-                                                                        itemStatus === "processing") && (
-                                                                        <DropdownMenuItem
-                                                                            className="text-[14px]"
-                                                                            variant="destructive"
-                                                                            onSelect={() => {
-                                                                                AnalysisService.cancelAnalysis(id)
-                                                                                    .then(() => toaster.create({ title: "Run canceled", type: "info" }))
-                                                                                    .catch(() =>
-                                                                                        toaster.create({
-                                                                                            title: "Couldn't cancel the run",
-                                                                                            type: "error",
-                                                                                        }),
-                                                                                    );
-                                                                            }}
-                                                                        >
-                                                                            Cancel run
-                                                                        </DropdownMenuItem>
-                                                                    )}
-                                                                    <DropdownMenuSeparator />
-                                                                    <DropdownMenuItem
-                                                                        variant="destructive"
-                                                                        className="text-[14px]"
-                                                                        onSelect={() =>
-                                                                            setDeleteTarget(item)
-                                                                        }
-                                                                    >
-                                                                        Delete
-                                                                    </DropdownMenuItem>
-                                                                </DropdownMenuContent>
-                                                            </DropdownMenu>
+                                                                    <Square size={11} fill="currentColor" aria-hidden="true" />
+                                                                    {stoppingId === id ? "Stopping…" : "Stop"}
+                                                                </ChakraButton>
+                                                            ) : (
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label="Delete run"
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        setDeleteTarget(item);
+                                                                    }}
+                                                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                                                                >
+                                                                    <Trash2 aria-hidden className="size-4" />
+                                                                </button>
+                                                            )}
                                                         </td>
                                                     </motion.tr>
                                                 );

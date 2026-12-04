@@ -4,7 +4,7 @@
   "description": "AI-powered investment research platform",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#FAFAF9",
+  "background_color": "#F4F2EE",
   "theme_color": "#1a1a1a",
   "icons": [
     {

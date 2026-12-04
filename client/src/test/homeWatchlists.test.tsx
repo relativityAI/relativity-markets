@@ -109,14 +109,17 @@ const openSwitcher = async () => {
 describe("home watchlists", () => {
   it("stacks the watchlist as its own card in the middle column", async () => {
     render(wrap(<HomePage />));
-    const rail = screen.getByLabelText("Heatmap index").closest("section")!.parentElement!;
-    expect(rail.className).toContain("flex-col");
+    const market = screen.getByLabelText("Heatmap index").closest("section")!.parentElement!;
+    // Market panel: a collapsible track off the tool-rail grid — sticky and
+    // inset with its own right padding so a collapsed panel leaves no gap.
+    expect(market.className).toContain("lg:sticky");
+    expect(market.className).toContain("lg:pr-6");
 
     const watchlist = screen.getByRole("region", { name: "Watchlist" });
-    // Card → middle column → the same grid the left rail hangs off.
-    expect(watchlist.parentElement).not.toBe(rail);
-    expect(watchlist.parentElement!.parentElement!.parentElement).toBe(rail.parentElement);
-    expect(rail.parentElement!.className).toContain("items-start");
+    // Card → middle column → the same grid the market panel hangs off.
+    expect(watchlist.parentElement).not.toBe(market);
+    expect(watchlist.parentElement!.parentElement!.parentElement).toBe(market.parentElement);
+    expect(market.parentElement!.className).toContain("items-start");
   });
 
   beforeEach(() => {

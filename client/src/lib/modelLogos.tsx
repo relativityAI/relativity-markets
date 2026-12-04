@@ -43,7 +43,7 @@ export function modelProvider(model?: string | null): string {
 
 interface ProviderVisual {
     label: string;
-    Icon?: ComponentType<{ size?: number | string; color?: string }>;
+    Icon?: ComponentType<{ size?: number | string; color?: string; className?: string }>;
     image?: string;
     color?: string;
     /** currentColor SVG — needs a dark-mode invert to stay visible. */
@@ -104,7 +104,7 @@ export function modelLogoAsset(model?: string | null): { src: string; invert?: b
  * The provider's mark at text size. Falls back to a mono initial chip
  * for providers whose logo isn't available in react-icons.
  */
-export function ModelLogo({ model, size = 14 }: { model?: string | null; size?: number }) {
+export function ModelLogo({ model, size = 14, className }: { model?: string | null; size?: number; className?: string }) {
     const p = modelProvider(model);
     const vis = PROVIDERS[p];
     const asset = modelLogoAsset(model);
@@ -114,19 +114,20 @@ export function ModelLogo({ model, size = 14 }: { model?: string | null; size?: 
                 src={asset.src}
                 alt=""
                 aria-hidden="true"
-                className={asset.invert ? "llm-mark" : undefined}
+                className={asset.invert ? `llm-mark ${className || ""}` : className}
                 style={{ width: size, height: size, objectFit: "contain", display: "inline-block", flexShrink: 0 }}
             />
         );
     }
     if (vis?.Icon) {
         const Icon = vis.Icon;
-        return <Icon size={size} color={vis.color} aria-hidden />;
+        return <Icon size={size} color={vis.color} aria-hidden className={className} />;
     }
     const name = providerDisplayName(model);
     return (
         <Box
             as="span"
+            className={className}
             display="inline-flex"
             alignItems="center"
             justifyContent="center"

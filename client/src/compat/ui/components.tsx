@@ -76,6 +76,7 @@ export const Button = function Button(props: AnyProps) {
         opacity: disabled || loading ? 0.55 : 1,
         border: "none",
         transition: "background-color 120ms, opacity 120ms",
+        ...pad,
         ...(color ? { color } : {}),
         ...(bg ? { background: bg } : {}),
         ...btnStyles(variant, colorPalette, disabled),

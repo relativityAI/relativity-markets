@@ -754,9 +754,6 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                         <h1 className="text-[30px] leading-tight font-light tracking-[-0.01em] text-[var(--gh-fg)]">
                             Watchlist
                         </h1>
-                        <p className="mt-0.5 text-[15px] font-light text-[var(--gh-muted)]">
-                            Every symbol you track — prices, charts and agent verdicts
-                        </p>
                     </div>
                     <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
                         <Button variant="outline" size="sm" onClick={startCreate} className="px-4">

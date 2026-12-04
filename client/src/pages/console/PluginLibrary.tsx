@@ -369,12 +369,20 @@ export default function PluginLibrary() {
                                             </Link>
                                         </td>
                                         <td className={cn(TD_CLS, CELL_CLS, "whitespace-nowrap")}>
-                                            <span className="inline-flex items-center gap-1.5">
-                                                {s.plugin.display_name}
-                                                {!!s.plugin.verified && (
-                                                    <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Built-in" />
-                                                )}
-                                            </span>
+                                            <Link
+                                                to={`/plugins/${encodeURIComponent(s.plugin.id)}`}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                title={s.plugin.display_name}
+                                                className="font-normal text-console-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                            >
+                                                <span className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline">
+                                                    {s.plugin.display_name}
+                                                    {!!s.plugin.verified && (
+                                                        <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Built-in" />
+                                                    )}
+                                                </span>
+                                            </Link>
                                         </td>
                                         {/* One line that fades out instead of clamping hard. */}
                                         <td className={cn(TD_CLS, "max-w-0")}>
