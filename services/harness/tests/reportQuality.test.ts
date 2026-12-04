@@ -44,7 +44,7 @@ describe("report_write quality gate", () => {
     expect((res.rejected as string[]).join(" ")).toContain("Citation test");
   });
 
-  it("rejects a chart with no caption and a plot section with no citations block", async () => {
+  it("auto-repairs a chart with no caption and a plot section with no citations", async () => {
     const canvas = new ReportCanvas("TIPSMUSIC");
     const tool = reportWriteTool({ canvas, sources: () => ledger });
     const res = (await tool.invoke({
@@ -56,10 +56,14 @@ describe("report_write quality gate", () => {
         },
       ],
     })) as Record<string, unknown>;
-    expect(canvas.sectionCount()).toBe(0);
-    const rejected = (res.rejected as string[]).join(" | ");
-    expect(rejected).toContain("no caption");
-    expect(rejected).toContain("citations block");
+    // The section LANDS — formatting is repaired, not thrown away (the
+    // pre-salvage behavior dropped it and the run shipped one section short).
+    expect(res.added).toBe(1);
+    expect(canvas.sectionCount()).toBe(1);
+    expect((res.autoFixed as string[]).join(" | ")).toContain("caption");
+    const blocks = canvas.document().sections[0].blocks as { type: string; caption?: string }[];
+    expect(blocks.filter((b) => b.type === "chart").every((b) => (b.caption ?? "").trim())).toBe(true);
+    expect(blocks[blocks.length - 1].type).toBe("citations");
   });
 
   it("fix-in-place: replace swaps an existing section instead of appending", async () => {
@@ -93,6 +97,96 @@ describe("report_write quality gate", () => {
       sections: [{ heading: { level: 2, text: "Other", tagline: "x" }, blocks: [{ type: "text", level: 1, text: "y." }] }],
     })) as Record<string, unknown>;
     expect(String(res.error)).toContain('"Valuation"');
+  });
+
+  it("salvages a section the old gate threw away whole (runs 5e7354fb/f1300068)", async () => {
+    const canvas = new ReportCanvas("TIPSMUSIC");
+    const tool = reportWriteTool({ canvas, sources: () => ledger });
+    const res = (await tool.invoke({
+      title: "Score",
+      sections: [
+        {
+          heading: { level: 2, text: "Uptrend test", tagline: "Pass" },
+          blocks: [
+            { type: "text", level: 1, text: "The scorecard says pass." },
+            // invented type + spec → pass-1 coercion lands this one as a chart
+            {
+              type: "scorecard",
+              title: "Uptrend scorecard",
+              caption: "How to read this: rising series.",
+              spec: { kind: "multiline", series: [{ label: "px", points: [{ t: 1, v: 10 }, { t: 2, v: 11 }] }] },
+            },
+            // chart with no spec — unfixable shape, dropped by pass 2
+            { type: "chart", title: "Broken candle" },
+          ],
+        },
+      ],
+    })) as Record<string, unknown>;
+    // Before the salvage pass this section was rejected WHOLE — the model had
+    // no budget left to retry and the run shipped one section short.
+    expect(res.added).toBe(1);
+    expect(res.salvaged).toBe(1);
+    const blocks = canvas.document().sections[0].blocks as { type: string }[];
+    expect(blocks.some((b) => b.type === "chart")).toBe(true);
+  });
+
+  it("drops an unfixable block but keeps the rest of the section (chart with no spec)", async () => {
+    const canvas = new ReportCanvas("TIPSMUSIC");
+    const tool = reportWriteTool({ canvas, sources: () => ledger });
+    const res = (await tool.invoke({
+      title: "Chart",
+      sections: [
+        {
+          heading: { level: 2, text: "Weekly candles", tagline: "Trend" },
+          blocks: [
+            { type: "text", level: 1, text: "The weekly trend is up." },
+            { type: "chart", title: "Two years of weekly candles" },
+          ],
+        },
+      ],
+    })) as Record<string, unknown>;
+    expect(res.added).toBe(1);
+    expect(res.salvaged).toBe(1);
+    const blocks = canvas.document().sections[0].blocks as { type: string; text?: string }[];
+    expect(blocks.some((b) => b.type === "chart")).toBe(false);
+    expect(blocks.some((b) => b.type === "text" && b.text?.includes("weekly trend is up"))).toBe(true);
+  });
+
+  it("renders an invented table block as text so the data survives", async () => {
+    const canvas = new ReportCanvas("TIPSMUSIC");
+    const tool = reportWriteTool({ canvas, sources: () => ledger });
+    const res = (await tool.invoke({
+      title: "Table",
+      sections: [
+        {
+          heading: { level: 2, text: "Earnings", tagline: "Growing" },
+          blocks: [{ type: "table", columns: ["Year", "EPS"], rows: [["2024", "₹92"], ["2025", "₹101"]] }],
+        },
+      ],
+    })) as Record<string, unknown>;
+    expect(res.added).toBe(1);
+    const blocks = canvas.document().sections[0].blocks as { type: string; text?: string }[];
+    expect(blocks[0].type).toBe("text");
+    expect(blocks[0].text).toContain("2024 | ₹92");
+  });
+
+  it("an empty source ledger never demands citations (run 56613656 burned to the backstop on this)", async () => {
+    const canvas = new ReportCanvas("TIPSMUSIC");
+    // no sources callback → canvas.sources() = empty registry (yahoo-only run)
+    const tool = reportWriteTool({ canvas });
+    const res = (await tool.invoke({
+      title: "Chart",
+      sections: [
+        {
+          heading: { level: 2, text: "Weekly candles", tagline: "Trend" },
+          blocks: [{ ...goodChart, caption: "" }],
+        },
+      ],
+    })) as Record<string, unknown>;
+    expect(res.added).toBe(1);
+    const blocks = canvas.document().sections[0].blocks as { type: string; caption?: string }[];
+    expect(blocks.some((b) => b.type === "chart" && (b.caption ?? "").trim())).toBe(true);
+    expect(blocks.some((b) => b.type === "citations")).toBe(false);
   });
 });
 

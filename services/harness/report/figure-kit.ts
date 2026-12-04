@@ -16,8 +16,8 @@ const MINUS = "\u2212"; // real minus, per the number-typesetting rule
 const C = {
   // fallbacks live INSIDE var() — a bare var(--x) with no default invalidates
   // the whole declaration outside the app (md export/preview), silently
-  // inheriting the body font instead of Anek/Newsreader.
-  sans: "var(--font-body,'Anek Latin',system-ui,sans-serif)",
+  // inheriting the body font instead of Inter/Newsreader.
+  sans: "var(--font-body,'Inter',system-ui,sans-serif)",
   serif: "var(--font-display,'Newsreader',Georgia,serif)",
   bg: "var(--bg,#FAFAF9)",
   c: "var(--c,#3A5BD0)",
@@ -66,7 +66,7 @@ const FIG_CSS =
   ".fig-seg .fig-ro{opacity:0;transition:opacity .06s;pointer-events:none}" +
   ".fig-seg:hover .fig-ro{opacity:1}" +
   ".fig-row:hover .fig-bar{opacity:.8}" +
-  ".fig-ro text{font-family:var(--font-body,'Anek Latin',system-ui,sans-serif);font-size:11px;font-weight:300;paint-order:stroke;stroke:var(--bg,#FAFAF9);stroke-width:3px;stroke-linejoin:round;font-variant-numeric:tabular-nums lining-nums}" +
+  ".fig-ro text{font-family:var(--font-body,'Inter',system-ui,sans-serif);font-size:11px;font-weight:300;paint-order:stroke;stroke:var(--bg,#FAFAF9);stroke-width:3px;stroke-linejoin:round;font-variant-numeric:tabular-nums lining-nums}" +
   ".fig-wick{stroke:var(--mid,#5A6270);stroke-width:1}" +
   ".fig-up{fill:var(--economy-ink,#2A45A8)}" +
   ".fig-dn{fill:var(--people-ink,#A63C71)}" +

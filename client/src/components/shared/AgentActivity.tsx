@@ -91,6 +91,13 @@ function mmss(totalSec: number): string {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
+/** Compact token count for the header tally — 626K / 5.0M. */
+function fmtTokens(n: number): string {
+    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+    if (n >= 1_000) return `${Math.round(n / 1000)}K`;
+    return String(n);
+}
+
 /** Mask applied only once a line actually overruns its box — colour eases out
  *  over the last stretch, right where the text reaches the very end. */
 const FADE_STYLE: CSSProperties = {
@@ -467,6 +474,49 @@ export default function AgentActivity({
     const all = useMemo(() => (streamUrl ? live : events ?? []), [streamUrl, live, events]);
     const rows = useMemo(() => buildRows(steps, all), [steps, all]);
 
+    // The run's tally for the header — the LAST usage event carries the
+    // cumulative count (milestones stream every 250K tokens; the API appends
+    // the final row). Reads both the stored snake_case value and the raw
+    // camelCase event; a run without usage rows falls back to counting the
+    // tool calls it emitted.
+    const usage = useMemo(() => {
+        for (let i = all.length - 1; i >= 0; i--) {
+            const ev = all[i] as any;
+            if (ev?.type !== "usage") continue;
+            const v = ev.value ?? ev;
+            const tokens = Number(v.tokens_in ?? v.tokensIn ?? 0) + Number(v.tokens_out ?? v.tokensOut ?? 0);
+            const calls = Number(v.tool_calls ?? v.toolCalls ?? 0);
+            const rounds = Number(v.steps ?? 0);
+            if (tokens > 0 || calls > 0 || rounds > 0) return { tokens, calls, rounds };
+        }
+        const calls = all.filter((e: any) => e?.type === "tool_call").length;
+        return calls ? { tokens: 0, calls, rounds: 0 } : null;
+    }, [all]);
+
+    // The run's configured limits — one "budget" event at run start gives the
+    // gauges their denominators ("9/15 rounds · 626K/5M tokens").
+    const limits = useMemo(() => {
+        for (const ev of all as any[]) {
+            if (ev?.type !== "budget") continue;
+            const v = ev.value ?? ev;
+            const maxSteps = Number(v.max_steps ?? v.maxSteps ?? 0);
+            const maxTokens = Number(v.max_tokens ?? v.maxTokens ?? 0);
+            if (maxSteps > 0 || maxTokens > 0) return { maxSteps, maxTokens };
+        }
+        return null;
+    }, [all]);
+
+    const usageLabel = useMemo(() => {
+        if (!usage) return "";
+        const parts: string[] = [];
+        if (usage.rounds > 0) parts.push(limits?.maxSteps ? `${usage.rounds}/${limits.maxSteps} rounds` : `${usage.rounds} rounds`);
+        if (usage.calls > 0) parts.push(`${usage.calls} tool calls`);
+        if (usage.tokens > 0 || limits?.maxTokens) {
+            parts.push(limits?.maxTokens ? `${fmtTokens(usage.tokens)}/${fmtTokens(limits.maxTokens)} tokens` : `${fmtTokens(usage.tokens)} tokens`);
+        }
+        return parts.join(" · ");
+    }, [usage, limits]);
+
     // The agent's plan — the latest write_todos call in the trace, rendered as
     // the assistant-ui agent-plan element (steps + progress, no spinner noise).
     const plan = useMemo<{ steps: string[]; activeIndex: number } | null>(() => {
@@ -610,6 +660,14 @@ export default function AgentActivity({
                     {active && (
                         <Text fontSize="12px" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" flexShrink={0} whiteSpace="nowrap">
                             {mmss(elapsed)}
+                        </Text>
+                    )}
+                    {/* Live usage tally on the opposite side of the heading — ONE
+                        line for the whole feed, never per step:
+                        "9/15 rounds · 22 tool calls · 626K/5M tokens". */}
+                    {usageLabel && (
+                        <Text ml="auto" flexShrink={0} fontSize="12px" color="var(--ink-tertiary)" whiteSpace="nowrap">
+                            {usageLabel}
                         </Text>
                     )}
                 </Flex>

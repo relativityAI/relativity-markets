@@ -2,7 +2,7 @@ import { Flex, Text, Spinner, Box } from "@/compat/ui";
 import { useEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AnalysisService, API_BASE, PluginService, TaxonomyService, runPluginLabel, scheduleLabel, type CronJobRow, type GroupDetail, type McpSource, type PluginSummary, type ScheduleSpec, type SkillSummary } from "@/db";
+import { AnalysisService, API_BASE, PluginService, TaxonomyService, runPluginLabel, scheduleLabel, type CronJobRow, type GroupDetail, type PluginSummary, type ScheduleSpec, type SkillSummary } from "@/db";
 import { SkillLinks, skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -11,12 +11,12 @@ import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress
 import AgentActivity from "@/components/shared/AgentActivity";
 import { motion, AnimatePresence } from "motion/react";
 import { dur, ease } from "@/lib/motion";
-import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { mcpServerState, MCP_LOGOS, MCP_STATE_DOT, requiredIssue } from "@/lib/mcp";
+import { TickerLogo } from "@/lib/sourceLogos";
+import { MCP_LOGOS } from "@/lib/mcp";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle, Asterisk, Zap, Info } from "lucide-react";
+import { Play, CalendarDays, Check, Clock, ChevronDown, MoreHorizontal, Pause, Search, Terminal, Trash2, X, AlertTriangle, Asterisk, Zap, Info, SquareArrowOutUpRight } from "lucide-react";
 import { toaster } from "@/compat/ui";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
@@ -81,9 +81,10 @@ interface ActiveRunRow {
     created_at?: string;
 }
 
-/** The home page's card shell — the run form wears the same one. */
+/** The card shell — no border: the floating surface alone separates it from
+    the canvas. The run form and the Scheduled-runs totals card wear it. */
 const CARD_CLS =
-    "rounded-[8px] border-[0.5px] border-[color-mix(in_srgb,var(--hairline)_55%,transparent)] bg-[var(--surface-floating)]";
+    "rounded-[8px] bg-[var(--surface-floating)]";
 
 /** The header menu on a schedule card — same rounding the watchlist uses. */
 const MENU_CLS = "rounded-[12px] [&_[data-slot=dropdown-menu-item]]:rounded-[8px]";
@@ -345,15 +346,10 @@ function ScheduleCard({
 const FIELD_BAR =
     // `!` because Input's own dark:bg-input/30 would otherwise out-rank the
     // raised shade — the bars must read as the entity search bar's colour.
-    "h-8 w-full min-w-0 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
+    // Dark lifts to the hover tone: on the floating card, raised == floating.
+    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
 const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
 const SELECT_CLS = `${FIELD_BAR} cursor-pointer appearance-none pl-3.5 pr-8 [option]:bg-[var(--surface-raised)] [option]:text-console-ink`;
-/** The skill search bar: the same pill without the border, magnifier in EntitySearch's slot. */
-const SKILL_INPUT = `${FIELD_BAR.replace("border border-[var(--hairline)] ", "")} pr-14 pl-8`;
-/** Panel under a bar — EntitySearch's floating card. */
-const BAR_PANEL =
-    "rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)]";
-
 /** Field label sitting above its control (label → filled box). */
 /** One totals row in the Scheduled-runs card: big serif number + label. */
 function StatLine({ label, value, color }: { label: string; value: number; color: string }) {
@@ -444,6 +440,10 @@ function SkillPicker({
 }) {
     const [query, setQuery] = useState("");
     const [open, setOpen] = useState(false);
+    const inputRef = useRef<HTMLInputElement>(null);
+    // Set when the pick-and-close refocuses the bar's input: that focus event
+    // must not re-open the list the pick just closed (EntitySearch's trick).
+    const skipOpenRef = useRef(false);
     // Only nag about a missing skill once the user has actually been here.
     const [touched, setTouched] = useState(false);
     const rootRef = useRef<HTMLDivElement>(null);
@@ -504,24 +504,68 @@ function SkillPicker({
                         className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
                         aria-hidden
                     />
-                    <Input
-                        value={query}
-                        disabled={disabled}
-                        onChange={(e) => {
-                            setQuery(e.target.value);
-                            setOpen(true);
-                            setTouched(true);
-                        }}
-                        onFocus={() => {
+                    {/* Token bar — select-and-add: the pill owns the surface,
+                        picked skills sit inside it as chips, the input keeps
+                        typing beside them and wraps to the next line. */}
+                    <div
+                        onClick={(e) => {
                             if (disabled) return;
+                            // Chip ✕ clicks keep the list closed; anything else
+                            // on the (already focused) bar re-opens it — a
+                            // focused input fires no focus event on click.
+                            if ((e.target as HTMLElement).closest("button")) return;
                             setOpen(true);
-                            setTouched(true);
                         }}
-                        placeholder={disabled ? "Pick an entity first…" : "Search skills…"}
-                        aria-label="Search skills"
-                        aria-expanded={open}
-                        className={SKILL_INPUT}
-                    />
+                        className={cn(
+                            "flex min-h-8 w-full flex-wrap items-center gap-1.5 rounded-full bg-[var(--surface-raised)] py-1 pr-2.5 pl-8 outline-none placeholder:text-console-ink-4 dark:bg-[var(--surface-raised-hover)]",
+                            disabled && "cursor-not-allowed opacity-60",
+                        )}
+                    >
+                        {[...selected].map((id) => {
+                            const owner = skills.find((x) => x.skill.id === id);
+                            return (
+                                <span
+                                    key={id}
+                                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] py-1 pr-1.5 pl-1"
+                                >
+                                    {owner && <PluginAvatar plugin={owner.plugin.id} size={18} />}
+                                    <span className="truncate font-app-mono text-[11.5px] text-console-ink">{id}</span>
+                                    <button
+                                        type="button"
+                                        aria-label={`Remove skill ${id}`}
+                                        onClick={() => onToggle(id)}
+                                        className="rounded-full p-0.5 text-console-ink-3 transition hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                    >
+                                        <X className="size-3" aria-hidden />
+                                    </button>
+                                </span>
+                            );
+                        })}
+                        <input
+                            ref={inputRef}
+                            value={query}
+                            disabled={disabled}
+                            onChange={(e) => {
+                                setQuery(e.target.value);
+                                setOpen(true);
+                                setTouched(true);
+                            }}
+                            onFocus={() => {
+                                if (disabled) return;
+                                if (skipOpenRef.current) {
+                                    skipOpenRef.current = false;
+                                    return;
+                                }
+                                setOpen(true);
+                                setTouched(true);
+                            }}
+                            placeholder={disabled ? "Pick an entity first…" : "Search skills…"}
+                            aria-label="Search skills"
+                            aria-expanded={open}
+                            data-testid="skill-search-input"
+                            className="h-6 min-w-[120px] flex-1 bg-transparent text-sm text-console-ink outline-none placeholder:text-console-ink-4"
+                        />
+                    </div>
                 </div>
                 {!lower && !open && !disabled && loading && (
                     <p className="mt-2 font-app-body text-[12px] font-light text-console-ink-3">
@@ -529,12 +573,13 @@ function SkillPicker({
                     </p>
                 )}
                 {!disabled && open && (
-                    <div className={`mt-2 max-h-[300px] divide-y divide-[color:var(--hairline)] overflow-y-auto overflow-x-hidden px-2 ${BAR_PANEL}`}>
+                    <div className="mt-2 max-h-[300px] overflow-y-auto overflow-x-hidden rounded-[12px] bg-[var(--surface-canvas)] py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)]">
                         {visible.length === 0 && (
-                            <p className="px-2 py-3 font-app-body text-[12px] font-normal text-console-ink">
+                            <p className="px-2.5 py-2.5 font-app-body text-[13px] font-normal text-console-ink">
                                 Nothing matches “{query}”.
                             </p>
                         )}
+                        <div className="px-1.5">
                         {visible.map(({ skill, plugin }) => {
                             const on = selected.has(skill.id);
                             const ok = servesEntity({ skill, plugin });
@@ -542,9 +587,9 @@ function SkillPicker({
                                 <label
                                     key={skill.id}
                                     className={cn(
-                                        "flex w-full items-center gap-3 px-2 py-2 transition-colors",
+                                        "flex w-full items-center gap-3 rounded-[10px] px-3 py-2.5 transition-colors",
                                         ok
-                                            ? "cursor-pointer hover:bg-[color-mix(in_srgb,var(--ink-primary)_4%,transparent)]"
+                                            ? "cursor-pointer hover:bg-[var(--surface-recessed)]"
                                             : "cursor-not-allowed",
                                         on && ok && "bg-[color-mix(in_srgb,var(--signal-positive)_8%,transparent)]",
                                     )}
@@ -553,7 +598,17 @@ function SkillPicker({
                                         type="checkbox"
                                         checked={on}
                                         disabled={!ok}
-                                        onChange={() => ok && onToggle(skill.id)}
+                                        onChange={() => {
+                                            if (!ok) return;
+                                            onToggle(skill.id);
+                                            // Pick-and-close, like the entity select:
+                                            // the query goes with the pick, the bar's
+                                            // input takes focus back without re-opening.
+                                            setQuery("");
+                                            setOpen(false);
+                                            skipOpenRef.current = true;
+                                            inputRef.current?.focus();
+                                        }}
                                         data-testid={`skill-check-${skill.id}`}
                                         aria-label={`Skill ${skill.id}`}
                                         className={cn(
@@ -587,33 +642,10 @@ function SkillPicker({
                                 </label>
                             );
                         })}
+                        </div>
                     </div>
                 )}
-                {/* The picks, as avatar badges — where "N selected" used to sit. */}
-                {selected.size > 0 && (
-                    <div className="mt-2 flex flex-wrap gap-1.5">
-                        {[...selected].map((id) => {
-                            const owner = skills.find((x) => x.skill.id === id);
-                            return (
-                                <span
-                                    key={id}
-                                    className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] py-1 pr-1.5 pl-1"
-                                >
-                                    {owner && <PluginAvatar plugin={owner.plugin.id} size={18} />}
-                                    <span className="truncate font-app-mono text-[11.5px] text-console-ink">{id}</span>
-                                    <button
-                                        type="button"
-                                        aria-label={`Remove skill ${id}`}
-                                        onClick={() => onToggle(id)}
-                                        className="rounded-full p-0.5 text-console-ink-3 transition hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                    >
-                                        <X className="size-3" aria-hidden />
-                                    </button>
-                                </span>
-                            );
-                        })}
-                    </div>
-                )}
+                {/* The picks now live inside the bar as chips. */}
             </div>
             {!disabled && touched && !loading && selected.size === 0 && (
                 <p role="alert" className="font-app-body text-[12px] text-[var(--signal-negative-text)]">
@@ -648,6 +680,7 @@ function RunFooter({
     canRun,
     hint,
     scheduled,
+    runCount = 1,
     onRun,
     onReset,
     elapsedTime,
@@ -659,6 +692,8 @@ function RunFooter({
     canRun: boolean;
     hint: string;
     scheduled: boolean;
+    /** >1 = separate runs — the K is rendered big so the user sees the scale. */
+    runCount?: number;
     onRun: () => void;
     onReset: () => void;
     elapsedTime: number;
@@ -684,6 +719,11 @@ function RunFooter({
     return (
         <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px">
             <Flex align="center" gap={2} minW={0} flex={1}>
+                {status === "EMPTY" && scheduled && runCount > 1 && (
+                    <Text fontSize="11px" fontWeight={300} color="var(--signal-caution)">
+                        Every time the schedule fires, each skill starts its own run — {runCount} runs, every time.
+                    </Text>
+                )}
                 {status === "PENDING" && (
                     <>
                         <Spinner size="sm" borderWidth="2px" color="var(--accent-primary)" />
@@ -729,7 +769,13 @@ function RunFooter({
                         </ResumingButton>
                     ) : (
                         <PrimaryButton onClick={onRun} disabled={!canRun} style={runAction}>
-                            {scheduled ? <><CalendarDays size={16} /> Create schedule</> : <><Play size={16} /> Run analysis</>}
+                            {runCount > 1
+                                ? scheduled
+                                    ? <><CalendarDays size={16} /> Create <span className="text-[18px] font-semibold leading-none">{runCount}</span> schedules</>
+                                    : <><Play size={16} /> Start <span className="text-[18px] font-semibold leading-none">{runCount}</span> runs</>
+                                : scheduled
+                                    ? <><CalendarDays size={16} /> Create schedule</>
+                                    : <><Play size={16} /> Start run</>}
                         </PrimaryButton>
                     ))}
                 {status === "PENDING" && (
@@ -773,8 +819,10 @@ type NewRunDraft = {
     pickedStock: { symbol: string; exchange?: string } | null;
     pickedGroup: GroupDetail | null;
     model: string;
-    maxSteps: string;
-    maxTokens: string;
+    // maxSteps/maxTokens deliberately NOT persisted — a stale budget from an
+    // old session silently ran runs at 15 rounds while the user believed the
+    // 50 default applied (the 06:33 runs). Budget knobs start at the shipped
+    // defaults every time; change them per run if you care.
     skills: string[];
     /** null = never chosen (fall back to the Settings → MCP defaults);
      *  [] = the user turned every server off. */
@@ -850,8 +898,8 @@ export default function Analysis() {
     const [model, setModel] = useState(draft?.model ?? "");
     const [availableModels, setAvailableModels] = useState<string[]>([]);
     const [modelError, setModelError] = useState<string | null>(null);
-    const [maxSteps, setMaxSteps] = useState(draft?.maxSteps ?? "");
-    const [maxTokens, setMaxTokens] = useState(draft?.maxTokens ?? "");
+    const [maxSteps, setMaxSteps] = useState("50");
+    const [maxTokens, setMaxTokens] = useState("5000000");
     // Available plugins — the skill picker searches every plugin's skills.
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     // A failed fetch must not look like "no plugins yet".
@@ -862,6 +910,9 @@ export default function Analysis() {
     const [pluginSkills, setPluginSkills] = useState<Record<string, SkillSummary[]>>({});
     // The run's skills, picked directly — the owning plugins follow the skills.
     const [selectedSkills, setSelectedSkills] = useState<Set<string>>(() => new Set(draft?.skills ?? []));
+    // Separate runs: one run (or schedule) per selected skill instead of one
+    // combined run — K parallel runs, more token usage.
+    const [separateRuns, setSeparateRuns] = useState(false);
     // The picked entity — a stock (config.share = ticker) or a group
     // (config.share = taxonomy key). `pickedGroup` drives the badge, the
     // icon line and the industry-category skill filter; category is inferred.
@@ -891,8 +942,8 @@ export default function Analysis() {
     );
     // Every skill stays listed; SkillPicker greys the ones the picked entity
     // can't run instead of filtering them out of the menu.
-    // Per-run MCP toggles; default = every configured server enabled.
-    const [mcpSources, setMcpSources] = useState<McpSource[]>([]);
+    // Default MCP allowlist = every configured server enabled. The toggles UI
+    // moved to Settings; the list still seeds what a scheduled run may use.
     const [mcpEnabled, setMcpEnabled] = useState<string[]>(() => draft?.mcp ?? []);
     // True once the server list has landed — until then an empty mcpEnabled
     // means "not asked yet", not "nothing on", so the draft isn't written yet.
@@ -914,7 +965,6 @@ export default function Analysis() {
         loadPlugins();
         PluginService.mcpSources()
             .then(({ servers }) => {
-                setMcpSources(servers);
                 mcpLoaded.current = true;
                 // Settings → MCP decides the default; the toggles still change it
                 // per run. A restored draft keeps the pick it already had.
@@ -942,11 +992,6 @@ export default function Analysis() {
             return next;
         });
     }, []);
-    const toggleMcp = useCallback(
-        (name: string) => setMcpEnabled((prev) => (prev.includes(name) ? prev.filter((n) => n !== name) : [...prev, name])),
-        [],
-    );
-
     // ?plugin=id preselects — the directory card's “+” shortcut: every skill
     // of that plugin, once its list has landed.
     const presetApplied = useRef(false);
@@ -1131,8 +1176,6 @@ export default function Analysis() {
               // constituents can be hundreds of rows and nothing here reads them.
               pickedGroup: pickedGroup ? { ...pickedGroup, constituents: [] } : null,
               model,
-              maxSteps,
-              maxTokens,
               skills: [...selectedSkills],
               // Until the server list lands an empty list means "not asked yet".
               mcp: mcpLoaded.current ? mcpEnabled : null,
@@ -1272,6 +1315,41 @@ export default function Analysis() {
             const isValid = await checkModel(model.trim());
             if (!isValid) return;
 
+            // Separate runs: K simultaneous runs, one per selected skill —
+            // each loads only the plugins that own its skill. One failure
+            // doesn't sink the rest; land on the ongoing list either way.
+            if (separateRuns && selectedSkillIds.length > 1) {
+                const results = await Promise.allSettled(
+                    selectedSkillIds.map((skillId) => {
+                        const owner = skillOwner.get(skillId);
+                        return AnalysisService.runAnalysis({
+                            share_name: config.shareName || config.share,
+                            symbol: config.share,
+                            model: model.trim(),
+                            source: config.source,
+                            plugin_ids: owner ? [owner.id] : pluginIds,
+                            skills: [skillId],
+                            mcp_enabled: mcpEnabled,
+                            max_steps: maxSteps ? Number(maxSteps) : undefined,
+                            max_tokens: maxTokens ? Number(maxTokens) : undefined,
+                        });
+                    }),
+                );
+                const started = results.filter((r) => r.status === "fulfilled" && r.value?.id).length;
+                if (!started) {
+                    failRun("None of the runs could be started. Check your selection and try again.");
+                } else {
+                    const failed = results.length - started;
+                    if (failed)
+                        toaster.create({
+                            title: `${failed} of ${results.length} runs failed to start`,
+                            type: "error",
+                        });
+                    navigate("/runs?ongoing=1");
+                }
+                return;
+            }
+
             const result = await AnalysisService.runAnalysis({
                 share_name: config.shareName || config.share,
                 symbol: config.share,
@@ -1304,6 +1382,54 @@ export default function Analysis() {
         setRunError(null);
         try {
             const schedule = scheduleFromForm();
+
+            // Separate runs: K schedules, one per selected skill — every
+            // trigger fires K independent runs from now on.
+            if (separateRuns && selectedSkillIds.length > 1) {
+                const results = await Promise.allSettled(
+                    selectedSkillIds.map((skillId) => {
+                        const owner = skillOwner.get(skillId);
+                        return AnalysisService.createCronJob({
+                            schedule,
+                            payload: {
+                                kind: "agentTurn",
+                                symbol: config.share,
+                                share_name: config.shareName || config.share,
+                                source: config.source,
+                                plugin_ids: owner ? [owner.id] : pluginIds,
+                                skills: [skillId],
+                                model: model.trim() || undefined,
+                                max_steps: maxSteps ? Number(maxSteps) : undefined,
+                                max_tokens: maxTokens ? Number(maxTokens) : undefined,
+                                mcp_enabled: mcpEnabled,
+                            },
+                        });
+                    }),
+                );
+                const created = results.filter((r) => r.status === "fulfilled").length;
+                if (!created) {
+                    const reason = results.find((r): r is PromiseRejectedResult => r.status === "rejected")?.reason;
+                    toaster.create({
+                        title: "Couldn't set the schedules",
+                        description: errorCopy(reason, "The schedules could not be created."),
+                        type: "error",
+                    });
+                } else {
+                    toaster.create({
+                        title:
+                            created === results.length
+                                ? "Schedules created"
+                                : `${created} of ${results.length} schedules created`,
+                        description: `${config.shareName || config.share} · ${scheduleLabel(schedule)} · every trigger starts one run per skill`,
+                        type: "success",
+                    });
+                    // Clear the skills so the button disables — a second click
+                    // can't silently create duplicate schedules.
+                    setSelectedSkills(new Set());
+                }
+                return;
+            }
+
             await AnalysisService.createCronJob({
                 schedule,
                 payload: {
@@ -1425,9 +1551,6 @@ export default function Analysis() {
     }, [status, correlationId, navigate]);
 
     const isConfigComplete = config.share !== "" && !!model.trim();
-    // A required server off for this
-    // run is worth a quiet heads-up.
-    const missingRequired = requiredIssue(mcpSources, mcpEnabled);
     const selectedSkillIds = [...selectedSkills];
     const skillsLoading = plugins.some((p) => pluginSkills[p.id] === undefined);
     const canRunAnalysis =
@@ -1699,18 +1822,10 @@ export default function Analysis() {
                                             <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
                                         </span>
                                     </FieldLabel>
-                                    {category && (
-                                        <span
-                                            data-testid="run-category-badge"
-                                            className="rounded-full bg-[var(--surface-recessed)] px-2 py-0.5 font-app-body text-[10.5px] font-medium tracking-[0.06em] text-console-ink-2 uppercase"
-                                        >
-                                            {pickedGroup ? "Industry" : "Equity"}
-                                        </span>
-                                    )}
                                 </div>
-                                {/* Picker + picked entity. No wrapper box: the
-                                    input's raised shade is the only surface, the
-                                    entity hangs off it under a hairline. */}
+                                {/* Picker + picked entity: the selection lives
+                                    inside the bar (select vibe) — clicking it
+                                    re-opens the picker to change. */}
                                 <>
                                     <EntitySearch
                                         open={pickerOpen}
@@ -1718,43 +1833,21 @@ export default function Analysis() {
                                         onPick={pickEntity}
                                         placeholder={config.share ? "Change company, sector or industry…" : "Search company, sector, industry…"}
                                         showTabs={false}
-                                    />
-                                    {config.share && (
-                                        <>
-                                            <div className="mx-3 my-1.5 h-px bg-[var(--hairline)]" />
-                                            <div className="flex items-center gap-3 px-3">
-                                                {pickedGroup ? (
-                                                    <GroupMark level={pickedGroup.level} market={pickedGroup.market} size={40} />
-                                                ) : (
-                                                    <TickerLogo symbol={pickedStock?.symbol || config.share} size={40} />
-                                                )}
-                                                <div className="min-w-0">
-                                                    <div className="truncate font-app-body text-[15px] font-light leading-tight text-[var(--ink-primary)]">
+                                        picked={
+                                            config.share ? (
+                                                <span className="flex min-w-0 items-center gap-2">
+                                                    {pickedGroup ? (
+                                                        <GroupMark level={pickedGroup.level} market={pickedGroup.market} size={16} variant="compact" />
+                                                    ) : (
+                                                        <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
+                                                    )}
+                                                    <span className="truncate font-[family-name:var(--font-body)] text-[14px] font-normal text-[var(--ink-primary)]">
                                                         {config.shareName || config.share}
-                                                    </div>
-                                                    <div className="mt-1 flex items-center gap-1.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
-                                                        {pickedGroup ? (
-                                                            <span className="truncate">
-                                                                {pickedGroup.market} · {pickedGroup.count ?? "—"} stocks
-                                                            </span>
-                                                        ) : (
-                                                            <>
-                                                                <span className="text-[14px] leading-none">
-                                                                    <FlagLogo source={config.source} size={14} />
-                                                                </span>
-                                                                <span className="truncate">
-                                                                    {config.source}
-                                                                    {" · "}
-                                                                    {config.share}
-                                                                    {pickedStock?.exchange ? ` · ${pickedStock.exchange}` : ""}
-                                                                </span>
-                                                            </>
-                                                        )}
-                                                    </div>
-                                                </div>
-                                            </div>
-                                        </>
-                                    )}
+                                                    </span>
+                                                </span>
+                                            ) : undefined
+                                        }
+                                    />
                                 </>
                             </div>
                         </FormRow>
@@ -1765,15 +1858,48 @@ export default function Analysis() {
                             owning plugin rides along on the right of each row. */}
                         <FormRow
                             label={
-                                // The live pick count rides next to the label.
-                                <span className="flex items-center gap-2">
-                                    Skills
-                                    <span
-                                        aria-label={`${selectedSkills.size} skills selected`}
-                                        className="inline-flex size-[18px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--gh-blue)_14%,transparent)] font-app-body text-[10px] font-light text-[var(--gh-blue)]"
-                                    >
-                                        {selectedSkills.size}
+                                // The live pick count rides next to the label;
+                                // separate-runs sits on the right end of the line.
+                                <span className="flex w-full items-center justify-between gap-2">
+                                    <span className="flex items-center gap-2">
+                                        Skills
+                                        <span
+                                            aria-label={`${selectedSkills.size} skills selected`}
+                                            className="inline-flex size-[18px] items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--gh-blue)_14%,transparent)] font-app-body text-[10px] font-light text-[var(--gh-blue)]"
+                                        >
+                                            {selectedSkills.size}
+                                        </span>
                                     </span>
+                                    {selectedSkills.size > 0 && (
+                                        <label className="flex cursor-pointer select-none items-center gap-2">
+                                            <input
+                                                type="checkbox"
+                                                className="size-3.5 accent-[var(--gh-blue)]"
+                                                checked={separateRuns}
+                                                onChange={(e) => setSeparateRuns(e.target.checked)}
+                                                data-testid="separate-runs"
+                                            />
+                                            <span className="font-app-body text-[13px] font-normal text-console-ink">Separate runs</span>
+                                            {/* Hover/focus describe — preventDefault keeps the
+                                                info icon from toggling the checkbox. Right-anchored
+                                                popup so it can't spill past the card edge. */}
+                                            <span className="group/info relative inline-flex" onClick={(e) => e.preventDefault()}>
+                                                <Info
+                                                    className="size-3.5 cursor-help text-console-ink-3"
+                                                    aria-label="About separate runs"
+                                                    aria-describedby="separate-runs-desc"
+                                                    tabIndex={0}
+                                                />
+                                                <span
+                                                    id="separate-runs-desc"
+                                                    role="tooltip"
+                                                    className="pointer-events-none invisible absolute right-0 top-full z-40 mt-1.5 w-56 rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-canvas)] px-2 py-1 font-app-body text-xs font-normal text-[var(--ink-primary)] opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-all duration-150 group-hover/info:visible group-hover/info:opacity-100 group-focus-within/info:visible group-focus-within/info:opacity-100"
+                                                >
+                                                    Selecting this will start a separate run for each skill you've selected.
+                                                </span>
+                                            </span>
+                                        </label>
+                                    )}
                                 </span>
                             }
                         >
@@ -1787,11 +1913,31 @@ export default function Analysis() {
                                 selected={selectedSkills}
                                 onToggle={toggleSkill}
                             />
+                            {separateRuns && (
+                                <p className="ml-auto flex w-fit items-center gap-1.5 font-app-body text-[12px] font-normal text-[var(--signal-caution)]">
+                                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                                    This will cause more token usage than usual.
+                                </p>
+                            )}
                         </FormRow>
                     </FormSection>
 
-                    <FormSection title="Model options" collapsible>
-                        <FormRow label="Model">
+                    <FormSection>
+                        <FormRow
+                            label={
+                                <span className="flex items-center gap-2">
+                                    Model
+                                    <Link
+                                        to="/settings"
+                                        data-testid="add-models-link"
+                                        className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                    >
+                                        Add models
+                                        <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                    </Link>
+                                </span>
+                            }
+                        >
                             <div className="flex items-center gap-3">
                             <div className="min-w-0 flex-1" data-testid="run-model">
                                 <MenuDropdown
@@ -1815,12 +1961,6 @@ export default function Analysis() {
                                     ))}
                                 </MenuDropdown>
                             </div>
-                            <Link
-                                to="/settings"
-                                className="shrink-0 font-app-body text-[11px] text-[var(--accent-primary)] underline underline-offset-2 hover:opacity-80"
-                            >
-                                Settings
-                            </Link>
                             </div>
                             {modelError && (
                                 <Text fontSize="11px" fontWeight={400} fontFamily="var(--font-body)" color="var(--signal-negative)">
@@ -1830,128 +1970,97 @@ export default function Analysis() {
                         </FormRow>
 
                         <FormRow>
-                            {/* The two limits are peers — one line, two boxes. */}
+                            {/* The two limits are peers — one line, two boxes.
+                                Text inputs with numeric keypad: number inputs
+                                can't render the US-thousand separators. Digits
+                                only in state; commas are display sugar.
+                                "Steps" means model rounds (one turn of the LLM,
+                                which may fire several tool calls) — labeled
+                                honestly because the engine enforces rounds. */}
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <div>
-                                    <FieldLabel>Max steps</FieldLabel>
+                                    <FieldLabel>Max model rounds</FieldLabel>
                                     <Input
-                                        type="number"
-                                        min={1}
-                                        value={maxSteps}
-                                        onChange={(e) => setMaxSteps(e.target.value)}
-                                        placeholder="20"
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={maxSteps ? Number(maxSteps).toLocaleString("en-US") : ""}
+                                        onChange={(e) => setMaxSteps(e.target.value.replace(/\D/g, ""))}
+                                        placeholder="50"
                                         aria-label="Max steps"
                                         data-testid="run-max-steps"
                                         className={FIELD_INPUT}
                                     />
+                                    <Text fontSize="11px" color="var(--ink-tertiary)" mt={1}>
+                                        One round = one model turn (it may call several tools). The last ~3 are reserved for writing.
+                                    </Text>
                                 </div>
                                 <div>
                                     <FieldLabel>Max tokens</FieldLabel>
                                     <Input
-                                        type="number"
-                                        min={1000}
-                                        value={maxTokens}
-                                        onChange={(e) => setMaxTokens(e.target.value)}
-                                        placeholder="200000"
+                                        type="text"
+                                        inputMode="numeric"
+                                        value={maxTokens ? Number(maxTokens).toLocaleString("en-US") : ""}
+                                        onChange={(e) => setMaxTokens(e.target.value.replace(/\D/g, ""))}
+                                        placeholder="5,000,000"
                                         aria-label="Max tokens"
                                         data-testid="run-max-tokens"
                                         className={FIELD_INPUT}
                                     />
+                                    <Text fontSize="11px" color="var(--ink-tertiary)" mt={1}>
+                                        Input + output. When spent, the run switches to writing the report.
+                                    </Text>
                                 </div>
                             </div>
                         </FormRow>
                     </FormSection>
 
-                    {/* Agent tools = MCP servers + the built-in web search.
-                        The allowlist is stored on the schedule's payload, so
-                        the toggles apply to scheduled runs too. */}
-                    <FormSection title="Agent tools">
-                        <FormRow label="Servers">
-                            {/* Same shape, side by side; the warning spans both. */}
-                            <div className="grid gap-2 sm:grid-cols-2">
-                                {mcpSources.length === 0 && (
-                                    <Text fontSize="12px" fontWeight={400} fontFamily="var(--font-body)" color="var(--ink-tertiary)">
-                                        No agent tools configured.
-                                    </Text>
-                                )}
-                                {mcpSources.map((m) => {
-                                    const on = mcpEnabled.includes(m.name);
-                                    const state = mcpServerState({ enabled: on, status: m.status });
-                                    return (
-                                        <div key={m.name} className="flex items-center gap-3">
-                                            <button
-                                                type="button"
-                                                role="switch"
-                                                aria-checked={on}
-                                                aria-label={m.label}
-                                                data-testid={`mcp-${m.name}`}
-                                                onClick={() => toggleMcp(m.name)}
-                                                className={cn(
-                                                    "relative h-5 w-9 shrink-0 rounded-full border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/50",
-                                                    on
-                                                        ? "border-[var(--signal-positive)] bg-[var(--signal-positive)]"
-                                                        : "border-[color:var(--hairline)] bg-transparent",
-                                                )}
-                                            >
-                                                <span
-                                                    className={cn(
-                                                        "absolute top-0.5 size-3.5 rounded-full bg-white transition-all",
-                                                        on ? "left-[18px]" : "left-0.5 bg-console-ink-3",
-                                                    )}
-                                                />
-                                            </button>
-                                            <span className="min-w-0">
-                                                <span className="flex items-center gap-1.5">
-                                                    <span
-                                                        aria-hidden
-                                                        className="size-1.5 shrink-0 rounded-full"
-                                                        style={{ background: MCP_STATE_DOT[state] }}
-                                                        title={m.error || undefined}
-                                                    />
-                                                    <span className="font-app-body text-[13px] text-console-ink">{m.label}</span>
-                                                </span>
-                                                {state === "down" && m.error && (
-                                                    <span
-                                                        className="mt-0.5 block text-[11px] text-[var(--signal-negative-text)] [overflow-wrap:anywhere]"
-                                                        title={m.error}
-                                                    >
-                                                        {errorCopy(new Error(m.error), "Not responding — it's off for this run.")}
-                                                    </span>
-                                                )}
-                                            </span>
-                                        </div>
-                                    );
-                                })}
-                                {missingRequired && (
-                                    <p className="mt-1 text-[11.5px] text-[var(--ink-tertiary)] sm:col-span-2">{missingRequired}</p>
-                                )}
+                    {/* Built-in web search: free lanes are DuckDuckGo (search)
+                        + Jina Reader (page reading); a Tavily key in Settings
+                        upgrades both. The MCP toggles live in Settings now.
+                        Header is two-sided: title + the Settings shortcut on
+                        the left, the search lanes + Add Tavily on the right. */}
+                    <FormSection>
+                        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
+                            <div>
+                                <h2 className="m-0 font-app-body text-[20px] leading-none font-light tracking-tight text-console-ink">
+                                    Agent tools
+                                </h2>
+                                <Link
+                                    to="/settings"
+                                    data-testid="add-tools-link"
+                                    className="mt-2 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                >
+                                    Add tools
+                                    <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                </Link>
                             </div>
-                        </FormRow>
-                        <FormRow label="Web search">
-                            {/* Built-in, always on: free lanes are DuckDuckGo
-                                (search) + Jina Reader (page reading); a Tavily
-                                key in Settings switches both to Tavily. */}
-                            <div className="flex items-center gap-3">
-                                <span className="flex shrink-0 items-center gap-1">
+                            <div className="flex flex-col items-start sm:items-end">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                    <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
+                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">default web search uses</span>
                                     <img
                                         src={MCP_LOGOS.duckduckgo}
                                         alt="DuckDuckGo"
                                         title="DuckDuckGo"
-                                        className="size-9 shrink-0 object-contain"
+                                        className="h-6 w-auto shrink-0 object-contain"
                                     />
+                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">&amp;</span>
                                     <img
                                         src={MCP_LOGOS.jina}
                                         alt="Jina AI"
                                         title="Jina AI"
-                                        className="h-9 w-auto shrink-0 object-contain"
+                                        className="h-6 w-auto shrink-0 object-contain"
                                     />
-                                </span>
-                                <span className="font-app-body text-[13px] text-console-ink">Web search &amp; page reading</span>
-                                <span className="font-app-body text-[11px]" style={{ color: MCP_STATE_DOT.active }}>
-                                    Free
-                                </span>
+                                </div>
+                                <Link
+                                    to="/settings"
+                                    className="mt-1 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                >
+                                    Add Tavily
+                                    <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                </Link>
                             </div>
-                        </FormRow>
+                        </div>
                     </FormSection>
 
                     <RunFooter
@@ -1960,6 +2069,7 @@ export default function Analysis() {
                         canRun={canRunAnalysis && !starting}
                         hint={runHint}
                         scheduled={runMode === "scheduled"}
+                        runCount={separateRuns && selectedSkillIds.length > 1 ? selectedSkillIds.length : 1}
                         onRun={runMode === "scheduled" ? createSchedule : runAnalysis}
                         onReset={() => {
                             navigate("/new-run");

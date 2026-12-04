@@ -26,30 +26,13 @@ export const TOOL_CATALOG: { name: string; description: string }[] = [
   { name: "insights", description: "Yahoo analyst insights, reports, significant developments, and events." },
   { name: "fundamentalsTimeSeries", description: "Financial statement time series (income, balance sheet, cash flow; pass period1 + module)." },
 
-  // Local stock TA (yahoo OHLCV) — the TradingView MCP has no India NSE/BSE TA.
+  // Local stock TA (yahoo OHLCV).
   { name: "stock_technical_analysis", description: "Full stock TA: EMA10/20/50/200, RSI14, MACD, Bollinger, ATR14, VWAP, 15 candlestick patterns, BUY/SELL/HOLD bias. Use exchange=NSE or BSE for India." },
-
-  // TradingView MCP server (docker: tradingview-mcp, streamable HTTP, v0.8.1)
-  // ponytail: real server names only (the get_* docs names don't exist), and
-  // stocks-only — the crypto scanners are deliberately not in the allow list.
-  { name: "coin_analysis", description: "Full single-symbol stock TA: RSI, MACD, SMA/EMA, Bollinger, ATR, OBV. Pass exchange=NASDAQ/NYSE/NSE etc — the default KUCOIN is crypto." },
-  { name: "multi_timeframe_analysis", description: "Weekly→Daily→4H→1H→15m alignment for a stock. Pass a stock exchange, not the KUCOIN default." },
-  { name: "combined_analysis", description: "TradingView technicals + sentiment + news → confluence decision. Defaults to NASDAQ." },
-  { name: "multi_agent_analysis", description: "Technical/sentiment/risk agent debate ending in a decision. Pass a stock exchange." },
-  { name: "stock_screener", description: "Screen stocks by country (incl. india → NSE/BSE), ranked by market cap." },
-  { name: "stock_prices", description: "Direct price lookup for EXCHANGE:SYMBOL pairs (e.g. NSE:RELIANCE, BSE:TCS)." },
-  { name: "backtest_strategy", description: "Backtest strategies incl. ema_cross and triple_ema." },
-  { name: "compare_strategies", description: "Ranked leaderboard across all strategies." },
-  { name: "walk_forward_backtest_strategy", description: "Walk-forward validation of a strategy." },
-  { name: "yahoo_price", description: "Real-time quote: price, change %, 52w high/low, market state." },
-  { name: "financial_news", description: "Live headline financial news (category=stocks)." },
-  { name: "market_sentiment", description: "Sentiment across finance communities (Marketaux-keyed)." },
 ];
 
-/** Server-name → human label for the New Run MCP toggles (GET /mcp-sources). */
-export const MCP_LABELS: Record<string, string> = {
-  tradingview: "TradingView",
-};
+/** Server-name → human label (GET /mcp-sources, navbar tooltips). Custom
+ *  servers fall back to their name; add an entry when a default returns. */
+export const MCP_LABELS: Record<string, string> = {};
 
 export function getToolCatalog(): { name: string; description: string }[] {
   return TOOL_CATALOG;

@@ -4,9 +4,11 @@
  */
 
 export interface Budget {
-  /** Max agent loop steps (model<->tool round trips) → LangGraph recursionLimit. */
+  /** Max model rounds (LLM turns — one turn may fire several tool calls)
+   *  → the RoundBudget write phase and the graph's recursionLimit. */
   maxSteps: number;
-  /** Max output tokens across the run. */
+  /** Max TOTAL LLM tokens (input+output) across the run — enforced by the
+   *  RoundBudget middleware: spent → the run is switched to write mode. */
   maxTokens: number;
   /** Wall-clock cap in ms; absent/0 = off. */
   maxMs?: number;
@@ -18,7 +20,9 @@ export interface Budget {
 
 export const DEFAULT_BUDGET: Budget = {
   maxSteps: 20,
-  maxTokens: 200_000,
+  /** 5M — matches the run form's default. The old 200K was never enforced, so
+   *  nobody depended on it; a real 200K cap would write-mode runs mid-research. */
+  maxTokens: 5_000_000,
   /** 12 minutes. The wall-clock cap also arms the half/final "stop researching,
    *  write now" time-pressure reminders — without it the agent had no clock and
    *  ran eab86620 for 8 minutes into a truncated final write. */
@@ -40,7 +44,9 @@ export function clampBudget(partial: Partial<Budget> | undefined): Budget {
   const maxMs = b.maxMs === 0 ? undefined : clampNum(b.maxMs, DEFAULT_BUDGET.maxMs!, 30_000, 3_600_000);
   return {
     maxSteps: clampNum(b.maxSteps, DEFAULT_BUDGET.maxSteps, 1, 200),
-    maxTokens: clampNum(b.maxTokens, DEFAULT_BUDGET.maxTokens, 1_000, 2_000_000),
+    // 50M ceiling — the run form's 5M default must survive the clamp intact
+    // (the old 2M ceiling silently rewrote it behind the user's back).
+    maxTokens: clampNum(b.maxTokens, DEFAULT_BUDGET.maxTokens, 1_000, 50_000_000),
     ...(maxMs ? { maxMs } : {}),
     cbSessions: clampNum(b.cbSessions, DEFAULT_BUDGET.cbSessions, 1, 10),
     cbSessionSteps: clampNum(b.cbSessionSteps, DEFAULT_BUDGET.cbSessionSteps, 1, 20),
@@ -73,7 +79,10 @@ export type TraceEvent =
       steps: number;
       toolCalls: number;
       agent?: string;
-    };
+    }
+  /** The run's configured limits, emitted once at start — the UI renders
+   *  used/limit gauges ("9/15 rounds · 626K/5M tokens") from it. */
+  | { type: "budget"; maxSteps: number; maxTokens: number; maxMs?: number; agent?: string };
 
 /** Error patterns worth a fresh key/model attempt (key rotation lives in api/runs).
  *  413/"too large" is model-specific context overflow — rotation to another model fixes it. */

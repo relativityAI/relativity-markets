@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import { Box } from "@/compat/ui";
 import { Check, X, Trash2, Plus, Pencil, Search, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -6,7 +6,6 @@ import { Button as UIButton } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
 import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
-import { useColorMode } from "@/components/ui/color-mode";
 import { motion } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 
@@ -31,7 +30,7 @@ function parseMcpPrefs(prefs: Record<string, string>): McpPref[] {
 
 /** Shared by both dialogs: pill input field and small uppercase label. */
 const field =
-    "h-9 w-full rounded-full border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:border-[var(--accent-primary)]";
+    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
 const legend =
     "font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
 
@@ -57,20 +56,62 @@ function McpServerDialog({
     const [apiKey, setApiKey] = useState("");
     const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
-    const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+    /** What the auto-probe found at the URL — ok plus a one-line verdict. */
+    const [probe, setProbe] = useState<{ ok: boolean; msg: string } | null>(null);
+    const [probing, setProbing] = useState(false);
+    /** Monotonic probe counter — only the newest fetch may touch state. */
+    const seq = useRef(0);
 
     const reset = () => {
         setName(initial?.name || "");
         setUrl(initial?.url || "");
         setApiKey("");
         setConfirmDelete(false);
-        setTestResult(null);
+        setProbe(null);
+        setProbing(false);
     };
     const close = () => {
         reset();
         onOpenChange(false);
     };
     const fail = (title: string) => toaster.create({ title, type: "error" });
+
+    // Claude.ai-style detection: as soon as a full http(s) URL is set the
+    // server is probed (600ms debounce) and the verdict — connected tools, or
+    // the auth/error it hit — shows inline. No manual test button.
+    useEffect(() => {
+        const target = url.trim();
+        let parsed: URL;
+        try {
+            parsed = new URL(target);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error();
+        } catch {
+            seq.current++;
+            setProbe(null);
+            setProbing(false);
+            return;
+        }
+        const mine = ++seq.current;
+        const timer = setTimeout(async () => {
+            setProbing(true);
+            try {
+                const r = await PluginService.testMcpSource(target, apiKey.trim() || undefined);
+                if (seq.current !== mine) return;
+                setProbe(
+                    r.status === "up"
+                        ? { ok: true, msg: `Connected — ${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}` }
+                        : { ok: false, msg: r.error || "Connection failed" },
+                );
+            } catch (e) {
+                if (seq.current !== mine) return;
+                const err = e as { response?: { data?: { error?: string } }; message?: string };
+                setProbe({ ok: false, msg: err?.response?.data?.error || err?.message || "Connection failed" });
+            } finally {
+                if (seq.current === mine) setProbing(false);
+            }
+        }, 600);
+        return () => clearTimeout(timer);
+    }, [url, apiKey]);
 
     const handleSave = async () => {
         const id = name.trim();
@@ -94,32 +135,6 @@ function McpServerDialog({
         }
     };
 
-    /** One fresh probe of the url being saved — same validation, honest result. */
-    const runTest = async () => {
-        const target = url.trim();
-        try {
-            const parsed = new URL(target);
-            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fail("URL must be http:// or https://");
-        } catch {
-            return fail("URL must be a full URL, e.g. https://example.com/mcp");
-        }
-        setTestResult(null);
-        setBusy(true);
-        try {
-            const r = await PluginService.testMcpSource(target, apiKey.trim() || undefined);
-            setTestResult(
-                r.status === "up"
-                    ? { ok: true, msg: `Connected — ${r.tools.length} tool${r.tools.length === 1 ? "" : "s"}` }
-                    : { ok: false, msg: r.error || "Connection failed" },
-            );
-        } catch (e) {
-            const err = e as { response?: { data?: { error?: string } }; message?: string };
-            setTestResult({ ok: false, msg: err?.response?.data?.error || err?.message || "Connection failed" });
-        } finally {
-            setBusy(false);
-        }
-    };
-
     const handleDelete = async () => {
         if (!initial) return;
         setBusy(true);
@@ -136,9 +151,6 @@ function McpServerDialog({
             <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
                 <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add custom connector"}</span>
-                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
-                        {initial ? "Edit server" : "Remote MCP"}
-                    </span>
                 </DialogTitle>
 
                 {confirmDelete ? (
@@ -157,10 +169,6 @@ function McpServerDialog({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-3">
-                        <p className="text-[12.5px] text-[var(--ink-primary)]">
-                            Connect the agent to your data and tools. Only add connectors from developers you trust.
-                        </p>
-
                         <div className="flex flex-col gap-1.5">
                             <label className={legend} htmlFor="mcp-name">Name</label>
                             <input
@@ -182,25 +190,18 @@ function McpServerDialog({
                                 placeholder="https://example.com/mcp"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                Streamable HTTP endpoint - http:// or https://.
-                            </span>
-                            <div className="flex items-center gap-2">
-                                <UIButton size="sm" variant="ghost" onClick={runTest} disabled={busy || !url.trim()}>
-                                    Test connection
-                                </UIButton>
-                            </div>
-                            {/* Own line, wraps anywhere: a nowrap result would
-                                inflate the dialog's intrinsic width and spill
-                                out of it (min-w-0 can't help — width here is
-                                content-derived, not definite). */}
-                            {testResult && (
+                            {/* Probe verdict — own line, wraps anywhere: a
+                                nowrap result would inflate the dialog's
+                                intrinsic width and spill out of it. */}
+                            {probing ? (
+                                <p className="text-[11.5px] text-[var(--ink-primary)]">Checking the server…</p>
+                            ) : probe && (
                                 <p
                                     className="text-[11.5px] [overflow-wrap:anywhere]"
-                                    style={{ color: testResult.ok ? "var(--signal-positive)" : "var(--signal-negative)" }}
-                                    role={testResult.ok ? undefined : "alert"}
+                                    style={{ color: probe.ok ? "var(--signal-positive)" : "var(--signal-negative)" }}
+                                    role={probe.ok ? undefined : "alert"}
                                 >
-                                    {testResult.msg}
+                                    {probe.msg}
                                 </p>
                             )}
                         </div>
@@ -216,13 +217,15 @@ function McpServerDialog({
                                 autoComplete="off"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                Sent as Authorization: Bearer — leave blank for open servers.
-                            </span>
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <UIButton size="sm" onClick={handleSave} disabled={busy}>
+                            <UIButton
+                                size="sm"
+                                onClick={handleSave}
+                                disabled={busy}
+                                className="bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90"
+                            >
                                 {busy ? "Saving..." : <><Check size={14} /> {initial ? "Save server" : "Add server"}</>}
                             </UIButton>
                             <UIButton size="sm" variant="ghost" onClick={close} disabled={busy}>
@@ -382,7 +385,6 @@ export function McpPanel({ prefs, savePrefs }: {
     const [searchHasKey, setSearchHasKey] = useState<boolean | null>(null);
     /** The key-entry popup: which tool's key is being edited. */
     const [keyDlg, setKeyDlg] = useState<{ open: boolean; source: McpSource | null }>({ open: false, source: null });
-    const { colorMode } = useColorMode();
 
     useEffect(() => {
         SettingsService.getSettings()
@@ -516,7 +518,7 @@ export function McpPanel({ prefs, savePrefs }: {
                 <button
                     type="button"
                     onClick={() => setDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--primary)] px-4 font-app-body text-[13.5px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
                 >
                     <Plus size={15} /> Add MCP server
                 </button>
@@ -579,7 +581,7 @@ export function McpPanel({ prefs, savePrefs }: {
                                     <td className="px-4 py-3">
                                         <div className="flex items-center gap-3">
                                             {s.name === "websearch-free" ? (
-                                                <span className="flex shrink-0 items-center gap-1" title="DuckDuckGo · Jina AI">
+                                                <span className="flex shrink-0 items-center gap-1 transition-transform hover:-translate-y-0.5" title="DuckDuckGo · Jina AI">
                                                     <img src={MCP_LOGOS.duckduckgo} alt="" aria-hidden="true" className="size-9 object-contain" />
                                                     <img src={MCP_LOGOS.jina} alt="" aria-hidden="true" className="h-9 w-auto object-contain" />
                                                 </span>
@@ -588,12 +590,12 @@ export function McpPanel({ prefs, savePrefs }: {
                                                     src={MCP_LOGOS[s.name]}
                                                     alt=""
                                                     aria-hidden="true"
-                                                    className={`size-[34px] shrink-0 object-contain${s.name === "tradingview" && colorMode === "dark" ? " invert" : ""}`}
+                                                    className="size-[34px] shrink-0 object-contain transition-transform hover:-translate-y-0.5"
                                                 />
                                             ) : (
                                                 <span
                                                     aria-hidden="true"
-                                                    className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-[13px] text-[var(--ink-tertiary)]"
+                                                    className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-[13px] text-[var(--ink-tertiary)] transition-transform hover:-translate-y-0.5"
                                                 >
                                                     {s.name.slice(0, 1).toUpperCase()}
                                                 </span>

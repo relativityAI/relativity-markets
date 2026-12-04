@@ -42,6 +42,6 @@ describe("requiredIssue — quiet heads-up", () => {
     });
 
     it("ignores optional servers", () => {
-        expect(requiredIssue([src({ name: "tradingview" })], [])).toBeNull();
+        expect(requiredIssue([src({ name: "internal" })], [])).toBeNull();
     });
 });

@@ -88,8 +88,7 @@ describe("analysis list stock deep link", () => {
   it("defers the delete 30s with an Undo that restores the row (deleteAnalysis not called yet)", async () => {
     renderList("/analysis-list");
     const link = await screen.findByRole("link", { name: "Exide Industries Limited" });
-    fireEvent.pointerDown(within(link.closest("tr")!).getByRole("button", { name: "Run actions" }), { button: 0 });
-    fireEvent.click(await screen.findByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(link.closest("tr")!).getByRole("button", { name: "Delete run" }));
     await screen.findByRole("dialog");
 
     vi.useFakeTimers();
@@ -124,8 +123,7 @@ describe("analysis list stock deep link", () => {
 
     // A second confirm defers again — the request fires when the timer elapses.
     const link2 = screen.getByRole("link", { name: "Exide Industries Limited" });
-    fireEvent.pointerDown(within(link2.closest("tr")!).getByRole("button", { name: "Run actions" }), { button: 0 });
-    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    fireEvent.click(within(link2.closest("tr")!).getByRole("button", { name: "Delete run" }));
     fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
     expect(screen.queryByText("2 runs")).toBeNull();
     expect(vi.mocked(AnalysisService.deleteAnalysis)).not.toHaveBeenCalled();

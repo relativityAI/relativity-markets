@@ -381,7 +381,7 @@ export function Container(props: Props & { maxW?: string }) {
     const [style, rest2] = split(rest as Props);
     return createElement("div", {
         style: {
-            maxWidth: maxW ?? "1200px",
+            maxWidth: maxW ?? "1400px",
             marginInline: "auto",
             width: "100%",
             ...style,

@@ -38,12 +38,15 @@ codebase-design skill, not from here.
   tool_result, phase, canvas_block, log), mapped from the SDK's stream by
   `harness/trace.ts`. `canvas_block` = a section written to the report. The
   timeline UI and the report builder both consume it.
-- **Budget** — per-run limits (`types.ts`): `maxSteps` → the graph's
-  recursion limit (×6+6 for the middleware chain's super-steps — one tool
-  round costs ~5), `maxTokens` (recorded, never enforced), and the API's
-  `maxMs` wall-clock backstop. Time-pressure reminders (middleware) push the
-  agent from research to writing at 50%/80%. Precedence: request override >
-  `HARNESS_*` env / `harness.config.json` > built-ins.
+- **Budget** — per-run limits (`types.ts`): `maxSteps` = model rounds (LLM
+  turns; one round may fire several tool calls) → the RoundBudget middleware's
+  write phase and the graph's recursionLimit backstop (×6+6 super-steps for
+  this middleware chain), `maxTokens` = total LLM tokens (input+output) —
+  ENFORCED by RoundBudget: spent → the run is switched to write mode, and the
+  API's `maxMs` wall-clock backstop. Time-pressure reminders (middleware) push
+  the agent from research to writing at 50%/80%, and the last 3 rounds are
+  reserved for writing. Precedence: request override > `HARNESS_*` env /
+  `harness.config.json` > built-ins.
 
 ### Persistence
 

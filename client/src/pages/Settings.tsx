@@ -4,7 +4,7 @@ import {
 } from "@/compat/ui";
 import {
     Check, Eye, EyeOff, X, Trash2, Plus, Pencil, ExternalLink,
-    Search, RefreshCw,
+    Search,
     ChevronsUpDown, ArrowUp, ArrowDown,
     ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
 } from "lucide-react";
@@ -52,7 +52,7 @@ interface KeyDialogProps {
 
 /** Search-bar field (New Run's pill input) reused by every popup field. */
 const POPUP_FIELD =
-    "h-9 w-full rounded-full border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:border-[var(--accent-primary)]";
+    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
 
 /** Field label above a popup input. */
 const POPUP_LEGEND =
@@ -150,9 +150,6 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
                                     {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                                 </button>
                             </div>
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                Stored locally on this device.
-                            </span>
                         </div>
                         <div className="flex items-center gap-2">
                             <UIButton size="sm" onClick={handleSave} disabled={busy || !draft.trim()}>
@@ -224,7 +221,7 @@ function parseCustoms(prefs: Record<string, string>): CustomProvider[] {
 const slugify = (name: string) =>
     name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
 
-/** One-click fills for the common local endpoints (create mode only). */
+/** Prefill for the standing local rows (the Ollama entry). */
 const PRESETS = [
     { label: "Ollama", name: "Ollama", url: "http://localhost:11434/v1" },
     { label: "LM Studio", name: "LM Studio", url: "http://localhost:1234/v1" },
@@ -233,9 +230,10 @@ const PRESETS = [
 
 /**
  * Add or edit a custom OpenAI-compatible provider (Ollama, vLLM, LiteLLM, a
- * company gateway). Model IDs are typed rather than probed from /models: the
- * server would have to fetch a user-supplied URL, which is an SSRF hole for no
- * gain — anyone adding a local endpoint knows its model names.
+ * company gateway). Model IDs are never typed in: the endpoint's /models is
+ * probed from the browser as soon as the URL is set — the server itself never
+ * fetches a user-supplied URL (no SSRF), and local servers reflect CORS —
+ * verified. The provider saves only once the endpoint answered with models.
  */
 function CustomProviderDialog({
     open, onOpenChange, initial, preset, existing, onSave, onDelete,
@@ -254,26 +252,24 @@ function CustomProviderDialog({
     const [baseURL, setBaseURL] = useState(initial?.baseURL || preset?.url || "");
     const [apiKey, setApiKey] = useState("");
     const [showKey, setShowKey] = useState(false);
-    const [models, setModels] = useState(initial?.models.join("\n") || "");
+    /** What the endpoint serves — the only source of the model list. */
+    const [models, setModels] = useState<string[]>(initial?.models ?? []);
+    const [probe, setProbe] = useState<"idle" | "probing" | "up" | "down">(
+        initial?.models.length ? "up" : "idle",
+    );
     const [busy, setBusy] = useState(false);
     const [confirmDelete, setConfirmDelete] = useState(false);
-    const [fetching, setFetching] = useState(false);
-    const [fetchErr, setFetchErr] = useState("");
-    // Success tick: pops in after a fetch, fades after a beat so the button
-    // returns to its resting state.
-    const [fetched, setFetched] = useState(false);
-    const fetchedTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    /** Monotonic probe counter — only the newest fetch may touch state. */
+    const seq = useRef(0);
 
     const reset = () => {
         setName(initial?.name || preset?.name || "");
         setBaseURL(initial?.baseURL || preset?.url || "");
         setApiKey("");
         setShowKey(false);
-        setModels(initial?.models.join("\n") || "");
+        setModels(initial?.models ?? []);
+        setProbe(initial?.models.length ? "up" : "idle");
         setConfirmDelete(false);
-        setFetchErr("");
-        setFetched(false);
-        clearTimeout(fetchedTimer.current);
     };
     const close = () => {
         reset();
@@ -281,42 +277,39 @@ function CustomProviderDialog({
     };
     const fail = (title: string) => toaster.create({ title, type: "error" });
 
-    /**
-     * Probe the endpoint's /models from the browser and fill the textarea.
-     * Browser-side on purpose: the server never fetches a user-supplied URL
-     * (no SSRF), and local servers (Ollama et al) reflect CORS — verified.
-     */
-    const fetchModels = async () => {
-        setFetchErr("");
-        setFetched(false);
-        let url: URL;
+    // Auto-probe /models whenever a full http(s) URL (and optional key) is
+    // set; the 500ms debounce keeps it from firing on every keystroke.
+    useEffect(() => {
+        const target = baseURL.trim();
+        let parsed: URL;
         try {
-            url = new URL(baseURL.trim());
+            parsed = new URL(target);
+            if (parsed.protocol !== "http:" && parsed.protocol !== "https:") throw new Error();
         } catch {
-            return setFetchErr("Enter the base URL first, e.g. http://localhost:11434/v1");
+            seq.current++;
+            setProbe("idle");
+            return;
         }
-        setFetching(true);
-        try {
-            const res = await fetch(`${url.toString().replace(/\/+$/, "")}/models`, {
-                headers: apiKey.trim() ? { Authorization: `Bearer ${apiKey.trim()}` } : {},
-                signal: AbortSignal.timeout(8_000),
-            });
-            if (!res.ok) throw new Error(`${res.status}`);
-            const data = (await res.json()) as { data?: Array<{ id?: string }> };
-            const ids = (data.data || []).map((m) => m.id).filter(Boolean) as string[];
-            if (!ids.length) throw new Error("no models");
-            setModels(ids.join("\n"));
-            setFetched(true);
-            clearTimeout(fetchedTimer.current);
-            fetchedTimer.current = setTimeout(() => setFetched(false), 1_200);
-        } catch {
-            setFetchErr(
-                "Couldn't reach the endpoint — check the URL and that the server is running. You can type the model IDs manually.",
-            );
-        } finally {
-            setFetching(false);
-        }
-    };
+        const mine = ++seq.current;
+        const timer = setTimeout(async () => {
+            setProbe("probing");
+            try {
+                const res = await fetch(`${parsed.toString().replace(/\/+$/, "")}/models`, {
+                    headers: apiKey.trim() ? { Authorization: `Bearer ${apiKey.trim()}` } : {},
+                    signal: AbortSignal.timeout(8_000),
+                });
+                const data = (await res.json()) as { data?: Array<{ id?: string }> };
+                const ids = (data.data || []).map((m) => m.id).filter(Boolean) as string[];
+                if (seq.current !== mine) return;
+                setModels(ids);
+                setProbe("up");
+            } catch {
+                if (seq.current !== mine) return;
+                setProbe("down");
+            }
+        }, 500);
+        return () => clearTimeout(timer);
+    }, [baseURL, apiKey]);
 
     const handleSave = async () => {
         const id = initial?.id || slugify(name);
@@ -334,12 +327,11 @@ function CustomProviderDialog({
         if (url.protocol !== "http:" && url.protocol !== "https:") {
             return fail("Base URL must be http:// or https://");
         }
-        const modelList = models.split(/[\n,]+/).map((m) => m.trim()).filter(Boolean);
-        if (!modelList.length) return fail("Add at least one model ID");
+        if (!models.length) return fail("No models found on this endpoint");
 
         setBusy(true);
         try {
-            await onSave({ id, name: name.trim(), baseURL: baseURL.trim(), models: modelList }, apiKey.trim());
+            await onSave({ id, name: name.trim(), baseURL: baseURL.trim(), models }, apiKey.trim());
             close();
         } finally {
             setBusy(false);
@@ -365,9 +357,6 @@ function CustomProviderDialog({
             <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
                 <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add provider"}</span>
-                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
-                        {initial ? "Custom provider" : "OpenAI-compatible"}
-                    </span>
                 </DialogTitle>
 
                 {confirmDelete ? (
@@ -386,21 +375,6 @@ function CustomProviderDialog({
                     </div>
                 ) : (
                     <div className="flex flex-col gap-3">
-                        {!initial && (
-                            <div className="flex flex-wrap items-center gap-1.5">
-                                <span className={`${legend} mr-1`}>Start from</span>
-                                {PRESETS.map((p) => (
-                                    <button
-                                        key={p.label}
-                                        type="button"
-                                        onClick={() => { setName(p.name); setBaseURL(p.url); setFetchErr(""); }}
-                                        className="rounded-full border border-[color:var(--hairline)] px-2.5 py-0.5 font-app-body text-[12px] font-normal text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]"
-                                    >
-                                        {p.label}
-                                    </button>
-                                ))}
-                            </div>
-                        )}
                         <div className="flex flex-col gap-1.5">
                             <label className={legend} htmlFor="cp-name">Name</label>
                             <input
@@ -411,12 +385,6 @@ function CustomProviderDialog({
                                 autoFocus
                                 className={field}
                             />
-                            {!initial && (
-                                <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                    Provider id: <span className="font-app-mono">{slugify(name) || "…"}</span> — models route as{" "}
-                                    <span className="font-app-mono">{slugify(name) || "…"}/model-id</span>
-                                </span>
-                            )}
                         </div>
 
                         <div className="flex flex-col gap-1.5">
@@ -428,9 +396,6 @@ function CustomProviderDialog({
                                 placeholder="http://localhost:11434/v1"
                                 className={field}
                             />
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                Any OpenAI-compatible endpoint — Ollama, vLLM, LM Studio, LiteLLM, OpenRouter…
-                            </span>
                         </div>
 
                         <div className="flex flex-col gap-1.5">
@@ -453,52 +418,47 @@ function CustomProviderDialog({
                                     {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
                                 </button>
                             </div>
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">Stored locally on this device.</span>
                         </div>
 
                         <div className="flex flex-col gap-1.5">
-                            <div className="flex items-center justify-between">
-                                <label className={legend} htmlFor="cp-models">Model IDs</label>
-                                <button
-                                    type="button"
-                                    onClick={fetchModels}
-                                    disabled={fetching}
-                                    className="rel-fetch-cta inline-flex items-center gap-1.5 rounded-[6px] bg-[var(--surface-inverse)] px-2.5 py-1 font-app-body text-[11.5px] font-normal text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90 disabled:opacity-50"
-                                >
-                                    {fetched ? (
-                                        <motion.span
-                                            initial={{ scale: 0.4, opacity: 0 }}
-                                            animate={{ scale: 1, opacity: 1 }}
-                                            transition={{ type: "spring", bounce: 0.3, duration: 0.25 }}
-                                            className="inline-flex"
-                                        >
-                                            <Check size={12} />
-                                        </motion.span>
-                                    ) : (
-                                        <RefreshCw size={12} className={fetching ? "animate-spin" : undefined} />
-                                    )}
-                                    {fetching ? "Fetching…" : "Fetch models"}
-                                </button>
+                            <span className={legend}>Available models</span>
+                            <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] bg-[var(--surface-raised)] px-3.5 py-2.5">
+                                {probe === "probing" ? (
+                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                        Checking the endpoint…
+                                    </span>
+                                ) : probe === "down" && !models.length ? (
+                                    <span className="text-[12.5px] text-[var(--signal-negative-text)]">
+                                        Couldn't reach the server — check the URL and that it's running.
+                                    </span>
+                                ) : models.length ? (
+                                    models.map((m) => (
+                                        <span key={m} className="font-app-mono text-[12.5px] text-[var(--ink-primary)]">
+                                            {m}
+                                        </span>
+                                    ))
+                                ) : (
+                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                        No models running on this endpoint.
+                                    </span>
+                                )}
                             </div>
-                            <textarea
-                                id="cp-models"
-                                value={models}
-                                onChange={(e) => setModels(e.target.value)}
-                                rows={3}
-                                placeholder={"llama3.2\nqwen2.5:14b"}
-                                className="w-full rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5 font-app-mono text-[12.5px] text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
-                            />
-                            {fetchErr ? (
-                                <span className="text-[11.5px] text-[var(--signal-negative-text)]">{fetchErr}</span>
-                            ) : (
-                                <span className="text-[11.5px] text-[var(--ink-primary)]">
-                                    One per line or comma-separated — the names the endpoint serves.
-                                </span>
-                            )}
+                            <span className="text-[11.5px] text-[var(--ink-primary)]">
+                                {probe === "down" && models.length
+                                    ? "Couldn't refresh — is the server still running?"
+                                    : probe === "idle" && !models.length
+                                        ? "Models appear here once the URL connects."
+                                        : `${models.length} model${models.length === 1 ? "" : "s"} available`}
+                            </span>
                         </div>
 
                         <div className="flex items-center gap-2">
-                            <UIButton size="sm" onClick={handleSave} disabled={busy}>
+                            <UIButton
+                                size="sm"
+                                onClick={handleSave}
+                                disabled={busy || !models.length}
+                                className="bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90"
+                            >
                                 {busy ? "Saving…" : <><Check size={14} /> {initial ? "Save provider" : "Add provider"}</>}
                             </UIButton>
                             <UIButton size="sm" variant="ghost" onClick={close} disabled={busy}>
@@ -697,7 +657,7 @@ function ModelProvidersPanel({
                 <button
                     type="button"
                     onClick={() => setCustomDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--surface-inverse)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-inverse-primary)] transition-opacity hover:opacity-90"
+                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--primary)] px-4 font-app-body text-[13.5px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
                 >
                     <Plus size={15} /> Add provider
                 </button>
@@ -730,7 +690,7 @@ function ModelProvidersPanel({
                                 >
                                     <td className="px-4 py-3">
                                         <div className="flex items-center gap-2.5">
-                                            <ModelLogo model={r.value} size={30} />
+                                            <ModelLogo model={r.value} size={30} className="transition-transform hover:-translate-y-0.5" />
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5">
                                                     <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">

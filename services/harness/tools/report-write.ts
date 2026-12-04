@@ -9,11 +9,14 @@
  * citations block) gets one backfilled from the sources gathered so far —
  * every section ships a per-section source list, never empty.
  *
- * The schema is the quality bar, not the prompt: `qualityGate` rejects
- * placeholder sections ("Test citation retention") and chart blocks with no
- * caption, and `replace` lets the agent FIX an already-written section
- * instead of shipping an inline "correction to an earlier line" — the wrong
- * number is replaced, not annotated.
+ * The schema is the quality bar, not the prompt: formatting violations are
+ * AUTO-REPAIRED before the gate (missing chart captions get a default
+ * "how to read this", citations are resolved/backfilled/kept last, and
+ * validateComposed salvages schema-invalid sections by repairing or dropping
+ * exactly the broken blocks) — only real content failures (placeholder
+ * headings, unfixable shapes) are rejected. `replace` lets the agent FIX an
+ * already-written section instead of shipping an inline "correction to an
+ * earlier line" — the wrong number is replaced, not annotated.
  */
 import { tool } from "langchain";
 import { z } from "zod";
@@ -31,8 +34,11 @@ const CARD_KINDS = new Set(["kpi-card", "stat-spark"]);
 /**
  * The quality gate — errors that the schema can't see but the report format
  * demands. Returns one message per failing section; each names the fix.
+ * `citationsRequired` is false when the run's verified source ledger is empty
+ * (yahoo-only runs put no URL in any tool result) — demanding a citations
+ * block then is unfulfillable and the model just burns rounds retrying.
  */
-function qualityGate(sections: Section[]): string[] {
+function qualityGate(sections: Section[], citationsRequired: boolean): string[] {
   const problems: string[] = [];
   for (const [i, s] of sections.entries()) {
     const h = (s.heading.text ?? "").trim();
@@ -50,7 +56,7 @@ function qualityGate(sections: Section[]): string[] {
     }
     const hasPlot = s.blocks.some((b) => b.type === "chart" && !CARD_KINDS.has(b.spec.kind));
     const last = s.blocks[s.blocks.length - 1];
-    if (hasPlot && last?.type !== "citations") {
+    if (citationsRequired && hasPlot && last?.type !== "citations") {
       problems.push(
         `sections[${i}] ("${h}"): ends without a citations block — a section that plots outside data ends with citations ({ source, url } refs copied from your tool results)`,
       );
@@ -74,34 +80,73 @@ export function reportWriteTool(o: {
           rejected: v.invalid,
         };
       }
-      // Quality gate AFTER schema grading — schema-valid ≠ report-quality.
-      const gate = qualityGate(v.sections);
+      const ledger = o.sources?.() ?? o.canvas.sources();
+      // An empty verified ledger (yahoo-only runs: no URL ever entered a tool
+      // result) makes citations unfulfillable — the gate must not demand them,
+      // and any block the model sent can't resolve, so the section ships
+      // without a stub instead of being rejected forever (run 56613656 burned
+      // its whole budget retrying exactly this).
+      const citationsRequired = ledger.length > 0;
+      // Auto-repair formatting BEFORE the quality gate — a missing chart
+      // caption or a citations block that isn't last is formatting, not
+      // content: fix it here so the agent's section lands instead of being
+      // thrown away (runs f1300068/5e7354fb each lost a section to exactly
+      // these two violations, with no budget left to retry).
+      const fixed: string[] = [];
+      let dropped = 0;
+      for (const s of v.sections) {
+        for (const b of s.blocks) {
+          if (b.type === "chart" && !CARD_KINDS.has(b.spec.kind) && !(b.caption ?? "").trim()) {
+            const read = b.title ? b.title.charAt(0).toLowerCase() + b.title.slice(1) : "the plot shows the data behind the analysis above";
+            b.caption = `How to read this: ${read.replace(/[.\s]+$/, "")}.`;
+            fixed.push(`caption added to chart "${b.title ?? "?"}"`);
+          }
+        }
+        if (citationsRequired) {
+          // Citations: resolve refs against the verified ledger, backfill when
+          // missing/empty — and keep it the LAST block on plotting sections.
+          const cites = s.blocks.find((b) => b.type === "citations");
+          if (cites?.type === "citations") {
+            const before = cites.refs.length;
+            cites.refs = resolveRefs(cites.refs, ledger);
+            dropped += before - cites.refs.length;
+            if (!cites.refs.length && ledger.length) {
+              // Every ref dropped or none given — backfill from the verified ledger.
+              cites.refs = ledger.slice(-BACKFILL).map((src) => ({ source: src.label, url: src.url }));
+            }
+          } else if (ledger.length) {
+            // No citations block — attach the verified sources gathered so far.
+            s.blocks.push({
+              type: "citations",
+              refs: ledger.slice(-BACKFILL).map((src) => ({ source: src.label, url: src.url })),
+            });
+            fixed.push("citations backfilled from the run's verified sources");
+          }
+          const hasPlot = s.blocks.some((b) => b.type === "chart" && !CARD_KINDS.has(b.spec.kind));
+          if (hasPlot) {
+            const last = s.blocks[s.blocks.length - 1];
+            if (last?.type !== "citations") {
+              const tail = s.blocks.find((b) => b.type === "citations");
+              if (tail?.type === "citations") {
+                s.blocks = [...s.blocks.filter((b) => b !== tail), tail];
+                fixed.push("citations moved to the section's end");
+              }
+            }
+          }
+        } else if (s.blocks.some((b) => b.type === "citations")) {
+          s.blocks = s.blocks.filter((b) => b.type !== "citations");
+          fixed.push("dropped citations (no verified sources in this run)");
+        }
+      }
+      // Quality gate AFTER repair — schema-valid ≠ report-quality; what's left
+      // here (placeholder headings, unfixable shapes) still gets rejected.
+      const gate = qualityGate(v.sections, citationsRequired);
       const kept = gate.length ? v.sections.filter((_, i) => !gate.some((g) => g.startsWith(`sections[${i}]`))) : v.sections;
       if (!kept.length) {
         return {
           error: `all sections rejected by the quality gate:\n${gate.join("\n")}`,
           rejected: [...v.invalid, ...gate],
         };
-      }
-      const ledger = o.sources?.() ?? o.canvas.sources();
-      let dropped = 0;
-      for (const s of kept) {
-        const cites = s.blocks.find((b) => b.type === "citations");
-        if (cites?.type === "citations") {
-          const before = cites.refs.length;
-          cites.refs = resolveRefs(cites.refs, ledger);
-          dropped += before - cites.refs.length;
-          if (!cites.refs.length && ledger.length) {
-            // Every ref dropped or none given — backfill from the verified ledger.
-            cites.refs = ledger.slice(-BACKFILL).map((src) => ({ source: src.label, url: src.url }));
-          }
-        } else if (ledger.length) {
-          // No citations block — attach the verified sources gathered so far.
-          s.blocks.push({
-            type: "citations",
-            refs: ledger.slice(-BACKFILL).map((src) => ({ source: src.label, url: src.url })),
-          });
-        }
       }
 
       // Fix-in-place: swap an already-written section instead of annotating it.
@@ -122,6 +167,8 @@ export function reportWriteTool(o: {
       return {
         ...(replaced ? { replaced } : { added: kept.length }),
         totalSections: o.canvas.sectionCount(),
+        ...(v.salvaged ? { salvaged: v.salvaged } : {}),
+        ...(fixed.length ? { autoFixed: fixed.slice(0, 4) } : {}),
         ...(gate.length ? { rejected: [...v.invalid, ...gate] } : v.invalid.length ? { rejected: v.invalid } : {}),
         ...(dropped
           ? { droppedRefs: `${dropped} citation link(s) were dropped — only URLs from your own tool results survive. Cite sources exactly as the tool returned them.` }

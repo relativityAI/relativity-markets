@@ -323,8 +323,8 @@ html.dark .console-shell [data-slot="sheet-content"] {
   --surface-raised-hover: #DFDFDC;
 }
 html.dark {
-  --surface-raised: #262626;
-  --surface-raised-hover: #303030;
+  --surface-raised: #212121;
+  --surface-raised-hover: #2C2C2C;
 }
 
 /* ── Assistant-ui chip shape ──────────────────────────────────────────────

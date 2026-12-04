@@ -18,10 +18,10 @@ import {
   updateRunRowForUser,
   deleteRunRow,
   getMeta,
+  failStaleRunRows,
 } from "../db/repo.js";
 import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
-import { healthSources, probeAll, probeEntry } from "./datasources.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
 import { getAgentCategories } from "./categories.js";
@@ -29,12 +29,11 @@ import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
-import { yf } from "./yf-client.js";
 import { getMetricsCatalog, getFlatCatalog, mergeCatalogFields, normalizeQuantRules, type MetricDef } from "./metrics.js";
 import { keyPool } from "./keypool.js";
-import { buildModel, type LlmKeys } from "../harness/model.js";
+import type { LlmKeys } from "../harness/model.js";
 import { classifyModelError } from "./modelcheck.js";
-import { processBuilderTurn, extractDocumentSignals, skillDraftTurn, type BuilderRequest, type SkillDraftRequest } from "../harness/drafts.js";
+import type { BuilderRequest, SkillDraftRequest } from "../harness/drafts.js";
 import { getToolCatalog, MCP_LABELS } from "../harness/tools/catalog.js";
 // Artifact files render workbooks per request — lazy so a bad workbook can't
 // take the whole server down.
@@ -47,12 +46,15 @@ import {
   type SkillFiles,
 } from "../harness/skills.js";
 import { fetchSkillMarkdown, listRepoSkills, listSkillRepos, resolveSkillPath } from "../harness/skill-repos.js";
+
+// Light harness modules imported directly — NOT via the harness barrel, which
+// pulls langgraph + deepagents + every provider SDK. The heavy graph loads
+// lazily inside the handlers that run agents (runs/drafts/datasources/pdf/
+// trace imports below), so a tsx-watch restart binds the port in ~1s instead
+// of re-importing LangChain on every save.
+import { listAgents as listHarnessAgents } from "../harness/store.js"; // legacy read only: resolves old UUID agent_name in PDF exports
+import { loadSystemPrompts } from "../harness/prompts.js";
 import {
-  // Harness module — one interface (see harness/index.ts).
-  listAgents as listHarnessAgents, // legacy read only: resolves old UUID agent_name in PDF exports
-  loadSystemPrompts,
-  loadRunFileConfig,
-  resolveRunConfig,
   listPlugins,
   getPlugin,
   pluginSkills,
@@ -65,21 +67,16 @@ import {
   importPluginFromUrl,
   importPluginFromZip,
   initPlugins,
-  renderFigures, // re-render stored figures on read — old runs pick up figure-kit style changes
-  type PluginRecord,
-  type ReportDocument,
-  type Verdict,
-} from "../harness/index.js";
-import { abortRun, resumePausedRun, resumeUnfinishedRun, retryFailedRun, startAnalysisRun, startStaleRunSweeper } from "./runs.js";
+} from "../harness/plugins.js";
+import { renderFigures } from "../harness/report/builder.js"; // re-render stored figures on read — old runs pick up figure-kit style changes
+import type { PluginRecord, ReportDocument, Verdict } from "../harness/index.js";
 import { startCronService, stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "./cron.js";
 import { extractText } from "./upload.js";
 import multer from "multer";
 import { requireAuth, type AuthedRequest } from "./auth.js";
 import { log, paint } from "./logger.js";
-import { buildReportPdf, isUuid } from "./pdf.js";
-import { traceHub, nextSeq } from "../harness/trace.js";
 import type { TraceRowEvent } from "../harness/trace.js";
-import { bootTracing } from "../harness/index.js";
+import { bootTracing } from "../harness/tracing.js";
 
 // Langfuse tracing (callback handler) — no-op without env keys.
 await bootTracing();
@@ -238,6 +235,9 @@ app.get("/health", async (_req, res) => {
 // server (list derived from harness config, cached a minute; see datasources.ts).
 app.get("/health/sources", async (_req, res) => {
   try {
+    // Lazy: run-config (→ tool sources) + MCP probes pull the heavy graph.
+    const { loadRunFileConfig, resolveRunConfig } = await import("../harness/run-config.js");
+    const { healthSources } = await import("./datasources.js");
     const { config: fileCfg } = loadRunFileConfig();
     const resolved = resolveRunConfig(process.env, fileCfg);
     res.json({ ok: 1, sources: await healthSources(resolved.tools?.mcp ?? []) });
@@ -490,6 +490,11 @@ app.put("/plugins/:id/files", requireAuth, async (req, res) => {
  *  `?refresh=1` busts the one-minute probe cache (the Retry button). */
 app.get("/mcp-sources", requireAuth, async (req, res) => {
   try {
+    // Lazy: run-config + MCP probes pull the heavy graph (see /health/sources).
+    const [{ loadRunFileConfig, resolveRunConfig }, { probeAll }] = await Promise.all([
+      import("../harness/run-config.js"),
+      import("./datasources.js"),
+    ]);
     const userId = (req as AuthedRequest).user.id;
     const { config: fileCfg } = loadRunFileConfig();
     const resolved = resolveRunConfig(process.env, fileCfg);
@@ -552,6 +557,7 @@ app.get("/mcp-sources", requireAuth, async (req, res) => {
  *  the form has one) rides along as the standard static Bearer credential. */
 app.post("/mcp-sources/test", requireAuth, async (req, res) => {
   try {
+    const { probeEntry } = await import("./datasources.js"); // lazy: MCP adapters are heavy
     const url = String(req.body?.url ?? "").trim();
     try {
       const parsed = new URL(url);
@@ -741,6 +747,7 @@ app.delete("/skills/:id", requireAuth, async (req, res) => {
 // ---- AI skill authoring (conversational, validated drafts) ----
 app.post("/skills/draft", requireAuth, async (req, res) => {
   try {
+    const { skillDraftTurn } = await import("../harness/drafts.js"); // lazy: LangChain
     const userId = (req as AuthedRequest).user.id;
     const body = req.body || {};
     const { llmKeys } = await fetchUserKeys(userId);
@@ -797,7 +804,10 @@ app.post("/analysis", requireAuth, async (req, res) => {
     }
 
     // Placeholder row + fire-and-forget launch (runs.ts owns both); the UI
-    // redirects to the result page from the returned id.
+    // redirects to the result page from the returned id. Lazy import: the
+    // harness graph (langgraph, deepagents, provider SDKs) loads here, not
+    // at boot.
+    const { startAnalysisRun } = await import("./runs.js");
     const runId = await startAnalysisRun({
       userId,
       symbol,
@@ -825,6 +835,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
 // bounded "write the report now" round on its existing checkpoint.
 app.post("/analysis/:id/resume", requireAuth, async (req, res) => {
   try {
+    const { resumePausedRun, resumeUnfinishedRun } = await import("./runs.js"); // lazy: heavy harness graph
     const userId = (req as AuthedRequest).user.id;
     const runId = String(req.params.id);
     const decisions = req.body?.decisions;
@@ -848,6 +859,7 @@ app.post("/analysis/:id/resume", requireAuth, async (req, res) => {
 // button on the run result page.
 app.post("/analysis/:id/retry", requireAuth, async (req, res) => {
   try {
+    const { retryFailedRun } = await import("./runs.js"); // lazy: heavy harness graph
     const userId = (req as AuthedRequest).user.id;
     const outcome = await retryFailedRun(userId, String(req.params.id));
     if (outcome === "missing") return res.status(404).json({ error: "Run not found" });
@@ -1026,6 +1038,7 @@ app.get("/analysis", apiOnly, requireAuth, async (req, res) => {
 // Cancel a saved run that is still marked pending or running.
 app.post("/analysis/:id/cancel", requireAuth, async (req, res) => {
   try {
+    const { abortRun } = await import("./runs.js"); // lazy: heavy harness graph
     const userId = (req as AuthedRequest).user.id;
     const id = String(req.params.id);
     const row = await getRunRow(userId, id);
@@ -1095,6 +1108,7 @@ app.delete("/analysis/:id", requireAuth, async (req, res) => {
 // Server-generated PDF export of the analysis report (same plots as the UI).
 app.get("/analysis/:id/pdf", requireAuth, async (req, res) => {
   try {
+    const { buildReportPdf, isUuid } = await import("./pdf.js"); // lazy: pdfmake + resvg are heavy
     const userId = (req as AuthedRequest).user.id;
     const data = await getRunRow(userId, String(req.params.id));
     if (!data) return res.status(404).json({ error: "Analysis not found" });
@@ -1157,6 +1171,8 @@ app.get("/analysis/:id/stream", requireAuth, async (req, res) => {
   const runId = String(req.params.id);
   const data = await getRunRow((req as AuthedRequest).user.id, runId);
   if (!data) return res.status(404).json({ error: "Analysis not found" });
+
+  const { traceHub } = await import("../harness/trace.js"); // lazy: langchain-core messages
 
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -1247,7 +1263,7 @@ app.post("/models/validate", requireAuth, async (req, res) => {
     const { apiKey } = keyPool.pickKey(modelId, llmKeys);
 
     // Try a minimal model call to validate the key + model access.
-    const { buildModel } = await import("../harness/model.js");
+    const { buildModel } = await import("../harness/model-build.js");
     const model = buildModel(modelId, llmKeys as any, apiKey);
     await model.invoke("Hi", { signal: AbortSignal.timeout(15_000) });
 
@@ -1300,6 +1316,7 @@ const QUOTE_TTL_MS = 60_000;
 app.get("/market/quotes", async (req, res) => {
   const symbols = String(req.query.symbols || "").split(",").map((s) => s.trim()).filter(Boolean).slice(0, 30);
   if (!symbols.length) return res.json({});
+  const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
   const out: Record<string, number> = {};
   const missing: string[] = [];
   const now = Date.now();
@@ -1379,6 +1396,7 @@ app.get("/market/chart/:symbol", async (req, res) => {
 // cached chart history. Open like /stocks/search above: public market data.
 app.get("/stocks/:symbol/overview", async (req, res) => {
   try {
+    const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
     const symbol = String(req.params.symbol || "").trim();
     const source = String(req.query.source || "") || undefined;
     const period = String(req.query.period || "1y");
@@ -1488,6 +1506,11 @@ app.get("/builder/preset/:key", (req, res) => {
 app.post("/builder/draft", requireAuth, async (req, res) => {
   let requestedModel = "";
   try {
+    // Lazy: drafts (LangChain) + the trace hub pull the heavy graph.
+    const [{ processBuilderTurn }, { traceHub, nextSeq }] = await Promise.all([
+      import("../harness/drafts.js"),
+      import("../harness/trace.js"),
+    ]);
     const userId = (req as AuthedRequest).user.id;
     const { llmKeys } = await fetchUserKeys(userId);
 
@@ -1546,6 +1569,7 @@ app.post("/builder/draft", requireAuth, async (req, res) => {
 // Live SSE stream of the builder agent's trace events (thinking, tool calls)
 // for one conversational session. Replays events already buffered.
 app.get("/builder/:sessionId/stream", requireAuth, async (req, res) => {
+  const { traceHub } = await import("../harness/trace.js"); // lazy: langchain-core messages
   const sessionId = String(req.params.sessionId);
   res.setHeader("Content-Type", "text/event-stream");
   res.setHeader("Cache-Control", "no-cache, no-transform");
@@ -1586,6 +1610,7 @@ app.post("/builder/upload", requireAuth, upload.array("files", 10), async (req, 
 
 app.post("/builder/extract-signals", requireAuth, async (req, res) => {
   try {
+    const { extractDocumentSignals } = await import("../harness/drafts.js"); // lazy: LangChain
     const userId = (req as AuthedRequest).user.id;
     const { llmKeys } = await fetchUserKeys(userId);
     const modelId = keyPool.getDefaultModel(llmKeys);
@@ -1623,16 +1648,29 @@ if (existsSync(path.join(clientDist, "index.html"))) {
 // so the app shouldn't be reachable from the LAN. Containers set
 // RELATIVITY_HOST=0.0.0.0 so published ports keep working.
 const host = process.env.RELATIVITY_HOST || "127.0.0.1";
-const server = app.listen(config.port, host, async () => {
+// Stale-run sweep: in-process runs don't survive a restart, so anything left
+// PENDING/RUNNING from a previous process is dead. Light by design — db-only,
+// no harness import, or every tsx-watch restart would pay for LangChain.
+const STALE_RUN_MS = 15 * 60 * 1000;
+
+function sweepStaleRuns(reason: string, olderThanMs: number): void {
+  try {
+    failStaleRunRows(reason, olderThanMs);
+  } catch (e: any) {
+    log.warn("[sweeper]", `stale-run sweep error: ${e?.message || e}`);
+  }
+}
+
+const server = app.listen(config.port, host, () => {
   log.info("[api]", `listening on ${host}:${config.port}`);
   log.info(
     "[api]",
     `config: mode=${config.authMode} db=${config.sqlitePath} rateLimit=${config.rateLimitPerMin}/min logLevel=${process.env.LOG_LEVEL || "info"}`,
   );
-  // Runs execute in-process, so nothing survives a restart: anything left
-  // PENDING/RUNNING from a previous process is dead. Clear it, then keep
-  // sweeping hangs.
-  startStaleRunSweeper();
+  // Clear stale rows now, then keep sweeping hangs (unref: never holds the
+  // process open at shutdown).
+  sweepStaleRuns("Server restarted while this run was in progress.", 0);
+  setInterval(() => sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
   startCronService();
 });
 

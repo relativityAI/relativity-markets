@@ -18,7 +18,7 @@ import { log } from "./logger.js";
 import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
-import { insertRunRow, updateRunRow, getRunRow, failStaleRunRows } from "../db/repo.js";
+import { insertRunRow, updateRunRow, getRunRow } from "../db/repo.js";
 import {
   getPlugin,
   pluginSkillIds,
@@ -28,6 +28,7 @@ import {
   clampBudget,
   runAgent,
   resumeAgent,
+  buildModel,
   buildRunTools,
   type ToolSourcesConfig,
   loadRunFileConfig,
@@ -68,8 +69,8 @@ async function gradeInBackground(document: ReportDocument, modelId: string, llmK
   }
 }
 
-// buildModel lives in the harness model layer now.
-import { buildModel, type LlmKeys } from "../harness/model.js";
+// buildModel rides the harness barrel import above; LlmKeys is a type.
+import type { LlmKeys } from "../harness/model.js";
 
 export interface HarnessRunResult {
   status: string;
@@ -96,7 +97,7 @@ export function toLegacyTrace(events: HarnessTraceEvent[]): TraceRowEvent[] {
  * no token columns). RunMetadata reads it to feed the cost meter and the
  * tokens-in/out rows.
  */
-function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; toolCalls?: number }): TraceRowEvent {
+function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; toolCalls?: number; steps?: number }): TraceRowEvent {
   return {
     seq: Number.MAX_SAFE_INTEGER,
     ts: Date.now(),
@@ -107,6 +108,8 @@ function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInp
       tokens_out: Math.max(0, Math.round(stats.tokens ?? 0)),
       peak_input: Math.max(0, Math.round(stats.peakInput ?? 0)),
       tool_calls: Math.max(0, Math.round(stats.toolCalls ?? 0)),
+      // Model rounds — RunMetadata shows them beside the tool-call count.
+      steps: Math.max(0, Math.round(stats.steps ?? 0)),
     },
   };
 }
@@ -122,6 +125,15 @@ function serverTraceFields(e: any): Omit<TraceRowEvent, "seq" | "ts" | "type" | 
         peak_input: Math.max(0, Math.round(e.peakInput ?? 0)),
         steps: Math.max(0, Math.round(e.steps ?? 0)),
         tool_calls: Math.max(0, Math.round(e.toolCalls ?? 0)),
+      },
+    };
+  }
+  if (e.type === "budget") {
+    return {
+      value: {
+        max_steps: Math.max(0, Math.round(e.maxSteps ?? 0)),
+        max_tokens: Math.max(0, Math.round(e.maxTokens ?? 0)),
+        ...(e.maxMs ? { max_ms: Math.max(0, Math.round(e.maxMs)) } : {}),
       },
     };
   }
@@ -708,20 +720,4 @@ export async function retryFailedRun(
   return "started";
 }
 
-const STALE_RUN_MS = 15 * 60 * 1000;
 
-/** Fail analysis_runs stuck in PENDING/RUNNING (in-process runs don't survive a
- *  restart, and a hung model call would otherwise leave a run "running" forever). */
-export async function sweepStaleRuns(reason: string, olderThanMs: number): Promise<void> {
-  try {
-    failStaleRunRows(reason, olderThanMs);
-  } catch (e: any) {
-    log.warn("[sweeper]", `stale-run sweep error: ${e?.message || e}`);
-  }
-}
-
-/** Boot + periodic calls used by the server's listen callback. */
-export function startStaleRunSweeper(): void {
-  void sweepStaleRuns("Server restarted while this run was in progress.", 0);
-  setInterval(() => void sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
-}

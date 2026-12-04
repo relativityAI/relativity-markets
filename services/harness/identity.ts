@@ -153,7 +153,7 @@ export function providerChipPng(model: string | undefined | null, px = 96): Buff
         svg =
             `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 ${px} ${px}">` +
             `<rect width="${px}" height="${px}" rx="${Math.round(px * 0.14)}" fill="#FFFFFF" stroke="#D9D9D5"/>` +
-            `<text x="${px / 2}" y="${Math.round(px * 0.72)}" font-family="Anek Latin, sans-serif" font-size="${Math.round(px * 0.6)}" font-weight="600" fill="${color}" text-anchor="middle">${initial}</text>` +
+            `<text x="${px / 2}" y="${Math.round(px * 0.72)}" font-family="Inter, sans-serif" font-size="${Math.round(px * 0.6)}" font-weight="600" fill="${color}" text-anchor="middle">${initial}</text>` +
             `</svg>`;
     }
 

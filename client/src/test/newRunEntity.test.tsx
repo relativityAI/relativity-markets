@@ -47,6 +47,7 @@ vi.mock("@/db", () => ({
     list: vi.fn(async () => [
       { id: "chartist", display_name: "Chartist", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "equity" },
       { id: "sectoral-rotation", display_name: "Sectoral Rotation", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "industry" },
+      { id: "value", display_name: "Value", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "industry" },
     ]),
     read: vi.fn(async (id: string) => ({
       id,
@@ -89,10 +90,10 @@ beforeEach(() => {
 });
 
 describe("new run form", () => {
-  it("has no category select — and no badge until an entity is picked", () => {
+  it("has no category select — and no category badge", () => {
     renderForm();
     expect(screen.queryByTestId("run-category")).not.toBeInTheDocument();
-    // Nothing inferred before a pick: no Equity default.
+    // The category badge is gone: the entity itself carries the category.
     expect(screen.queryByTestId("run-category-badge")).not.toBeInTheDocument();
     // The skill bar sits closed until an entity gives it a category.
     expect(screen.getByLabelText("Search skills")).toBeDisabled();
@@ -109,7 +110,6 @@ describe("new run form", () => {
       </MemoryRouter>,
     );
     expect(await screen.findByText("Information Technology")).toBeInTheDocument();
-    expect(screen.getByTestId("run-category-badge")).toHaveTextContent("Industry");
     // Every skill stays in the list; the wrong-kind one is disabled, not hidden.
     await user.click(screen.getByLabelText("Search skills"));
     expect(await screen.findByTestId("skill-check-sectoral-rotation-skill")).toBeEnabled();
@@ -140,7 +140,7 @@ describe("new run form", () => {
     await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
     await user.click(await screen.findByRole("option", { name: /deepseek/i }));
 
-    const runButton = await screen.findByRole("button", { name: /Run analysis/i });
+    const runButton = await screen.findByRole("button", { name: /Start run/i });
     await user.click(runButton);
     await vi.waitFor(() => {
       expect(AnalysisService.runAnalysis).toHaveBeenCalled();
@@ -149,5 +149,42 @@ describe("new run form", () => {
     expect(payload.symbol).toBe("IN:SECTOR:IN08");
     expect(payload.share_name).toBe("Information Technology");
     expect(payload.source).toBe("NSE");
+  });
+
+  it("separate runs: big K label, token warning, and one runAnalysis per skill with its owning plugin", async () => {
+    const { AnalysisService } = await import("@/db");
+    const user = userEvent.setup();
+    render(
+      <MemoryRouter initialEntries={["/new-run?group=IN:SECTOR:IN08"]}>
+        <Routes>
+          <Route path="/new-run" element={<Analysis />} />
+          <Route path="/runs" element={<div />} />
+          <Route path="/runs/:id" element={<div />} />
+        </Routes>
+      </MemoryRouter>,
+    );
+    await screen.findByText("Information Technology");
+    await user.click(screen.getByLabelText("Search skills"));
+    await user.click(await screen.findByTestId("skill-check-sectoral-rotation-skill"));
+    // Picking a skill closes the bar — reopen for the second one.
+    await user.click(screen.getByLabelText("Search skills"));
+    await user.click(await screen.findByTestId("skill-check-value-skill"));
+
+    // Pick the model (required before the run button enables).
+    await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
+    await user.click(await screen.findByRole("option", { name: /deepseek/i }));
+
+    // Unchecked: plain label. Checked: the warning shows and the K goes big.
+    expect(screen.getByRole("button", { name: /Start run/i })).toBeInTheDocument();
+    await user.click(screen.getByTestId("separate-runs"));
+    expect(screen.getByText("This will cause more token usage than usual.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: /Start 2 runs/i }));
+
+    await vi.waitFor(() => {
+      expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(2);
+    });
+    const payloads = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
+    expect(payloads.map((p) => p.skills)).toEqual([["sectoral-rotation-skill"], ["value-skill"]]);
+    expect(payloads.map((p) => p.plugin_ids)).toEqual([["sectoral-rotation"], ["value"]]);
   });
 });

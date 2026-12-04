@@ -12,7 +12,8 @@
 import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import { buildModel, ENV_KEYS, type LlmKeys } from "./model.js";
+import { ENV_KEYS, type LlmKeys } from "./model.js";
+import { buildModel } from "./model-build.js";
 import { runAgent, bootTracing, compactWorkspace } from "./engine.js";
 import { compileAgent, type CompileProfile } from "./compile.js";
 import { loadBuiltinSkills, resolveSkill } from "./skills.js";

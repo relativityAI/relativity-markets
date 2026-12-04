@@ -28,13 +28,15 @@ export {
 } from "./engine.js";
 
 // ── Model layer (provider/model ids → LangChain models) ─────────────────────
+// Light routing lives in model.ts; buildModel pulls the provider SDKs and
+// stays in model-build.ts so boot never loads them.
 export {
-  buildModel,
   providerFor,
   modelNameFor,
   assertProviderKeyAvailable,
   type LlmKeys,
 } from "./model.js";
+export { buildModel } from "./model-build.js";
 
 // ── Agent definitions (file-backed) ─────────────────────────────────────────
 export {

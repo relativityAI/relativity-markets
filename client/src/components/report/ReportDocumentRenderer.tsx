@@ -348,9 +348,41 @@ function FigureBlock({
           </a>
         ) : null}
         <span className="fig-exports">
-          <button type="button" onClick={() => downloadSvg(svgs[0], name)}>SVG</button>
+          {/* SVG/PNG exports carry the whole figure — bg, Fig. N, title,
+              measure, caption, source — always in the light palette. */}
+          {svgs.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                downloadSvg(svgs[0], name, {
+                  figN,
+                  title: section.title,
+                  measure: section.measure,
+                  caption: section.caption,
+                  source: src?.label,
+                })
+              }
+            >
+              SVG
+            </button>
+          )}
           <button type="button" onClick={() => downloadCsv(section.spec, name)}>CSV</button>
-          <button type="button" onClick={() => downloadPng(svgs[0], name)}>PNG</button>
+          {svgs.length > 0 && (
+            <button
+              type="button"
+              onClick={() =>
+                downloadPng(svgs[0], name, {
+                  figN,
+                  title: section.title,
+                  measure: section.measure,
+                  caption: section.caption,
+                  source: src?.label,
+                })
+              }
+            >
+              PNG
+            </button>
+          )}
         </span>
       </Flex>
     </Box>

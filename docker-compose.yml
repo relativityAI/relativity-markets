@@ -21,8 +21,6 @@ services:
         required: false
     environment:
       PORT: 8501
-      # Agent toolbox MCP url (streamable HTTP, internal network only).
-      MCP_TRADINGVIEW_URL: http://tvmcp:8000/mcp
       # Local-first: state is the SAME SQLite file local dev uses
       # (services/data/relativity.db) — runs, agents, keys are shared.
       SQLITE_PATH: /app/data/relativity.db
@@ -36,26 +34,6 @@ services:
     user: "${UID:-1000}:${GID:-1000}"
     volumes:
       - ./services/data:/app/data
-    depends_on:
-      - tvmcp
-
-  # tvmcp — TradingView market-data/technical-analysis MCP, built from the
-  # official PyPI package so we get the current TA/screener tools (the old
-  # arm64 image only had 11 crypto scanners). News/sentiment degrade to a
-  # "not configured" note without MARKETAUX_API_TOKEN.
-  # Published by the `docker` workflow; to develop it locally:
-  #   docker build -t ghcr.io/relativityai/tradingview-mcp:0.8.1 docker/tradingview-mcp
-  tvmcp:
-    image: ghcr.io/relativityai/tradingview-mcp:0.8.1
-    command:
-      - python
-      - -c
-      - "from tradingview_mcp.server import mcp; mcp.settings.host='0.0.0.0'; mcp.settings.port=8000; mcp.settings.transport_security.enable_dns_rebinding_protection=False; mcp.run(transport='streamable-http')"
-    ports:
-      - "127.0.0.1:8006:8000"
-    environment:
-      MARKETAUX_API_TOKEN: ${MARKETAUX_API_TOKEN:-}
-    restart: unless-stopped
 
   langfuse:
     profiles: [langfuse]

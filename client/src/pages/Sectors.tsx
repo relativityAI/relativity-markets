@@ -66,20 +66,17 @@ export default function Sectors() {
         <Box bg="var(--surface-canvas)" minH="100vh" fontFamily="var(--font-body)">
             {/* No max-width/centering/padding of its own — App's wrapper already
                 carries the navbar's 1.5rem gutter, so this page lines up with it. */}
-            <Box py={{ base: 4, md: 6 }}>
-                <div>
+            <Box>
+                {/* One sticky line, Workspace-style: title + toggles + search
+                    never scroll away. */}
+                <div className="sticky top-0 z-20 bg-console-canvas pt-8 pb-3">
                     <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
                         Sectors &amp; Industries
                     </h1>
-                    <p className="mt-2 font-app-body text-[13px] font-normal text-console-ink-2">
-                        Every sector and industry, with its constituents — run analyses or build watchlists from them.
-                    </p>
-                </div>
-
-                {/* Market toggle with flags, then the level pills below it —
-                    same pill treatment as the market buttons — and the search
-                    box filtering whatever the current selection loaded. */}
-                <div className="mt-5 flex max-w-[560px] flex-col gap-2">
+                    {/* Market toggle with flags, then the level pills below it —
+                        same pill treatment as the market buttons — and the search
+                        box filtering whatever the current selection loaded. */}
+                    <div className="mt-4 flex max-w-[560px] flex-col gap-2">
                     <div className="flex flex-wrap items-center gap-1.5">
                         {MARKETS.map((m) => (
                             <button
@@ -132,6 +129,7 @@ export default function Sectors() {
                             className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
                         />
                     </div>
+                    </div>
                 </div>
 
                 {!rows && (
@@ -142,7 +140,7 @@ export default function Sectors() {
                 )}
 
                 {rows && (
-                    <div className="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <div className="mt-5 grid gap-3 pb-8 sm:grid-cols-2 lg:grid-cols-3">
                         {(filtered || []).map((s) => (
                             <Link
                                 key={s.key}

@@ -8,7 +8,8 @@
 import { createAgent } from "langchain";
 import { HumanMessage, SystemMessage, AIMessage } from "@langchain/core/messages";
 import type { StructuredTool } from "@langchain/core/tools";
-import { buildModel, type LlmKeys } from "./model.js";
+import type { LlmKeys } from "./model.js";
+import { buildModel } from "./model-build.js";
 import type { MetricDef } from "../api/metrics.js";
 import { normalizeQuantRules } from "../api/metrics.js";
 import { buildAgentBuilderSystemPrompt, buildBuilderRecoveryPrompt, buildDocumentExtractionPrompt, buildDraftParametersPrompt } from "./agentPrompts.js";
