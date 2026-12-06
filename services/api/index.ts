@@ -794,10 +794,10 @@ app.post("/analysis", requireAuth, async (req, res) => {
 
     const userId = (req as AuthedRequest).user.id;
 
-    // Budget overrides (--max-steps / --max-tokens): only present keys are
+    // Budget override (--max-steps): only present keys are
     // forwarded, so an absent flag keeps the default budget.
-    const budgetOverride: { maxSteps?: number; maxTokens?: number } = {};
-    for (const [key, raw] of [["maxSteps", body.max_steps], ["maxTokens", body.max_tokens]] as const) {
+    const budgetOverride: { maxSteps?: number } = {};
+    for (const [key, raw] of [["maxSteps", body.max_steps]] as const) {
       if (raw == null || raw === "") continue;
       const n = Number(raw);
       if (Number.isFinite(n)) budgetOverride[key] = n;
@@ -842,7 +842,7 @@ app.post("/analysis/:id/resume", requireAuth, async (req, res) => {
     if (Array.isArray(decisions) && decisions.length) {
       const result = await resumePausedRun(userId, runId, decisions as any[]);
       if (!result) return res.status(404).json({ error: "Run not found" });
-      res.json({ id: result.runId, status: result.status, document: result.document, errors: result.errors });
+      res.json({ id: result.runId, status: result.status, report: result.report, errors: result.errors });
       return;
     }
     const outcome = await resumeUnfinishedRun(userId, runId);
@@ -1098,7 +1098,8 @@ app.get("/analysis/:id", apiOnly, requireAuth, async (req, res) => {
 app.delete("/analysis/:id", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    await deleteRunRow(userId, String(req.params.id));
+    const deleted = await deleteRunRow(userId, String(req.params.id));
+    if (!deleted) return res.status(404).json({ error: "Analysis not found" });
     res.json({ deleted: true });
   } catch (e: any) {
     res.status(503).json({ error: e.message });

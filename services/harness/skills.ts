@@ -418,16 +418,6 @@ export function importSkillDir(userId: string, srcDir: string, skillId?: string)
   return getCustomSkill(userId, id);
 }
 
-// ── deepagents wiring — the ENGINE builds backend routes per plugin ─────────
-
-/** The skill's report-structure reference — its binding presentation spec.
- *  Matched by path (report-structure.md), never inlined into harness code:
- *  the skill owns the structure, the harness only surfaces it. */
-export function reportStructureOf(skill: HarnessSkill): string | null {
-  const ref = skill.references.find((r) => /report[-_ ]?structure/i.test(r.path));
-  return ref?.text?.trim() || null;
-}
-
 export { slugifySkillName, humanizeName } from "./skill-meta.js";
 
 // ── Editor helpers (untrusted input at the API trust boundary) ──────────────

@@ -26,8 +26,6 @@ export const TOOL_CATALOG: { name: string; description: string }[] = [
   { name: "insights", description: "Yahoo analyst insights, reports, significant developments, and events." },
   { name: "fundamentalsTimeSeries", description: "Financial statement time series (income, balance sheet, cash flow; pass period1 + module)." },
 
-  // Local stock TA (yahoo OHLCV).
-  { name: "stock_technical_analysis", description: "Full stock TA: EMA10/20/50/200, RSI14, MACD, Bollinger, ATR14, VWAP, 15 candlestick patterns, BUY/SELL/HOLD bias. Use exchange=NSE or BSE for India." },
 ];
 
 /** Server-name → human label (GET /mcp-sources, navbar tooltips). Custom

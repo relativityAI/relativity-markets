@@ -1,59 +1,42 @@
 /**
- * Report quality verdict — ONE call after the stitch.
- *
- * Plain text completion + extractJson, NOT structured output: the
- * opencode-compatible gateway rejects response_format/json_schema
- * ("responseFormat is not supported"), so structured mode silently returns
- * prose and parsing fails. extractJson (fence-aware, jsonrepair) is the parse
- * this codebase already trusts; zod picks the band. A failed call yields
- * null — never a fabricated grade — and never touches the report. Outside
- * the loop: zero steps, zero budget tokens.
+ * Report quality verdict — the titler pattern (ChatGPT chat titles, OpenCode
+ * session titles): one cheap call, off the critical path, tiny input, plain
+ * reply. Failure = no verdict, never a fabricated grade. Never touches the
+ * report.
  */
 import { SystemMessage, HumanMessage } from "@langchain/core/messages";
-import { z } from "zod";
-import { dumpMarkdown } from "../dump.js";
-import { extractJson } from "./builder.js";
-import type { ReportDocument } from "./document.js";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-
-/** Grading input: the report as markdown, SVGs collapsed, capped at 14k. */
-export function reportDigest(document: ReportDocument): string {
-  return dumpMarkdown(document).replace(/<svg[\s\S]*?<\/svg>/g, "[chart]").slice(0, 14_000);
-}
 
 export const VERDICTS = ["Very Poor", "Poor", "Fair", "Good", "Excellent"] as const;
 export type Verdict = (typeof VERDICTS)[number];
 
-const VerdictSchema = z.object({ verdict: z.enum(VERDICTS) });
-
 const SYSTEM =
-  "You grade REPORT QUALITY on one fixed scale: Very Poor, Poor, Fair, Good, Excellent.\n" +
+  "You rate REPORT QUALITY on one fixed scale: Very Poor, Poor, Fair, Good, Excellent. " +
   "Judge the artifact only — completeness against its stated structure, cited evidence behind claims, " +
-  "figures carrying measure and source, number discipline, coherence and editing. " +
-  "Do NOT judge the investment conclusion or the direction of the call.\n" +
-  'Reply with ONE JSON object and nothing else: {"verdict":"<one of the five bands>"}';
+  "figures, number discipline, coherence. Do NOT judge the investment conclusion. " +
+  "Reply with ONE band name and nothing else.";
+
+/** Grading input: the report markdown, capped. */
+export function reportDigest(markdown: string): string {
+  return markdown.slice(0, 8_000);
+}
 
 export async function gradeReport(o: {
-  /** Digest of the final document (dumpMarkdown with SVGs stripped). */
+  /** The report markdown. */
   text: string;
   model: BaseChatModel;
   abortSignal?: AbortSignal;
 }): Promise<Verdict | null> {
-  if (o.abortSignal?.aborted) return null;
+  if (o.abortSignal?.aborted || !o.text.trim()) return null;
   try {
-    const model = o.model;
-    const r = await model.invoke([new SystemMessage(SYSTEM), new HumanMessage(o.text)], {
-      // ponytail: maxTokens isn't in the BaseChatModelCallOptions type but every
-      // chat model honors it; the cast keeps the grading cap without threading
-      // another buildModel parameter.
-      maxTokens: 2_000,
+    const r = await o.model.invoke([new SystemMessage(SYSTEM), new HumanMessage(reportDigest(o.text))], {
+      // ponytail: room for a reasoning model's preamble; a band name is tiny.
+      maxTokens: 512,
       ...(o.abortSignal ? { signal: o.abortSignal } : {}),
     } as any);
-    const parsed = VerdictSchema.safeParse(extractJson(typeof r.content === "string" ? r.content : ""));
-    if (!parsed.success) return null;
-    return parsed.data.verdict;
-  } catch (e: any) {
-    console.warn(`[verdict] grading failed — ${String(e?.message || e).slice(0, 200)}`);
-    return null;
+    const text = (typeof r.content === "string" ? r.content : "").trim();
+    return VERDICTS.find((v) => text.toLowerCase().replace(/^a[n]?\s+/, "").includes(v.toLowerCase())) ?? null;
+  } catch {
+    return null; // no verdict — never a fabricated grade
   }
 }

@@ -10,8 +10,8 @@ vi.mock("@/lib/skillLibrary", () => ({
     useSkillLibrary: () => ({ library: [] }),
 }));
 vi.mock("../components/shared/AgentActivity", () => ({ default: () => null }));
-vi.mock("@/components/report/ReportDocumentRenderer", () => ({
-    ReportDocumentRenderer: () => <div data-testid="report-doc" />,
+vi.mock("@/components/report/ReportMarkdown", () => ({
+    ReportMarkdown: () => <div data-testid="report-doc" />,
 }));
 
 import { AnalysisService } from "@/db";
@@ -72,7 +72,7 @@ describe("AnalysisResult navbar", () => {
     it("harness run: report / agent workspace / run info on one line", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
-            report_document: { symbol: "ACME", sections: [] },
+            report: { markdown: "# Report" },
         });
         render(wrap(<AnalysisResult />));
         expect(await screen.findByTestId("report-doc")).toBeTruthy();
@@ -90,7 +90,7 @@ describe("AnalysisResult navbar", () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
             source: "SEC",
-            report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
+            report: { markdown: "# Report", verdict: "Fair" },
         });
         render(wrap(<AnalysisResult />));
         await screen.findByTestId("report-doc");
@@ -134,7 +134,7 @@ describe("AnalysisResult navbar", () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
             report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
-            error: "unavailable data sources: searxng — the run continued without them",
+            error: "unavailable data sources: tradingview — the run continued without them",
         });
         render(wrap(<AnalysisResult />));
         await screen.findByTestId("report-doc");
@@ -145,7 +145,7 @@ describe("AnalysisResult navbar", () => {
         // It still surfaces, quietly, on the Run info tab.
         fireEvent.click(screen.getByRole("tab", { name: /run info/i }));
         expect(await screen.findByText("Run notes")).toBeTruthy();
-        expect(screen.getByText(/unavailable data sources: searxng/)).toBeTruthy();
+        expect(screen.getByText(/unavailable data sources: tradingview/)).toBeTruthy();
     });
 
     it("completed run with open todos keeps the Report incomplete chip", async () => {

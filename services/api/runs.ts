@@ -15,6 +15,7 @@ import { getGroup } from "./taxonomy.js";
 import { fetchUserKeys } from "./provision.js";
 import { runMcpEntries, defaultMcpEnabled, mcpKeyContext } from "./mcp.js";
 import { log } from "./logger.js";
+import { getModels } from "./models.js";
 import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
@@ -35,10 +36,8 @@ import {
   resolveRunConfig,
   getSystemPrompt,
   gradeReport,
-  reportDigest,
   RETRYABLE_ERROR,
   type Budget,
-  type ReportDocument,
   type RunResult,
   type ResumeOptions,
   type ReviewDecision,
@@ -52,16 +51,23 @@ import { bootTracing } from "../harness/index.js";
 // Tracing loads once at import time (no-op without env keys).
 void bootTracing();
 
-/** Verdict AFTER the report is already persisted — off the request's critical
- *  path (the UI shows the finished report seconds earlier; the badge lands
- *  when grading returns). Fire-and-forget; failures only cost the badge. */
-async function gradeInBackground(document: ReportDocument, modelId: string, llmKeys: Record<string, string>, runId: string): Promise<void> {
+/** The provider's cheapest-looking model (titler-style side calls want small);
+ *  falls back to the given model when nothing cheap is listed. */
+function pickSmallModel(provider: string, fallback: string): string {
+  const ids = getModels().filter((m) => m.id.split("/")[0] === provider).map((m) => m.id);
+  return ids.find((id) => /mini|flash|haiku|nano|small|lite/i.test(id.split("/")[1] ?? "")) ?? fallback;
+}
+
+/** Verdict AFTER the report is already persisted — the titler pattern: one
+ *  background call on the provider's smallest model, off the critical path.
+ *  Fire-and-forget; failures only cost the badge. */
+async function gradeInBackground(markdown: string, modelId: string, llmKeys: Record<string, string>, runId: string): Promise<void> {
   try {
-    const digest = reportDigest(document);
-    const { apiKey } = keyPool.pickKey(modelId, llmKeys);
-    const verdict = await gradeReport({ text: digest, model: buildModel(modelId, llmKeys, apiKey) });
+    const id = pickSmallModel(keyPool.modelProvider(modelId), modelId);
+    const { apiKey } = keyPool.pickKey(id, llmKeys);
+    const verdict = await gradeReport({ text: markdown, model: buildModel(id, llmKeys as LlmKeys, apiKey) });
     if (!verdict) return;
-    await updateRunRow(runId, { report: { ...document, verdict } }).catch((e: any) =>
+    await updateRunRow(runId, { report: { markdown, verdict } }).catch((e: any) =>
       log.warn("harness", `background verdict failed for run ${runId}: ${e?.message || e}`),
     );
   } catch (e: any) {
@@ -74,7 +80,8 @@ import type { LlmKeys } from "../harness/model.js";
 
 export interface HarnessRunResult {
   status: string;
-  document: ReportDocument;
+  /** The agent's report markdown ("" when the run wrote none). */
+  report: string;
   errors: string[];
   verdict?: Verdict | null;
   runId: string;
@@ -97,7 +104,7 @@ export function toLegacyTrace(events: HarnessTraceEvent[]): TraceRowEvent[] {
  * no token columns). RunMetadata reads it to feed the cost meter and the
  * tokens-in/out rows.
  */
-function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; toolCalls?: number; steps?: number }): TraceRowEvent {
+function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; toolCalls?: number; steps?: number; userMessages?: number }): TraceRowEvent {
   return {
     seq: Number.MAX_SAFE_INTEGER,
     ts: Date.now(),
@@ -110,6 +117,7 @@ function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInp
       tool_calls: Math.max(0, Math.round(stats.toolCalls ?? 0)),
       // Model rounds — RunMetadata shows them beside the tool-call count.
       steps: Math.max(0, Math.round(stats.steps ?? 0)),
+      user_messages: Math.max(0, Math.round(stats.userMessages ?? 0)),
     },
   };
 }
@@ -132,27 +140,25 @@ function serverTraceFields(e: any): Omit<TraceRowEvent, "seq" | "ts" | "type" | 
     return {
       value: {
         max_steps: Math.max(0, Math.round(e.maxSteps ?? 0)),
-        max_tokens: Math.max(0, Math.round(e.maxTokens ?? 0)),
         ...(e.maxMs ? { max_ms: Math.max(0, Math.round(e.maxMs)) } : {}),
+        ...(e.contextLimit ? { context_limit: Math.max(0, Math.round(e.contextLimit)) } : {}),
+        ...(e.maxOutput ? { max_output: Math.max(0, Math.round(e.maxOutput)) } : {}),
       },
     };
   }
   return {
-    text:
-      e.type === "canvas_block"
-        ? `${e.status === "done" ? "✓" : "✗"} ${e.taskTitle}${e.summary ? ` — ${e.summary}` : ""}`
-        : e.text,
+    text: e.text,
     tool: e.tool,
     tool_call_id: e.toolCallId,
     args: e.args,
-    result: e.type === "canvas_block" ? { taskId: e.taskId, sectionCount: e.sectionCount, status: e.status } : e.result,
+    result: e.result,
     status: e.status === "ok" ? "OK" : e.status === "error" ? "ERR" : e.status,
     duration_ms: e.durationMs,
     score: e.score,
     summary: e.summary,
     error: e.error,
     phase: e.phase,
-    label: e.type === "canvas_block" ? e.taskTitle : e.label,
+    label: e.label,
   };
 }
 
@@ -166,7 +172,7 @@ interface RunHarnessOptions {
   skillIds?: string[];
   /** Per-run MCP allowlist (server names); absent = every configured source. */
   mcpEnabled?: string[];
-  budgetOverride?: { maxSteps?: number; maxTokens?: number };
+  budgetOverride?: { maxSteps?: number };
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
@@ -290,15 +296,15 @@ export async function runHarnessSymbol(
   });
 
   // Throttled report + workspace snapshots mid-run (UI polls GET /analysis/:id).
-  let lastCanvasFlush = 0;
-  const flushCanvas = async (doc: ReportDocument, force = false) => {
+  let lastReportFlush = 0;
+  const flushReport = async (markdown: string, force = false) => {
     const now = Date.now();
-    if (!force && now - lastCanvasFlush < 3000) return;
-    lastCanvasFlush = now;
+    if (!force && now - lastReportFlush < 3000) return;
+    lastReportFlush = now;
     try {
-      await updateRunRow(runId, { report: doc });
+      await updateRunRow(runId, { report: { markdown } });
     } catch (e: any) {
-      log.warn("harness", `canvas snapshot failed for run ${runId}: ${e?.message || e}`);
+      log.warn("harness", `report snapshot failed for run ${runId}: ${e?.message || e}`);
     }
   };
   let lastWorkspaceFlush = 0;
@@ -350,6 +356,7 @@ export async function runHarnessSymbol(
         runId,
         userId,
         model: buildModel(modelId, llmKeys as LlmKeys, apiKey),
+        modelId,
         agent: { name: label },
         pluginIds,
         skills: compiled.skills,
@@ -363,18 +370,18 @@ export async function runHarnessSymbol(
           o.promptOverride ||
           (group
             ? `Analyze the ${group.level.replace(/_/g, " ")} "${group.name}" (${source}, ${group.count} constituents). ` +
-              `First call resolve_group with key "${group.key}" for the constituent list, then use the tools to gather the evidence a rigorous sector research report needs for ${group.name}.`
-            : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}.`),
+              `First call resolve_group with key "${group.key}" for the constituent list, then use the tools to gather the evidence a rigorous sector research report needs for ${group.name}, ` +
+              `then write the report to report.md in your workspace.`
+            : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`),
         budget,
-        grade: false,
         abortSignal: abort.signal,
         initialWorkspace,
         onEvent: (e) => {
           const ev = e as any;
           collector.push(ev.type, ev.taskId ?? ev.tool ?? ev.type, serverTraceFields(ev));
         },
-        onCanvas: (canvas) => {
-          void flushCanvas(canvas.document());
+        onReport: (markdown) => {
+          void flushReport(markdown);
         },
         onWorkspace: (snapshot) => {
           void flushWorkspace(snapshot);
@@ -411,7 +418,7 @@ export async function runHarnessSymbol(
     });
   }
   await collector.flush().catch(() => {});
-  await flushCanvas(result.document, true).catch(() => {});
+  await flushReport(result.report, true).catch(() => {});
 
   // A "partial" run is still a renderable report — COMPLETED with notes, not
   // ERROR. A run paused on an interrupt stays RUNNING (resume continues it);
@@ -422,11 +429,7 @@ export async function runHarnessSymbol(
   const stopped = abort.signal.aborted || (await getRunRow(userId, runId))?.status === "CANCELED";
   const legacyStatus = result.status === "failed" ? "ERROR" : "COMPLETED";
   const notes = [...result.errors];
-  // Partial = three causes: open todos, a rejected section, or an interrupt.
-  // Only this one isn't already in result.errors — say what actually happened.
-  if (result.status === "partial" && !paused && result.rejectedSections)
-    notes.unshift(`${result.rejectedSections} report section(s) were rejected by the section contract and are not in the report`);
-  if (result.status === "failed") notes.unshift("run produced no valid sections");
+  if (result.status === "failed") notes.unshift("run produced no report");
   if (toolsSkipped.length) notes.push(`unavailable data sources: ${toolsSkipped.join(", ")} — the run continued without them`);
   if (o.priorError?.trim()) notes.push(`previous attempt: ${o.priorError.replace(/\s+/g, " ").trim()}`);
   const payload = {
@@ -437,7 +440,7 @@ export async function runHarnessSymbol(
     agent_name: label,
     model: modelId,
     source,
-    report: result.verdict ? { ...result.document, verdict: result.verdict } : result.document,
+    report: { markdown: result.report },
     trace: [...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
@@ -450,9 +453,9 @@ export async function runHarnessSymbol(
     } catch (e: any) {
       log.warn("harness", `final run write failed for ${o.existingRunId}: ${e?.message || e}`);
     }
-    if (!result.verdict && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.document, modelId, llmKeys, o.existingRunId);
+    if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, o.existingRunId);
     finish();
-    return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId: o.existingRunId };
+    return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId: o.existingRunId };
   }
   const row: Record<string, any> = {
     id: runId,
@@ -471,9 +474,9 @@ export async function runHarnessSymbol(
     finish();
     throw new Error(`run persist failed: ${e?.message || e}`);
   }
-  if (!result.verdict && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.document, modelId, llmKeys, runId);
+  if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, runId);
   finish();
-  return { status: paused ? "paused" : result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId };
+  return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId };
 }
 
 /** Resume a paused (interrupted) run with human decisions. */
@@ -534,6 +537,8 @@ async function resumeRun(
   const compiled = compileAgent(userId, profile, { template });
   const { config: cliCfg } = loadRunFileConfig();
   const resolved = resolveRunConfig(process.env, cliCfg);
+  // Resumes ride the run's configured budget — same precedence as a fresh run.
+  const budget: Budget = clampBudget(resolved.budget);
   const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
   const toolsCfg: ToolSourcesConfig = { ...(resolved.tools ?? {}), mcp: mcpEntries };
   const { tools, close, skipped } = await buildRunTools(toolsCfg, process.env, {
@@ -553,6 +558,17 @@ async function resumeRun(
     } catch {}
   });
 
+  // Throttled report snapshots mid-resume (same as the fresh-run path).
+  let lastReportFlush = 0;
+  const flushReport = async (markdown: string) => {
+    const now = Date.now();
+    if (now - lastReportFlush < 3000) return;
+    lastReportFlush = now;
+    try {
+      await updateRunRow(runId, { report: { markdown } });
+    } catch {}
+  };
+
   const t0 = Date.now();
   let result: Awaited<ReturnType<typeof resumeAgent>>;
   try {
@@ -561,6 +577,7 @@ async function resumeRun(
       runId,
       userId,
       model: buildModel(modelId, llmKeys as LlmKeys, apiKey),
+      modelId,
       agent: { name: label },
       pluginIds,
       skills: compiled.skills,
@@ -569,12 +586,13 @@ async function resumeRun(
       systemPromptName: systemPrompt ?? undefined,
       symbol,
       source,
-      // The previous attempt's stitched report — restored onto the canvas so a
-      // resumed partial run keeps every section it already shipped.
-      initialDocument: (row.report ?? null) as ResumeOptions["initialDocument"],
+      budget,
       onEvent: (e) => {
         const ev = e as any;
         collector.push(ev.type, ev.taskId ?? ev.tool ?? ev.type, serverTraceFields(ev));
+      },
+      onReport: (markdown) => {
+        void flushReport(markdown);
       },
     } satisfies ResumeOptions & { onEvent: (e: HarnessTraceEvent) => void },
     decisions,
@@ -591,15 +609,15 @@ async function resumeRun(
   const legacyStatus = result.status === "failed" ? "ERROR" : "COMPLETED";
   await updateRunRow(runId, {
     status: legacyStatus,
-    report: result.document,
+    report: { markdown: result.report },
     trace: [...priorTrace, ...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
     error: result.errors.length ? result.errors.join("\n") : null,
     updated_at: new Date().toISOString(),
   }).catch((e: any) => log.warn("harness", `resume persist failed for ${runId}: ${e?.message || e}`));
-  if (!result.verdict && result.status !== "failed") void gradeInBackground(result.document, modelId, llmKeys, runId);
-  return { status: result.status, document: result.document, errors: result.errors, verdict: result.verdict, runId };
+  if (result.status !== "failed") void gradeInBackground(result.report, modelId, llmKeys, runId);
+  return { status: result.status, report: result.report, errors: result.errors, verdict: null, runId };
 }
 
 export interface StartAnalysisRunOpts {
@@ -618,7 +636,7 @@ export interface StartAnalysisRunOpts {
   model?: string;
   systemPrompt?: string;
   prompt?: string;
-  budget?: { maxSteps?: number; maxTokens?: number };
+  budget?: { maxSteps?: number };
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;

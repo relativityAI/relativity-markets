@@ -12,9 +12,31 @@ import {
     runVerdict,
     reportVerdictWord,
     verdictForScore,
+    verdictPending,
     verdictTone,
     verdictWordFor,
 } from "../lib/analysisFormat";
+
+describe("verdictPending (background grade window)", () => {
+    const done = (over: object = {}) => ({
+        run_mode: "agent",
+        status: "COMPLETED",
+        report: { markdown: "# report" },
+        updated_at: new Date().toISOString(),
+        ...over,
+    });
+    it("true only for a finished agent run with a report and no grade, inside the window", () => {
+        expect(verdictPending(done())).toBe(true);
+        // grade landed → not pending
+        expect(verdictPending(done({ report: { markdown: "# r", verdict: "Good" } }))).toBe(false);
+        // non-agent (skill) rows grade inline → never pending
+        expect(verdictPending(done({ run_mode: "skill" }))).toBe(false);
+        // still running → the normal ongoing spinner covers it
+        expect(verdictPending(done({ status: "RUNNING" }))).toBe(false);
+        // stale (3 min past the final write) → "Unscored" is the honest word
+        expect(verdictPending(done({ updated_at: new Date(Date.now() - 200_000).toISOString() }))).toBe(false);
+    });
+});
 
 describe("currencyForSource (E4)", () => {
     it("maps NSE runs to INR and everything else to USD", () => {

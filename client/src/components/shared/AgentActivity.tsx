@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentProps, type CSSProperties } from "react";
+import { Info } from "lucide-react";
 import { Box, Flex, Text } from "@/compat/ui";
 import { useSseTrace } from "@/lib/useSseTrace";
 import type { TraceEvent } from "@/pages/shared/TracePanel";
 import PluginAvatar from "@/components/shared/PluginAvatar";
+import { SkillChips } from "@/lib/skillLinks";
 import type { PluginSeedLike } from "@/lib/pluginIdentity";
 import { ToolCall } from "@/components/assistant-ui/elements/tool-call";
 import { GenerationLoader } from "@/components/assistant-ui/elements/loading-state";
@@ -96,6 +98,105 @@ function fmtTokens(n: number): string {
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${Math.round(n / 1000)}K`;
     return String(n);
+}
+
+/** Rough per-model context windows — the meter's denominator when the
+ *  catalog carries no number. ponytail: static heuristic; feed real limits
+ *  from a model catalog when one exists. */
+function contextLimitFor(model?: string): number {
+    const id = String(model || "").toLowerCase();
+    if (id.includes("gemini")) return 1_000_000;
+    if (/gpt-5|gpt-4\.1|o[34]-/.test(id)) return 400_000;
+    if (id.includes("deepseek")) return 128_000;
+    return 200_000;
+}
+
+export interface ContextStats {
+    /** Largest single model call — the live context size. */
+    peakInput: number;
+    /** Cumulative tokens. */
+    tokensIn: number;
+    tokensOut: number;
+    rounds: number;
+    calls: number;
+    userMessages: number;
+    agentMessages: number;
+    maxSteps?: number;
+    /** The selected model's REAL windows (config/models.yaml, via the run's
+     *  budget event) — wins over the heuristic. */
+    contextLimit?: number;
+    maxOutput?: number;
+    model?: string;
+}
+
+/** The context-fill meter: one ring that fills as the model's context
+ *  window does, inline "234k · $0.00", and the full stats on hover. */
+function ContextMeter({ stats }: { stats: ContextStats }) {
+    // Real limit first; the heuristic is the last resort for models the
+    // catalog doesn't describe.
+    const limit = stats.contextLimit || contextLimitFor(stats.model);
+    const fill = Math.max(0, Math.min(1, stats.peakInput / limit));
+    const pct = Math.round(fill * 100);
+    // No pricing data in the catalog — free-lane runs cost $0.00.
+    const cost = "$0.00";
+    const ink = fill >= 0.85 ? "var(--signal-negative)" : fill >= 0.6 ? "var(--signal-caution)" : "var(--signal-positive)";
+    const R = 6.5;
+    const C = 2 * Math.PI * R;
+    const totalMessages = stats.userMessages + stats.agentMessages;
+    const row = (label: string, value: string) => (
+        <Flex key={label} justify="space-between" gap={6}>
+            <Text fontSize="11.5px" color="var(--ink-tertiary)">{label}</Text>
+            <Text fontSize="11.5px" color="var(--ink-primary)">{value}</Text>
+        </Flex>
+    );
+    return (
+        <Box position="relative" flexShrink={0} className="group">
+            <Flex align="center" gap={2} cursor="default" tabIndex={0} aria-label="Context usage details">
+                {/* The ring */}
+                <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true">
+                    <circle cx="9" cy="9" r={R} fill="none" stroke="var(--hairline)" strokeWidth="2.5" />
+                    <circle
+                        cx="9" cy="9" r={R} fill="none" stroke={ink} strokeWidth="2.5"
+                        strokeLinecap="round" strokeDasharray={`${fill * C} ${C}`}
+                        transform="rotate(-90 9 9)"
+                        style={{ transition: "stroke-dasharray 0.4s, stroke 0.4s" }}
+                    />
+                </svg>
+                <Text fontSize="12px" color="var(--ink-tertiary)" whiteSpace="nowrap">
+                    {fmtTokens(stats.peakInput)} · {cost}
+                </Text>
+                <Info size={12} aria-hidden="true" style={{ color: "var(--ink-tertiary)" }} />
+            </Flex>
+            {/* Hover panel */}
+            <Box
+                position="absolute"
+                top="26px"
+                right="0"
+                zIndex={20}
+                className="hidden group-hover:block group-focus-within:block"
+                bg="var(--surface-panel)"
+                borderRadius="10px"
+                p={3}
+                minW="240px"
+                boxShadow="0 8px 24px rgba(0,0,0,0.12)"
+            >
+                <Flex direction="column" gap={1}>
+                    {row("Context usage", `${pct}%`)}
+                    {row("Tokens in context", fmtTokens(stats.peakInput))}
+                    {row("Context limit", fmtTokens(limit))}
+                    {row("Output tokens", fmtTokens(stats.tokensOut))}
+                    {row("Total tokens", fmtTokens(stats.tokensIn + stats.tokensOut))}
+                    {row("User messages", String(stats.userMessages))}
+                    {row("Agent messages", String(stats.agentMessages))}
+                    {row("Total messages", String(totalMessages))}
+                    {row("Total cost", cost)}
+                    <Box borderTop="0.5px solid var(--hairline)" my={1} />
+                    {row("Model rounds", stats.maxSteps ? `${stats.rounds}/${stats.maxSteps}` : String(stats.rounds))}
+                    {row("Tool calls", String(stats.calls))}
+                </Flex>
+            </Box>
+        </Box>
+    );
 }
 
 /** Mask applied only once a line actually overruns its box — colour eases out
@@ -426,6 +527,11 @@ interface AgentActivityProps {
     active?: boolean;
     /** Max height of the scrollable activity list (px). Default 252. */
     maxHeight?: number;
+    /** The run's model id — sizes the context meter's window. */
+    model?: string;
+    /** The run's skills — rendered as separate avatar+name chips, one per
+     *  skill, in the identity column (no comma-joined label anywhere). */
+    skillIds?: string[];
 }
 
 export default function AgentActivity({
@@ -441,6 +547,8 @@ export default function AgentActivity({
     startedAt,
     active,
     maxHeight = 252,
+    model,
+    skillIds,
 }: AgentActivityProps) {
     const [live, setLive] = useState<TraceEvent[]>([]);
     const [elapsed, setElapsed] = useState(0);
@@ -479,65 +587,70 @@ export default function AgentActivity({
     // the final row). Reads both the stored snake_case value and the raw
     // camelCase event; a run without usage rows falls back to counting the
     // tool calls it emitted.
-    const usage = useMemo(() => {
-        for (let i = all.length - 1; i >= 0; i--) {
-            const ev = all[i] as any;
+    const stats = useMemo<ContextStats | null>(() => {
+        let s: ContextStats | null = null;
+        for (const ev of all as any[]) {
             if (ev?.type !== "usage") continue;
             const v = ev.value ?? ev;
-            const tokens = Number(v.tokens_in ?? v.tokensIn ?? 0) + Number(v.tokens_out ?? v.tokensOut ?? 0);
-            const calls = Number(v.tool_calls ?? v.toolCalls ?? 0);
-            const rounds = Number(v.steps ?? 0);
-            if (tokens > 0 || calls > 0 || rounds > 0) return { tokens, calls, rounds };
+            // Each usage row is the run's cumulative tally — keep the last.
+            s = {
+                peakInput: Number(v.peak_input ?? v.peakInput ?? 0),
+                tokensIn: Number(v.tokens_in ?? v.tokensIn ?? 0),
+                tokensOut: Number(v.tokens_out ?? v.tokensOut ?? 0),
+                rounds: Number(v.steps ?? 0),
+                calls: Number(v.tool_calls ?? v.toolCalls ?? 0),
+                userMessages: Number(v.user_messages ?? v.userMessages ?? 0),
+                agentMessages: Number(v.steps ?? 0),
+                model,
+            };
         }
+        if (s) return s;
         const calls = all.filter((e: any) => e?.type === "tool_call").length;
-        return calls ? { tokens: 0, calls, rounds: 0 } : null;
-    }, [all]);
+        return calls ? { peakInput: 0, tokensIn: 0, tokensOut: 0, rounds: 0, calls, userMessages: 0, agentMessages: 0, model } : null;
+    }, [all, model]);
 
     // The run's configured limits — one "budget" event at run start gives the
-    // gauges their denominators ("9/15 rounds · 626K/5M tokens").
+    // meter's denominators, including the model's REAL context/output windows
+    // when the catalog describes it.
     const limits = useMemo(() => {
         for (const ev of all as any[]) {
             if (ev?.type !== "budget") continue;
             const v = ev.value ?? ev;
             const maxSteps = Number(v.max_steps ?? v.maxSteps ?? 0);
-            const maxTokens = Number(v.max_tokens ?? v.maxTokens ?? 0);
-            if (maxSteps > 0 || maxTokens > 0) return { maxSteps, maxTokens };
+            const contextLimit = Number(v.context_limit ?? v.contextLimit ?? 0);
+            const maxOutput = Number(v.max_output ?? v.maxOutput ?? 0);
+            if (maxSteps > 0 || contextLimit > 0) {
+                return { maxSteps, contextLimit, maxOutput };
+            }
         }
         return null;
     }, [all]);
 
-    const usageLabel = useMemo(() => {
-        if (!usage) return "";
-        const parts: string[] = [];
-        if (usage.rounds > 0) parts.push(limits?.maxSteps ? `${usage.rounds}/${limits.maxSteps} rounds` : `${usage.rounds} rounds`);
-        if (usage.calls > 0) parts.push(`${usage.calls} tool calls`);
-        if (usage.tokens > 0 || limits?.maxTokens) {
-            parts.push(limits?.maxTokens ? `${fmtTokens(usage.tokens)}/${fmtTokens(limits.maxTokens)} tokens` : `${fmtTokens(usage.tokens)} tokens`);
-        }
-        return parts.join(" · ");
-    }, [usage, limits]);
-
     // The agent's plan — the latest write_todos call in the trace, rendered as
-    // the assistant-ui agent-plan element (steps + progress, no spinner noise).
-    const plan = useMemo<{ steps: string[]; activeIndex: number } | null>(() => {
+    // the assistant-ui agent-plan element. Ticks follow the model's OWN todo
+    // statuses — a finished run shows exactly what the agent claimed, no fake
+    // all-done.
+    const plan = useMemo<{ steps: (string | { label: string; status?: string })[]; activeIndex: number } | null>(() => {
         for (let i = rows.length - 1; i >= 0; i--) {
             const r = rows[i];
             if (r.kind === "tool" && r.name === "write_todos") {
                 const list = (r.args as { todos?: unknown })?.todos;
                 if (Array.isArray(list) && list.length) {
-                    const steps = list.map((t: any) => String(t?.content ?? "")).filter(Boolean);
-                    const firstOpen = list.findIndex((t: any) => t?.status !== "completed");
-                    // A finished run can't advance any further — render the last
-                    // known plan as done instead of an eternal spinner on the
-                    // first open item (models often write the plan once and
-                    // never update it).
-                    const activeIndex = !active || firstOpen === -1 ? steps.length : Math.max(0, firstOpen);
-                    return { steps, activeIndex };
+                    const steps = list
+                        .map((t: any) => {
+                            const label = String(t?.content ?? "").trim();
+                            if (!label) return null;
+                            const status = t?.status === "completed" || t?.status === "in_progress" ? t.status : "pending";
+                            return { label, status };
+                        })
+                        .filter(Boolean) as { label: string; status: string }[];
+                    const firstOpen = steps.findIndex((t) => t.status !== "completed");
+                    return { steps, activeIndex: Math.max(0, firstOpen === -1 ? steps.length : firstOpen) };
                 }
             }
         }
         return null;
-    }, [rows, active]);
+    }, [rows]);
 
     useEffect(() => {
         if (active && scroller.current) {
@@ -623,6 +736,7 @@ export default function AgentActivity({
                                 {subtitle}
                             </Text>
                         )}
+                        {skillIds && skillIds.length > 0 && <SkillChips ids={skillIds} />}
                         {active ? (
                             <Flex align="center" gap={2.5} pt={0.5}>
                                 <GenerationLoader label={liveLabel} tick={tick} className="flex-row items-center gap-2" />
@@ -662,13 +776,18 @@ export default function AgentActivity({
                             {mmss(elapsed)}
                         </Text>
                     )}
-                    {/* Live usage tally on the opposite side of the heading — ONE
-                        line for the whole feed, never per step:
-                        "9/15 rounds · 22 tool calls · 626K/5M tokens". */}
-                    {usageLabel && (
-                        <Text ml="auto" flexShrink={0} fontSize="12px" color="var(--ink-tertiary)" whiteSpace="nowrap">
-                            {usageLabel}
-                        </Text>
+                    {/* The context-fill meter — ring + "234k · $0.00", full stats on hover. */}
+                    {stats && limits && (
+                        <Box ml="auto">
+                            <ContextMeter
+                                stats={{
+                                    ...stats,
+                                    maxSteps: limits.maxSteps,
+                                    contextLimit: limits.contextLimit,
+                                    maxOutput: limits.maxOutput,
+                                }}
+                            />
+                        </Box>
                     )}
                 </Flex>
                 <Box ref={scroller} maxH={`${maxHeight}px`} overflowY="auto" className="mt-3">

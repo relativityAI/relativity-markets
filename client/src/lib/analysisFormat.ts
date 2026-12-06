@@ -261,6 +261,23 @@ export interface VerdictSource {
 }
 
 /**
+ * Agent runs grade off the critical path: the row lands complete with a report
+ * but the verdict still seconds away. True only in that window — completed,
+ * agent-mode, report in, no grade, updated within the last 3 min. After that
+ * the grade is effectively dead and "Unscored" is the honest word.
+ */
+export function verdictPending(
+  a: (VerdictSource & { status?: string | null; run_mode?: string | null; updated_at?: string | null; report?: any }) | null | undefined,
+): boolean {
+  if (String(a?.run_mode || "") !== "agent") return false;
+  const s = String(a?.status || "").toLowerCase();
+  if (!["complete", "completed", "success"].includes(s)) return false;
+  const md = typeof a?.report === "string" ? a.report : typeof a?.report?.markdown === "string" ? a.report.markdown : null;
+  if (!md || reportVerdictWord(a)) return false;
+  return Date.now() - +new Date(a?.updated_at || 0) < 180_000;
+}
+
+/**
  * The harness grade (`report.verdict`) from whichever copy of the report is
  * in hand — the flat `verdict` key the list select flattens, the `report`
  * column, or the canvas `report_document`. Grading runs off the request's
@@ -288,8 +305,7 @@ export function verdictWordFor(a: VerdictSource | null | undefined): string {
  * A run's verdict: the harness grade inside report.verdict wins; skill-era
  * rows without one fall back to the score band. null = no verdict at all.
  */
-export function runVerdict(a: VerdictSource): RunVerdict | null {
-  const score = typeof a.total_score === "number" && Number.isFinite(a.total_score) ? a.total_score : null;
+export function runVerdict(a: VerdictSource): RunVerdict | null {  const score = typeof a.total_score === "number" && Number.isFinite(a.total_score) ? a.total_score : null;
   const label = reportVerdictWord(a) || (score != null ? verdictForScore(score).label : null);
   if (!label) return null;
   const tone = verdictTone(label);

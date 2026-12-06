@@ -104,7 +104,6 @@ export function resolveRunConfig(env: NodeJS.ProcessEnv, file: RunFileConfig): R
   const budget: Partial<Budget> = {
     ...file.budget,
     maxSteps: firstValue(env.HARNESS_MAX_STEPS ? Number(env.HARNESS_MAX_STEPS) : undefined, file.budget?.maxSteps, DEFAULT_BUDGET.maxSteps)!,
-    maxTokens: firstValue(env.HARNESS_MAX_TOKENS ? Number(env.HARNESS_MAX_TOKENS) : undefined, file.budget?.maxTokens, DEFAULT_BUDGET.maxTokens)!,
   };
   const skillsRaw = firstValue(env.HARNESS_SKILLS, file.skills?.join(","));
   return {

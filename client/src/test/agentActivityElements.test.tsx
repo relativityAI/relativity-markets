@@ -86,10 +86,9 @@ describe("AgentActivity — harness reasoning feed (assistant-ui elements)", () 
     expect(screen.getAllByText(fixture.agent_name).length).toBeGreaterThan(0);
   });
 
-  it("marks the plan done when the run is finished (no eternal spinner on stale todos)", () => {
+  it("renders the model's real todo statuses when the run is finished (no fake all-done)", () => {
     // The fixture's last write_todos has 1 completed + 1 in_progress + 3 pending
-    // — models write the plan once and often never update it. After the run
-    // ends the plan must render as finished, not stuck on item 2.
+    // — a finished run shows exactly what the agent claimed, ticks included.
     render(
       wrap(
         <AgentActivity
@@ -102,11 +101,11 @@ describe("AgentActivity — harness reasoning feed (assistant-ui elements)", () 
     );
 
     const bar = document.querySelector('[data-slot="agent-plan"] [role="progressbar"]');
-    expect(bar?.getAttribute("aria-valuenow")).toBe("100");
-    expect(screen.getAllByText("5 of 5").length).toBeGreaterThan(0);
-    // sr-only per-step status: nothing is "in progress" or "not started".
-    expect(screen.queryByText("in progress", { selector: ".sr-only" })).toBeNull();
-    expect(screen.queryByText("not started", { selector: ".sr-only" })).toBeNull();
+    expect(bar?.getAttribute("aria-valuenow")).toBe("20");
+    expect(screen.getAllByText("1 of 5").length).toBeGreaterThan(0);
+    // sr-only per-step status: the model's own states, not a guessed sweep.
+    expect(screen.getAllByText("in progress", { selector: ".sr-only" }).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("not started", { selector: ".sr-only" }).length).toBeGreaterThan(0);
   });
 
   it("runs the reasoning timer from the run's start, not from mount", () => {

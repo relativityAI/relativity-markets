@@ -3,7 +3,7 @@
  *
  *   npx tsx harness/cli.ts --symbol RELIANCE [--model id] [--skill id]
  *                          [--source NSE|SEC] [--system-prompt name]
- *                          [--max-steps N] [--max-tokens N] [--save-workspace]
+ *                          [--max-steps N] [--save-workspace]
  *
  * Config precedence: flags > HARNESS_* env > harness.config.json > built-ins.
  * Output: runs/<runId>/<runId>.md + trace.json (+ workspace/ when saving).
@@ -22,7 +22,6 @@ import { buildRunTools, type ToolSourcesConfig } from "./tools/index.js";
 import { loadRunFileConfig, resolveRunConfig } from "./run-config.js";
 import { getSystemPrompt } from "./prompts.js";
 import { clampBudget } from "./types.js";
-import { dumpMarkdown } from "./dump.js";
 import { agentSeed } from "./identity.js";
 
 // Tracing (no-op without env keys).
@@ -91,7 +90,6 @@ async function main(): Promise<void> {
     allowedTools: [],
     budget: clampBudget({
       ...(flags["max-steps"] ? { maxSteps: Number(flags["max-steps"]) } : {}),
-      ...(flags["max-tokens"] ? { maxTokens: Number(flags["max-tokens"]) } : {}),
     }),
   };
 
@@ -119,22 +117,20 @@ async function main(): Promise<void> {
     systemPromptName,
     symbol,
     source,
-    prompt: `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}.`,
+    prompt: `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`,
     budget: profile.budget,
     saveWorkspace: flags["save-workspace"] === true,
     onEvent: (e) => {
       const t = e.type;
       if (t === "tool_call") console.log(`  → ${e.tool}(${JSON.stringify(e.args).slice(0, 120)})`);
       else if (t === "tool_result") console.log(`  ← ${e.tool} ${e.status === "ok" ? "ok" : "ERR"} ${e.durationMs}ms`);
-      else if (t === "canvas_block") console.log(`  ■ ${e.summary ?? "sections written"}`);
       else if (t === "log") console.log(`  · ${e.text}`);
     },
   });
 
   const dir = join(process.cwd(), "runs", runId);
   mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dir, `${runId}.md`), dumpMarkdown(result.document));
-  writeFileSync(join(dir, `${runId}.json`), JSON.stringify(result.document, null, 2));
+  writeFileSync(join(dir, `${runId}.md`), result.report);
   if (result.workspaceFull) {
     for (const [path, content] of Object.entries(result.workspaceFull)) {
       const dest = join(dir, "workspace", path.replace(/^\/+/, ""));
@@ -149,7 +145,6 @@ async function main(): Promise<void> {
     }
   }
   console.log(`\nstatus: ${result.status}${result.errors.length ? ` — ${result.errors.join(" | ")}` : ""}`);
-  if (result.verdict) console.log(`verdict: ${result.verdict}`);
   console.log(`stats: ${result.budgetUsed.steps} steps · ${result.budgetUsed.toolCalls} tool calls · ${result.budgetUsed.tokens} out tokens`);
   console.log(`output: ${join(dir, `${runId}.md`)}`);
   } finally {
