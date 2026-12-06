@@ -19,7 +19,6 @@ import { z } from "zod";
 import { MultiServerMCPClient, type StreamableHTTPConnection } from "@langchain/mcp-adapters";
 import type { StructuredTool } from "langchain";
 import { log } from "../../api/logger.js";
-import { stockTechnicalAnalysisTool } from "./stock-ta.js";
 import { yahooFinanceTools } from "./yahoo.js";
 import { webSearchTool, webReadTool } from "./search.js";
 import { resolveGroupTool } from "./taxonomy.js";
@@ -160,9 +159,6 @@ export async function buildRunTools(
   push("local", webSearchTool(tavilyKey));
   push("local", webReadTool(tavilyKey));
 
-  // Stocks-only TA for markets the TradingView MCP can't reach (India
-  // NSE/BSE). Local tool, so it stays available even if an MCP source is down.
-  push("local", stockTechnicalAnalysisTool());
   // Sector/industry runs: resolve the run's group key to constituents.
   push("local", resolveGroupTool());
 

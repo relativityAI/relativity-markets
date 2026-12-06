@@ -15,7 +15,6 @@ describe("buildRunTools degradation", () => {
     try {
       expect(skipped).toContain("down");
       // The local toolbox still ships — the run has something to work with.
-      expect(tools.some((t) => t.name === "stock_technical_analysis")).toBe(true);
     } finally {
       await close();
     }

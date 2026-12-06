@@ -1060,6 +1060,112 @@ const CHART_TYPE = (kind: ChartSpec["kind"]): LegacyChartType =>
   : "bar";
 
 /** Typed ReportDocument (v1 flat or v2 nested) → legacy blocks, reusing the existing block renderers. */
+/**
+ * The agent's markdown report file → legacy PDF blocks. Line-based: headings,
+ * blockquotes → callouts, GFM tables, bullets, paragraphs. Inline HTML
+ * (colored spans) strips to text; inline SVGs become a one-line placeholder.
+ * ponytail: no SVG rasterization here — add it via pdfFigures if print
+ * quality demands the plots.
+ */
+export function markdownToBlocks(md: string): ReportBlock[] {
+  const out: ReportBlock[] = [];
+  const stripInline = (t: string): string =>
+    t
+      .replace(/<svg[\s\S]*?<\/svg>/gi, "[chart]")
+      .replace(/<[^>]+>/g, "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/`([^`]+)`/g, "$1")
+      .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, "$1")
+      .trim();
+  const lines = md.split("\n");
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    // Fenced chart block → a real figure: table/matrix kinds ship as PDF
+    // tables; drawn kinds as chart blocks (pdfFigures renders the exact
+    // figure-kit SVG the on-screen report shows).
+    if (/^\s*```chart/.test(line)) {
+      const buf: string[] = [];
+      i++;
+      while (i < lines.length && !/^\s*```/.test(lines[i])) buf.push(lines[i++]);
+      i++;
+      try {
+        const b = JSON.parse(buf.join("\n")) as { title?: string; measure?: string; spec?: any };
+        const spec = (b.spec ?? b) as ChartSpec;
+        const title = [b.title, b.measure].filter(Boolean).join(" · ");
+        if ((spec.kind === "table" || spec.kind === "matrix") && spec.columns?.length && spec.rows?.length) {
+          out.push({
+            type: "table",
+            title,
+            columns: spec.columns,
+            rows: spec.rows.map((r: any[]) => r.map((c) => (c != null && typeof c === "object" ? c.text : c)) as (string | number)[]),
+            sourceKeys: [],
+          });
+        } else {
+          const { data, sourceKeys } = chartRows(spec);
+          const drawable = !!(spec.series?.length || spec.values?.length || spec.rows?.length || spec.groups?.length);
+          if (drawable) out.push({ type: "chart", chartType: CHART_TYPE(spec.kind), title, data, sourceKeys, spec } as ReportBlock);
+        }
+      } catch {
+        out.push({ type: "paragraph", text: "[chart — see the on-screen report]" });
+      }
+      continue;
+    }
+    if (/^\s*<svg/i.test(line)) {
+      // Skip the whole SVG node — it becomes a placeholder text line.
+      let depth = 0;
+      do {
+        depth += (lines[i].match(/<svg/gi)?.length ?? 0) - (lines[i].match(/<\/svg>/gi)?.length ?? 0);
+        i++;
+      } while (i < lines.length && depth > 0);
+      out.push({ type: "paragraph", text: "[chart — see the on-screen report]" });
+      continue;
+    }
+    const h = /^(#{1,6})\s+(.*)$/.exec(line);
+    if (h) {
+      const level = h[1].length <= 2 ? 2 : 3;
+      out.push({ type: "heading", level: level as 2 | 3, text: stripInline(h[2]) });
+      i++;
+      continue;
+    }
+    if (/^\s*\|.*\|\s*$/.test(line) && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1] ?? "")) {
+      const cells = (l: string) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => stripInline(c));
+      const columns = cells(line);
+      i += 2;
+      const rows: (string | number)[][] = [];
+      while (i < lines.length && /^\s*\|.*\|\s*$/.test(lines[i])) rows.push(cells(lines[i++]));
+      out.push({ type: "table", columns, rows, sourceKeys: [] });
+      continue;
+    }
+    if (/^\s*>\s?/.test(line)) {
+      const text = stripInline(line.replace(/^\s*>\s?/, ""));
+      if (text) out.push({ type: "callout", tone: "neutral", text });
+      i++;
+      continue;
+    }
+    if (/^\s*[-*]\s+/.test(line)) {
+      const items: string[] = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`• ${stripInline(lines[i].replace(/^\s*[-*]\s+/, ""))}`);
+        i++;
+      }
+      out.push({ type: "paragraph", text: items.join("\n") });
+      continue;
+    }
+    if (line.trim()) {
+      const para: string[] = [];
+      while (i < lines.length && lines[i].trim() && !/^(#{1,6})\s|^\s*>|^\s*[-*]\s|^\s*\||^\s*```|^\s*<svg/i.test(lines[i])) {
+        para.push(stripInline(lines[i]));
+        i++;
+      }
+      out.push({ type: "paragraph", text: para.join(" ") });
+      continue;
+    }
+    i++;
+  }
+  return out;
+}
+
 export function documentToBlocks(doc: ReportDocument): ReportBlock[] {
   const out: ReportBlock[] = [];
   const pushChart = (spec: ChartSpec, title?: string) => {
@@ -1204,13 +1310,18 @@ const PDF_STYLES = {
 
 export async function buildReportPdf(run: any): Promise<Buffer> {
   const report = run.report || {};
-  // v2 harness documents carry their own sections; legacy runs stored flat blocks.
+  // New-shape runs carry the agent's markdown file (string or {markdown});
+  // v2 typed documents and legacy flat blocks keep their readers.
+  const markdown: string | null =
+    typeof report === "string" ? report : typeof report.markdown === "string" ? report.markdown : null;
   const isDoc = report?.schema === "relativity/report.v1" || report?.schema === "relativity/report.v2";
-  const blocks: ReportBlock[] = isDoc
-    ? documentToBlocks(report as ReportDocument)
-    : Array.isArray(report.blocks)
-      ? report.blocks
-      : [];
+  const blocks: ReportBlock[] = markdown != null
+    ? markdownToBlocks(markdown)
+    : isDoc
+      ? documentToBlocks(report as ReportDocument)
+      : Array.isArray(report.blocks)
+        ? report.blocks
+        : [];
   const docSources: any[] = isDoc && Array.isArray(report.sources) ? report.sources : [];
   // The report's own verdict word leads the hero when no score was computed.
   // Grading runs off the critical path, so the grade can land on `report` or

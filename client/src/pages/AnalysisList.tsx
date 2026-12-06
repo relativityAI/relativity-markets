@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { AnalysisService, PluginService, SkillService, runPluginLabel, type PluginSummary } from "@/db";
 import { SkillLinks, runSkillIds } from "@/lib/skillLinks";
@@ -22,7 +22,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
-import { runVerdict } from "@/lib/analysisFormat";
+import { runVerdict, verdictPending } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
 import { Calendar, ChevronDown, Clock, Plus, Search, Square, Trash2 } from "lucide-react";
 
@@ -327,10 +327,6 @@ export default function AnalysisList() {
     const [verdictFilter, setVerdictFilter] = useState(ALL);
     const [statusFilter, setStatusFilter] = useState(ongoingQuery ? ONGOING : ALL);
     const [deleteTarget, setDeleteTarget] = useState<AnalysisItem | null>(null);
-    // Deferred deletes: run id → timer. Deliberately NOT cleared on unmount —
-    // the scheduled delete must still fire after navigating away (the setTimeout
-    // outlives the component; setState after unmount is a harmless no-op).
-    const pendingDeletes = useRef(new Map<string, ReturnType<typeof setTimeout>>());
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     const [viewMode, setViewMode] = useState<GroupMode>("individual");
     const [query, setQuery] = useState(symbolQuery);
@@ -396,14 +392,7 @@ export default function AnalysisList() {
             if (!silent) setLoading(true);
             const data = await AnalysisService.listAnalyses();
             if (Array.isArray(data)) {
-                // Rows with a deferred delete still pending exist on the server —
-                // drop them so a poll can't bring the row back before its timer.
-                const pending = pendingDeletes.current;
-                setUniqueAnalysis(
-                    pending.size
-                        ? data.filter((a: any) => !pending.has(a.analysis_id || a._id || a.id))
-                        : data
-                );
+                setUniqueAnalysis(data);
                 setFetchError(false);
             } else if (!silent) {
                 setUniqueAnalysis([]);
@@ -436,45 +425,27 @@ export default function AnalysisList() {
         return () => clearInterval(t);
     }, []);
 
-    const handleDelete = (id: string | undefined) => {
-        // One pending delete per run — scheduling only, the dialog closes now.
-        if (!id || pendingDeletes.current.has(id)) return;
+    const handleDelete = async (id: string | undefined) => {
+        // Delete NOW — the old 30s client-side deferral lost the timer on any
+        // page reload, so the row came back and the delete never reached the
+        // server. The confirm dialog is the only guard.
+        if (!id) return;
         setDeleteTarget(null);
         setUniqueAnalysis((prev) => prev.filter((a) => (a.analysis_id || a._id || a.id) !== id));
-        // ponytail: client-side deferral — closing the tab before the 30s elapses
-        // skips the delete; upgrade path is a server-side soft-delete
-        // (deleted_at + purge job) if that ever matters.
-        const timer = setTimeout(() => {
-            pendingDeletes.current.delete(id);
-            AnalysisService.deleteAnalysis(id).catch((error) => {
-                console.error("Delete analysis error:", error);
-                const e = error as { response?: { status?: number; data?: { error?: string } }; message?: string };
-                const detail = e.response?.data?.error || e.message || "The run could not be deleted.";
-                toaster.create({
-                    title: "Couldn't delete run",
-                    description: e.response?.status ? `HTTP ${e.response.status} — ${detail}` : detail,
-                    type: "error",
-                });
-                fetchUniqueAnalysis(true); // server kept the row — bring it back
+        try {
+            await AnalysisService.deleteAnalysis(id);
+            toaster.create({ title: "Run deleted", type: "info" });
+        } catch (error) {
+            console.error("Delete analysis error:", error);
+            const e = error as { response?: { status?: number; data?: { error?: string } }; message?: string };
+            const detail = e.response?.data?.error || e.message || "The run could not be deleted.";
+            toaster.create({
+                title: "Couldn't delete run",
+                description: e.response?.status ? `HTTP ${e.response.status} — ${detail}` : detail,
+                type: "error",
             });
-        }, 30_000);
-        pendingDeletes.current.set(id, timer);
-        toaster.create({
-            title: "Run deleted",
-            duration: 30000,
-            action: {
-                label: "Undo",
-                onClick: () => {
-                    const pending = pendingDeletes.current.get(id);
-                    if (!pending) return; // undo fires at most once
-                    clearTimeout(pending);
-                    pendingDeletes.current.delete(id);
-                    fetchUniqueAnalysis(true); // refetch can't desync: server still has the row
-                    toaster.create({ title: "Delete cancelled", type: "info" });
-                },
-            },
-            type: "info",
-        });
+            fetchUniqueAnalysis(true); // server kept the row — bring it back
+        }
     };
 
     /** A run's plugin as the meta line shows it — also the filter's value. */
@@ -947,12 +918,19 @@ export default function AnalysisList() {
 
                                                         {/* Verdict — tinted word, no pill. A run still
                                                             in flight has no verdict yet: show the spinner
-                                                            where the verdict will land instead of a dash. */}
+                                                            where the verdict will land instead of a dash.
+                                                            Same for the seconds a finished agent run
+                                                            waits on its background grade. */}
                                                         <td className="py-3.5 pr-4 align-top">
                                                             {isOngoingStatus(itemStatus) ? (
                                                                 <span className="inline-flex items-center gap-2 text-[15px] font-light text-[var(--gh-muted)]">
                                                                     <Spinner className="text-[#C49A6C]" />
                                                                     Analyzing…
+                                                                </span>
+                                                            ) : verdictPending(item) ? (
+                                                                <span className="inline-flex items-center gap-2 text-[15px] font-light text-[var(--gh-muted)]">
+                                                                    <Spinner className="text-[#C49A6C]" />
+                                                                    Generating verdict…
                                                                 </span>
                                                             ) : verdict ? (
                                                                 <span

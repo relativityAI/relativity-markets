@@ -20,6 +20,9 @@ COPY client/package.json client/
 COPY services/package.json services/
 RUN --mount=type=cache,target=/root/.npm npm ci --workspace=client
 COPY client/ client/
+# The client build imports the harness figure-kit through the @harness alias
+# (../services/harness) — the harness sources must exist next to client/.
+COPY services/harness/ services/harness/
 RUN npm run --workspace=client build
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS api

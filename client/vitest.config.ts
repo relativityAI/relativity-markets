@@ -7,6 +7,7 @@ export default defineConfig({
     resolve: {
         alias: {
             "@": fileURLToPath(new URL("./src", import.meta.url)),
+            "@harness": fileURLToPath(new URL("../services/harness", import.meta.url)),
         },
     },
     test: {

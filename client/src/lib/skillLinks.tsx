@@ -1,4 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { Box, Flex } from "@/compat/ui";
+import PluginAvatar from "@/components/shared/PluginAvatar";
 import * as db from "@/db";
 
 /**
@@ -73,6 +75,40 @@ export function skillHref(pluginId: string, skillId: string): string {
 /** Joined skill names for ids the index knows; "" when none resolve. */
 export function skillNames(ids: string[], idx: Map<string, SkillIndexEntry>): string {
     return ids.map((id) => idx.get(id)?.name).filter(Boolean).join(", ");
+}
+
+/**
+ * One row per skill — the plugin's avatar beside the skill's name, each
+ * linking straight to its SKILL.md (new tab). Renders nothing until the
+ * index loads or when no id resolves, so callers can pass ids unguarded.
+ */
+export function SkillChips({ ids, size = 20 }: { ids: string[]; size?: number }) {
+    const idx = useSkillIndex();
+    const known = ids.map((id) => ({ id, entry: idx.get(id) })).filter((x) => x.entry);
+    if (!known.length) return null;
+    return (
+        <Flex direction="column" gap={1} mt={1} minW={0}>
+            {known.map(({ id, entry }) => (
+                <Flex key={id} align="center" gap={2} minW={0}>
+                    <PluginAvatar plugin={entry!.pluginId} size={size} />
+                    <a
+                        href={skillHref(entry!.pluginId, id)}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="truncate text-[12px] text-[var(--ink-secondary)] hover:underline"
+                        title={entry!.name}
+                        onClick={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            window.open(e.currentTarget.href, "_blank", "noopener,noreferrer");
+                        }}
+                    >
+                        {entry!.name}
+                    </a>
+                </Flex>
+            ))}
+        </Flex>
+    );
 }
 
 /** Skill names when known, else the caller's fallback (legacy plugin label). */

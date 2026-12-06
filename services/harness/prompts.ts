@@ -85,19 +85,6 @@ export function applyVariables(text: string, vars: Record<string, string | undef
   return text.replace(/\{\{\s*([a-z_]+)\s*\}\}/gi, (whole, key: string) => vars[key.toLowerCase()] ?? whole);
 }
 
-/** Data tools that only return text — nothing for the plot reference to promise. */
-export const TEXT_TOOLS = new Set([
-  "web_search", "web_read",
-  "search", "quote", "quoteSummary", "options", "screener", "trendingSymbols",
-  "recommendationsBySymbol", "insights", "fundamentalsTimeSeries",
-]);
-
-/** True when at least one data tool can return series for the plot reference. */
-export function hasSeriesTool(toolNames: Iterable<string>): boolean {
-  for (const n of toolNames) if (!TEXT_TOOLS.has(n)) return true;
-  return false;
-}
-
 /** Date lives per-turn (never in the static system prompt — cache killer). */
 export function datedPrompt(text: string): string {
   return `Today's date: ${new Date().toISOString().slice(0, 10)}\n\n${text}`;

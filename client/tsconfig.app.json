@@ -26,7 +26,8 @@
     "noUncheckedSideEffectImports": true,
 
     "paths": {
-      "@/*": ["./src/*"]
+      "@/*": ["./src/*"],
+      "@harness/*": ["../services/harness/*"]
     }
 
   },

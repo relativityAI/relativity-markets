@@ -3,7 +3,7 @@
  *
  * One mapper per run. Feed it every `agent.stream(..., { streamMode:
  * "updates" })` chunk; it emits the same event vocabulary the old harness
- * produced (thought / tool_call / tool_result / canvas_block), so the SSE
+ * produced (thought / tool_call / tool_result), so the SSE
  * hub, the persisted trace, and every client timeline keep working unchanged.
  *
  * Interrupt chunks (human-in-the-loop) surface as a phase event naming the
@@ -11,7 +11,7 @@
  * flow; the trace only narrates it.
  */
 
-import { AIMessage, ToolMessage } from "@langchain/core/messages";
+import { AIMessage, HumanMessage, ToolMessage } from "@langchain/core/messages";
 import type { TraceEvent } from "./types.js";
 export type { TraceEvent };
 
@@ -20,16 +20,19 @@ export interface RunStats {
   /** Output tokens (budget currency). */
   tokens: number;
   inputTokens: number;
-  /** Highest single-step input. */
+  /** Highest single-step input — the model's live context size. */
   peakInput: number;
   toolCalls: number;
+  userMessages: number;
 }
 
 export class TraceMapper {
   readonly events: TraceEvent[] = [];
   private readonly pending = new Map<string, { tool: string; t0: number; args: unknown }>();
   private lastThoughtText = "";
-  stats: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0 };
+  /** The LAST AIMessage had no text and no tool calls — a silent model death. */
+  endedEmpty = false;
+  stats: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
 
   constructor(private readonly emit: (e: TraceEvent) => void) {}
 
@@ -66,6 +69,7 @@ export class TraceMapper {
       if (!Array.isArray(messages)) continue;
       for (const message of messages) {
         if (message instanceof AIMessage) this.aiMessage(message);
+        else if (message instanceof HumanMessage) this.stats.userMessages += 1;
         else if (message instanceof ToolMessage) this.toolMessage(message);
       }
     }
@@ -83,17 +87,30 @@ export class TraceMapper {
     }
     this.usageWatch();
     const text = typeof msg.content === "string" ? msg.content.trim() : textFromBlocks(msg.content);
+    const calls = (msg.tool_calls ?? []).filter((call) => call?.id && call?.name);
+    // An AIMessage with no text and no tool calls is a SILENT model death —
+    // the loop ends here without a word. Remember it so the run's terminal
+    // reason can name what actually happened, and narrate the hidden
+    // reasoning that consumed the reply.
+    if (!text && calls.length === 0) {
+      this.endedEmpty = true;
+      const reasoning = (msg.additional_kwargs as { reasoning_content?: unknown } | undefined)?.reasoning_content;
+      if (typeof reasoning === "string" && reasoning.trim()) {
+        this.push({ type: "thought", text: reasoning.trim().slice(0, 4_000) });
+      }
+    } else {
+      this.endedEmpty = false;
+    }
     if (text && text !== this.lastThoughtText) {
       this.lastThoughtText = text;
       this.push({ type: "thought", text: text.slice(0, 4_000) });
     }
-    for (const call of msg.tool_calls ?? []) {
+    for (const call of calls) {
       if (!call?.id || !call?.name) continue;
       this.pending.set(call.id, { tool: call.name, t0: Date.now(), args: call.args });
       this.stats.toolCalls += 1;
       this.push({ type: "tool_call", tool: call.name, toolCallId: call.id, args: call.args });
-    }
-  }
+    }  }
 
   private toolMessage(msg: ToolMessage): void {
     const call = this.pending.get(msg.tool_call_id);
@@ -115,22 +132,6 @@ export class TraceMapper {
       durationMs,
       ...(status === "error" ? { summary: friendlyToolError(result) } : {}),
     });
-    // report_write lands sections on the canvas — same event vocabulary the
-    // old canvas engine emitted so both read identically on a timeline.
-    if (tool === "report_write" && status === "ok" && (result as any)?.added > 0) {
-      const r = result as { added: number; rejected?: unknown[]; salvaged?: number };
-      const parts = [`${r.added} section${r.added === 1 ? "" : "s"}`];
-      if (r.salvaged) parts.push(`${r.salvaged} repaired to meet the contract`);
-      if (r.rejected?.length) parts.push(`${r.rejected.length} rejected`);
-      this.push({
-        type: "canvas_block",
-        taskId: tool,
-        taskTitle: "report section",
-        status: "done",
-        sectionCount: r.added,
-        summary: parts.join(" · "),
-      });
-    }
   }
 
   private push(e: TraceEvent): void {
@@ -138,19 +139,14 @@ export class TraceMapper {
     this.emit(e);
   }
 
-  // ── live token burn (milestones, not spam) ────────────────────────────────
+  // ── live token burn (silent meter rows only) ─────────────────────────────
 
-  private usageMilestone = 0;
   private usageStepsRow = 0;
-  private pressureFired = false;
 
-  /** One silent usage row per model round (the live gauges read the latest),
-   *  plus the visible ⚡ burn log every 250K cumulative input tokens; first
-   *  time a single call's context crosses ~100K → a pressure warning. The
-   *  final tally row is appended by the API layer. */
+  /** One silent usage row per model round (the live gauges read the latest).
+   *  The final tally row is appended by the API layer. */
   private usageWatch(): void {
-    const STEP = 250_000;
-    // Per-round row — silent (no feed line), keeps "9/15 rounds" honest.
+    // Per-round row — silent (no feed line), keeps the gauges honest.
     if (this.stats.steps > this.usageStepsRow) {
       this.usageStepsRow = this.stats.steps;
       this.push({
@@ -161,20 +157,7 @@ export class TraceMapper {
         peakInput: this.stats.peakInput,
         steps: this.stats.steps,
         toolCalls: this.stats.toolCalls,
-      });
-    }
-    while (this.stats.inputTokens >= (this.usageMilestone + 1) * STEP) {
-      this.usageMilestone += 1;
-      this.push({
-        type: "log",
-        text: `⚡ Token burn: ${Math.round(this.stats.inputTokens / 1000)}K input tokens used so far (peak context ${Math.round(this.stats.peakInput / 1000)}K across ${this.stats.steps} model calls, ${this.stats.toolCalls} tool calls). Big tool results are digested; keep calls batched and go write once you have enough evidence.`,
-      });
-    }
-    if (!this.pressureFired && this.stats.peakInput >= 100_000) {
-      this.pressureFired = true;
-      this.push({
-        type: "log",
-        text: `🧠 Context pressure: a model call just carried ~${Math.round(this.stats.peakInput / 1000)}K tokens — old tool results are now being cleared from context. Your evidence receipts stay on disk (/evidence/…) and in the workspace; re-read a slice with read_file only if you truly need it.`,
+        userMessages: this.stats.userMessages,
       });
     }
   }
@@ -216,7 +199,6 @@ export type TraceEventType =
   | "log"
   | "phase"
   | "kb"
-  | "canvas_block"
   | "usage"
   | "budget";
 

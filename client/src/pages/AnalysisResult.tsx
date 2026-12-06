@@ -22,14 +22,13 @@ import { Download, TriangleAlert, ArrowUpRight, Square } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 import { ReportBlockRenderer } from "../components/builder/ReportBlockRenderer";
-import { ReportDocumentRenderer } from "../components/report/ReportDocumentRenderer";
+import { ReportMarkdown } from "../components/report/ReportMarkdown";
 import { AgentStatus } from "@/components/assistant-ui/elements/agent-status";
 import type { TraceSpan } from "@/components/assistant-ui/elements/trace-waterfall";
 import { CostMeter, type CostLine } from "@/components/assistant-ui/elements/cost-meter";
 import { ToolTimeline } from "@/components/assistant-ui/elements/tool-timeline";
 import type { LucideIcon } from "lucide-react";
 import { formatTokenCount } from "@/components/assistant-ui/utils/tokens";
-import type { ReportDocument } from "@/lib/reportContract";
 
 import SkillResultCard from "./sections/SkillResultCard";
 import { useSkillLibrary } from "@/lib/skillLibrary";
@@ -41,6 +40,7 @@ import {
     insufficientCoverage,
     reportVerdictWord,
     verdictForScore,
+    verdictPending,
     verdictWordFor,
 } from "@/lib/analysisFormat";
 
@@ -392,7 +392,10 @@ export default function AnalysisResult() {
                     if (data) {
                         setAnalysis(data);
                         const s = (data.status || "").toLowerCase();
-                        if (s === "pending" || s === "running" || s === "processing") {
+                        // Keep polling while the run is live — and for the
+                        // seconds a finished agent run waits on its background
+                        // grade (verdictPending self-expires, so this stops).
+                        if (s === "pending" || s === "running" || s === "processing" || verdictPending(data)) {
                             fetchTimer.current = window.setTimeout(run, 3000);
                         }
                     } else {
@@ -427,7 +430,7 @@ export default function AnalysisResult() {
                 if (data) {
                     setAnalysis(data);
                     const s = (data.status || "").toLowerCase();
-                    if (s === "pending" || s === "running" || s === "processing")
+                    if (s === "pending" || s === "running" || s === "processing" || verdictPending(data))
                         fetchTimer.current = window.setTimeout(reload, 3000);
                 } else setError("Run not found");
             } catch {
@@ -598,12 +601,11 @@ export default function AnalysisResult() {
 
     if (!analysis) return null;
 
-    // Harness runs (and any live run, even before the first canvas snapshot)
-    // render the workspace-first view: agent workspace only while running,
-    // report only once the run is terminal. The legacy layout below is for
-    // completed skill-era rows — a canceled run is always harness-era, even
-    // if its final write hasn't landed yet.
-    if (isRunning || analysis.report_document || statusKey === "canceled" || statusKey === "cancelled") {
+    // Harness runs (and any live run, even before the first snapshot) render
+    // the workspace-first view. New-shape runs carry the agent's markdown file
+    // (a string, or {markdown, verdict}); legacy skill-era rows fall through.
+    const fileReport = typeof analysis.report === "string" || typeof analysis.report?.markdown === "string";
+    if (isRunning || analysis.report_document || fileReport || statusKey === "canceled" || statusKey === "cancelled") {
         return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} />;
     }
 
@@ -910,26 +912,25 @@ export default function AnalysisResult() {
                                 <SectionHeader label="Agent Reasoning" count={traceCount} />
                                 {isRunning ? (
                                     <AgentActivity
-                                        title={`Analyzing ${analysis.share_name || analysis.symbol || "…"} with ${runSkillName || runSubject}`}
-                                        subtitle="gathering data, searching, scoring"
+                                        title={`Analyzing ${analysis.share_name || analysis.symbol || "…"}`}
                                         streamUrl={`/analysis/${id}/stream`}
                                         steps={[]}
                                         agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
-                                        agentLabel={runSkillName || undefined}
                                         agentHref={runSkillLink}
+                                        skillIds={runSkillIdList}
                                         startedAt={analysis.created_at ? +new Date(analysis.created_at) : undefined}
                                         active
                                         maxHeight={480}
                                     />
                                 ) : (
                                     <AgentActivity
-                                        title={`Reasoning history — ${analysis.share_name || analysis.symbol || "…"} with ${runSkillName || runSubject}`}
+                                        title={`Reasoning history — ${analysis.share_name || analysis.symbol || "…"}`}
                                         subtitle="full tool and thought trace"
                                         events={analysis.trace || []}
                                         steps={[]}
                                         agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
-                                        agentLabel={runSkillName || undefined}
                                         agentHref={runSkillLink}
+                                        skillIds={runSkillIdList}
                                         active={false}
                                         maxHeight={480}
                                     />
@@ -1172,13 +1173,14 @@ function IdDot() {
 }
 
 function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void> }) {
-    // The canvas snapshot is the document of record while a run is live; a row
-    // whose canvas never flushed (a retry, or an older harness) only carries
-    // `report` — render that instead of an empty hero.
-    const doc = (run.report_document ??
-        (typeof run.report?.schema === "string" && run.report.schema.startsWith("relativity/report")
+    // The report is the agent's file: a markdown string, or {markdown, verdict}
+    // once grading lands. Old typed-document rows no longer render.
+    const reportMarkdown =
+        typeof run.report === "string"
             ? run.report
-            : null)) as ReportDocument | null;
+            : typeof run.report?.markdown === "string"
+              ? run.report.markdown
+              : null;
     // The run's skill(s) — the name shown and linked, not the plugin.
     const skillIdx = useSkillIndex();
     const skillIds = runSkillIds(run);
@@ -1202,10 +1204,12 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
     // The harness grade leads — report.verdict from whichever copy of the
     // report actually holds it (grading lands after the report is saved).
     // The score-derived word is last resort only: agent-era rows never get a
-    // total_score, so on its own it always reads "Unscored".
+    // total_score, so on its own it always reads "Unscored". In the seconds
+    // before the grade lands, show the spinner instead of that word.
+    const grading = verdictPending(run);
     const verdictWord = verdictWordFor(run);
     const verdictInk = verdictForScore(VERDICT_BAND_EXAMPLE[verdictWord] ?? null).color;
-    const ticker = String(doc?.symbol || run.symbol || "");
+    const ticker = String(run.symbol || "");
     const stockName = String(run.share_name || ticker);
     // Identity line above the logo: human-readable run date + duration.
     const runAt = run.started_at || run.created_at || null;
@@ -1421,14 +1425,6 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
 
                     {/* ── Report ── */}
                     <Tabs.Content value="report">
-                        {drafting && (
-                            <Box mt={4}>
-                                <Callout tone="info" title="Report is being written">
-                                    Sections land on the report as the agent composes them. The remaining sections appear
-                                    when they are ready — nothing is lost if the run stops early.
-                                </Callout>
-                            </Box>
-                        )}
                         {(failed || canceled) && (
                             <Text mt={4} fontSize="13px" color="var(--ink-secondary)">
                                 {canceled
@@ -1438,7 +1434,7 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                         )}
                         {/* Identity line above the logo: ticker ● company name ●
                             run date ● duration — dots are real circles, not ·. */}
-                        {doc && (
+                        {reportMarkdown && (
                             <Box mt={6} mb={9}>
                                 <Flex align="center" gap={2} mb={3} minW={0} flexWrap="nowrap">
                                     <Box
@@ -1532,16 +1528,20 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                         fontWeight={400}
                                         fontSize={{ base: "48px", md: "76px" }}
                                         lineHeight="0.95"
-                                        color={verdictInk}
+                                        color={grading ? "var(--ink-tertiary)" : verdictInk}
                                         minW={0}
                                     >
-                                        {verdictWord}
+                                        {grading ? (
+                                            <Spinner size="lg" color="var(--ink-tertiary)" />
+                                        ) : (
+                                            verdictWord
+                                        )}
                                     </Text>
                                 </Flex>
                             </Box>
                         )}
                         <Box mt={4}>
-                            {doc && <ReportDocumentRenderer document={doc} />}
+                            {<ReportMarkdown markdown={reportMarkdown} />}
                         </Box>
                     </Tabs.Content>
 
@@ -1550,12 +1550,13 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                         {hasTrace && (
                             <Box mt={4} mb={2}>
                                 <AgentActivity
-                                    title={`Analyzing ${run.share_name || run.symbol || "…"} with ${skillName || "plugin"}`}
-                                    subtitle={drafting ? "gathering data, searching, scoring" : "full tool and thought trace"}
+                                    title={`Analyzing ${run.share_name || run.symbol || "…"}`}
+                                    subtitle={drafting ? undefined : "full tool and thought trace"}
                                     events={run.trace || []}
                                     agent={run.plugin_ids?.[0] || run.agent_name || undefined}
-                                    agentLabel={skillName || undefined}
+                                    model={run.model}
                                     agentHref={skillLink}
+                                    skillIds={skillIds}
                                     startedAt={run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined}
                                     active={drafting}
                                     maxHeight={620}

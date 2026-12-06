@@ -819,7 +819,7 @@ type NewRunDraft = {
     pickedStock: { symbol: string; exchange?: string } | null;
     pickedGroup: GroupDetail | null;
     model: string;
-    // maxSteps/maxTokens deliberately NOT persisted — a stale budget from an
+    // maxSteps deliberately NOT persisted — a stale budget from an
     // old session silently ran runs at 15 rounds while the user believed the
     // 50 default applied (the 06:33 runs). Budget knobs start at the shipped
     // defaults every time; change them per run if you care.
@@ -882,7 +882,7 @@ export default function Analysis() {
     }, [status, startedAt]);
 
     // CLI parity: the run page passes the same flags as
-    // `cli.ts --real --symbol --model --max-steps --max-tokens`.
+    // `cli.ts --real --symbol --model --max-steps`.
     // Market is fixed to SEC (the CLI's --source default); the persona comes
     // from the server's seeded default agent — the CLI has no --agent either.
     const [config, setConfig] = useState(draft?.config ?? {
@@ -898,8 +898,7 @@ export default function Analysis() {
     const [model, setModel] = useState(draft?.model ?? "");
     const [availableModels, setAvailableModels] = useState<string[]>([]);
     const [modelError, setModelError] = useState<string | null>(null);
-    const [maxSteps, setMaxSteps] = useState("50");
-    const [maxTokens, setMaxTokens] = useState("5000000");
+    const [maxSteps, setMaxSteps] = useState("500");
     // Available plugins — the skill picker searches every plugin's skills.
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     // A failed fetch must not look like "no plugins yet".
@@ -1331,7 +1330,6 @@ export default function Analysis() {
                             skills: [skillId],
                             mcp_enabled: mcpEnabled,
                             max_steps: maxSteps ? Number(maxSteps) : undefined,
-                            max_tokens: maxTokens ? Number(maxTokens) : undefined,
                         });
                     }),
                 );
@@ -1359,7 +1357,6 @@ export default function Analysis() {
                 skills: selectedSkillIds,
                 mcp_enabled: mcpEnabled,
                 max_steps: maxSteps ? Number(maxSteps) : undefined,
-                max_tokens: maxTokens ? Number(maxTokens) : undefined,
             });
 
             if (result?.id) {
@@ -1400,7 +1397,6 @@ export default function Analysis() {
                                 skills: [skillId],
                                 model: model.trim() || undefined,
                                 max_steps: maxSteps ? Number(maxSteps) : undefined,
-                                max_tokens: maxTokens ? Number(maxTokens) : undefined,
                                 mcp_enabled: mcpEnabled,
                             },
                         });
@@ -1441,7 +1437,6 @@ export default function Analysis() {
                     skills: selectedSkillIds,
                     model: model.trim() || undefined,
                     max_steps: maxSteps ? Number(maxSteps) : undefined,
-                    max_tokens: maxTokens ? Number(maxTokens) : undefined,
                     mcp_enabled: mcpEnabled,
                 },
             });
@@ -1975,8 +1970,8 @@ export default function Analysis() {
                                 can't render the US-thousand separators. Digits
                                 only in state; commas are display sugar.
                                 "Steps" means model rounds (one turn of the LLM,
-                                which may fire several tool calls) — labeled
-                                honestly because the engine enforces rounds. */}
+                                which may fire several tool calls) — a runaway
+                                backstop, not a schedule. */}
                             <div className="grid gap-3 sm:grid-cols-2">
                                 <div>
                                     <FieldLabel>Max model rounds</FieldLabel>
@@ -1985,30 +1980,11 @@ export default function Analysis() {
                                         inputMode="numeric"
                                         value={maxSteps ? Number(maxSteps).toLocaleString("en-US") : ""}
                                         onChange={(e) => setMaxSteps(e.target.value.replace(/\D/g, ""))}
-                                        placeholder="50"
+                                        placeholder="500"
                                         aria-label="Max steps"
                                         data-testid="run-max-steps"
                                         className={FIELD_INPUT}
                                     />
-                                    <Text fontSize="11px" color="var(--ink-tertiary)" mt={1}>
-                                        One round = one model turn (it may call several tools). The last ~3 are reserved for writing.
-                                    </Text>
-                                </div>
-                                <div>
-                                    <FieldLabel>Max tokens</FieldLabel>
-                                    <Input
-                                        type="text"
-                                        inputMode="numeric"
-                                        value={maxTokens ? Number(maxTokens).toLocaleString("en-US") : ""}
-                                        onChange={(e) => setMaxTokens(e.target.value.replace(/\D/g, ""))}
-                                        placeholder="5,000,000"
-                                        aria-label="Max tokens"
-                                        data-testid="run-max-tokens"
-                                        className={FIELD_INPUT}
-                                    />
-                                    <Text fontSize="11px" color="var(--ink-tertiary)" mt={1}>
-                                        Input + output. When spent, the run switches to writing the report.
-                                    </Text>
                                 </div>
                             </div>
                         </FormRow>
@@ -2122,7 +2098,7 @@ export default function Analysis() {
                             </Box>
                             <AgentActivity
                                 title={`Analyzing ${config.shareName || config.share}`}
-                                subtitle={`${model} · gathering data, searching, scoring`}
+                                subtitle={model}
                                 streamUrl={`/analysis/${correlationId}/stream`}
                                 steps={steps}
                                 startedAt={startedAt}

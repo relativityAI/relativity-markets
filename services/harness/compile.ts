@@ -3,9 +3,9 @@
  * allowlist, the budget, and the selected system prompt.
  *
  * MULTI-SKILL (plugins): every requested skill resolves — a run carries all
- * skills of every selected plugin, pinned into the run (deepagents
- * pinnedSkills) and discovered from the mounted plugin sources. A profile
- * with no (resolvable) skills runs on the instructions doc alone.
+ * skills of every selected plugin, mounted on the filesystem for the agent to
+ * discover (progressive disclosure; nothing is pinned into the prompt). A
+ * profile with no (resolvable) skills runs on the instructions doc alone.
  */
 
 import { resolveSkill } from "./skills.js";

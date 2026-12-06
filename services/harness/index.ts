@@ -80,7 +80,6 @@ export {
   parseSkillMarkdown,
   fixSkillMarkdown,
   normalizeSkillFiles,
-  reportStructureOf,
   slugifySkillName,
   SPEC_NAME_RE,
   RELATIVITY_PLUGINS_DIR,
@@ -139,20 +138,9 @@ export {
   type TraceRowEvent,
 } from "./trace.js";
 
-// ── Report contract + stitch ────────────────────────────────────────────────
-export {
-  ReportCanvas,
-  validateComposed,
-  type CanvasEntry,
-} from "./report/canvas.js";
-export {
-  attachChartData,
-  renderFigures,
-  extractJson,
-} from "./report/builder.js";
+// ── Report ──────────────────────────────────────────────────────────────────
+export { renderFigures } from "./report/builder.js";
 export { gradeReport, reportDigest, VERDICTS, type Verdict } from "./report/verdict.js";
-export { sectionContractMarkdown, plotReferenceMarkdown } from "./report/reference.js";
-export { dumpMarkdown } from "./dump.js";
 export * from "./report/document.js";
 
 // ── Tools (domain toolset + sources wiring) ─────────────────────────────────

@@ -260,7 +260,7 @@ function smooth(pts: [number, number][]): string {
  * ponytail: constant-hold across true gaps; null-split paths if divergence matters.
  */
 function alignSeries(series: Series[]): { xs: number[]; xLabels: string[]; seriesLabels: string[]; data: number[][] } {
-  const used = series.filter((s) => s.points.length);
+  const used = series.filter((s) => Array.isArray(s.points) && s.points.length);
   const set = new Set<number>();
   for (const s of used) for (const p of s.points) set.add(p.t);
   const xs = [...set].sort((a, b) => a - b);
@@ -714,7 +714,7 @@ function pairedColumnsSvg(labels: string[], groups: { name: string; values: numb
     g.push(txt(padL - 8, Y(t) + 4, ylab(t), { anchor: "end", fill: C.dim }));
   }
   const bw = stepW * 0.44;
-  labels.forEach((lab, i) => {
+  labels.forEach((_lab, i) => {
     const cx = padL + i * stepW + stepW / 2;
     const pv = primary.values[i];
     if (Number.isFinite(pv)) {
@@ -907,7 +907,7 @@ function matrixSvg(spec: ChartSpec, o: FigureOpts): string | null {
   // column classes: 0 = row label, string cells = group cols, numbers = heat
   const heatIdx: number[] = [];
   let groupIdx: number[] = [];
-  cols.forEach((c, i) => {
+  cols.forEach((_c, i) => {
     if (i === 0) return;
     const anyNum = rows.some((r) => typeof r[i] === "number" && Number.isFinite(r[i] as number));
     if (anyNum) heatIdx.push(i);
@@ -1042,7 +1042,7 @@ function statSparkSvg(spec: ChartSpec, o: FigureOpts): string | null {
   const label = spec.categories?.[0] ?? "";
   const sub = spec.categories?.[1] ?? "";
   const spark = (spec.series ?? [])
-    .filter((s) => s.points.length)
+    .filter((s) => Array.isArray(s.points) && s.points.length)
     .flatMap((s) => s.points.map((p) => p.v))
     .filter(Number.isFinite);
   const w = o.w ?? 360;
@@ -1093,7 +1093,7 @@ function renderKind(spec: ChartSpec, o: FigureOpts): string | null {
   if (spec.kind === "stat-spark") return statSparkSvg(spec, o);
   if (spec.kind === "table") return tableSvg(spec, o);
   if (spec.kind === "matrix") return matrixSvg(spec, o);
-  const series = (spec.series ?? []).filter((s) => s.points.length);
+  const series = (spec.series ?? []).filter((s) => Array.isArray(s.points) && s.points.length);
   if (spec.kind === "candle") return series.length ? candleSvg(series, o) : null;
   if ((spec.groups?.length ?? 0) >= 2 && spec.categories?.length) {
     const groups = spec.groups!;
@@ -1133,7 +1133,7 @@ export function figureCsv(spec: ChartSpec): string {
       .map((row) => row.map(q).join(","))
       .join("\n");
   }
-  const series = (spec.series ?? []).filter((s) => s.points.length);
+  const series = (spec.series ?? []).filter((s) => Array.isArray(s.points) && s.points.length);
   if (!series.length) return "";
   const set = new Set<number>();
   for (const s of series) for (const p of s.points) set.add(p.t);

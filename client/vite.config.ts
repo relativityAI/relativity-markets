@@ -7,7 +7,11 @@ export default defineConfig({
     plugins: [react(), tailwindcss()],
     resolve: {
         alias: {
-            "@": path.resolve(__dirname, "src")
+            "@": path.resolve(__dirname, "src"),
+            // The harness's figure-kit (Almanac SVG builders, hover layer) is
+            // pure string code with no node deps — the report view reuses it
+            // directly instead of duplicating 1,100 lines.
+            "@harness": path.resolve(__dirname, "../services/harness")
         }
     },
     server: {

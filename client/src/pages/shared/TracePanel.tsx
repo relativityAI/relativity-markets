@@ -26,7 +26,7 @@ export interface TraceEvent {
     /** Pipeline phase for grouping (run | assemble). */
     phase?: string;
     /** usage event — the run's final LLM token tally (harness runs). */
-    value?: { tokens_in?: number; tokens_out?: number; peak_input?: number; tool_calls?: number; steps?: number; max_steps?: number; max_tokens?: number };
+    value?: { tokens_in?: number; tokens_out?: number; peak_input?: number; tool_calls?: number; steps?: number; max_steps?: number };
 }
 
 type Segment =

@@ -11,6 +11,7 @@ import { ChatOpenAI } from "@langchain/openai";
 import { ChatAnthropic } from "@langchain/anthropic";
 import { ChatGoogle } from "@langchain/google";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
+import { modelLimits } from "./model-limits.js";
 import {
   providerFor,
   modelNameFor,
@@ -31,11 +32,10 @@ import {
 const opencodeSessionId = process.env.OPENCODE_SESSION_ID || `ses_${randomUUID()}`;
 
 /**
- * Per-call output cap for the gateway. Unset max_tokens falls back to the
- * provider's small default (~4k for deepseek) — on run eab86620 a reasoning
- * turn burned 2.3k thinking tokens and the final report_write call was cut
- * off mid-JSON, which silently ended the run with zero sections. 8k gives
- * reasoning + one full tool call room to land.
+ * Fallback per-call output cap for the gateway when the model has no
+ * catalog entry. Cataloged models (config/models.yaml `max_output`) get
+ * their REAL limit — an 8K cap truncated a deepseek reasoning turn
+ * mid-thought, which silently ended the run with an empty reply.
  */
 const OPENCODE_MAX_OUTPUT_TOKENS = 8_192;
 
@@ -86,7 +86,7 @@ export function buildModel(modelId: string, keys: LlmKeys, apiKey?: string, temp
       return new ChatOpenAI({
         model: name,
         temperature,
-        maxTokens: maxTokens ?? OPENCODE_MAX_OUTPUT_TOKENS,
+        maxTokens: maxTokens ?? modelLimits(modelId)?.maxOutput ?? OPENCODE_MAX_OUTPUT_TOKENS,
         configuration: openCodeConfiguration(key!),
       });
     case "gemini":

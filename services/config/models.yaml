@@ -6,23 +6,32 @@
 # Every provider needs an API key added in Settings. With no keys at all the
 # dropdown is empty. Model IDs below were checked against the provider docs /
 # public catalogs (Nov 2026).
+#
+# context_limit / max_output — REAL per-model token limits, read by the run
+# engine (summarizer trigger, output cap) and the UI's context meter. Fill
+# them from provider docs; a model without them falls back to conservative
+# defaults. Do not guess numbers — a wrong limit lies to the user.
 models:
   # ── Google AI Studio (Gemini) — key from Settings ──
   - id: "gemini/gemini-3.5-flash-lite"
+    context_limit: 1000000
     provider: google
     name: "Gemini 3.5 Flash-Lite (fastest)"
     priority: 1
   - id: "gemini/gemini-3.8-flash"
+    context_limit: 1000000
     provider: google
     name: "Gemini 3.8 Flash"
     priority: 2
 
   # ── Groq — key from Settings ──
   - id: "groq/openai/gpt-oss-120b"
+    context_limit: 131072
     provider: groq
     name: "GPT-OSS 120B (Groq)"
     priority: 3
   - id: "groq/openai/gpt-oss-20b"
+    context_limit: 131072
     provider: groq
     name: "GPT-OSS 20B (Groq)"
     priority: 4
@@ -90,6 +99,7 @@ models:
 
   # ── Cerebras — key from Settings ──
   - id: "cerebras/gpt-oss-120b"
+    context_limit: 131072
     provider: cerebras
     name: "GPT-OSS 120B (Cerebras)"
     priority: 19
@@ -182,6 +192,8 @@ models:
 
   # ── OpenCode Go — key from Settings (opencode.ai/auth → Console → API keys) ──
   - id: "opencode/deepseek-v4.1-flash"
+    context_limit: 1000000
+    max_output: 393216
     provider: opencode
     name: "DeepSeek V4.1 Flash (OpenCode)"
     priority: 39

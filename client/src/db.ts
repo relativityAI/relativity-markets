@@ -52,7 +52,6 @@ export type PayloadSpec =
           model?: string | null;
           system_prompt?: string | null;
           max_steps?: number | null;
-          max_tokens?: number | null;
           /** Per-run MCP allowlist (server names), same as a single run. */
           mcp_enabled?: string[];
       }
@@ -476,7 +475,6 @@ export const AnalysisService = {
         /** Per-run MCP allowlist (server names); omitted = all configured. */
         mcp_enabled?: string[];
         max_steps?: number;
-        max_tokens?: number;
         /** Named system prompt (agent.yaml prompts.<name>); omitted = default. */
         system_prompt?: string;
     }) {

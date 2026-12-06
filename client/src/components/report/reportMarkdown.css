@@ -1,0 +1,34 @@
+/* Report file rendering (.report-md) — typography comes from .skill-md
+   (console.css); these are the report-file extras: tables, SVG plots, colored
+   spans, wide media. */
+.report-md table {
+  border-collapse: collapse;
+  margin: 0.8em 0;
+  font-size: 0.95em;
+  max-width: 100%;
+}
+.report-md th,
+.report-md td {
+  border-bottom: 1px solid var(--hairline);
+  padding: 0.4em 0.8em;
+  text-align: left;
+  vertical-align: top;
+}
+.report-md th {
+  color: var(--ink-primary);
+  font-weight: 400;
+}
+.report-md svg {
+  max-width: 100%;
+  height: auto;
+  display: block;
+  margin: 0.9em 0;
+}
+.report-md img {
+  max-width: 100%;
+}
+.report-md a {
+  color: var(--signal-live);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}

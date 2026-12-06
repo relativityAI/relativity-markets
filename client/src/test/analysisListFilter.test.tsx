@@ -85,53 +85,24 @@ describe("analysis list stock deep link", () => {
     expect(await screen.findByText("Other Corp")).toBeTruthy();
   });
 
-  it("defers the delete 30s with an Undo that restores the row (deleteAnalysis not called yet)", async () => {
+  it("deletes immediately on confirm: deleteAnalysis fires now, no Undo toast", async () => {
     renderList("/analysis-list");
     const link = await screen.findByRole("link", { name: "Exide Industries Limited" });
     fireEvent.click(within(link.closest("tr")!).getByRole("button", { name: "Delete run" }));
     await screen.findByRole("dialog");
-
-    vi.useFakeTimers();
     fireEvent.click(screen.getByRole("button", { name: "Delete" })); // confirm
+    await act(async () => {}); // flush the async delete
 
-    // Optimistically removed; the request is still deferred.
-    expect(screen.getByText("1 run")).toBeTruthy();
-    expect(vi.mocked(AnalysisService.deleteAnalysis)).not.toHaveBeenCalled();
-    expect(toastCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: "Run deleted",
-        duration: 30000,
-        type: "info",
-        action: expect.objectContaining({ label: "Undo" }),
-      })
-    );
-
-    // Undo cancels the timer and refetches — row back, delete never sent.
-    const toast = toastCreate.mock.calls.at(-1)![0] as { action: { onClick: () => void } };
-    await act(async () => {
-      toast.action.onClick();
-      await vi.advanceTimersByTimeAsync(0);
-    });
-    expect(screen.getAllByText("2 runs").length).toBeGreaterThan(0);
-    expect(vi.mocked(AnalysisService.deleteAnalysis)).not.toHaveBeenCalled();
-
-    // The cancelled timer must not fire later either.
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
-    expect(vi.mocked(AnalysisService.deleteAnalysis)).not.toHaveBeenCalled();
-
-    // A second confirm defers again — the request fires when the timer elapses.
-    const link2 = screen.getByRole("link", { name: "Exide Industries Limited" });
-    fireEvent.click(within(link2.closest("tr")!).getByRole("button", { name: "Delete run" }));
-    fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Delete" }));
-    expect(screen.queryByText("2 runs")).toBeNull();
-    expect(vi.mocked(AnalysisService.deleteAnalysis)).not.toHaveBeenCalled();
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30_000);
-    });
-    expect(vi.mocked(AnalysisService.deleteAnalysis)).toHaveBeenCalledTimes(1);
+    // The request goes out right away — the old 30s client-side deferral lost
+    // the timer on reload, so the row came back and nothing was deleted.
     expect(vi.mocked(AnalysisService.deleteAnalysis)).toHaveBeenCalledWith("r1");
+    expect(toastCreate).toHaveBeenCalledWith(
+      expect.objectContaining({ title: "Run deleted", type: "info" })
+    );
+    // No Undo action on the toast — the run is gone server-side for real.
+    const toast = toastCreate.mock.calls.find(
+      (c) => (c[0] as { title?: string }).title === "Run deleted",
+    )![0] as { action?: unknown };
+    expect(toast.action).toBeUndefined();
   });
 });

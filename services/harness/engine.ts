@@ -1,33 +1,32 @@
 /**
- * The engine — deepagents IS the harness now.
+ * The engine — deepagents IS the harness.
  *
  * One `createDeepAgent` per run: the agent researches AND writes via its own
  * loop — domain tools, native filesystem (per-run dir on disk), skills by
- * progressive disclosure (pinned for the run), planning via write_todos, and
- * human-in-the-loop interrupts from the agent definition. The old plan/
- * canvas/loop choreography is gone; what survives is the CONTRACT this
- * module keeps: RunOptions in, RunResult out (status/document/errors/trace/
- * budgetUsed/verdict/workspace), with the exact TraceEvent vocabulary the
- * client timeline already renders.
+ * progressive disclosure (mounted routes), planning via write_todos, and
+ * human-in-the-loop interrupts. The harness keeps the agent ALIVE (context
+ * hygiene, errors-as-results) and never PUSHES it: no write modes, no budget
+ * nagging, no output gates.
  *
- * Report assembly is a plain stitch, exactly as before: the agent's
- * `report_write` calls land schema-validated sections on the ReportCanvas;
- * attachChartData + renderFigures finish the document.
+ * The report is a FILE: the agent writes `report.md` in its workspace with its
+ * own file tools — advanced markdown with HTML and inline SVG. The engine
+ * reads it at run end (and periodically mid-run for the live preview).
  */
 
 import { join } from "node:path";
 import { mkdirSync, readFileSync, readdirSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { createDeepAgent, FilesystemBackend, CompositeBackend, LocalShellBackend } from "deepagents";
-import { createMiddleware, todoListMiddleware, contextEditingMiddleware, ClearToolUsesEdit, summarizationMiddleware } from "langchain";
+import { createMiddleware, todoListMiddleware, summarizationMiddleware } from "langchain";
 import { Command } from "@langchain/langgraph";
-import type { BaseLanguageModel } from "@langchain/core/language_models/base";
+import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { StructuredTool } from "@langchain/core/tools";
 import { HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { promptDoc, shouldSaveWorkspace } from "./config.js";
-import { applyVariables, datedPrompt, hasSeriesTool, type SystemPrompt } from "./prompts.js";
-import { sectionContractMarkdown, plotReferenceMarkdown } from "./report/reference.js";
-import { reportStructureOf, type HarnessSkill } from "./skills.js";
+import { datedPrompt, type SystemPrompt } from "./prompts.js";
+import { modelLimits } from "./model-limits.js";
 import { pluginSkillsDir, stagePluginTools } from "./plugins.js";
+import { wrapUntrusted } from "./tools/index.js";
+import type { HarnessSkill } from "./skills.js";
 import type { InterruptOn } from "./store.js";
 import type { Budget, TraceEvent } from "./types.js";
 import { friendlyError } from "./types.js";
@@ -37,20 +36,9 @@ import { langfuseCallbacks, bootTracing, getLangfuseHandlers } from "./tracing.j
 // only reads the handler list.
 export { bootTracing } from "./tracing.js";
 import { getCheckpointer } from "./checkpointer.js";
-import { ReportCanvas, validateComposed } from "./report/canvas.js";
-import { createRoundBudgetMiddleware, type RoundBudgetState } from "./round-budget.js";
-import { extractSources } from "./report/sources.js";
-import { reportWriteTool } from "./tools/report-write.js";
-import { wrapUntrusted } from "./tools/index.js";
-import { allBlocks, countCharts, sectionHeadings, type ReportDocument, type Source } from "./report/document.js";
-import { attachChartData, renderFigures } from "./report/builder.js";
-import { getPriceHistory } from "./marketdata.js";
-import { gradeReport, reportDigest, type Verdict } from "./report/verdict.js";
-import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 
 /** What a run needs to know about its profile: a display name and the
- *  optional human-in-the-loop gates. (Agents as a concept are gone; this is
- *  the structural remnant RunOptions keeps for naming + HITL.) */
+ *  optional human-in-the-loop gates. */
 export interface RunProfile {
   name: string;
   interruptOn?: InterruptOn;
@@ -60,12 +48,15 @@ export interface RunOptions {
   runId: string;
   userId: string;
   model: BaseChatModel;
+  /** Catalog id of the model ("opencode/deepseek-v4.1-flash") — looks up the
+   *  model's real context/output limits. Falls back to the instance's
+   *  provider-local name when absent. */
+  modelId?: string;
   agent: RunProfile;
   /** Selected plugins — their skills dirs are the deepagents skill sources. */
   pluginIds: string[];
-  /** Resolved skills (all skills of the selected plugins) — discovered by the
-   *  SkillsMiddleware from the mounted sources; report structures pinned in
-   *  the system prompt. */
+  /** Resolved skills — mounted on the filesystem; the agent discovers them
+   *  (progressive disclosure), nothing is pinned into the prompt. */
   skills: HarnessSkill[];
   /** Tool allowlist (empty = all). */
   allowedTools: string[];
@@ -78,14 +69,14 @@ export interface RunOptions {
   source: string;
   prompt: string;
   budget: Budget;
-  /** Grade the verdict AFTER the stitch (default true). API passes false and grades later. */
-  grade?: boolean;
   /** Previous run's workspace snapshot — restored into the run dir first. */
   initialWorkspace?: Record<string, string>;
   saveWorkspace?: boolean;
   onEvent?: (event: TraceEvent) => void;
-  /** Fires after every report_write with the live document (caller throttles). */
-  onCanvas?: (canvas: ReportCanvas) => void;
+  /** Fires when the agent's report file changes (caller throttles). */
+  onReport?: (markdown: string) => void;
+  /** Live-preview poll interval in ms (tests shrink it). */
+  reportEveryMs?: number;
   /** Fires once at run end with the compacted workspace snapshot. */
   onWorkspace?: (snapshot: Record<string, string>) => void;
   abortSignal?: AbortSignal;
@@ -95,13 +86,11 @@ export type RunStatus = "completed" | "partial" | "failed";
 
 export interface RunResult {
   status: RunStatus;
-  document: ReportDocument;
+  /** The agent's report — the raw markdown of workspace/report.md. */
+  report: string;
   errors: string[];
   trace: TraceEvent[];
   budgetUsed: RunStats;
-  canvas: ReportCanvas;
-  rejectedSections: number;
-  verdict: Verdict | null;
   workspace: Record<string, string>;
   workspaceFull?: Record<string, string>;
   /** Set when the run ended on a human-in-the-loop interrupt. */
@@ -110,21 +99,26 @@ export interface RunResult {
 
 // ── Run filesystem ──────────────────────────────────────────────────────────
 
-/**
- * The write-the-report nudge — appended as a fresh user message when a run
- * ended cleanly with ZERO sections on the canvas. Run eab86620 died exactly
- * here: the final report_write call was truncated mid-JSON, LangGraph saw no
- * tool call, and the stream closed "normally" with nothing stitched.
- */
-const RESUME_NUDGE =
-  "You reached the end of the run without writing any report sections. Do NOT gather more evidence. " +
-  "Write the report NOW: call report_write once per section — one section per call, small calls " +
-  "complete while one giant call gets cut off — using only the evidence already in this " +
-  "conversation and the workspace. If a planned section has no evidence, write it with what you " +
-  "have and state what is missing.";
+/** The report is this file in the run workspace, written by the agent itself. */
+export const REPORT_FILE = "report.md";
+
+/** User-initiated continue: no forced mode, just "carry on, finish the report". */
+const CONTINUE_NUDGE =
+  "Continue your run. If research is still needed, do it — then write/finish the " +
+  "report at report.md in your workspace with your file tools, following the report " +
+  "format in your instructions.";
 
 export function runWorkspaceDir(runId: string): string {
   return join(process.cwd(), "data", "runs", runId, "workspace");
+}
+
+/** The report markdown as it stands on disk; "" when absent/unreadable. */
+export function readReport(workspaceDir: string): string {
+  try {
+    return readFileSync(join(workspaceDir, REPORT_FILE), "utf8");
+  } catch {
+    return "";
+  }
 }
 
 const SPILL_THRESHOLD = 16_000;
@@ -172,86 +166,18 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
 // ── deepagent assembly (shared by run + resume) ─────────────────────────────
 
 /**
- * Evidence boundary — the context diet, at the only chokepoint every tool
- * result passes through. A result over the threshold is stored VERBATIM as a
- * receipt file in the run workspace (/evidence/eN.json) and attached to the
- * ToolMessage as `artifact` (never sent to the model); the in-context copy
- * the model sees is a short digest with a pointer. The model keeps
- * conclusions, the harness keeps receipts: trace mining (sources, chart
- * tokens) still reads the full payload via the artifact, and the agent can
- * re-read a slice with read_file instead of re-fetching.
- *
- * This is the structural fix for replay bloat — a 20K-char web page fetched
- * at step 10 no longer rides every later model call. The LangChain
- * context-editing middleware below is the second layer: once context still
- * grows past 40K, older tool results (now small digests or receipts) clear
- * with a placeholder, keeping the last few for continuity.
+ * Summarization backstop — when the transcript grows past ~80% of the
+ * SELECTED MODEL's real context window (config/models.yaml), the oldest
+ * messages compress into one summary with the run's own model. Unknown
+ * models keep the old conservative 80K trigger.
  */
-const EVIDENCE_THRESHOLD = 4_000; // chars — below this the model sees everything
-const EVIDENCE_KEEP = 2_600; // head chars the model sees of a big result
-
-function createEvidenceGuard(workspaceDir: string, emit?: (e: TraceEvent) => void) {
-  const evidenceDir = join(workspaceDir, "evidence");
-  let n = 0;
-  return createMiddleware({
-    name: "EvidenceGuard",
-    wrapToolCall: async (request, handler) => {
-      const result = await handler(request);
-      if (!(result instanceof ToolMessage) || result.status === "error") return result;
-      const full = typeof result.content === "string" ? result.content : JSON.stringify(result.content);
-      if (full.length <= EVIDENCE_THRESHOLD) return result;
-      const id = `e${++n}`;
-      try {
-        mkdirSync(evidenceDir, { recursive: true });
-        writeFileSync(join(evidenceDir, `${id}.json`), full);
-      } catch {
-        return result; // no receipt possible — better to keep the full copy than lose data
-      }
-      const digest =
-        full.slice(0, EVIDENCE_KEEP) +
-        `\n\n📦 [Result too big for context — ${full.length.toLocaleString()} chars total. The FULL result is saved at /evidence/${id}.json — use read_file (offset/limit) for more. Don't re-fetch this data.]`;
-      emit?.({ type: "log", text: `📦 Evidence: ${request.toolCall?.name ?? "tool"} result (${full.length.toLocaleString()} chars) stored as /evidence/${id}.json — the model received a ${EVIDENCE_KEEP.toLocaleString()}-char digest.` });
-      return new ToolMessage({
-        content: digest,
-        tool_call_id: result.tool_call_id,
-        name: result.name,
-        status: result.status,
-        // The receipt rides along — never sent to the model, the harness reads it.
-        artifact: full,
-      } as never);
-    },
-  });
-}
-
-/**
- * Context editing (LangChain's model-agnostic version of Anthropic's
- * clear_tool_uses): past the trigger, older tool results are replaced with a
- * placeholder, keeping the most recent few. Excluded: report_write (canvas
- * confirmations) and write_todos (plan state) — both are tiny and load-bearing.
- * Defense-in-depth behind the evidence guard above.
- */
-function createContextEditingMiddleware() {
-  return contextEditingMiddleware({
-    edits: [
-      new ClearToolUsesEdit({
-        trigger: { tokens: 40_000 },
-        keep: { messages: 4 },
-        excludeTools: ["report_write", "write_todos"],
-        placeholder: "[cleared — result was processed earlier; the full receipt is in /evidence/ or the workspace]",
-      }),
-    ],
-  });
-}
-
-/**
- * Summarization backstop — if a run STILL grows past 80K tokens of history,
- * the oldest messages compress into one summary with the run's own model.
- * Rarely fires once the evidence guard + clearing are active.
- */
-function createSummarizationMiddleware(model: BaseChatModel) {
+function createSummarizationMiddleware(model: BaseChatModel, modelId?: string) {
+  const id = modelId || (model as { modelName?: string; model?: string }).modelName || (model as { model?: string }).model || "";
+  const realLimit = modelLimits(id)?.contextLimit;
+  const trigger = realLimit ? Math.round(realLimit * 0.8) : 80_000;
   return summarizationMiddleware({
     model,
-    trigger: { tokens: 80_000 },
+    trigger: { tokens: trigger },
     keep: { messages: 16 },
   });
 }
@@ -259,12 +185,8 @@ function createSummarizationMiddleware(model: BaseChatModel) {
 /**
  * Tool errors are RESULTS, not loop crashes — a flaky MCP endpoint (or a
  * tool bug) must surface to the model as an error ToolMessage and the loop
- * keeps going, exactly like the old registry's behavior. The domain tools
- * already return error-shaped objects; this guard catches the ones that
- * still throw (network failures, upstream 500s).
- *
- * The same chokepoint marks web-sourced MCP output as untrusted data: the
- * built-in search used to wrap results itself; MCP tools don't.
+ * keeps going. The same chokepoint marks web-sourced MCP output as untrusted
+ * data: the built-in search wraps results itself; MCP tools don't.
  */
 const WEB_TOOLS = new Set([
   "web_search", "web_read", "search",
@@ -303,53 +225,6 @@ const toolErrorGuard = createMiddleware({
 });
 
 /**
- * Time-pressure nudges — the old prepareStep deadline escalation, as
- * middleware. Half the budget gone with nothing on the canvas → "start
- * writing"; 80% gone → final warning. Fires once per threshold, only when
- * the agent hasn't written a single section. Each nudge is ALSO emitted to
- * the trace as a log line, so the agent workspace shows exactly what the
- * agent was told (silent instruction = invisible run).
- */
-function createTimePressureMiddleware(
-  canvas: ReportCanvas,
-  budgetMs: number,
-  t0: number,
-  emit?: (e: TraceEvent) => void,
-) {
-  const fired = { half: false, final: false };
-  return createMiddleware({
-    name: "TimePressure",
-    beforeModel: () => {
-      if (canvas.sectionCount() > 0) return undefined;
-      const elapsed = Date.now() - t0;
-      // Persistent trailing reminder, like the old harness's prepareStep: the
-      // model sees it on EVERY model call past the threshold until it writes.
-      if (elapsed >= budgetMs * 0.8) {
-        if (!fired.final) {
-          fired.final = true;
-          emit?.({ type: "log", text: "⏳ Time check: the run is nearly out of time and nothing is written — the agent was told: \"Your next tool calls should be report_write calls with the evidence you have — partial sections beat no report.\"" });
-        }
-        console.log("[engine] time-pressure: final phase reminder active");
-        return {
-          messages: [new HumanMessage("⏳ REMINDER (final phase): the run is nearly out of time and no sections are written. Your next tool calls should be report_write calls with the evidence you have — partial sections beat no report.")],
-        };
-      }
-      if (elapsed >= budgetMs * 0.5) {
-        if (!fired.half) {
-          fired.half = true;
-          emit?.({ type: "log", text: "⏳ Time check: half the budget is used and no sections are written — the agent was told: \"Stop researching — call report_write now with the evidence you have.\"" });
-        }
-        console.log("[engine] time-pressure: half-budget reminder active");
-        return {
-          messages: [new HumanMessage("⏳ REMINDER: half the budget is used and no sections are written yet. Stop researching — call report_write now with the evidence you have.")],
-        };
-      }
-      return undefined;
-    },
-  });
-}
-
-/**
  * Workspace = LocalShellBackend: native shell `execute` inside the run's own
  * workspace dir (timeout-bounded), so plugin scripts actually run. Selected
  * plugins mount as read-only routes; their skills dirs are the deepagents
@@ -359,7 +234,6 @@ function backendFor(workspaceDir: string, pluginIds: string[]) {
   const fs = new LocalShellBackend({
     rootDir: workspaceDir,
     virtualMode: true,
-    // ponytail: 60s command ceiling — raise if skill scripts legitimately run longer.
     timeout: 60,
     inheritEnv: true, // PATH/HOME so python etc. resolve; cwd stays the workspace
   });
@@ -378,155 +252,72 @@ function backendFor(workspaceDir: string, pluginIds: string[]) {
   return { backend: sources.length ? new CompositeBackend(fs, routes) : fs, skills: sources };
 }
 
-function buildSystemPrompt(o: {
-  skills: HarnessSkill[];
+export function buildSystemPrompt(o: {
   template: SystemPrompt | null;
-  toolNames: string[];
+  systemPromptName?: string;
+  skills: HarnessSkill[];
   budget: Budget;
+  /** The run's assignment — lives in the SYSTEM message so the summarizer
+   *  can never compress it away (a run that forgets its task drifts). */
+  task?: string;
 }): string {
-  const agentsDoc = promptDoc((o as { systemPromptName?: string }).systemPromptName ?? "agents") || promptDoc("agents");
-  const seriesOk = hasSeriesTool(o.toolNames);
-  const slots: Record<string, string | undefined> = {
-    section_contract: sectionContractMarkdown(),
-    plot_reference: plotReferenceMarkdown(seriesOk),
-  };
-  const fill = (text: string) => applyVariables(text, slots);
-  const generated = [
-    /\{\{\s*section_contract\s*\}\}/.test(agentsDoc)
-      ? ""
-      : `## Report sections\nreport_write accepts only these typed section blocks — any other type is rejected:\n${sectionContractMarkdown()}`,
-    /\{\{\s*plot_reference\s*\}\}/.test(agentsDoc) ? "" : `## Plots\n${plotReferenceMarkdown(seriesOk)}`,
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-  const structureParts = o.skills
-    .map((s) => {
-      const text = reportStructureOf(s);
-      return text ? `### ${s.id}\n${text}` : null;
-    })
-    .filter((x): x is string => !!x);
-  const structure = structureParts.length
-    ? [
-        "The report this run produces MUST follow this structure and these writing standards. They override any default formatting habit — including section shapes suggested elsewhere in the skill body. Where the skill body and this structure disagree on presentation, THIS STRUCTURE WINS: present the same findings the way the structure prescribes.",
-        "",
-        ...structureParts,
-      ].join("\n\n")
-    : "";
-  const skillNote = o.skills.length
-    ? `## Skills\nYour operating skills for this run: ${o.skills.map((s) => s.id).join(", ")}. Their full SKILL.md files are pinned below and their reference files live under each skill's directory on the filesystem — read them with read_file when the instructions call for them.`
-    : "";
-  const budgetNote = [
-    "## Run budget",
-    `You have about ${o.budget.maxSteps} model rounds for the whole run (one round = one model turn, which may fire several tool calls)${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""}, plus a ${o.budget.maxTokens >= 1_000_000 ? `${Math.round(o.budget.maxTokens / 1_000_000)}M` : `${Math.round(o.budget.maxTokens / 1000)}K`} token budget counted over input+output.`,
-    `The final ${WRITE_RESERVE_ROUNDS} rounds are reserved for writing: when the round or token budget runs out, research tools are switched off and report_write is all that's left. Batch your research and begin writing sections with report_write once you have enough evidence — an unreported analysis is a failed run.`,
-    "Write sections one report_write call at a time as you go — several small calls beat one giant call, which risks being cut off and lost.",
-    "Keep the plan current: call write_todos to mark an item completed (and the next one in_progress) as soon as you finish it — the live plan display reads those updates and shows nothing until you do.",
-  ].join("\n");
-  // No soul/philosophy block: an agent's behavior comes from the prompt doc,
-  // its skill, and the budget — persona prose no longer reaches the run.
-  return [fill(agentsDoc), structure, skillNote, budgetNote, generated].filter(Boolean).join("\n\n");
+  const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
+  const parts: string[] = [];
+  if (agentsDoc) parts.push(agentsDoc);
+  if (o.task) parts.push("## Task\n" + o.task);
+  if (o.skills.length) {
+    parts.push(
+      "## Skills\n" +
+        `Your skills for this run: ${o.skills.map((s) => s.id).join(", ")}. Each lives on the ` +
+        "filesystem under /plugins/<plugin>/skills/<skill>/ (SKILL.md plus reference files). Read " +
+        "them with read_file when the work calls for them — nothing is pre-loaded.",
+    );
+  }
+  parts.push(
+    "## Run budget\n" +
+      `This run has no forced phases and no time pressure from the harness — you decide when to ` +
+      `research and when to write. The hard limit is exactly ${o.budget.maxSteps} model rounds` +
+      `${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""}; if you hit it, ` +
+      "whatever is in report.md ships as the report. Keep the plan current with write_todos as you go.",
+  );
+  return parts.join("\n\n");
 }
 
-/** Model rounds reserved for writing — the write phase starts here, not only
- *  after the budget dies. Without it the agent spent 100% of its budget
- *  gathering (runs 5e7354fb/f1300068 wrote only in the forced write phase). */
-const WRITE_RESERVE_ROUNDS = 3;
-
-async function createRunAgent(
-  o: RunOptions,
-  toolNames: string[],
-  canvas: ReportCanvas,
-  notify: () => void,
-  sources: () => Source[],
-  /** Trace emitter — time-pressure nudges surface in the agent workspace. */
-  emit?: (e: TraceEvent) => void,
-  /** Live LLM token tally (the run's TraceMapper stats) — feeds the token budget. */
-  tokenStats?: RunStats,
-) {
-  const { backend, skills } = backendFor(runWorkspaceDir(o.runId), o.pluginIds);
+async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: string }) {
+  const workspaceDir = runWorkspaceDir(o.runId);
+  const { backend, skills } = backendFor(workspaceDir, o.pluginIds);
   const interruptOn: InterruptOn | undefined = o.agent.interruptOn;
-  // Budget in model rounds — the caller resets/retunes it between stream
-  // invocations (the write-now resume starts in write mode, round 1).
-  const roundState: RoundBudgetState = {
-    rounds: 0,
-    // The last few rounds are RESERVED for writing: the agent no longer gets
-    // to spend the whole budget gathering and write only from the leftovers.
-    writeFrom: Math.max(1, o.budget.maxSteps - WRITE_RESERVE_ROUNDS),
-    ceilingAt: o.budget.maxSteps + 6,
-    // Token budget (total input+output): whichever limit spends first flips
-    // the run into its write phase — enforced on the mapper's live stats.
-    ...(tokenStats
-      ? { tokens: { max: o.budget.maxTokens, used: () => tokenStats.inputTokens + tokenStats.tokens } }
-      : {}),
-  };
   const agent = createDeepAgent({
     model: o.model,
-    systemPrompt: buildSystemPrompt({ ...o, toolNames }),
-    tools: [...o.tools, reportWriteTool({ canvas, notify, sources })],
+    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, budget: o.budget, task: o.task }),
+    tools: o.tools,
     backend,
     ...(skills.length ? { skills } : {}),
     middleware: [
-      // Evidence guard FIRST — outermost tool wrapper, so it digests the final
-      // (untrusted-wrapped) content and everything downstream sees receipts.
-      createEvidenceGuard(runWorkspaceDir(o.runId), emit),
       todoListMiddleware(),
       toolErrorGuard,
-      // Time pressure only means something when a wall-clock cap exists.
-      ...(o.budget.maxMs ? [createTimePressureMiddleware(canvas, o.budget.maxMs, Date.now(), emit)] : []),
-      createContextEditingMiddleware(),
-      createSummarizationMiddleware(o.model),
-      // Round budget LAST — innermost, so a refusal ToolMessage still passes
-      // outward through the evidence guard and the web-wrap chokepoint.
-      createRoundBudgetMiddleware(roundState, canvas, emit),
+      createSummarizationMiddleware(o.model, o.modelId),
     ],
     checkpointer: await getCheckpointer(),
     name: o.agent.name,
     ...(interruptOn && Object.keys(interruptOn).length ? { interruptOn } : {}),
   });
-  return { agent, roundState };
+  return agent;
 }
 
 function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal }): Record<string, unknown> {
   return {
     configurable: { thread_id: o.runId },
-    // recursionLimit counts graph super-steps. Measured on the checkpoints of
-    // runs 5cde77d5/eb73bf77: 96 = 2 boot + 15 model rounds × 6 (each round ≈
-    // before_model middleware branches + model_request + after_model/tools),
-    // so ×6 per round is exact for this middleware chain. RoundBudget (see
-    // above) is the real stop condition — it ends the loop at writeFrom + 6
-    // rounds; this graph backstop only has to never fire before that ceiling
-    // (writeFrom + 6 rounds = maxSteps + 6) plus the final-answer round.
-    // The old ×maxSteps+6 fired FIRST (run 5cde77d5: crash, zero sections) —
-    // the +8 gives one full round of margin beyond the ceiling.
-    recursionLimit: (o.budget.maxSteps + 8) * 6 + 6,
+    // Emergency safeguard ONLY — the round budget (maxSteps) is enforced
+    // exactly on the model-call stream (runAgent/resumeAgent). This cap is
+    // 8× headroom so it can only fire if that enforcement fails.
+    recursionLimit: o.budget.maxSteps * 8 + 64,
     callbacks: getLangfuseHandlers(),
-    // The kill switch (abortRun) rides this signal; the wall-clock timer
-    // passes its own when a maxMs cap exists.
     ...(o.abortSignal ? { signal: o.abortSignal } : {}),
   };
 }
 
 // ── The run ─────────────────────────────────────────────────────────────────
-
-/** Compact token count for run notes — 626K / 5.0M. */
-function fmtTokens(n: number): string {
-  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : `${Math.round(n / 1000)}K`;
-}
-
-/**
- * Chart `data` tokens resolve from structured tool results; MCP tools return
- * text/tables/images, so the server fetches the price series itself at
- * assembly (keyless Yahoo chart client — same data the old built-in tool
- * returned). Best-effort: no history = tokens stay unresolved.
- */
-async function chartPreload(o: { symbol: string; source: string }): Promise<unknown[]> {
-  try {
-    const h = await getPriceHistory(o.symbol, "2y", o.source);
-    return h ? [h] : [];
-  } catch {
-    return [];
-  }
-}
 
 export async function runAgent(o: RunOptions): Promise<RunResult> {
   const trace: TraceEvent[] = [];
@@ -534,7 +325,6 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     trace.push(e);
     o.onEvent?.(e);
   };
-  const canvas = new ReportCanvas(o.symbol);
   const workspaceDir = runWorkspaceDir(o.runId);
   mkdirSync(workspaceDir, { recursive: true });
   if (o.initialWorkspace && Object.keys(o.initialWorkspace).length) {
@@ -551,177 +341,121 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     }
   }
 
-  emit({ type: "phase", phase: "run", label: "Agent", detail: "One deep agent loop: gather evidence, plan with todos, write the report" });
-  // The run's configured limits — the UI's used/limit gauges ("9/15 rounds ·
-  // 626K/5M tokens") read this. Emitted once, never overridden by resumes.
-  emit({ type: "budget", maxSteps: o.budget.maxSteps, maxTokens: o.budget.maxTokens, ...(o.budget.maxMs ? { maxMs: o.budget.maxMs } : {}) });
+  emit({ type: "phase", phase: "run", label: "Agent", detail: "One deep agent loop: gather evidence, plan with todos, write report.md" });
+  // The run's configured limits + the model's real windows (config/models.yaml)
+  // — the UI's gauges, the context meter and the summarizer all read this.
+  const modelId = o.modelId || (o.model as { modelName?: string; model?: string }).modelName || (o.model as { model?: string }).model || "";
+  const limits = modelLimits(modelId);
+  emit({
+    type: "budget",
+    maxSteps: o.budget.maxSteps,
+    ...(o.budget.maxMs ? { maxMs: o.budget.maxMs } : {}),
+    ...(limits?.contextLimit ? { contextLimit: limits.contextLimit } : {}),
+    ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
+  });
 
-  const toolNames = o.tools.map((t) => t.name);
   const baseTools: StructuredTool[] = o.allowedTools.length
     ? o.tools.filter((t) => o.allowedTools.includes(t.name))
     : o.tools;
-  const notify = () => o.onCanvas?.(canvas);
 
-  // The mapper owns the live token tally the RoundBudget middleware enforces
-  // against budget.maxTokens — it must exist before the agent does.
   const mapper = new TraceMapper(emit);
-  const { agent, roundState } = await createRunAgent({ ...o, tools: baseTools }, toolNames, canvas, notify, () => extractSources(trace), emit, mapper.stats);
-
   const userPrompt = datedPrompt(
-    `Analyze ${o.symbol} (${o.source}). Use the tools to gather the evidence a rigorous research report needs for ${o.symbol}.`,
+    `Analyze ${o.symbol} (${o.source}). Use the tools to gather the evidence a rigorous research report needs for ${o.symbol}, then write the report to report.md in your workspace.`,
   );
+  const agent = await createRunAgent({ ...o, tools: baseTools, task: userPrompt });
+
   const input = {
     messages: [{ role: "user" as const, content: o.prompt || userPrompt }],
-    ...(o.skills.length ? { pinnedSkills: o.skills.map((s) => s.id) } : {}),
   };
 
-  const budgetUsed = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0 };
+  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
   let endedOnInterrupt = false;
-  // Wall-clock backstop: budget.maxMs aborts the stream mid-run; the stitch
-  // below keeps whatever the agent already wrote (partial run).
+  // Terminal cause — what actually ended the loop, for the run's error row.
+  let terminalCause: string | null = null;
+  let stoppedByUser = false;
+  // Exact round budget — the mapper counts every model round (AIMessage) on
+  // the live stream; maxSteps stops the run here, not via a graph-step guess.
+  let roundBudgetHit = false;
+  // Wall-clock backstop: budget.maxMs aborts the stream mid-run; whatever is
+  // already in report.md ships as the report. Off unless maxMs is configured.
   const wallClock = new AbortController();
   const wallClockTimer = o.budget.maxMs ? setTimeout(() => wallClock.abort(), o.budget.maxMs) : null;
-  // updates-mode chunk pump, shared by the run and its write-the-report resume.
+  // Live report preview: re-read report.md as the stream advances (chunk-gap
+  // pacing — real model calls leave seconds between chunks) and hand changed
+  // markdown to the caller, which throttles persistence.
+  let lastReport = "";
+  let lastPoll = 0;
+  const pollReport = () => {
+    if (!o.onReport) return;
+    const now = Date.now();
+    if (now - lastPoll < (o.reportEveryMs ?? 4_000)) return;
+    lastPoll = now;
+    const md = readReport(workspaceDir);
+    if (md && md !== lastReport) {
+      lastReport = md;
+      o.onReport(md);
+    }
+  };
   const consumeStream = async (stream: AsyncIterable<unknown>) => {
     for await (const chunk of stream) {
-      // streamMode arrays yield [mode, data] tuples; a single mode yields raw data.
       const [mode, data] = Array.isArray(chunk) && typeof chunk[0] === "string" ? chunk : ([undefined, chunk] as const);
       if (mode !== undefined && mode !== "updates") continue;
       const interrupts = (data as Record<string, unknown>)?.["__interrupt__"];
       if (Array.isArray(interrupts) && interrupts.length) endedOnInterrupt = true;
       mapper.feed(data);
+      pollReport();
+      // The exact round budget: one AIMessage per stream chunk-set = one
+      // model invocation. At maxSteps, stop the graceful way — whatever
+      // report.md holds ships as the report.
+      if (!roundBudgetHit && mapper.stats.steps >= o.budget.maxSteps) {
+        roundBudgetHit = true;
+        wallClock.abort();
+      }
     }
   };
-  let streamEnded = false;
-  /** The loop died on the graph's recursion limit — the step budget ran out
-   *  with the model still calling tools (run 5cde77d5). Recoverable: the
-   *  write-now resume below turns the crash into a report. */
-  let budgetExhausted = false;
   try {
     const stream = await agent.stream(input, runConfig({ ...o, abortSignal: o.abortSignal ?? wallClock.signal }) as never);
     await consumeStream(stream);
-    streamEnded = true;
-    budgetUsed.steps = mapper.stats.steps;
-    budgetUsed.tokens = mapper.stats.tokens;
-    budgetUsed.inputTokens = mapper.stats.inputTokens;
-    budgetUsed.peakInput = mapper.stats.peakInput;
-    budgetUsed.toolCalls = mapper.stats.toolCalls;
   } catch (e: any) {
-    budgetExhausted = /recursion limit/i.test(String(e?.message || e));
-    const stopped = !!o.abortSignal?.aborted && !wallClock.signal.aborted;
+    stoppedByUser = !!o.abortSignal?.aborted && !wallClock.signal.aborted;
     const aborted = wallClock.signal.aborted || e?.name === "AbortError";
-    emit({ type: "log", text: stopped ? "stopped by the user — keeping what was written" : aborted ? "run hit the wall-clock budget — keeping what was written" : budgetExhausted ? "🔁 The run ran out of rounds before the report was finished — resuming once to write the report from the evidence already gathered." : `agent loop crashed — ${friendlyError(e?.message || String(e))}` });
-    // The recursion backstop is an expected, recovered condition now — no stack dump.
-    if (!aborted && !budgetExhausted && e?.stack) console.error("[engine] crash stack:", e.stack);
-  }
-
-  // The agent ended without writing anything: one resume round-trip on the
-  // same checkpointer thread, nudging it to write the report from the evidence
-  // it already gathered (run eab86620 lost 8 minutes exactly here). Covers
-  // BOTH the clean end and the recursion-limit crash above — run 5cde77d5's
-  // twin (fb7c9427) showed the same nudge, run by hand, landing 5 sections.
-  // Skipped on interrupts (the resume flow owns those), user stops, and
-  // wall-clock stops.
-  if (
-    (streamEnded || budgetExhausted) &&
-    !endedOnInterrupt &&
-    !o.abortSignal?.aborted &&
-    !wallClock.signal.aborted &&
-    canvas.sectionCount() === 0
-  ) {
-    emit({ type: "log", text: "🔁 No sections were written — the harness resumes the run once with this instruction: \"Write the report NOW: call report_write once per section, one section per call, using only the evidence already gathered.\"" });
-    // Fresh budget in write mode from round 1: the nudge resume exists to
-    // write, and its ceiling keeps the graph limit (96 at 8 rounds) out of
-    // reach — the resume of run fb7c9427 crashed on its own limit mid-write.
-    roundState.rounds = 0;
-    roundState.writeFrom = 1;
-    roundState.ceilingAt = Math.min(o.budget.maxSteps, 8) + 2;
-    try {
-      const resumeStream = await agent.stream(
-        { messages: [new HumanMessage(RESUME_NUDGE)] },
-        runConfig({ ...o, abortSignal: o.abortSignal ?? wallClock.signal, budget: { ...o.budget, maxSteps: Math.min(o.budget.maxSteps, 8) } }) as never,
-      );
-      await consumeStream(resumeStream);
-    } catch (e: any) {
-      emit({ type: "log", text: `resume attempt crashed — ${friendlyError(e?.message || String(e))}` });
-    }
+    const recursion = /recursion limit/i.test(String(e?.message || e));
+    terminalCause = stoppedByUser
+      ? "stopped by the user — keeping what was written"
+      : roundBudgetHit
+        ? "hit the round budget — keeping what was written"
+        : aborted
+          ? "hit the wall-clock budget — keeping what was written"
+          : recursion
+            ? "hit the round backstop — keeping what was written"
+            : `the agent loop crashed — ${friendlyError(e?.message || String(e))}`;
+    emit({ type: "log", text: terminalCause });
+    if (!aborted && !stoppedByUser && !recursion && e?.stack) console.error("[engine] crash stack:", e.stack);
   }
   if (wallClockTimer) clearTimeout(wallClockTimer);
   Object.assign(budgetUsed, mapper.stats);
-  notify();
 
-  // ── STITCH — sections land exactly as the agent wrote them. ───────────────
-  canvas.setSources(extractSources(trace));
-  canvas.pruneToCitedSources();
-  const document = canvas.document();
-  attachChartData(document, trace, undefined, await chartPreload(o));
-  renderFigures(document);
-
-  const loopErrors: string[] = [];
-  if (endedOnInterrupt) loopErrors.push("run paused for human approval (interrupt) — resume with POST /analysis/:id/resume");
-  if (budgetExhausted)
-    loopErrors.push(
-      `the run ran out of rounds (${o.budget.maxSteps} model rounds) before the report was finished — raise max model rounds for more room`,
-    );
-  if (roundState.tokenSpent)
-    loopErrors.push(
-      `the run hit its token budget (${fmtTokens(mapper.stats.inputTokens + mapper.stats.tokens)} of ${fmtTokens(o.budget.maxTokens)} in+out) and was switched to write mode — raise max_tokens if the report came out thinner than planned`,
-    );
-
-  // Completion gate — open todo items ship PARTIAL, never "completed".
-  const gate: string[] = [];
-  try {
-    const state = (await agent.getState(runConfig(o) as any)) as { values?: { todos?: { content: string; status: string }[] } } | undefined;
-    const todos = state?.values?.todos ?? [];
-    const open = todos.filter((t) => t.status !== "completed");
-    // The agent's own checkboxes are unreliable — models rarely tick them once
-    // the write phase begins. A run ships "partial" only when fewer sections
-    // landed than the plan promised.
-    if (todos.length && open.length && canvas.sectionCount() < todos.length) {
-      gate.push(
-        `run ended before the plan was finished — ${open.length} of ${todos.length} todo(s) still open, ${canvas.sectionCount()} section(s) written — ${open
-          .map((t) => t.content.slice(0, 60))
-          .join("; ")}`,
-      );
-    }
-  } catch {
-    // state unreadable — skip the gate
-  }
-
-  const errors = [...loopErrors, ...gate];
-  const rejectedSections = trace
-    .filter((e) => e.type === "tool_result" && e.tool === "report_write" && e.status === "ok")
-    .filter((e) => {
-      const r = (e as any).result ?? {};
-      return (r.rejected?.length ?? 0) > 0 && !(r.added > 0);
-    })
-    .reduce((n, e) => n + (((e as any).result?.rejected as unknown[] | undefined)?.length ?? 0), 0);
-  const wroteAny = canvas.sectionCount() > 0;
-  if (!wroteAny && rejectedSections) {
-    errors.push(`every report_write was rejected (${rejectedSections} section(s)) — no valid section reached the canvas`);
-  }
-  if (!wroteAny && !errors.length) errors.push("agent finished without writing any sections");
-  const salvagedSections = trace
-    .filter((e) => e.type === "tool_result" && e.tool === "report_write")
-    .reduce((n, e) => n + (Number((e as any).result?.salvaged) || 0), 0);
+  const report = readReport(workspaceDir);
   const status: RunStatus = endedOnInterrupt
     ? "partial"
-    : !wroteAny
-      ? "failed"
-      : rejectedSections > 0 || gate.length > 0
+    : report.trim()
+      ? (o.abortSignal?.aborted || wallClock.signal.aborted)
         ? "partial"
-        : "completed";
-  emit({
-    type: "log",
-    text: `Report stitched — ${document.sections.length} sections, ${status}${salvagedSections ? ` (${salvagedSections} section(s) auto-repaired to meet the section contract)` : ""}`,
-  });
-
-  let verdict: Verdict | null = null;
-  if (o.grade !== false && wroteAny && !o.abortSignal?.aborted) {
-    const digest = reportDigest(document);
-    verdict = await gradeReport({ text: digest, model: o.model, abortSignal: o.abortSignal });
-    emit({ type: "log", text: verdict ? `report verdict: ${verdict}` : "report verdict unavailable" });
+        : "completed"
+      : (o.abortSignal?.aborted && !wallClock.signal.aborted)
+        ? "partial"
+        : "failed";
+  const errors: string[] = [];
+  if (endedOnInterrupt) errors.push("run paused for human approval (interrupt) — resume with POST /analysis/:id/resume");
+  if (terminalCause) errors.push(terminalCause);
+  if (!report.trim() && !endedOnInterrupt && !stoppedByUser) {
+    errors.push(
+      mapper.endedEmpty
+        ? "the model ended on an empty reply — its whole reply budget went to hidden reasoning (no text, no tool call), so the loop ended before report.md was written"
+        : "the model stopped without writing report.md",
+    );
   }
+  if (report.trim()) emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
 
   const saveFull = shouldSaveWorkspace(o.saveWorkspace);
   const workspace = compactWorkspace(workspaceDir);
@@ -730,13 +464,10 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
 
   return {
     status,
-    document,
+    report,
     errors,
     trace,
     budgetUsed,
-    canvas,
-    rejectedSections,
-    verdict,
     workspace,
     workspaceFull,
     ...(endedOnInterrupt ? { pendingInterrupt: lastInterruptRequests(trace) } : {}),
@@ -767,6 +498,11 @@ export interface ResumeOptions {
   runId: string;
   userId: string;
   model: BaseChatModel;
+  /** Catalog id of the model — for real context/output limits. */
+  modelId?: string;
+  /** The run's configured budget — resumes ride the same limits, never a
+   *  hardcoded side number. */
+  budget: Budget;
   agent: RunProfile;
   pluginIds: string[];
   skills: HarnessSkill[];
@@ -775,130 +511,128 @@ export interface ResumeOptions {
   systemPromptName?: string;
   symbol: string;
   source: string;
-  /** The run's previously stitched document — its sections are restored onto
-   *  the canvas so a resumed partial run keeps what was already written. */
-  initialDocument?: ReportDocument | null;
   onEvent?: (event: TraceEvent) => void;
-  onCanvas?: (canvas: ReportCanvas) => void;
-  onWorkspace?: (snapshot: Record<string, string>) => void;
+  onReport?: (markdown: string) => void;
+  /** Live-preview poll pacing (tests shrink it). */
+  reportEveryMs?: number;
   abortSignal?: AbortSignal;
 }
 
-/** One decision per pending actionRequest, in order. */
 export type ReviewDecision =
   | { type: "approve" }
   | { type: "reject"; message?: string }
   | { type: "edit"; editedAction: { name: string; args: Record<string, unknown> } }
   | { type: "respond"; message?: string };
 
-/** Resume a paused run with human decisions — or, with no decisions, nudge an
- *  unfinished run to write its report now (the Resume button on failed runs). */
+/** Resume a paused run with human decisions — or, with no decisions, continue
+ *  an unfinished run (the Resume button on failed runs). */
 export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]): Promise<RunResult> {
   const trace: TraceEvent[] = [];
   const emit = (e: TraceEvent) => {
     trace.push(e);
     o.onEvent?.(e);
   };
-  const nudged = !decisions?.length;
-  const initialDoc = o.initialDocument;
-  const canvas = new ReportCanvas(
-    o.symbol,
-    initialDoc && typeof initialDoc.title === "string" ? initialDoc.title : undefined,
-    initialDoc?.subtitle,
-  );
-  // Restore the previous attempt's sections first — a resumed partial run must
-  // not ship a report that dropped what it had already written.
-  if (Array.isArray(initialDoc?.sections) && initialDoc!.sections.length) {
-    canvas.appendSections(initialDoc!.title?.trim() || "Report", initialDoc!.sections);
+  const continued = !decisions?.length;
+  const workspaceDir = runWorkspaceDir(o.runId);
+  mkdirSync(workspaceDir, { recursive: true });
+  const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
+  const agentsPath = join(workspaceDir, "AGENTS.md");
+  if (agentsDoc && !existsSync(agentsPath)) {
+    try {
+      writeFileSync(agentsPath, agentsDoc);
+    } catch {
+      // best-effort
+    }
   }
-  const notify = () => o.onCanvas?.(canvas);
-  // The mapper's live tally feeds the resume's own token budget too.
-  const mapper = new TraceMapper(emit);
-  // Nudge resumes write the report: 8 rounds. HITL resumes drive to completion.
-  const resumeBudget: Budget = nudged
-    ? { maxSteps: 8, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 }
-    : { maxSteps: 100, maxTokens: 2_000_000, cbSessions: 1, cbSessionSteps: 1 };
-  const { agent, roundState } = await createRunAgent(
-    {
-      runId: o.runId,
-      userId: o.userId,
-      model: o.model,
-      agent: o.agent,
-      pluginIds: o.pluginIds,
-      skills: o.skills,
-      allowedTools: [],
-      tools: o.tools,
-      template: o.template,
-      systemPromptName: o.systemPromptName,
-      symbol: o.symbol,
-      source: o.source,
-      prompt: "",
-      budget: resumeBudget,
-      grade: false,
-    },
-    o.tools.map((t) => t.name),
-    canvas,
-    notify,
-    () => extractSources(trace),
-    emit,
-    mapper.stats,
-  );
-  // A nudge resume exists to write: write mode from round 1, research tools
-  // refused. The run of fb7c9427 resumed by hand crashed on its own graph
-  // limit (54) mid-write — the ceiling + the raised recursionLimit in
-  // runConfig keep the whole resume inside the budget it was promised.
-  if (nudged) {
-    roundState.writeFrom = 1;
-    roundState.ceilingAt = resumeBudget.maxSteps + 2;
-  }
+  const agent = await createRunAgent({
+    runId: o.runId,
+    userId: o.userId,
+    model: o.model,
+    agent: o.agent,
+    pluginIds: o.pluginIds,
+    skills: o.skills,
+    allowedTools: [],
+    tools: o.tools,
+    template: o.template,
+    systemPromptName: o.systemPromptName,
+    symbol: o.symbol,
+    source: o.source,
+    prompt: "",
+    // Resumes re-anchor the assignment in the system message — the thread
+    // being resumed may have summarized its task away.
+    task: datedPrompt(
+      `Analyze ${o.symbol} (${o.source}). Finish gathering any remaining evidence, then write the report to report.md in your workspace.`,
+    ),
+    budget: o.budget,
+  } as RunOptions & { task?: string });
   emit({
     type: "phase",
     phase: "run",
     label: "Resumed",
-    detail: nudged ? "Continuing the run — writing the report from the evidence gathered" : "Human decisions applied — continuing the run",
+    detail: continued ? "Continuing the run — finishing the report" : "Human decisions applied — continuing the run",
   });
   emit({
     type: "log",
-    text: nudged
-      ? "▶️ Resumed by the user — the agent continues with this instruction: \"Write the report NOW: call report_write once per section, one section per call, using only the evidence already gathered.\""
+    text: continued
+      ? "▶️ Resumed by the user — the agent continues the run and finishes the report."
       : `▶️ Resumed by the user — ${decisions!.length} human decision(s) applied, the run continues.`,
   });
-  const resumeInput: unknown = nudged
-    ? { messages: [new HumanMessage(RESUME_NUDGE)] }
+  const mapperResume = new TraceMapper(emit);
+  const resumeInput: unknown = continued
+    ? { messages: [new HumanMessage(CONTINUE_NUDGE)] }
     : new Command({ resume: { decisions } });
-  try {
-    const stream = await agent.stream(resumeInput as never, runConfig({ ...o, runId: o.runId, budget: resumeBudget }) as never);
-    for await (const chunk of stream) {
-      mapper.feed(chunk);
+  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
+  let lastReport = "";
+  let lastPoll = 0;
+  const pollReport = () => {
+    if (!o.onReport) return;
+    const now = Date.now();
+    if (now - lastPoll < (o.reportEveryMs ?? 4_000)) return;
+    lastPoll = now;
+    const md = readReport(workspaceDir);
+    if (md && md !== lastReport) {
+      lastReport = md;
+      o.onReport(md);
     }
+  };
+  try {
+    const stream = await agent.stream(
+      resumeInput as never,
+      runConfig({ runId: o.runId, budget: o.budget, abortSignal: o.abortSignal }) as never,
+    );
+    let roundBudgetHit = false;
+    for await (const chunk of stream) {
+      mapperResume.feed(chunk);
+      pollReport();
+      // Same exact round budget as a fresh run — counts THIS invocation's
+      // model rounds; whatever report.md holds ships as the report.
+      if (mapperResume.stats.steps >= o.budget.maxSteps) {
+        roundBudgetHit = true;
+        break;
+      }
+    }
+    if (roundBudgetHit) emit({ type: "log", text: "hit the round budget — keeping what was written" });
   } catch (e: any) {
     emit({ type: "log", text: `resume crashed — ${friendlyError(e?.message || String(e))}` });
   }
-  notify();
+  Object.assign(budgetUsed, mapperResume.stats);
 
-  canvas.setSources(extractSources(trace));
-  canvas.pruneToCitedSources();
-  const document = canvas.document();
-  attachChartData(document, trace, undefined, await chartPreload(o));
-  renderFigures(document);
-
-  const wroteAny = canvas.sectionCount() > 0;
-  const status: RunStatus = !wroteAny ? "failed" : "completed";
-  const workspace = compactWorkspace(runWorkspaceDir(o.runId));
-  o.onWorkspace?.(workspace);
-  emit({ type: "log", text: `Report stitched — ${document.sections.length} sections, ${status}` });
+  const report = readReport(workspaceDir);
+  const status: RunStatus = report.trim() ? "completed" : "failed";
+  const workspace = compactWorkspace(workspaceDir);
+  emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
   return {
     status,
-    document,
-    errors: wroteAny ? [] : ["resumed run wrote no sections"],
+    report,
+    errors: report.trim()
+      ? []
+      : [
+          mapperResume.endedEmpty
+            ? "the model ended on an empty reply again — no text, no tool call, so the resumed loop ended before report.md was written"
+            : "resumed run wrote no report",
+        ],
     trace,
-    budgetUsed: mapper.stats,
-    canvas,
-    rejectedSections: 0,
-    verdict: null,
+    budgetUsed,
     workspace,
   };
 }
-
-// Keep the helpers the old barrel exported (same vocabulary, deepagents loop).
-export { validateComposed, countCharts, sectionHeadings, allBlocks };

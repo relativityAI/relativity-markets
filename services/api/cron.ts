@@ -51,7 +51,6 @@ export type Payload =
       model?: string | null;
       system_prompt?: string | null;
       max_steps?: number | null;
-      max_tokens?: number | null;
       /** Per-run MCP allowlist (server names) — the same list a single run stores. */
       mcp_enabled?: string[];
     }
@@ -112,8 +111,7 @@ const payloadSchema = z.discriminatedUnion("kind", [
     model: z.string().nullable().optional(),
     system_prompt: z.string().nullable().optional(),
     max_steps: z.number().int().nullable().optional(),
-    max_tokens: z.number().int().nullable().optional(),
-    mcp_enabled: z.array(z.string()).optional(),
+      mcp_enabled: z.array(z.string()).optional(),
   }),
   z.object({
     kind: z.literal("command"),
@@ -359,7 +357,6 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
       mcpEnabled: payload.mcp_enabled,
       budget: {
         ...(payload.max_steps ? { maxSteps: payload.max_steps } : {}),
-        ...(payload.max_tokens ? { maxTokens: payload.max_tokens } : {}),
       },
       onDone: (err, runId) => resolve({ err, runId }),
     }).catch((e) => resolve({ err: asError(e) }));

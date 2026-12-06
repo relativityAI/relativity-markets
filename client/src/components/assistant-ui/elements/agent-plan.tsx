@@ -10,6 +10,8 @@ export type AgentPlanStep = {
   id?: string | undefined;
   label: string;
   description?: string | undefined;
+  /** The model's own todo state — ticks follow it, never a guess. */
+  status?: "completed" | "in_progress" | "pending" | undefined;
 };
 
 export function AgentPlan({
@@ -24,7 +26,12 @@ export function AgentPlan({
   title?: string | undefined;
 }) {
   const total = steps.length;
-  const completed = progressOf(activeIndex, total);
+  // Ticks follow the model's own per-step statuses when they exist. Only when
+  // no statuses ride along (a plain string list) does position approximate.
+  const honest = total > 0 && steps.every((s) => typeof s !== "string" && !!s.status);
+  const completed = honest
+    ? steps.filter((s) => (s as AgentPlanStep).status === "completed").length
+    : progressOf(activeIndex, total);
   const allDone = completed >= total;
   const progress = pct(completed, total);
 
@@ -59,8 +66,8 @@ export function AgentPlan({
       <ul className="flex flex-col gap-2.5">
         {steps.map((step, i) => {
           const item = typeof step === "string" ? { label: step } : step;
-          const done = allDone || i < completed;
-          const active = !allDone && i === completed;
+          const done = honest ? item.status === "completed" : allDone || i < completed;
+          const active = honest ? item.status === "in_progress" : !allDone && i === completed;
           const status = done ? "done" : active ? "in progress" : "not started";
           return (
             <li

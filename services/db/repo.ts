@@ -348,8 +348,11 @@ export async function listRunSummaries(userId: string): Promise<RunRow[]> {
   }));
 }
 
-export async function deleteRunRow(userId: string, id: string): Promise<void> {
-  getSqlite().prepare("DELETE FROM analysis_runs WHERE id = ? AND user_id = ?").run(id, userId);
+export async function deleteRunRow(userId: string, id: string): Promise<boolean> {
+  // Returns whether a row actually died — the delete route 404s otherwise, so
+  // a wrong-user or already-gone id never masquerades as a successful delete.
+  const r = getSqlite().prepare("DELETE FROM analysis_runs WHERE id = ? AND user_id = ?").run(id, userId);
+  return r.changes > 0;
 }
 
 // ── Plugin backfill (one-time: rows created before plugin_ids existed) ──────
@@ -366,13 +369,16 @@ export function setRunPluginIds(id: string, pluginIds: string[]): void {
   getSqlite().prepare("UPDATE analysis_runs SET plugin_ids = ? WHERE id = ?").run(toJson(pluginIds), id);
 }
 
-/** Fail every PENDING/RUNNING row (in-process runs die with the process). */
+/** Fail every PENDING/RUNNING row (in-process runs die with the process).
+ *  Progress signal = updated_at: trace/report flushes touch it every ~1.5s, so
+ *  a run only matches this when nothing has written for 15 min — genuinely
+ *  stuck, not merely long. (started_at was wrong: it failed live 15+ min runs.) */
 export function failStaleRunRows(error: string, olderThanMs: number): void {
   const cutoff = new Date(Date.now() - olderThanMs).toISOString();
   getSqlite()
     .prepare(
       `UPDATE analysis_runs SET status = 'FAILED', error = ?, updated_at = ?
-       WHERE status IN ('PENDING','RUNNING') AND (? = 0 OR (started_at IS NOT NULL AND started_at < ?))`,
+       WHERE status IN ('PENDING','RUNNING') AND (? = 0 OR (updated_at IS NOT NULL AND updated_at < ?))`,
     )
     .run(error, now(), olderThanMs, cutoff);
 }

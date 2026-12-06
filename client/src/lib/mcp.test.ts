@@ -29,16 +29,16 @@ describe("mcpServerState — intent × probe", () => {
 
 describe("requiredIssue — quiet heads-up", () => {
     const yf = src({ name: "yfinance", label: "Yahoo Finance data (yfinance)", required: true });
-    const sx = src({ name: "searxng", label: "Web search (SearXNG)", required: true });
+    const sx = src({ name: "example-source", label: "Example source (required)", required: true });
 
     it("flags a required server switched off", () => {
         expect(requiredIssue([yf], [])).toMatch(/Yahoo Finance data/);
         expect(requiredIssue([yf], ["yfinance"])).toBeNull();
     });
 
-    it("covers the web-search source too — SearXNG off means no web search", () => {
-        expect(requiredIssue([sx], [])).toMatch(/Web search \(SearXNG\)/);
-        expect(requiredIssue([sx], ["searxng"])).toBeNull();
+    it("covers a required source too — off means the run refuses", () => {
+        expect(requiredIssue([sx], [])).toMatch(/Example source/);
+        expect(requiredIssue([sx], ["example-source"])).toBeNull();
     });
 
     it("ignores optional servers", () => {
