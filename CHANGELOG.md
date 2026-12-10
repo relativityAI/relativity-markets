@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.3](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.2...relativity-markets-v0.17.3) (2026-12-10)
+
+
+### Bug Fixes
+
+* **cli:** say "Relativity Markets" in plain text, not just in the banner ([cf1e38f](https://github.com/relativityAI/relativity-markets/commit/cf1e38f04546156a46a222fd55656e5d8c0e4d43))
+
 ## [0.17.2](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.1...relativity-markets-v0.17.2) (2026-12-10)
 
 
