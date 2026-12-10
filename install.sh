@@ -112,7 +112,8 @@ step_ok() { printf '  %s✓%s %s\n' "$c_ok" "$c_reset" "$1"; }
 step_info() { printf '  %s·%s %s\n' "$c_accent" "$c_reset" "$1"; }
 
 print_banner
-printf '%s Relativity installer%s  %s%s%s\n\n' "$c_bold" "$c_reset" "$c_dim" "$BASE" "$c_reset"
+printf '\n%s  Relativity Markets%s   %slocal investment-research platform%s\n' "$c_bold" "$c_reset" "$c_dim" "$c_reset"
+printf '%s  %s%s\n\n' "$c_dim" "$BASE" "$c_reset"
 
 case $(uname -s) in
   MINGW* | MSYS* | CYGWIN*)

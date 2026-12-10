@@ -35,7 +35,7 @@ function Info-Line([string]$Text) { C "  . $Text" 'Cyan' }
 function Hint([string]$Text) { C "    -> $Text" 'DarkGray' }
 
 function Show-Help {
-  C 'Relativity — local investment-research platform' 'White'
+  C 'Relativity Markets — local investment-research platform' 'White'
   C ''
   C '  Start' 'Cyan'
   Write-Host '    relativity                start the app and open the browser'

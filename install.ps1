@@ -52,7 +52,10 @@ function Show-Banner {
 '@ 'Cyan'
 }
 Show-Banner
-C " Relativity installer  $Base" 'DarkGray'
+C ''
+C '  Relativity Markets   local investment-research platform' 'White'
+C "  $Base" 'DarkGray'
+C ''
 
 # --- Docker (Desktop with the Compose plugin) ------------------------------
 if (-not (Get-Command docker -ErrorAction SilentlyContinue)) {

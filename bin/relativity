@@ -59,7 +59,7 @@ fmt_uptime() {
 
 show_help() {
   cat <<EOF
-${c_bold}Relativity${c_reset} ${c_dim}— local investment-research platform${c_reset}
+${c_bold}Relativity Markets${c_reset} ${c_dim}— local investment-research platform${c_reset}
 
 ${c_accent}  Start${c_reset}
     relativity                start the app and open the browser
