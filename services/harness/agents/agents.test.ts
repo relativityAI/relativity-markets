@@ -1,7 +1,20 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AgentCardSchema, DEFAULT_LLM, getAgentCategories, isValidAgentCategory } from "./schema.js";
 import { builtinAgentCards, cardToRunInputs, defaultAgentCard, DEFAULT_AGENT_ID, isBuiltinAgentId } from "./store.js";
 import { pluginsForSkills, selectRunSkills } from "../plugins.js";
+import type { HarnessSkill } from "../skills.js";
+
+// The mixed-card case rides a machine-local skill ("ponytail") through
+// selectRunSkills — a CI runner has no skills installed, so the assertion
+// meant one thing on a dev machine and another in CI. Freeze discovery to
+// exactly that one skill: the behavior under test is the ride-along, not
+// this machine's skill dirs.
+vi.mock("./skill-paths.js", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./skill-paths.js")>()),
+  discoverLocalSkills: (): HarnessSkill[] => [
+    { id: "ponytail", name: "ponytail", description: "", category: "", version: 1, source: "local", allowedTools: [], tags: [], body: "", dir: null, references: [] },
+  ],
+}));
 
 describe("agent cards", () => {
   it("defaults fill in from the default agent (default-agent.json)", () => {
