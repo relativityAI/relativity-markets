@@ -24,17 +24,20 @@ IMAGE=ghcr.io/relativityai/relativity-markets:latest
 BASE=${RELATIVITY_RAW_BASE:-https://raw.githubusercontent.com/relativityAI/relativity-markets/main}
 
 # --- theme (the app's palette — client/src/index.css) -----------------------
+# esc must be a real ESC byte: printf '%s' does not expand backslash escapes
+# in its arguments, so '\033[…m' stored as text prints as visible garbage.
+esc=$(printf '\033')
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
   bg=dark
   case ${COLORFGBG:-} in
     *';15' | *';14' | *';13' | *';12' | *';11' | *';10' | *';9' | *';8' | *';7') bg=light ;;
   esac
-  if [ "$bg" = dark ]; then c_accent='\033[38;2;34;211;238m'; else c_accent='\033[38;2;14;116;144m'; fi
-  c_ok='\033[38;2;76;139;107m'
-  c_err='\033[38;2;184;92;92m'
-  c_dim='\033[38;2;117;117;111m'
-  c_bold='\033[1m'
-  c_reset='\033[0m'
+  if [ "$bg" = dark ]; then c_accent="${esc}[38;2;34;211;238m"; else c_accent="${esc}[38;2;14;116;144m"; fi
+  c_ok="${esc}[38;2;76;139;107m"
+  c_err="${esc}[38;2;184;92;92m"
+  c_dim="${esc}[38;2;117;117;111m"
+  c_bold="${esc}[1m"
+  c_reset="${esc}[0m"
 else
   c_accent= c_ok= c_err= c_dim= c_bold= c_reset=
 fi

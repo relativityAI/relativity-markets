@@ -23,6 +23,11 @@ command_exists() { command -v "$1" >/dev/null 2>&1; }
 # Ink/signals come straight from client/src/index.css: accent cyan, positive
 # green, negative red, tertiary ink for hints. Colour only when stdout is a
 # terminal and NO_COLOR is unset, so logs and the test suite stay clean.
+#
+# esc must be a real ESC byte: printf '%s' does NOT expand backslash escapes
+# in its arguments (only in the format string), so '\033[…m' stored as text
+# would print as visible garbage instead of a colour.
+esc=$(printf '\033')
 if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
   # Terminal background: COLORFGBG is "fg;bg" — bg 0–6 is dark, 7–15 light.
   bg=dark
@@ -30,15 +35,15 @@ if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
     *';15' | *';14' | *';13' | *';12' | *';11' | *';10' | *';9' | *';8' | *';7') bg=light ;;
   esac
   if [ "$bg" = dark ]; then
-    c_accent='\033[38;2;34;211;238m' # --accent-primary (dark)
+    c_accent="${esc}[38;2;34;211;238m" # --accent-primary (dark)
   else
-    c_accent='\033[38;2;14;116;144m' # --accent-primary (light)
+    c_accent="${esc}[38;2;14;116;144m" # --accent-primary (light)
   fi
-  c_ok='\033[38;2;76;139;107m'   # --signal-positive
-  c_err='\033[38;2;184;92;92m'   # --signal-negative
-  c_dim='\033[38;2;117;117;111m' # --ink-tertiary
-  c_bold='\033[1m'
-  c_reset='\033[0m'
+  c_ok="${esc}[38;2;76;139;107m"   # --signal-positive
+  c_err="${esc}[38;2;184;92;92m"   # --signal-negative
+  c_dim="${esc}[38;2;117;117;111m" # --ink-tertiary
+  c_bold="${esc}[1m"
+  c_reset="${esc}[0m"
 else
   c_accent= c_ok= c_err= c_dim= c_bold= c_reset=
 fi
@@ -78,7 +83,7 @@ render_bar() {
     if [ "$i" -lt "$filled" ]; then bar=$bar'█'; else bar=$bar'░'; fi
     i=$((i + 1))
   done
-  printf '\r%s%s%s %s%3d%%%s %s%s%s' \
+  printf '\r%s%s%s %s%3d%%%s %s%s%s\033[K' \
     "$c_accent" "$bar" "$c_reset" "$c_bold" "$pct" "$c_reset" "$c_dim" "$label" "$c_reset"
 }
 
