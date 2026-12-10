@@ -15,11 +15,25 @@ export function getSqlite(): DatabaseSync {
   if (db) return db;
   const file = resolve(config.sqlitePath);
   mkdirSync(dirname(file), { recursive: true });
-  db = new DatabaseSync(file);
-  db.exec("PRAGMA journal_mode = WAL");
-  db.exec("PRAGMA busy_timeout = 5000");
-  db.exec("PRAGMA foreign_keys = ON");
-  migrateSqlite(db);
+  const handle = new DatabaseSync(file);
+  // busy_timeout FIRST: every pragma and statement below then waits for a
+  // concurrent cold-start instead of failing SQLITE_BUSY. Vitest forks open
+  // this same file in parallel, and `journal_mode = WAL` needs a brief
+  // exclusive lock — ordering these the other way made the first worker to
+  // lose the race throw "database is locked".
+  handle.exec("PRAGMA busy_timeout = 5000");
+  handle.exec("PRAGMA journal_mode = WAL");
+  handle.exec("PRAGMA foreign_keys = ON");
+  try {
+    migrateSqlite(handle);
+  } catch (e) {
+    // Never cache a half-initialized handle: `db` is assigned only after the
+    // schema is in place, so a failed init is retried on the next call
+    // instead of serving "no such table" forever.
+    handle.close();
+    throw e;
+  }
+  db = handle;
   log.info("[sqlite]", `opened ${file}`);
   return db;
 }
@@ -388,37 +402,48 @@ export function migrateSqlite(
   d: DatabaseSync,
   steps: { version: number; sql: string }[] = MIGRATIONS,
 ): void {
-  const tables = d.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get() as { n: number };
-  const userVersion = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  // One writer at a time across processes: vitest forks (and the app next to
+  // a script) can cold-start the same file together. BEGIN IMMEDIATE takes the
+  // write lock before we read anything, so `tables.n` / `user_version` can't
+  // go stale mid-flight and two workers can't interleave CREATE + ALTER.
+  d.exec("BEGIN IMMEDIATE");
+  try {
+    const tables = d.prepare("SELECT count(*) AS n FROM sqlite_master WHERE type='table'").get() as { n: number };
+    const userVersion = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
 
-  // Fresh install: create the current schema and stamp it — no migrations.
-  if (tables.n === 0) {
-    ensureSchema(d);
-    d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
-    return;
-  }
+    // Fresh install: create the current schema and stamp it — no migrations.
+    if (tables.n === 0) {
+      ensureSchema(d);
+      d.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    } else {
+      for (const m of steps) {
+        if (m.version <= userVersion) continue;
+        try {
+          d.exec(m.sql);
+          d.exec(`PRAGMA user_version = ${m.version}`);
+          log.info("[sqlite]", `applied migration v${m.version}`);
+        } catch (e) {
+          throw new Error(`sqlite migration v${m.version} failed; rolled back — ${(e as Error).message}`);
+        }
+      }
 
-  for (const m of steps) {
-    if (m.version <= userVersion) continue;
-    d.exec("BEGIN");
-    try {
-      d.exec(m.sql);
-      d.exec(`PRAGMA user_version = ${m.version}`);
-      d.exec("COMMIT");
-      log.info("[sqlite]", `applied migration v${m.version}`);
-    } catch (e) {
-      d.exec("ROLLBACK");
-      throw new Error(`sqlite migration v${m.version} failed; rolled back — ${(e as Error).message}`);
+      // Legacy database from before versioning existed (tables, user_version 0):
+      // stamp the baseline so future migrations trigger on the next upgrade.
+      // ponytail: use the highest version actually applied, not the global
+      // SCHEMA_VERSION — a caller passing a subset of steps shouldn't jump ahead.
+      const maxStep = steps.reduce((m, s) => Math.max(m, s.version), 0);
+      const stamped = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+      if (stamped < maxStep) d.exec(`PRAGMA user_version = ${maxStep}`);
     }
+    d.exec("COMMIT");
+  } catch (e) {
+    try {
+      d.exec("ROLLBACK");
+    } catch {
+      // nothing left open — the failure beat BEGIN to the lock
+    }
+    throw e;
   }
-
-  // Legacy database from before versioning existed (tables, user_version 0):
-  // stamp the baseline so future migrations trigger on the next upgrade.
-  // ponytail: use the highest version actually applied, not the global
-  // SCHEMA_VERSION — a caller passing a subset of steps shouldn't jump ahead.
-  const maxStep = steps.reduce((m, s) => Math.max(m, s.version), 0);
-  const stamped = (d.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
-  if (stamped < maxStep) d.exec(`PRAGMA user_version = ${maxStep}`);
 }
 
 /** Parse a JSON column that may be a JSON string, already-parsed, or null.

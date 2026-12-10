@@ -28,9 +28,12 @@
     })();
   </script>
 
-  <!-- Favicon set -->
-  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <!-- Favicon set. ?v= busts the browser's (very sticky) favicon cache so a
+       refreshed mark shows up without a hard reload; favicon.ico covers the
+       browsers that still probe for it by name. -->
+  <link rel="icon" href="/favicon.ico" sizes="any" />
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
   <link rel="manifest" href="/manifest.json" />
   <meta name="theme-color" content="#1a1a1a" />
 

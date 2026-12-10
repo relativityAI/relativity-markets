@@ -23,6 +23,66 @@ URL=http://127.0.0.1:7649
 IMAGE=ghcr.io/relativityai/relativity-markets:latest
 BASE=${RELATIVITY_RAW_BASE:-https://raw.githubusercontent.com/relativityAI/relativity-markets/main}
 
+# --- theme (the app's palette — client/src/index.css) -----------------------
+if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+  bg=dark
+  case ${COLORFGBG:-} in
+    *';15' | *';14' | *';13' | *';12' | *';11' | *';10' | *';9' | *';8' | *';7') bg=light ;;
+  esac
+  if [ "$bg" = dark ]; then c_accent='\033[38;2;34;211;238m'; else c_accent='\033[38;2;14;116;144m'; fi
+  c_ok='\033[38;2;76;139;107m'
+  c_err='\033[38;2;184;92;92m'
+  c_dim='\033[38;2;117;117;111m'
+  c_bold='\033[1m'
+  c_reset='\033[0m'
+else
+  c_accent= c_ok= c_err= c_dim= c_bold= c_reset=
+fi
+
+say() { printf '%s\n' "$*"; }
+ok_line() { printf '  %s✓%s %s\n' "$c_ok" "$c_reset" "$1"; }
+hint() { printf '  %s→%s %s\n' "$c_dim" "$c_reset" "$1"; }
+
+# Extract one number from the /health JSON (no jq — the shape is fixed).
+json_num() { printf '%s' "$2" | sed -n "s/.*\"$1\":\([0-9.]*\).*/\1/p" | head -1; }
+
+fmt_uptime() {
+  s=${1:-0}
+  if [ "$s" -ge 86400 ]; then printf '%dd %dh' $((s / 86400)) $(((s % 86400) / 3600))
+  elif [ "$s" -ge 3600 ]; then printf '%dh %dm' $((s / 3600)) $(((s % 3600) / 60))
+  elif [ "$s" -ge 60 ]; then printf '%dm %ds' $((s / 60)) $((s % 60))
+  else printf '%ds' "$s"; fi
+}
+
+show_help() {
+  cat <<EOF
+${c_bold}Relativity${c_reset} ${c_dim}— local investment-research platform${c_reset}
+
+${c_accent}  Start${c_reset}
+    relativity                start the app and open the browser
+    relativity stop           stop the stack (and any local dev server)
+    relativity dashboard      open the browser (app already running)
+
+${c_accent}  Check on it${c_reset}
+    relativity status         is it up? (+ uptime, cpu, memory)
+    relativity doctor         diagnose docker / image / port / data problems
+    relativity logs [args]    docker compose logs (e.g. -f --tail 100)
+    relativity version        app image version
+
+${c_accent}  Maintain${c_reset}
+    relativity update         refresh the stack definition + pull all images
+    relativity backup         archive services/data to ~/relativity-backups
+    relativity restore <file> restore a backup archive
+    relativity uninstall      stop + remove the command (your data is kept)
+
+${c_accent}  Run at login${c_reset}
+    relativity service install|uninstall|status|start|stop
+                             launchd / systemd user / Scheduled Task
+
+${c_dim}Docs: https://github.com/relativityAI/relativity-markets${c_reset}
+EOF
+}
+
 SELF=$0
 while [ -L "$SELF" ]; do
   link=$(readlink "$SELF")
@@ -99,7 +159,7 @@ require() {
   fi
 }
 
-# Remove only the exact block the installer adds; leave the rest of each rc alone.
+# Remove only the exact blocks the installer adds; leave the rest of each rc alone.
 remove_path_entries() {
   for rc in "$HOME/.zshrc" "$HOME/.bashrc" "$HOME/.profile"; do
     [ -f "$rc" ] || continue
@@ -107,25 +167,27 @@ remove_path_entries() {
     if ! awk -v export_line='export PATH="$HOME/.local/bin:$PATH"' '
       { line[NR] = $0 }
       END {
-        skip_comment = 0
-        skip_blank = 0
-        i = 1
-        while (i <= NR) {
+        # PATH block: the export always goes; its comment and the blank
+        # above go too when present.
+        for (i = 1; i <= NR; i++) {
           if (line[i] == export_line) {
+            drop[i] = 1
             if ((i - 1) >= 1 && line[i - 1] == "# relativity CLI") {
-              skip_comment = i - 1
-              if ((i - 2) >= 1 && line[i - 2] == "") skip_blank = i - 2
+              drop[i - 1] = 1
+              if ((i - 2) >= 1 && line[i - 2] == "") drop[i - 2] = 1
             }
-            i++
-            continue
           }
-          if (i == skip_comment || i == skip_blank) {
-            i++
-            continue
+          # completion block: marker + the source line under it
+          if (line[i] ~ /^# relativity completion/) {
+            drop[i] = 1
+            if ((i - 1) >= 1 && line[i - 1] == "") drop[i - 1] = 1
+            if ((i + 1) <= NR && line[i + 1] !~ /^# relativity/) {
+              drop[i + 1] = 1
+              if ((i + 2) <= NR && line[i + 2] == "") drop[i + 2] = 1
+            }
           }
-          print line[i]
-          i++
         }
+        for (i = 1; i <= NR; i++) if (!drop[i]) print line[i]
       }
     ' "$rc" >"$tmp"; then
       rm -f "$tmp"
@@ -153,7 +215,7 @@ case ${1:-up} in
     # service both land here. Boot it and wait for the daemon.
     if ! docker info >/dev/null 2>&1; then
       if [ "$(uname -s)" = "Darwin" ] && command_exists open; then
-        echo "Starting Docker Desktop..."
+        printf '%s·%s Starting Docker Desktop...\n' "$c_accent" "$c_reset"
         open -a Docker
         n=0
         while ! docker info >/dev/null 2>&1 && [ "$n" -lt 90 ]; do
@@ -163,18 +225,18 @@ case ${1:-up} in
       fi
     fi
     if ! docker info >/dev/null 2>&1; then
-      echo "Docker isn't running. Start Docker Desktop (macOS) or the daemon" >&2
-      echo "(Linux: sudo systemctl start docker), then re-run: relativity" >&2
+      printf '%s✗%s Docker isn'"'"'t running. Start Docker Desktop (macOS) or the daemon\n' "$c_err" "$c_reset" >&2
+      printf '%s %s(Linux: sudo systemctl start docker), then re-run: relativity%s\n' "$c_dim" "" "$c_reset" >&2
       exit 1
     fi
     # Refresh the app image BEFORE anything else, so every invocation — including
     # one against an already-running app — picks up the newest published build.
     if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
-      echo "(first run downloads the Docker images — a few minutes)"
+      printf '%s·%s First run downloads the Docker images — a few minutes\n' "$c_dim" "$c_reset"
     fi
-    echo "Checking for updates..."
+    printf '%s·%s Checking for updates...\n' "$c_accent" "$c_reset"
     if ! compose pull app; then
-      echo "Could not check for updates — starting with the local image." >&2
+      printf '%s!%s Could not check for updates — starting with the local image.\n' "$c_err" "$c_reset" >&2
     fi
 
     latest=$(docker image inspect "$IMAGE" -f '{{.Id}}' 2>/dev/null || true)
@@ -183,11 +245,11 @@ case ${1:-up} in
     if [ -n "$running" ] && healthy; then
       current=$(docker inspect -f '{{.Image}}' "$running" 2>/dev/null || true)
       if [ -n "$latest" ] && [ -n "$current" ] && [ "$current" != "$latest" ]; then
-        echo "Update available — restarting the app with the latest image..."
+        printf '%s·%s Update available — restarting the app with the latest image...\n' "$c_accent" "$c_reset"
         compose up -d --no-deps --force-recreate app
         open_when_up
       else
-        echo "Relativity is already running: $URL"
+        printf '%s✓%s Relativity is already running: %s\n' "$c_ok" "$c_reset" "$URL"
         open_browser
       fi
       exit 0
@@ -201,22 +263,22 @@ case ${1:-up} in
     # app container would fight it for the port, so there is nothing to start
     # (the MCP toolbox is whatever the dev server's config says it is).
     if [ -z "$running" ] && listening 7649; then
-      echo "Local dev app detected on $URL — nothing to start; the app is already serving."
+      printf '%s✓%s Local dev app detected on %s — nothing to start; the app is already serving.\n' "$c_ok" "$c_reset" "$URL"
       exit 0
     fi
 
-    echo "Starting Relativity: $URL"
+    printf '%s·%s Starting Relativity: %s\n' "$c_accent" "$c_reset" "$URL"
     compose up -d
     open_when_up
-    echo "Stop it with:  relativity stop"
+    printf '%s✓%s Ready. Stop it with:  %srelativity stop%s\n' "$c_ok" "$c_reset" "$c_bold" "$c_reset"
     ;;
 
   stop)
     require
-    echo "Stopping Relativity..."
+    printf '%s·%s Stopping Relativity...\n' "$c_accent" "$c_reset"
     compose down
     kill_local_dev
-    echo "Stopped."
+    printf '%s✓%s Stopped.\n' "$c_ok" "$c_reset"
     ;;
 
   update)
@@ -258,6 +320,7 @@ case ${1:-up} in
       echo "Left $link untouched — it is not a Relativity symlink."
     fi
     remove_path_entries
+    rm -f "$HOME/.local/share/relativity/completion.sh"
     if [ -e "$DIR/.git" ]; then
       echo "Left $DIR untouched (checkout — your files and data stay)."
     else
@@ -273,12 +336,27 @@ case ${1:-up} in
 
   status | health)
     if healthy; then
-      echo "Relativity is running at $URL"
-      curl -fsS "$URL/health"
-      echo
+      body=$(curl -fsS "$URL/health" 2>/dev/null || echo '{}')
+      printf '%s✓%s %sRelativity is running%s  %s%s%s\n' "$c_ok" "$c_reset" "$c_bold" "$c_reset" "$c_dim" "$URL" "$c_reset"
+      uptime=$(json_num uptime_s "$body")
+      cpu=$(json_num cpu_pct "$body")
+      rss=$(json_num rss_mb "$body")
+      maxrss=$(json_num max_rss_mb "$body")
+      heapu=$(json_num heap_used_mb "$body")
+      heapa=$(json_num heap_total_mb "$body")
+      dbok=$(printf '%s' "$body" | sed -n 's/.*"db":\([a-z]*\).*/\1/p' | head -1)
+      printf '  %suptime%s    %s\n' "$c_dim" "$c_reset" "$(fmt_uptime "${uptime:-0}")"
+      [ -n "$cpu" ] && printf '  %scpu%s      %s%%\n' "$c_dim" "$c_reset" "$cpu"
+      [ -n "$rss" ] && printf '  %smemory%s   %s MB rss (max %s MB)  heap %s/%s MB\n' \
+        "$c_dim" "$c_reset" "$rss" "${maxrss:-?}" "${heapu:-?}" "${heapa:-?}"
+      if [ "$dbok" = true ] || [ "$dbok" = 1 ]; then
+        printf '  %sdatabase%s ok\n' "$c_dim" "$c_reset"
+      elif [ -n "$dbok" ]; then
+        printf '  %sdatabase%s %s%s%s\n' "$c_dim" "$c_reset" "$c_err" "$dbok" "$c_reset"
+      fi
     else
-      echo "Relativity is not running at $URL"
-      echo "Start it with:  relativity"
+      printf '%s✗%s Relativity is not running at %s\n' "$c_err" "$c_reset" "$URL"
+      hint "Start it with:  relativity"
       exit 1
     fi
     ;;
@@ -287,15 +365,16 @@ case ${1:-up} in
     if docker image inspect "$IMAGE" >/dev/null 2>&1; then
       docker image inspect "$IMAGE" -f 'app image: {{.Id}} ({{.Created}})'
     else
-      echo "app image: not pulled yet — run: relativity"
+      printf '%s·%s app image: not pulled yet — run: %srelativity%s\n' "$c_dim" "$c_reset" "$c_bold" "$c_reset"
     fi
     ;;
 
   dashboard)
     if healthy; then
       (RELATIVITY_NO_BROWSER= open_browser)
+      printf '%s✓%s Opened %s\n' "$c_ok" "$c_reset" "$URL"
     else
-      echo "Not running at $URL — start it first: relativity"
+      printf '%s✗%s Not running at %s — start it first: %srelativity%s\n' "$c_err" "$c_reset" "$URL" "$c_bold" "$c_reset"
       exit 1
     fi
     ;;
@@ -305,9 +384,10 @@ case ${1:-up} in
     fail=0
     step() { # label, 0=ok, fix-hint
       if [ "$2" -eq 0 ]; then
-        printf '  ok      %s\n' "$1"
+        printf '  %s✓%s %s\n' "$c_ok" "$c_reset" "$1"
       else
-        printf '  FAILED  %s\n          → %s\n' "$1" "$3"
+        printf '  %s✗%s %s\n' "$c_err" "$c_reset" "$1"
+        printf '    %s→ %s%s\n' "$c_dim" "$3" "$c_reset"
         fail=1
       fi
     }
@@ -333,12 +413,12 @@ case ${1:-up} in
     elif listening 7649; then
       step "app on port 7649" 1 "another process owns :7649 (npm run dev?) — stop it, then: relativity"
     else
-      printf '  note    app is not running — start it with: relativity\n'
+      printf '  %s·%s app is not running — start it with: relativity\n' "$c_dim" "$c_reset"
     fi
     if [ "$fail" -eq 0 ]; then
-      echo "All checks passed."
+      printf '%s✓%s All checks passed.\n' "$c_ok" "$c_reset"
     else
-      echo "Fix the FAILED items above, then re-run: relativity doctor"
+      printf '%s✗%s Fix the failed items above, then re-run: %srelativity doctor%s\n' "$c_err" "$c_reset" "$c_bold" "$c_reset"
       exit 1
     fi
     ;;
@@ -555,8 +635,51 @@ EOF
     esac
     ;;
 
+  help | --help | -h)
+    show_help
+    ;;
+
+  completion)
+    # Shell completion — `eval "$(relativity completion bash)"`. Keeps TAB
+    # after `relativity ` listing our subcommands instead of every file in $PWD.
+    case ${2:-bash} in
+      zsh)
+        cat <<'ZSH'
+if [ -n "${ZSH_VERSION:-}" ] && typeset -f compdef >/dev/null 2>&1; then
+  _relativity() {
+    local -a cmds
+    if (( CURRENT == 2 )); then
+      cmds=(up stop update uninstall status health doctor logs backup restore version dashboard service help)
+      _describe 'command' cmds
+    elif [[ ${words[2]} == service ]]; then
+      _describe 'service' '(install uninstall status start stop)'
+    fi
+  }
+  compdef _relativity relativity
+fi
+ZSH
+        ;;
+      *)
+        cat <<'BASH'
+if [ -n "${BASH_VERSION:-}" ]; then
+  _relativity() {
+    local cur=${COMP_WORDS[COMP_CWORD]}
+    if [ "$COMP_CWORD" -eq 1 ]; then
+      COMPREPLY=( $(compgen -W "up stop update uninstall status health doctor logs backup restore version dashboard service help" -- "$cur") )
+    elif [ "${COMP_WORDS[1]}" = service ]; then
+      COMPREPLY=( $(compgen -W "install uninstall status start stop" -- "$cur") )
+    fi
+  }
+  complete -F _relativity relativity 2>/dev/null || true
+fi
+BASH
+        ;;
+    esac
+    ;;
+
   *)
-    echo "usage: relativity [up|stop|update|uninstall|status|doctor|logs|backup|restore|version|dashboard|service install|service uninstall|service status|service start|service stop]" >&2
+    printf '%s✗%s Unknown command: %s%s%s\n\n' "$c_err" "$c_reset" "$c_bold" "${1:-}" "$c_reset" >&2
+    show_help >&2
     exit 1
     ;;
 esac
