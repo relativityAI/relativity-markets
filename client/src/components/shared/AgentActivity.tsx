@@ -2,7 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { Info } from "lucide-react";
 import { Box, Flex, Text } from "@/compat/ui";
 import { useSseTrace } from "@/lib/useSseTrace";
-import type { TraceEvent } from "@/pages/shared/TracePanel";
+import type { TraceEvent } from "@/lib/traceTypes";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { SkillChips } from "@/lib/skillLinks";
 import type { PluginSeedLike } from "@/lib/pluginIdentity";
@@ -21,10 +21,36 @@ type ActivityRow =
     | { kind: "decision"; score?: number; text?: string }
     | { kind: "log"; text: string };
 
-/** Tool result JSON for the disclosure panel — capped so a big table never lands whole. */
+/** Tool result JSON for the disclosure panel — capped so a big table never lands whole.
+ *  Strips the harness's internal [UNTRUSTED …] wrapping (a security label for the
+ *  MODEL, noise to a human) and unwraps text-block envelopes so a file read shows
+ *  its content, not an escaped one-line blob inside [{type:"text",text:"…"}]. */
 function resultForPanel(result: unknown): string {
     if (result == null) return "";
-    const s = typeof result === "string" ? result : JSON.stringify(result, null, 2);
+    let s = typeof result === "string" ? result : JSON.stringify(result, null, 2);
+    s = s.replace(/^\[UNTRUSTED (\S+)[^\]]*\]\n?/, "").replace(/\n?\[\/UNTRUSTED \S+\]\s*$/, "");
+    const tryParse = (v: string): unknown => {
+        try {
+            return JSON.parse(v) as unknown;
+        } catch {
+            return undefined;
+        }
+    };
+    // A JSON-string result → the string itself.
+    if (s.startsWith(`"`)) {
+        const p = tryParse(s);
+        if (typeof p === "string") s = p;
+    }
+    const parsed = s.trimStart().startsWith("[") || s.trimStart().startsWith("{") ? tryParse(s) : undefined;
+    const isTextBlock = (b: unknown): b is { type: "text"; text: string } =>
+        !!b && typeof b === "object" && (b as any).type === "text" && typeof (b as any).text === "string";
+    if (Array.isArray(parsed) && parsed.length && parsed.every(isTextBlock)) {
+        s = parsed.map((b) => b.text).join("\n\n");
+    } else if (isTextBlock(parsed)) {
+        s = parsed.text;
+    } else if (parsed !== undefined && typeof parsed === "object") {
+        s = JSON.stringify(parsed, null, 2);
+    }
     return s.length > 4000 ? `${s.slice(0, 4000)}…` : s;
 }
 
@@ -126,16 +152,22 @@ export interface ContextStats {
      *  budget event) — wins over the heuristic. */
     contextLimit?: number;
     maxOutput?: number;
+    /** The LATEST model call's input — the meter's live fill. Older runs
+     *  (and the final tally row) only carry the running peak. */
+    lastInput?: number;
     model?: string;
 }
 
 /** The context-fill meter: one ring that fills as the model's context
- *  window does, inline "234k · $0.00", and the full stats on hover. */
+ *  window does, inline "234k · $0.00", and the full stats on hover. The
+ *  ring reads the LATEST model call's input (the live context size); the
+ *  peak is the fallback for runs that never reported it. */
 function ContextMeter({ stats }: { stats: ContextStats }) {
     // Real limit first; the heuristic is the last resort for models the
     // catalog doesn't describe.
     const limit = stats.contextLimit || contextLimitFor(stats.model);
-    const fill = Math.max(0, Math.min(1, stats.peakInput / limit));
+    const current = stats.lastInput || stats.peakInput;
+    const fill = Math.max(0, Math.min(1, current / limit));
     const pct = Math.round(fill * 100);
     // No pricing data in the catalog — free-lane runs cost $0.00.
     const cost = "$0.00";
@@ -163,7 +195,7 @@ function ContextMeter({ stats }: { stats: ContextStats }) {
                     />
                 </svg>
                 <Text fontSize="12px" color="var(--ink-tertiary)" whiteSpace="nowrap">
-                    {fmtTokens(stats.peakInput)} · {cost}
+                    {fmtTokens(current)} · {cost}
                 </Text>
                 <Info size={12} aria-hidden="true" style={{ color: "var(--ink-tertiary)" }} />
             </Flex>
@@ -182,8 +214,11 @@ function ContextMeter({ stats }: { stats: ContextStats }) {
             >
                 <Flex direction="column" gap={1}>
                     {row("Context usage", `${pct}%`)}
-                    {row("Tokens in context", fmtTokens(stats.peakInput))}
+                    {row("Tokens in context", fmtTokens(current))}
                     {row("Context limit", fmtTokens(limit))}
+                    {stats.lastInput && stats.lastInput < stats.peakInput
+                        ? row("Peak single call", fmtTokens(stats.peakInput))
+                        : null}
                     {row("Output tokens", fmtTokens(stats.tokensOut))}
                     {row("Total tokens", fmtTokens(stats.tokensIn + stats.tokensOut))}
                     {row("User messages", String(stats.userMessages))}
@@ -497,6 +532,69 @@ function Row({
     }
 }
 
+/** The run's tally for the header — the LAST usage event carries the
+ *  cumulative count (milestones stream every 250K tokens; the API appends
+ *  the final row). Reads both the stored snake_case value and the raw
+ *  camelCase event; a run without usage rows falls back to counting the
+ *  tool calls it emitted. Shared with the run-result page's heading meter. */
+export function contextStatsFrom(events: any[], model?: string): ContextStats | null {
+    let s: ContextStats | null = null;
+    for (const ev of events) {
+        if (ev?.type !== "usage") continue;
+        const v = ev.value ?? ev;
+        // Each usage row is the run's cumulative tally — keep the last.
+        s = {
+            peakInput: Number(v.peak_input ?? v.peakInput ?? 0),
+            lastInput: Number(v.last_input ?? v.lastInput ?? 0) || undefined,
+            tokensIn: Number(v.tokens_in ?? v.tokensIn ?? 0),
+            tokensOut: Number(v.tokens_out ?? v.tokensOut ?? 0),
+            rounds: Number(v.steps ?? 0),
+            calls: Number(v.tool_calls ?? v.toolCalls ?? 0),
+            userMessages: Number(v.user_messages ?? v.userMessages ?? 0),
+            agentMessages: Number(v.steps ?? 0),
+            model,
+        };
+    }
+    if (s) return s;
+    const calls = events.filter((e: any) => e?.type === "tool_call").length;
+    return calls ? { peakInput: 0, tokensIn: 0, tokensOut: 0, rounds: 0, calls, userMessages: 0, agentMessages: 0, model } : null;
+}
+
+/** The run's configured limits — one "budget" event at run start gives the
+ *  meter's denominators, including the model's REAL context/output windows
+ *  when the catalog describes it. */
+export function contextLimitsFrom(events: any[]): { maxSteps: number; contextLimit: number; maxOutput: number } | null {
+    for (const ev of events) {
+        if (ev?.type !== "budget") continue;
+        const v = ev.value ?? ev;
+        const maxSteps = Number(v.max_steps ?? v.maxSteps ?? 0);
+        const contextLimit = Number(v.context_limit ?? v.contextLimit ?? 0);
+        const maxOutput = Number(v.max_output ?? v.maxOutput ?? 0);
+        if (maxSteps > 0 || contextLimit > 0) {
+            return { maxSteps, contextLimit, maxOutput };
+        }
+    }
+    return null;
+}
+
+/** The meter for a run's trace, ready to park in any heading row. Renders
+ *  nothing for runs without usage/budget events. */
+export function ContextMeterFromTrace({ events, model }: { events: any[]; model?: string }) {
+    const stats = contextStatsFrom(events, model);
+    const limits = contextLimitsFrom(events);
+    if (!stats || !limits) return null;
+    return (
+        <ContextMeter
+            stats={{
+                ...stats,
+                maxSteps: limits.maxSteps,
+                contextLimit: limits.contextLimit,
+                maxOutput: limits.maxOutput,
+            }}
+        />
+    );
+}
+
 /* ─── Component ────────────────────────────────────────────────────────── */
 
 export interface AgentStep {
@@ -504,6 +602,37 @@ export interface AgentStep {
     label?: string;
     status?: string;
     duration_ms?: number;
+}
+
+/** The agent's plan — the latest write_todos call in the trace, rendered as
+ *  the assistant-ui agent-plan element. Ticks follow the model's OWN todo
+ *  statuses — a finished run shows exactly what the agent claimed, no fake
+ *  all-done. Exported so the run-result sidebar can render the plan without
+ *  a second feed. */
+export function planFromTrace(
+    events: TraceEvent[],
+    steps: AgentStep[] = [],
+): { steps: (string | { label: string; status?: string })[]; activeIndex: number } | null {
+    const rows = buildRows(steps, events);
+    for (let i = rows.length - 1; i >= 0; i--) {
+        const r = rows[i];
+        if (r.kind === "tool" && r.name === "write_todos") {
+            const list = (r.args as { todos?: unknown })?.todos;
+            if (Array.isArray(list) && list.length) {
+                const planSteps = list
+                    .map((t: any) => {
+                        const label = String(t?.content ?? "").trim();
+                        if (!label) return null;
+                        const status = t?.status === "completed" || t?.status === "in_progress" ? t.status : "pending";
+                        return { label, status };
+                    })
+                    .filter(Boolean) as { label: string; status: string }[];
+                const firstOpen = planSteps.findIndex((t) => t.status !== "completed");
+                return { steps: planSteps, activeIndex: Math.max(0, firstOpen === -1 ? planSteps.length : firstOpen) };
+            }
+        }
+    }
+    return null;
 }
 
 interface AgentActivityProps {
@@ -532,6 +661,9 @@ interface AgentActivityProps {
     /** The run's skills — rendered as separate avatar+name chips, one per
      *  skill, in the identity column (no comma-joined label anywhere). */
     skillIds?: string[];
+    /** false = no identity column and no internal heading (the run-result
+     *  sidebar owns both): the feed box renders full width, meter stays. */
+    showIdentity?: boolean;
 }
 
 export default function AgentActivity({
@@ -549,6 +681,7 @@ export default function AgentActivity({
     maxHeight = 252,
     model,
     skillIds,
+    showIdentity = true,
 }: AgentActivityProps) {
     const [live, setLive] = useState<TraceEvent[]>([]);
     const [elapsed, setElapsed] = useState(0);
@@ -582,75 +715,14 @@ export default function AgentActivity({
     const all = useMemo(() => (streamUrl ? live : events ?? []), [streamUrl, live, events]);
     const rows = useMemo(() => buildRows(steps, all), [steps, all]);
 
-    // The run's tally for the header — the LAST usage event carries the
-    // cumulative count (milestones stream every 250K tokens; the API appends
-    // the final row). Reads both the stored snake_case value and the raw
-    // camelCase event; a run without usage rows falls back to counting the
-    // tool calls it emitted.
-    const stats = useMemo<ContextStats | null>(() => {
-        let s: ContextStats | null = null;
-        for (const ev of all as any[]) {
-            if (ev?.type !== "usage") continue;
-            const v = ev.value ?? ev;
-            // Each usage row is the run's cumulative tally — keep the last.
-            s = {
-                peakInput: Number(v.peak_input ?? v.peakInput ?? 0),
-                tokensIn: Number(v.tokens_in ?? v.tokensIn ?? 0),
-                tokensOut: Number(v.tokens_out ?? v.tokensOut ?? 0),
-                rounds: Number(v.steps ?? 0),
-                calls: Number(v.tool_calls ?? v.toolCalls ?? 0),
-                userMessages: Number(v.user_messages ?? v.userMessages ?? 0),
-                agentMessages: Number(v.steps ?? 0),
-                model,
-            };
-        }
-        if (s) return s;
-        const calls = all.filter((e: any) => e?.type === "tool_call").length;
-        return calls ? { peakInput: 0, tokensIn: 0, tokensOut: 0, rounds: 0, calls, userMessages: 0, agentMessages: 0, model } : null;
-    }, [all, model]);
-
-    // The run's configured limits — one "budget" event at run start gives the
-    // meter's denominators, including the model's REAL context/output windows
-    // when the catalog describes it.
-    const limits = useMemo(() => {
-        for (const ev of all as any[]) {
-            if (ev?.type !== "budget") continue;
-            const v = ev.value ?? ev;
-            const maxSteps = Number(v.max_steps ?? v.maxSteps ?? 0);
-            const contextLimit = Number(v.context_limit ?? v.contextLimit ?? 0);
-            const maxOutput = Number(v.max_output ?? v.maxOutput ?? 0);
-            if (maxSteps > 0 || contextLimit > 0) {
-                return { maxSteps, contextLimit, maxOutput };
-            }
-        }
-        return null;
-    }, [all]);
+    const stats = useMemo(() => contextStatsFrom(all as any[], model), [all, model]);
+    const limits = useMemo(() => contextLimitsFrom(all as any[]), [all]);
 
     // The agent's plan — the latest write_todos call in the trace, rendered as
     // the assistant-ui agent-plan element. Ticks follow the model's OWN todo
     // statuses — a finished run shows exactly what the agent claimed, no fake
     // all-done.
-    const plan = useMemo<{ steps: (string | { label: string; status?: string })[]; activeIndex: number } | null>(() => {
-        for (let i = rows.length - 1; i >= 0; i--) {
-            const r = rows[i];
-            if (r.kind === "tool" && r.name === "write_todos") {
-                const list = (r.args as { todos?: unknown })?.todos;
-                if (Array.isArray(list) && list.length) {
-                    const steps = list
-                        .map((t: any) => {
-                            const label = String(t?.content ?? "").trim();
-                            if (!label) return null;
-                            const status = t?.status === "completed" || t?.status === "in_progress" ? t.status : "pending";
-                            return { label, status };
-                        })
-                        .filter(Boolean) as { label: string; status: string }[];
-                    const firstOpen = steps.findIndex((t) => t.status !== "completed");
-                    return { steps, activeIndex: Math.max(0, firstOpen === -1 ? steps.length : firstOpen) };
-                }
-            }
-        }
-        return null;
-    }, [rows]);
+    const plan = useMemo(() => planFromTrace(all, steps), [all, steps]);
 
     useEffect(() => {
         if (active && scroller.current) {
@@ -715,10 +787,12 @@ export default function AgentActivity({
             align="flex-start"
             gap={{ base: 8, md: 16 }}
             minW={0}
-            flexDirection={{ base: "column", md: "row" }}
+            flexDirection={{ base: "column", md: showIdentity ? "row" : "column" }}
         >
             {/* Left column — the agent identity (homepage-card layout) with the
-                plan under it, exactly where they render today. */}
+                plan under it, exactly where they render today. The run-result
+                sidebar owns this when showIdentity is false. */}
+            {showIdentity && (
             <Box flexShrink={0} w={{ base: "full", md: "320px" }} minW={0}>
                 <Flex align="center" gap={3} minW={0}>
                     <PluginAvatar plugin={agent} size={112} label={agentName} />
@@ -759,25 +833,34 @@ export default function AgentActivity({
                     </Box>
                 )}
             </Box>
+            )}
 
-            {/* Right column — the reasoning feed in the scheduled-runs box
-                chrome (transparent panel, light hairline border). */}
+            {/* Right column — the reasoning feed. Bare when the identity is
+                hidden (the run-result page owns the box chrome and the
+                "Reasoning" heading). w-full bounds the column: max-content
+                rows must not size it. */}
             <Box
                 flex={1}
                 minW={0}
-                className="rounded-xl border-[0.5px] border-[color:var(--hairline)] p-5"
+                w="full"
+                className={showIdentity ? "rounded-xl border-[0.5px] border-[color:var(--hairline)] p-5" : undefined}
             >
                 <Flex align="center" gap={3}>
-                    <Text className="min-w-0 font-app-body text-[20px] leading-none font-light tracking-tight text-console-ink">
-                        Reasoning
-                    </Text>
+                    {showIdentity && (
+                        <Text className="min-w-0 font-app-body text-[20px] leading-none font-light tracking-tight text-console-ink">
+                            Reasoning
+                        </Text>
+                    )}
                     {active && (
                         <Text fontSize="12px" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" flexShrink={0} whiteSpace="nowrap">
                             {mmss(elapsed)}
                         </Text>
                     )}
-                    {/* The context-fill meter — ring + "234k · $0.00", full stats on hover. */}
-                    {stats && limits && (
+                    {/* The context-fill meter — ring + "234k · $0.00", full
+                        stats on hover. Only when this component owns the
+                        header; the run-result page parks it in its own
+                        heading rows. */}
+                    {showIdentity && stats && limits && (
                         <Box ml="auto">
                             <ContextMeter
                                 stats={{
@@ -790,7 +873,7 @@ export default function AgentActivity({
                         </Box>
                     )}
                 </Flex>
-                <Box ref={scroller} maxH={`${maxHeight}px`} overflowY="auto" className="mt-3">
+                <Box ref={scroller} maxH={`${maxHeight}px`} overflowY="auto" overflowX="hidden" className="mt-3 min-w-0">
                     {rows.map((row, i) => (
                         <Row key={`${row.kind}-${i}`} row={row} index={i} openRows={openRows} setOpenRows={setOpenRows} />
                     ))}

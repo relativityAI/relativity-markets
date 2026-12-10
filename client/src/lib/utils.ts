@@ -6,6 +6,32 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }
 
+/** The dataset's legal names run long ("… Common Stock", "… Class C",
+ *  depositary and voting-share tails). A list or a tile shows the name a
+ *  person would say out loud — the ticker beside it carries whatever got
+ *  trimmed. */
+const LEGAL_TAILS: RegExp[] = [
+  /,?\s*Common Stock$/i,
+  /\s+American depositary shares.*$/i,
+  /\s+Depositary Shares.*$/i,
+  /\s+Class\s+[A-Z0-9]+(?:\s+\w+)*\s+Shares$/i,
+  /\s+Class\s+[A-Z0-9]+$/i,
+  /\s+Ordinary Shares$/i,
+  /\s*\([^)]*\)$/,
+];
+
+export function shortCompanyName(name: string, fallback = ""): string {
+  let short = (name || "").trim();
+  // Two passes at most: stripping a tail can expose another one
+  // ("… Common Stock ($0.001 par value)" → "… ($0.001 par value)").
+  for (let i = 0; i < 2; i++) {
+    const next = LEGAL_TAILS.reduce((s, re) => s.replace(re, ""), short).trim();
+    if (next === short) break;
+    short = next;
+  }
+  return short || name || fallback;
+}
+
 /** Turn an axios/MCP/server error into a sentence a user can act on. The raw
  *  message stays in the `title` for support, never in the body copy. */
 export function errorCopy(err: unknown, fallback: string): string {

@@ -96,77 +96,77 @@
 }
 
 /* ── Official shadcn/ui zinc theme (new-york v4) ─────────────────────────
-   With one deliberate departure: --primary is the app's cool blue, replacing
-   zinc's near-black, per the client's accent choice. The user's own brief
-   ("cool blue #5B7FDE, no yellow") wins over the stock palette. */
+   With one deliberate departure: --primary is the app's cool cyan accent,
+   replacing zinc's near-black. The Harbor theme (graphite dark, paper
+   light, cyan accent) wins over the stock palette. */
 
 :root {
-  --background: oklch(0.985 0 0);
-  --foreground: oklch(0.141 0.005 285.823);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.141 0.005 285.823);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.141 0.005 285.823);
-  --primary: oklch(0.558 0.175 265.6);
-  --primary-foreground: oklch(0.985 0 0);
-  --secondary: oklch(0.967 0.001 286.375);
-  --secondary-foreground: oklch(0.21 0.006 285.885);
-  --muted: oklch(0.967 0.001 286.375);
-  --muted-foreground: oklch(0.552 0.016 285.938);
-  --accent: oklch(0.952 0.018 264);
-  --accent-foreground: oklch(0.42 0.14 265);
+  --background: #F4F4F2;
+  --foreground: #191918;
+  --card: #FFFFFF;
+  --card-foreground: #191918;
+  --popover: #FFFFFF;
+  --popover-foreground: #191918;
+  --primary: #0E7490;
+  --primary-foreground: #FFFFFF;
+  --secondary: #ECECEA;
+  --secondary-foreground: #191918;
+  --muted: #ECECEA;
+  --muted-foreground: #5B5B57;
+  --accent: #ECECEA;
+  --accent-foreground: #191918;
   --destructive: oklch(0.577 0.245 27.325);
-  --border: oklch(0.92 0.004 286.32);
-  --input: oklch(0.92 0.004 286.32);
-  --ring: oklch(0.558 0.175 265.6);
+  --border: #DEDEDC;
+  --input: #DEDEDC;
+  --ring: #0E7490;
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
-  --sidebar-foreground: oklch(0.141 0.005 285.823);
-  --sidebar-primary: oklch(0.58 0.16 265);
-  --sidebar-primary-foreground: oklch(0.985 0 0);
-  --sidebar-accent: oklch(0.952 0.018 264);
-  --sidebar-accent-foreground: oklch(0.42 0.14 265);
-  --sidebar-border: oklch(0.92 0.004 286.32);
-  --sidebar-ring: oklch(0.58 0.16 265);
+  --sidebar: #F4F4F2;
+  --sidebar-foreground: #191918;
+  --sidebar-primary: #0E7490;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #ECECEA;
+  --sidebar-accent-foreground: #191918;
+  --sidebar-border: #DEDEDC;
+  --sidebar-ring: #0E7490;
 }
 
 html.dark {
-  --background: oklch(0.2133 0 0);
-  --foreground: oklch(0.985 0 0);
-  --card: oklch(0.2394 0 0);
-  --card-foreground: oklch(0.985 0 0);
-  --popover: oklch(0.2394 0 0);
-  --popover-foreground: oklch(0.985 0 0);
-  --primary: oklch(0.68 0.14 265);
-  --primary-foreground: oklch(0.2133 0 0);
-  --secondary: oklch(0.274 0.006 286.033);
-  --secondary-foreground: oklch(0.985 0 0);
-  --muted: oklch(0.274 0.006 286.033);
-  --muted-foreground: oklch(0.705 0.015 286.067);
-  --accent: oklch(0.28 0.03 264);
-  --accent-foreground: oklch(0.82 0.09 265);
+  --background: #161616;
+  --foreground: #EDEDEB;
+  --card: #242424;
+  --card-foreground: #EDEDEB;
+  --popover: #242424;
+  --popover-foreground: #EDEDEB;
+  --primary: #22D3EE;
+  --primary-foreground: #06222B;
+  --secondary: #2E2E2E;
+  --secondary-foreground: #EDEDEB;
+  --muted: #2E2E2E;
+  --muted-foreground: #A6A6A1;
+  --accent: #2E2E2E;
+  --accent-foreground: #EDEDEB;
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
   --input: oklch(1 0 0 / 15%);
-  --ring: oklch(0.552 0.016 285.938);
+  --ring: #22D3EE;
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
-  --sidebar: oklch(0.2133 0 0);
-  --sidebar-foreground: oklch(0.985 0 0);
-  --sidebar-primary: oklch(0.68 0.14 265);
-  --sidebar-primary-foreground: oklch(0.2133 0 0);
-  --sidebar-accent: oklch(0.28 0.03 264);
-  --sidebar-accent-foreground: oklch(0.82 0.09 265);
+  --sidebar: #161616;
+  --sidebar-foreground: #EDEDEB;
+  --sidebar-primary: #22D3EE;
+  --sidebar-primary-foreground: #06222B;
+  --sidebar-accent: #2E2E2E;
+  --sidebar-accent-foreground: #EDEDEB;
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: oklch(0.552 0.016 285.938);
+  --sidebar-ring: #22D3EE;
 }
 
 /* shadcn's base mapping — scoped to the console shell so the Chakra pages
@@ -185,7 +185,7 @@ html.dark .console-shell {
 /* The client's brief bans borders on surfaces. Cards, sheets, and inputs
    keep shadcn's structure but separate with shadow, not outline. */
 .console-shell {
-  --console-shadow-card: 0 1px 3px rgba(9, 9, 11, 0.07), 0 1px 2px rgba(9, 9, 11, 0.05);
+  --console-shadow-card: 0 1px 2px rgba(16, 18, 22, 0.05), 0 12px 32px -12px rgba(16, 18, 22, 0.16);
   --console-shadow-pop: 0 12px 32px rgba(9, 9, 11, 0.14), 0 4px 12px rgba(9, 9, 11, 0.08);
 }
 
@@ -196,11 +196,10 @@ html.dark .console-shell {
   box-shadow: var(--console-shadow-card);
 }
 
-html.dark .console-shell [data-slot="card"],
-html.dark .console-shell [data-slot="accordion-item"],
-html.dark .console-shell [data-slot="sheet-content"] {
-  box-shadow: none;
-  outline: none;
+html.dark .console-shell {
+  /* Near-black canvas: same elevation trick as the app cards — a 1px top
+     highlight over a deep under-shadow, since plain black drops vanish. */
+  --console-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 40px -12px rgba(0, 0, 0, 0.7);
 }
 
 /* Client brief: input boxes carry a hairline, not a full 1px border. */
@@ -319,12 +318,12 @@ html.dark .console-shell [data-slot="sheet-content"] {
    updates were not landing in this dev session — defining them here (imported
    after index.css, same values) keeps them live either way. */
 :root {
-  --surface-raised: #EBEBE8;
-  --surface-raised-hover: #DFDFDC;
+  --surface-raised: #ECECEA;
+  --surface-raised-hover: #E2E2E0;
 }
 html.dark {
-  --surface-raised: #212121;
-  --surface-raised-hover: #2C2C2C;
+  --surface-raised: #242424;
+  --surface-raised-hover: #313131;
 }
 
 /* ── Assistant-ui chip shape ──────────────────────────────────────────────

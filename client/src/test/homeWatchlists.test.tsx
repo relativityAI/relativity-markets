@@ -56,6 +56,7 @@ vi.mock("@/db", () => ({
     })),
   },
   PluginService: { list: vi.fn(async () => []) },
+  AgentService: { list: vi.fn(async () => []) },
   runPluginLabel: (ids: string[] | null | undefined, plugins: { id: string; display_name: string }[], fallback?: string | null) =>
     ids?.length ? ids.map((i) => plugins?.find((p) => p.id === i)?.display_name ?? i).join(", ") : fallback || "",
   scheduleLabel: (s: { kind: string; expression?: string }) =>
@@ -107,19 +108,19 @@ const openSwitcher = async () => {
 };
 
 describe("home watchlists", () => {
-  it("stacks the watchlist as its own card in the middle column", async () => {
+  it("lays the home out as inbox + opportunities + the watchlist column", async () => {
     render(wrap(<HomePage />));
-    const market = screen.getByLabelText("Heatmap index").closest("section")!.parentElement!;
-    // Market panel: a collapsible track off the tool-rail grid — sticky and
-    // inset with its own right padding so a collapsed panel leaves no gap.
-    expect(market.className).toContain("lg:sticky");
-    expect(market.className).toContain("lg:pr-6");
+    // The three surfaces of the new home: the scheduled-agents inbox,
+    // the opportunities coming-soon card, and the watchlist region.
+    expect(screen.getByRole("region", { name: "Scheduled agents" })).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Opportunities" })).toBeTruthy();
+    expect(screen.getByText("Coming soon")).toBeTruthy();
+    expect(screen.getByRole("region", { name: "Watchlist" })).toBeTruthy();
 
-    const watchlist = screen.getByRole("region", { name: "Watchlist" });
-    // Card → middle column → the same grid the market panel hangs off.
-    expect(watchlist.parentElement).not.toBe(market);
-    expect(watchlist.parentElement!.parentElement!.parentElement).toBe(market.parentElement);
-    expect(market.parentElement!.className).toContain("items-start");
+    // Portfolios has no feature behind it — the toggle renders it disabled.
+    const portfolios = screen.getByRole("button", { name: "Portfolios" });
+    expect(portfolios.hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: "Watchlist" }).getAttribute("aria-pressed")).toBe("true");
   });
 
   beforeEach(() => {
@@ -146,7 +147,7 @@ describe("home watchlists", () => {
     expect(screen.queryByRole("status", { name: /loading watchlists/i })).toBeNull();
   });
 
-  it("creates a list from the switcher and renames it with the pencil icon", async () => {
+  it("creates a list from the switcher and renames it from the options menu", async () => {
     render(wrap(<HomePage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
@@ -159,7 +160,8 @@ describe("home watchlists", () => {
     expect(switcher.textContent).toContain("Tech");
     expect(WatchlistService.create).toHaveBeenCalledWith("Tech");
 
-    fireEvent.click(await screen.findByRole("button", { name: /rename watchlist/i }));
+    press(await screen.findByRole("button", { name: /more options/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /rename/i }));
     fireEvent.change(screen.getByLabelText("Watchlist name"), { target: { value: "Equities" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
@@ -220,8 +222,7 @@ describe("home watchlists", () => {
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     expect(await screen.findByText("add stocks to watchlist")).toBeTruthy();
-    expect(screen.getByRole("button", { name: /rename watchlist/i })).toBeTruthy();
-    expect(screen.getByRole("button", { name: /export watchlist as csv/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /more options/i })).toBeTruthy();
 
     fireEvent.click(screen.getByRole("button", { name: /add stock/i }));
     fireEvent.change(screen.getByLabelText("Search stocks to add"), { target: { value: "app" } });
@@ -235,7 +236,8 @@ describe("home watchlists", () => {
     render(wrap(<HomePage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
-    fireEvent.click(await screen.findByRole("button", { name: /delete watchlist/i }));
+    press(await screen.findByRole("button", { name: /more options/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /delete/i }));
     expect(await screen.findByRole("dialog")).toBeTruthy();
     expect(screen.getByText(/will be permanently removed/i)).toBeTruthy();
 
@@ -243,7 +245,8 @@ describe("home watchlists", () => {
     expect(screen.getByRole("button", { name: /switch watchlist/i })).toBeTruthy();
     expect(WatchlistService.delete).not.toHaveBeenCalled();
 
-    fireEvent.click(await screen.findByRole("button", { name: /delete watchlist/i }));
+    press(await screen.findByRole("button", { name: /more options/i }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: /delete/i }));
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(WatchlistService.delete).toHaveBeenCalled());
     await waitFor(() =>
@@ -304,72 +307,61 @@ describe("home watchlists", () => {
       items: [{ symbol: "AAPL", source: "SEC" }, { symbol: "MSFT", source: "SEC" }],
       created_at: "2026-01-01", updated_at: "2026-01-01",
     }];
-    // Two consumers of listAnalyses: the home rail and the week calendar —
-    // queue the runs twice so neither call drains the other's fixture.
+    // The home page and the panel both queue listAnalyses in this fixture —
+    // queue it twice so neither call drains the other's rows.
     const fixture = [
       { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", duration: 125, created_at: "2026-01-01T10:00:00Z" },
       { id: "r2", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Risk Agent", verdict: "Fair", created_at: "2026-01-01T09:00:00Z" },
       { id: "r3", symbol: "MSFT", source: "SEC", share_name: "Microsoft", agent_name: "Chartist Analyst", verdict: "Sell", created_at: "2026-01-01T08:00:00Z" },
     ] as any;
-    vi.mocked(AnalysisService.listAnalyses).mockResolvedValueOnce(fixture).mockResolvedValueOnce(fixture);
+    // One consumer now: the home page passes runs to the panel (the old
+    // second consumer was the calendar, which is gone).
+    vi.mocked(AnalysisService.listAnalyses).mockResolvedValueOnce(fixture);
     render(wrap(<HomePage />));
 
     await waitFor(() => expect(document.querySelectorAll("table").length).toBeGreaterThan(0), { timeout: 15000 });
       const table = panel().getByRole("table");
-    expect(table.parentElement!.className).toContain("overflow-x-auto");
-    for (const col of ["Symbol", "Chart"]) {
+    // The table fits the column — no horizontal scroll.
+    expect(table.parentElement!.className).not.toContain("overflow-x-auto");
+    for (const col of ["Symbol", "Last", "Chg%", "Verdict"]) {
       expect(panel().getByRole("columnheader", { name: col })).toBeTruthy();
     }
-    // One column per agent that ran on this list's symbols — only those.
-    expect(panel().getByRole("columnheader", { name: /chartist analyst/i })).toBeTruthy();
-    expect(panel().getByRole("columnheader", { name: /risk agent/i })).toBeTruthy();
-    // Exactly those — no extra plugin columns (price and change moved under
-    // the ticker, so Last/Chg% are no longer columns of their own).
+    // Exactly those on the home card — the chart column is the full page's.
     expect(panel().getAllByRole("columnheader")).toHaveLength(4);
 
-    // AAPL carries both agent badges, MSFT only its own (Risk = dash).
+    // AAPL carries both agents' verdicts stacked; MSFT only its own (Risk = dash).
     const appleRow = panel().getByRole("rowheader", { name: /AAPL/ }).closest("tr")!;
     expect(appleRow.textContent).toContain("Strong");
     expect(appleRow.textContent).toContain("Fair");
-    // The badge carries the last run's wall time in light text.
-    expect(appleRow.textContent).toContain("2m 5s");
+    expect(appleRow.textContent).toContain("Chartist Analyst");
+    expect(appleRow.textContent).toContain("Risk Agent");
     expect(appleRow.querySelector('[aria-label="Remove AAPL from watchlist"]')).toBeTruthy();
 
     const msftRow = panel().getByRole("rowheader", { name: /MSFT/ }).closest("tr")!;
     expect(msftRow.textContent).toContain("Sell");
     expect(msftRow.textContent).toContain("—");
 
-    // Badges use the docs' custom-colour recipes: pale tint + tinted ink in
-    // light, deep tint + light ink in dark (amber for mid, red for bad).
-    const badgeClass = (row: HTMLElement, word: string) =>
-      [...row.querySelectorAll("a.verdict-badge, span.verdict-badge")].find((s) => s.textContent?.startsWith(word))?.getAttribute("class") || "";
-    expect(badgeClass(appleRow, "Fair")).toContain("bg-amber-100");
-    expect(badgeClass(appleRow, "Fair")).toContain("dark:bg-amber-950");
-    expect(badgeClass(msftRow, "Sell")).toContain("bg-red-100");
-    expect(badgeClass(msftRow, "Sell")).toContain("dark:bg-red-950");
-    // Every badge carries its band's lucide glyph (currentColor).
-    expect(appleRow.querySelector("a.verdict-badge svg")).toBeTruthy();
+    // Verdicts read as tone dots now: data-tone carries the band (amber for
+    // mid, red for bad), the word sits in the band's text-safe ink.
+    const badgeEl = (row: HTMLElement, word: string) =>
+      [...row.querySelectorAll("a.verdict-badge, span.verdict-badge")].find((s) => s.textContent?.startsWith(word));
+    expect(badgeEl(appleRow, "Fair")?.getAttribute("data-tone")).toBe("caution");
+    expect(badgeEl(msftRow, "Sell")?.getAttribute("data-tone")).toBe("bad");
+    expect(badgeEl(appleRow, "Strong")?.getAttribute("data-tone")).toBe("good");
+    // Every badge leads with its band dot (a plain span, not an icon).
+    expect(badgeEl(appleRow, "Strong")?.querySelector("span[aria-hidden='true']")).toBeTruthy();
 
     // Badge → that agent's last run; ticker → the stock page.
-    expect(appleRow.querySelector("a.verdict-badge")?.getAttribute("href")).toBe("/runs/r1");
+    expect(badgeEl(appleRow, "Strong")?.getAttribute("href")).toBe("/runs/r1");
     expect(within(appleRow).getByRole("link", { name: "AAPL" }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
     // The logo carries the same link as the ticker.
     expect(within(appleRow).getByRole("link", { name: /open AAPL stock page/i }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
 
-    // Price and change sit under the ticker now, and their sort moved with
-    // them — clicking marks the active direction with a caret.
-    expect(within(appleRow).getByTitle("Sort by last price")).toBeTruthy();
-    fireEvent.click(within(appleRow).getByTitle("Sort by last price"));
-    expect(appleRow.querySelector("svg.lucide-chevron-down")).toBeTruthy();
-
-    // Agent columns sort by verdict band — first click = strongest first.
-    const agentHeader = panel().getByRole("columnheader", { name: /chartist analyst/i });
-    expect(agentHeader.getAttribute("aria-sort")).toBe("none");
-    fireEvent.click(within(agentHeader).getByRole("button", { name: /chartist/i }));
-    expect(panel().getByRole("columnheader", { name: /chartist analyst/i }).getAttribute("aria-sort")).toBe("descending");
-    expect(panel().getAllByRole("rowheader")[0].textContent).toContain("AAPL"); // Strong over Sell
-    fireEvent.click(within(panel().getByRole("columnheader", { name: /chartist analyst/i })).getByRole("button", { name: /chartist/i }));
-    expect(panel().getAllByRole("rowheader")[0].textContent).toContain("MSFT"); // flipped: Sell first
+    // No up/down sorting anywhere in the table.
+    expect(panel().queryAllByRole("button", { name: /sort/i })).toHaveLength(0);
+    for (const header of panel().getAllByRole("columnheader")) {
+      expect(header.getAttribute("aria-sort")).toBeNull();
+    }
   }, 30000);
 
   it("keeps the selected watchlist across remounts (like the heatmap's market)", async () => {
@@ -422,7 +414,7 @@ describe("home watchlists", () => {
     vi.useRealTimers();
   });
 
-  it("puts the verdict's age on the badge and runs / schedules the agent from its cell", async () => {
+  it("names the agent on the verdict chip and runs / schedules it from the cell", async () => {
     state.lists = [{
       id: "w1", user_id: "u1", name: "My Watchlist",
       items: [{ symbol: "AAPL", source: "SEC" }],
@@ -436,10 +428,12 @@ describe("home watchlists", () => {
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
     render(wrap(<HomePage />));
 
-    // The age reads straight off the badge — no hover needed.
+    // The chip reads the agent's name, not the time — the when lives in the
+    // sr-only text and the tooltip.
     const badge = await screen.findByRole("link", { name: /Strong/ });
-    expect(badge.textContent).toContain(badgeAge(createdAt));
-    expect(badge.querySelector(".sr-only")).toBeTruthy(); // hover detail kept for SRs
+    expect(badge.textContent).toContain("Chartist Analyst");
+    expect(badge.textContent).not.toContain(badgeAge(createdAt));
+    expect(badge.querySelector(".sr-only")?.textContent).toContain("last run");
 
     // ↻ relaunches that agent on that symbol, then opens the new run.
     fireEvent.click(await screen.findByRole("button", { name: /run AAPL with Chartist Analyst again/i }));
@@ -463,19 +457,23 @@ describe("home watchlists", () => {
     openSpy.mockRestore();
   });
 
-  it("puts the switcher left and the add / open / export / rename / delete icons right", async () => {
+  it("puts the switcher left and add / open / more-options right", async () => {
     render(wrap(<HomePage />));
     const region = await screen.findByRole("region", { name: "Watchlist" });
     const header = region.firstElementChild as HTMLElement;
 
     expect(within(header).getByRole("button", { name: /switch watchlist/i })).toBeTruthy();
     expect(within(header).getByRole("button", { name: /add stock/i })).toBeTruthy();
-    expect(within(header).getByRole("button", { name: /export watchlist as csv/i })).toBeTruthy();
-    expect(within(header).getByRole("button", { name: /rename watchlist/i })).toBeTruthy();
-    expect(within(header).getByRole("button", { name: /delete watchlist/i })).toBeTruthy();
 
     const full = within(header).getByRole("link", { name: /open full watchlist/i });
     expect(full.getAttribute("href")).toBe("/watchlists");
     expect(full.getAttribute("target")).toBe("_blank");
+
+    // Export / rename / delete live one menu behind the two the list lives by.
+    press(within(header).getByRole("button", { name: /more options/i }));
+    const menu = await screen.findByRole("menu");
+    expect(within(menu as HTMLElement).getByRole("menuitem", { name: /export csv/i })).toBeTruthy();
+    expect(within(menu as HTMLElement).getByRole("menuitem", { name: /rename/i })).toBeTruthy();
+    expect(within(menu as HTMLElement).getByRole("menuitem", { name: /delete/i })).toBeTruthy();
   });
 });

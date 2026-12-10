@@ -14,7 +14,7 @@
  */
 
 import { join } from "node:path";
-import { mkdirSync, readFileSync, readdirSync, writeFileSync, statSync, existsSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, readdirSync, writeFileSync, statSync, existsSync } from "node:fs";
 import { createDeepAgent, FilesystemBackend, CompositeBackend, LocalShellBackend } from "deepagents";
 import { createMiddleware, todoListMiddleware, summarizationMiddleware } from "langchain";
 import { Command } from "@langchain/langgraph";
@@ -24,8 +24,8 @@ import { HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { promptDoc, shouldSaveWorkspace } from "./config.js";
 import { datedPrompt, type SystemPrompt } from "./prompts.js";
 import { modelLimits } from "./model-limits.js";
-import { pluginSkillsDir, stagePluginTools } from "./plugins.js";
-import { wrapUntrusted } from "./tools/index.js";
+import { pluginDir, pluginSkillsDir, stagePluginTools } from "./plugins.js";
+import { wrapUntrusted, getToolCatalog } from "./tools/index.js";
 import type { HarnessSkill } from "./skills.js";
 import type { InterruptOn } from "./store.js";
 import type { Budget, TraceEvent } from "./types.js";
@@ -36,6 +36,15 @@ import { langfuseCallbacks, bootTracing, getLangfuseHandlers } from "./tracing.j
 // only reads the handler list.
 export { bootTracing } from "./tracing.js";
 import { getCheckpointer } from "./checkpointer.js";
+
+/** A card's tool list restricts the tools the static catalog knows. MCP
+ *  tools and anything the catalog hasn't listed still ride — a card must not
+ *  silently drop a source it can't see (a new buildRunTools tool, a MCP). */
+const CATALOG_TOOLS = new Set(getToolCatalog().map((t) => t.name));
+
+function applyToolAllowlist(tools: StructuredTool[], allowed: string[]): StructuredTool[] {
+  return allowed.length ? tools.filter((t) => allowed.includes(t.name) || !CATALOG_TOOLS.has(t.name)) : tools;
+}
 
 /** What a run needs to know about its profile: a display name and the
  *  optional human-in-the-loop gates. */
@@ -69,6 +78,16 @@ export interface RunOptions {
   source: string;
   prompt: string;
   budget: Budget;
+  /** Agent-card knobs (deepagents passthrough) — absent = deepagents defaults. */
+  permissions?: unknown[];
+  subagents?: unknown[];
+  memory?: string[];
+  /** false = plain filesystem backend (no shell `execute`); absent = shell on. */
+  allowCodeExecution?: boolean;
+  /** false = no todo-list middleware/write_todos; absent = on. */
+  todoList?: boolean;
+  /** Min gap between model calls (agent-card max_rpm); absent = unlimited. */
+  maxRpm?: number;
   /** Previous run's workspace snapshot — restored into the run dir first. */
   initialWorkspace?: Record<string, string>;
   saveWorkspace?: boolean;
@@ -112,10 +131,39 @@ export function runWorkspaceDir(runId: string): string {
   return join(process.cwd(), "data", "runs", runId, "workspace");
 }
 
-/** The report markdown as it stands on disk; "" when absent/unreadable. */
+/** The report markdown as it stands on disk; "" when absent/unreadable.
+ *  The agent may nest it (the shell's real `/root` has misled it once): the
+ *  root file wins, else the shallowest `report.md` anywhere in the workspace. */
 export function readReport(workspaceDir: string): string {
   try {
     return readFileSync(join(workspaceDir, REPORT_FILE), "utf8");
+  } catch {
+    // fall through — look anywhere in the tree
+  }
+  const found: string[] = [];
+  const walk = (dir: string): void => {
+    let entries: string[];
+    try {
+      entries = readdirSync(dir);
+    } catch {
+      return;
+    }
+    for (const entry of entries) {
+      const path = join(dir, entry);
+      try {
+        if (statSync(path).isDirectory()) walk(path);
+        else if (entry === REPORT_FILE) found.push(path);
+      } catch {
+        // unreadable entry — skip
+      }
+    }
+  };
+  walk(workspaceDir);
+  // Shortest path = shallowest (a stray `/root/report.md` sorts after `/report.md`).
+  found.sort((a, b) => a.length - b.length);
+  if (!found.length) return "";
+  try {
+    return readFileSync(found[0], "utf8");
   } catch {
     return "";
   }
@@ -166,19 +214,34 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
 // ── deepagent assembly (shared by run + resume) ─────────────────────────────
 
 /**
- * Summarization backstop — when the transcript grows past ~80% of the
- * SELECTED MODEL's real context window (config/models.yaml), the oldest
- * messages compress into one summary with the run's own model. Unknown
- * models keep the old conservative 80K trigger.
+ * Summarization backstop — ONE simple rule: compact when 40% of the SELECTED
+ * MODEL's real context window (config/models.yaml) is full. Models without a
+ * catalog entry use 0.4 × the 200K heuristic. The summary prompt preserves the
+ * agent's numbers — a lost result forces it to redo the work (the re-derive
+ * loop that made one run 13 identical calculations).
  */
+const SUMMARY_PROMPT = `Summarize the conversation history below into a compact brief the agent can continue from.
+
+Preserve VERBATIM, as a list:
+- Every numeric result with its inputs and assumptions (each calculated figure, its formula inputs and constants).
+- Every source URL, file path and dataset name it read.
+- Every decision made and the reason.
+
+Never drop a number — a lost result forces the agent to redo the work.
+
+<messages>
+Messages to summarize:
+{messages}
+</messages>`;
+
 function createSummarizationMiddleware(model: BaseChatModel, modelId?: string) {
   const id = modelId || (model as { modelName?: string; model?: string }).modelName || (model as { model?: string }).model || "";
-  const realLimit = modelLimits(id)?.contextLimit;
-  const trigger = realLimit ? Math.round(realLimit * 0.8) : 80_000;
+  const limit = modelLimits(id)?.contextLimit ?? 200_000;
   return summarizationMiddleware({
     model,
-    trigger: { tokens: trigger },
+    trigger: { tokens: Math.round(limit * 0.4) },
     keep: { messages: 16 },
+    summaryPrompt: SUMMARY_PROMPT,
   });
 }
 
@@ -192,6 +255,41 @@ const WEB_TOOLS = new Set([
   "web_search", "web_read", "search",
   "financial_news", "market_sentiment", "combined_analysis",
 ]);
+
+/** Deterministic data fetches — identical args must mean identical data, so an
+ *  exact repeat is pure waste (a run once made the same web_search 3x). */
+const DUP_GUARDED = new Set([
+  ...WEB_TOOLS,
+  "quote", "quoteSummary", "chart", "historical", "options",
+  "trendingSymbols", "recommendationsBySymbol", "insights",
+  "fundamentalsTimeSeries", "screener", "resolve_group",
+]);
+
+const toolDupGuard = (cache: Map<string, string>) =>
+  createMiddleware({
+    name: "ToolDupGuard",
+    wrapToolCall: async (request, handler) => {
+      const call = request.toolCall;
+      if (!call || !DUP_GUARDED.has(call.name)) return handler(request);
+      const sig = call.name + "|" + JSON.stringify(call.args ?? {});
+      const cached = cache.get(sig);
+      if (cached !== undefined) {
+        console.warn(`[engine] duplicate ${call.name} call served from cache`);
+        return new ToolMessage({
+          content: `Duplicate call — identical to an earlier ${call.name} in this run. That result: ${cached}`,
+          tool_call_id: call.id ?? "",
+          name: call.name,
+          status: "success",
+        });
+      }
+      const result = await handler(request);
+      if (result instanceof ToolMessage && result.status !== "error") {
+        cache.set(sig, typeof result.content === "string" ? result.content : JSON.stringify(result.content));
+      }
+      return result;
+    },
+  });
+export { toolDupGuard };
 
 const toolErrorGuard = createMiddleware({
   name: "ToolErrorGuard",
@@ -228,28 +326,79 @@ const toolErrorGuard = createMiddleware({
  * Workspace = LocalShellBackend: native shell `execute` inside the run's own
  * workspace dir (timeout-bounded), so plugin scripts actually run. Selected
  * plugins mount as read-only routes; their skills dirs are the deepagents
- * skill sources (multi-plugin, multi-skill).
+ * skill sources (multi-plugin, multi-skill). Local-machine skills mount as
+ * their own read-only routes (/local/<skill>/). An agent card may disable
+ * code execution (allow_code_execution: false → plain filesystem, no shell).
  */
-function backendFor(workspaceDir: string, pluginIds: string[]) {
-  const fs = new LocalShellBackend({
-    rootDir: workspaceDir,
-    virtualMode: true,
-    timeout: 60,
-    inheritEnv: true, // PATH/HOME so python etc. resolve; cwd stays the workspace
-  });
+export function backendFor(
+  workspaceDir: string,
+  pluginIds: string[],
+  skills: HarnessSkill[] = [],
+  allowCodeExecution = true,
+) {
+  const fs = allowCodeExecution
+    ? new LocalShellBackend({
+        rootDir: workspaceDir,
+        virtualMode: true,
+        timeout: 60,
+        // No inherited env: the shell must not see the server's API keys/
+        // tokens. HOME = the workspace so `~` writes land in the run folder
+        // (also gives the agent a consistent "home = my folder" view).
+        inheritEnv: false,
+        env: {
+          PATH: process.env.PATH ?? "/usr/local/bin:/usr/bin:/bin",
+          HOME: workspaceDir,
+          LANG: "C.UTF-8",
+        },
+      })
+    : new FilesystemBackend({ rootDir: workspaceDir, virtualMode: true });
   const routes: Record<string, FilesystemBackend> = {};
   const sources: string[] = [];
+  // Skills tell the agent to run their scripts, but the shell only ever sees
+  // the workspace while file tools read the routes below. Stage each attached
+  // skill's FULL folder (SKILL.md + references + scripts) into the workspace
+  // under the same path the file tools serve — virtual paths all resolve
+  // under the workspace root (how /tmp already works), so /plugins/... and
+  // /local/... become real for execute too. Dest-exists skip keeps resumes cheap.
+  const stageSkill = (src: string, dest: string) => {
+    if (!existsSync(join(src, "SKILL.md")) || existsSync(dest)) return;
+    try {
+      cpSync(src, dest, { recursive: true, filter: (f) => !/__pycache__|\.pyc$/.test(f) });
+    } catch (e) {
+      console.warn(`[engine] skill staging failed for ${src}: ${friendlyError(String(e))}`);
+    }
+  };
   for (const id of pluginIds) {
-    const dir = pluginSkillsDir(id);
-    if (!dir) {
-      console.warn(`[engine] plugin "${id}" has no skills dir — skipping`);
+    const dir = pluginSkillsDir(id); // the derived mirror: <skill>/SKILL.md
+    const clone = pluginDir(id); // the full vendored plugin
+    if (!dir || !clone) {
+      console.warn(`[engine] plugin "${id}" has no skills — skipping`);
       continue;
     }
     const route = `/plugins/${id}/skills/`;
     routes[route] = new FilesystemBackend({ rootDir: dir, virtualMode: true });
     sources.push(route);
+    // Stage the ENTIRE plugin — tools, references, docs, everything upstream
+    // ships — so the shell and file tools see the full tree. Dest-exists skip
+    // keeps resumes cheap.
+    const dest = join(workspaceDir, "plugins", id);
+    if (!existsSync(dest)) {
+      try {
+        cpSync(clone, dest, { recursive: true, filter: (f) => !/__pycache__|\.pyc$/.test(f) });
+      } catch (e) {
+        console.warn(`[engine] plugin staging failed for ${id}: ${friendlyError(String(e))}`);
+      }
+    }
   }
-  return { backend: sources.length ? new CompositeBackend(fs, routes) : fs, skills: sources };
+  for (const s of skills) {
+    if (s.source === "builtin" || !s.dir || !existsSync(s.dir)) continue;
+    // Read-only route at the skill's own dir: /local/<skill>/SKILL.md.
+    if (s.source === "local") {
+      routes[`/local/${s.id}/`] = new FilesystemBackend({ rootDir: s.dir, virtualMode: true });
+    }
+    stageSkill(s.dir, join(workspaceDir, "local", s.id));
+  }
+  return { backend: Object.keys(routes).length ? new CompositeBackend(fs, routes) : fs, skills: sources };
 }
 
 export function buildSystemPrompt(o: {
@@ -260,6 +409,8 @@ export function buildSystemPrompt(o: {
   /** The run's assignment — lives in the SYSTEM message so the summarizer
    *  can never compress it away (a run that forgets its task drifts). */
   task?: string;
+  /** false = the card disabled the todo list; the prompt must not mention it. */
+  todoList?: boolean;
 }): string {
   const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
   const parts: string[] = [];
@@ -269,8 +420,9 @@ export function buildSystemPrompt(o: {
     parts.push(
       "## Skills\n" +
         `Your skills for this run: ${o.skills.map((s) => s.id).join(", ")}. Each lives on the ` +
-        "filesystem under /plugins/<plugin>/skills/<skill>/ (SKILL.md plus reference files). Read " +
-        "them with read_file when the work calls for them — nothing is pre-loaded.",
+        "filesystem under /plugins/<plugin>/skills/<skill>/ (or /local/<skill>/ for machine-local " +
+        "skills) — SKILL.md plus reference files. Read them with read_file when the work calls for " +
+        "them — nothing is pre-loaded.",
     );
   }
   parts.push(
@@ -278,31 +430,56 @@ export function buildSystemPrompt(o: {
       `This run has no forced phases and no time pressure from the harness — you decide when to ` +
       `research and when to write. The hard limit is exactly ${o.budget.maxSteps} model rounds` +
       `${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""}; if you hit it, ` +
-      "whatever is in report.md ships as the report. Keep the plan current with write_todos as you go.",
+      "whatever is in report.md ships as the report." +
+      (o.todoList !== false ? " Keep the plan current with write_todos as you go." : ""),
   );
   return parts.join("\n\n");
 }
 
 async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: string }) {
   const workspaceDir = runWorkspaceDir(o.runId);
-  const { backend, skills } = backendFor(workspaceDir, o.pluginIds);
+  const { backend, skills } = backendFor(workspaceDir, o.pluginIds, o.skills, o.allowCodeExecution !== false);
   const interruptOn: InterruptOn | undefined = o.agent.interruptOn;
+  const middleware = [
+    ...(o.todoList !== false ? [todoListMiddleware()] : []),
+    toolErrorGuard,
+    toolDupGuard(new Map()),
+    createSummarizationMiddleware(o.model, o.modelId),
+    ...(o.maxRpm ? [rateLimitMiddleware(o.maxRpm)] : []),
+  ];
   const agent = createDeepAgent({
     model: o.model,
-    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, budget: o.budget, task: o.task }),
+    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, budget: o.budget, task: o.task, todoList: o.todoList }),
     tools: o.tools,
     backend,
     ...(skills.length ? { skills } : {}),
-    middleware: [
-      todoListMiddleware(),
-      toolErrorGuard,
-      createSummarizationMiddleware(o.model, o.modelId),
-    ],
+    middleware,
     checkpointer: await getCheckpointer(),
     name: o.agent.name,
     ...(interruptOn && Object.keys(interruptOn).length ? { interruptOn } : {}),
+    // Agent-card passthrough — deepagents' own params, verbatim.
+    ...(o.permissions?.length ? { permissions: o.permissions as never } : {}),
+    ...(o.subagents?.length ? { subagents: o.subagents as never } : {}),
+    ...(o.memory?.length ? { memory: o.memory } : {}),
   });
   return agent;
+}
+
+/** Agent-card max_rpm: minimum gap between model calls. deepagents ships no
+ *  rate limiter — ponytail: per-run only; a global per-key limiter if
+ *  throughput across concurrent runs ever matters. */
+function rateLimitMiddleware(maxRpm: number) {
+  const minGapMs = 60_000 / maxRpm;
+  let nextAt = 0;
+  return createMiddleware({
+    name: "RateLimit",
+    wrapModelCall: async (request, handler) => {
+      const wait = nextAt - Date.now();
+      if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+      nextAt = Date.now() + minGapMs;
+      return handler(request);
+    },
+  });
 }
 
 function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal }): Record<string, unknown> {
@@ -354,13 +531,11 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
   });
 
-  const baseTools: StructuredTool[] = o.allowedTools.length
-    ? o.tools.filter((t) => o.allowedTools.includes(t.name))
-    : o.tools;
+  const baseTools: StructuredTool[] = applyToolAllowlist(o.tools, o.allowedTools);
 
   const mapper = new TraceMapper(emit);
   const userPrompt = datedPrompt(
-    `Analyze ${o.symbol} (${o.source}). Use the tools to gather the evidence a rigorous research report needs for ${o.symbol}, then write the report to report.md in your workspace.`,
+    `Analyze ${o.symbol} (${o.source}). Gather enough evidence with the tools, then write the report to /report.md in your workspace.`,
   );
   const agent = await createRunAgent({ ...o, tools: baseTools, task: userPrompt });
 
@@ -368,7 +543,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     messages: [{ role: "user" as const, content: o.prompt || userPrompt }],
   };
 
-  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
+  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
   let endedOnInterrupt = false;
   // Terminal cause — what actually ended the loop, for the run's error row.
   let terminalCause: string | null = null;
@@ -507,10 +682,21 @@ export interface ResumeOptions {
   pluginIds: string[];
   skills: HarnessSkill[];
   tools: StructuredTool[];
+  /** Tool allowlist — absent = all (the fresh-run profile's pick rides here
+   *  only when an agent card configured tools). */
+  allowedTools?: string[];
   template: SystemPrompt | null;
   systemPromptName?: string;
   symbol: string;
   source: string;
+  /** Agent-card knobs (deepagents passthrough) — absent = deepagents defaults. */
+  permissions?: unknown[];
+  subagents?: unknown[];
+  memory?: string[];
+  allowCodeExecution?: boolean;
+  /** false = no todo-list middleware/write_todos; absent = on. */
+  todoList?: boolean;
+  maxRpm?: number;
   onEvent?: (event: TraceEvent) => void;
   onReport?: (markdown: string) => void;
   /** Live-preview poll pacing (tests shrink it). */
@@ -551,8 +737,10 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     agent: o.agent,
     pluginIds: o.pluginIds,
     skills: o.skills,
-    allowedTools: [],
-    tools: o.tools,
+    allowedTools: o.allowedTools ?? [],
+    // Same allowlist rule as a fresh run (applyToolAllowlist): a card's tool
+    // list filters the known tools; MCP/unknown ones still ride.
+    tools: applyToolAllowlist(o.tools, o.allowedTools ?? []),
     template: o.template,
     systemPromptName: o.systemPromptName,
     symbol: o.symbol,
@@ -561,9 +749,15 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     // Resumes re-anchor the assignment in the system message — the thread
     // being resumed may have summarized its task away.
     task: datedPrompt(
-      `Analyze ${o.symbol} (${o.source}). Finish gathering any remaining evidence, then write the report to report.md in your workspace.`,
+      `Analyze ${o.symbol} (${o.source}). Wrap up: enough evidence, then write the report to /report.md in your workspace.`,
     ),
     budget: o.budget,
+    ...(o.permissions?.length ? { permissions: o.permissions } : {}),
+    ...(o.subagents?.length ? { subagents: o.subagents } : {}),
+    ...(o.memory?.length ? { memory: o.memory } : {}),
+    ...(o.allowCodeExecution !== undefined ? { allowCodeExecution: o.allowCodeExecution } : {}),
+    ...(o.todoList !== undefined ? { todoList: o.todoList } : {}),
+    ...(o.maxRpm ? { maxRpm: o.maxRpm } : {}),
   } as RunOptions & { task?: string });
   emit({
     type: "phase",
@@ -581,7 +775,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
   const resumeInput: unknown = continued
     ? { messages: [new HumanMessage(CONTINUE_NUDGE)] }
     : new Command({ resume: { decisions } });
-  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
+  const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
   let lastReport = "";
   let lastPoll = 0;
   const pollReport = () => {

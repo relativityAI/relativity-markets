@@ -47,6 +47,30 @@ function extractUser(payload: JWTPayload): AuthUser | null {
   };
 }
 
+/** Shared JWT check — requireAuth's supabase branch and the WS hub both use
+ *  it (null = missing/unverifiable/not configured). */
+async function verifyToken(token: string): Promise<AuthUser | null> {
+  const keyset = ensureJwks();
+  if (!keyset) return null;
+  try {
+    const { payload } = await jwtVerify(token, keyset, {
+      issuer,
+      audience: "authenticated",
+    });
+    return extractUser(payload);
+  } catch {
+    return null;
+  }
+}
+
+/** Gateway WS handshake auth: the same rules as requireAuth, over `?token=`
+ *  (browsers cannot set headers on a WebSocket upgrade). Local mode: the
+ *  default user, always — same loopback-first UX as the REST API. */
+export async function resolveUserFromToken(token: string | null): Promise<AuthUser | null> {
+  if (config.authMode !== "supabase") return DEFAULT_USER;
+  return token ? verifyToken(token) : null;
+}
+
 /**
  * Express middleware that resolves the request's user. Two modes:
  *  - local (default): no sign-in — every request is the single default user.
@@ -74,32 +98,23 @@ export async function requireAuth(
     return;
   }
 
-  const keyset = ensureJwks();
-  if (!keyset) {
+  if (!ensureJwks()) {
     res.status(503).json({
       error: "Auth is not configured. Set SUPABASE_PROJECT_URL on the API server.",
     });
     return;
   }
 
-  try {
-    const { payload } = await jwtVerify(token, keyset, {
-      issuer,
-      audience: "authenticated",
-    });
-    const user = extractUser(payload);
-    if (!user) {
-      res.status(401).json({ error: "Invalid token: missing subject" });
-      return;
-    }
-    (req as AuthedRequest).user = user;
-    ensureUserSettings(user.id).catch((e) =>
-      log.error("[auth]", `ensureUserSettings failed for ${user.id}: ${e.message}`),
-    );
-    // Every authenticated hit is user activity — local Postgres, best-effort.
-    void recordActivity(user.id, req.method, req.originalUrl || req.url);
-    next();
-  } catch {
+  const user = await verifyToken(token);
+  if (!user) {
     res.status(401).json({ error: "Invalid or expired token" });
+    return;
   }
+  (req as AuthedRequest).user = user;
+  ensureUserSettings(user.id).catch((e) =>
+    log.error("[auth]", `ensureUserSettings failed for ${user.id}: ${e.message}`),
+  );
+  // Every authenticated hit is user activity — local Postgres, best-effort.
+  void recordActivity(user.id, req.method, req.originalUrl || req.url);
+  next();
 }

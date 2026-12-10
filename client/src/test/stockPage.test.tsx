@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 beforeAll(() => {
@@ -23,11 +24,19 @@ beforeAll(() => {
   }
 });
 
-const state = vi.hoisted(() => ({ runs: [] as any[] }));
+const state = vi.hoisted(() => ({
+  runs: [] as any[],
+  groups: [] as any[],
+  members: {} as Record<string, any>,
+}));
 
 vi.mock("@/db", () => ({
   API_BASE: "/api",
   AnalysisService: { listAnalyses: vi.fn(async () => state.runs) },
+  TaxonomyService: {
+    groupsFor: vi.fn(async () => state.groups),
+    group: vi.fn(async (key: string) => state.members[key]),
+  },
 }));
 
 import Stock from "@/pages/Stock";
@@ -40,9 +49,15 @@ const renderStock = () => render(
   </>
 );
 
+/** Every TradingView embed src currently on the page. */
+const embedSrcs = () =>
+  [...document.querySelectorAll("script[src*='embed-widget']")].map((s) => s.getAttribute("src") || "");
+
 describe("stock page", () => {
   beforeEach(() => {
     state.runs = [];
+    state.groups = [];
+    state.members = {};
   });
 
   it("shows no placeholder agents when there are no saved runs", async () => {
@@ -50,6 +65,8 @@ describe("stock page", () => {
     expect(await screen.findByText("No runs for EXIDEIND yet.")).toBeTruthy();
     expect(screen.queryByText(/Value Agent/)).toBeNull();
     expect(screen.queryByText(/Momentum Agent/)).toBeNull();
+    // No taxonomy row → no peers card, not even an empty one.
+    expect(screen.queryByTestId("peers")).toBeNull();
   });
 
   it("sends View all runs to the results list filtered to this stock", async () => {
@@ -75,8 +92,58 @@ describe("stock page", () => {
     const list = screen.getByText("Chartist Analyst").closest("a")!.parentElement!;
     expect(list.className).toContain("flex-col");
 
-    // Title stays as a heading, and all three TradingView widgets mount.
+    // Title stays as a heading, and the stock's own widgets mount: the
+    // symbol overview over the fundamentals table.
     expect(screen.getByRole("heading", { name: "EXIDEIND" })).toBeTruthy();
-    expect(document.querySelectorAll("script[src*='embed-widget']").length).toBe(3);
+    const srcs = embedSrcs();
+    expect(srcs.some((s) => s.includes("symbol-overview"))).toBe(true);
+    expect(srcs.some((s) => s.includes("financials"))).toBe(true);
+  });
+
+  it("opens peers on the deepest group and switches level on the pill bar", async () => {
+    const user = userEvent.setup();
+    state.groups = [
+      { key: "IN:SECTOR:IN04", market: "NSE", level: "sector", code: "IN04", name: "Financials", path: ["Financials"], count: 2 },
+      { key: "IN:INDUSTRY:IN0401", market: "NSE", level: "industry", code: "IN0401", name: "Banks", path: ["Financials", "Banks"], count: 2 },
+    ];
+    state.members = {
+      "IN:INDUSTRY:IN0401": {
+        key: "IN:INDUSTRY:IN0401", market: "NSE", level: "industry", code: "IN0401",
+        name: "Banks", path: ["Financials", "Banks"], count: 2,
+        constituents: [
+          { symbol: "HDFCBANK", name: "HDFC Bank Limited", source: "NSE" },
+          { symbol: "ICICIBANK", name: "ICICI Bank Limited", source: "NSE" },
+        ],
+      },
+      "IN:SECTOR:IN04": {
+        key: "IN:SECTOR:IN04", market: "NSE", level: "sector", code: "IN04",
+        name: "Financials", path: ["Financials"], count: 2,
+        constituents: [
+          { symbol: "HDFCBANK", name: "HDFC Bank Limited", source: "NSE" },
+          { symbol: "SBIN", name: "State Bank of India", source: "NSE" },
+        ],
+      },
+    };
+
+    renderStock();
+
+    // Deepest level first — that's where peers actually compete.
+    expect(await screen.findByText("Banks", { exact: true })).toBeTruthy();
+    expect(screen.getByTestId("peer-level-sector")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /open group/i }).getAttribute("href"))
+      .toBe("/group/IN%3AINDUSTRY%3AIN0401");
+    // One cell per constituent of the level in view, each a link into this
+    // app's own stock page — no third-party embeds in the grid.
+    expect(screen.getByTestId("peer-HDFCBANK").getAttribute("href"))
+      .toBe("/stock/HDFCBANK?source=NSE");
+    expect(screen.getByTestId("peer-ICICIBANK")).toBeInTheDocument();
+
+    await user.click(screen.getByTestId("peer-level-sector"));
+    expect(await screen.findByText("Financials", { exact: true })).toBeTruthy();
+    // The sector's own members, not the industry's.
+    expect(screen.getByRole("link", { name: /open group/i }).getAttribute("href"))
+      .toBe("/group/IN%3ASECTOR%3AIN04");
+    expect(screen.getByTestId("peer-SBIN")).toBeInTheDocument();
+    expect(screen.queryByTestId("peer-ICICIBANK")).toBeNull();
   });
 });

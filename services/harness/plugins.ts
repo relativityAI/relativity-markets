@@ -1,17 +1,23 @@
 /**
- * Plugins — one directory per plugin, Claude plugin layout:
+ * Plugins — one directory per plugin:
  *
- *   <root>/<plugin-id>/plugin.json        identity + manifest (optional on import)
- *   <root>/<plugin-id>/skills/<skill>/SKILL.md (+ references/, scripts/, assets/)
+ *   <root>/<plugin-id>/…            the plugin tree (skills + tools + docs)
  *
- * Roots: `config/plugins` (Relativity built-ins, read-only) and
- * `data/plugins` (custom / imported, editable). Every skill in the repo lives
- * inside a plugin — a run loads ALL skills of the plugins it selects.
+ * Vendored plugins are FULL clones of upstream GitHub repos, committed at
+ * `harness/plugins/<id>` exactly as upstream ships them (refresh: `npm run
+ * plugin:pull`, manifest: harness/plugins/repos.json). Custom / imported
+ * plugins live in `data/plugins`. Every skill in the repo lives inside a
+ * plugin — a run loads ALL skills of the plugins it selects.
  *
- * Split of truth: FILES (skills, scripts, assets) live on disk and feed
- * deepagents directly (filesystem + code execution work for imported plugins
- * too). METADATA the UI edits (sources, categories, version, disclaimer…) is
- * the `plugins` DB row — the row wins on read; plugin.json seeds it on import.
+ * Skill discovery is one general rule (see skills.ts): a .md with frontmatter
+ * or under a skills/ dir is a skill; the DERIVED mirror under
+ * data/plugin-mirrors/<id>/skills/<skillId>/SKILL.md is what the harness
+ * serves — built from the clone at runtime, never committed.
+ *
+ * Split of truth: FILES (skills, tools, references) live on disk and feed
+ * deepagents directly. METADATA the UI edits (sources, categories, version,
+ * disclaimer…) is the `plugins` DB row — the row wins on read; the generated
+ * plugin.json seeds it.
  *
  * Security note: import paths (zip/URL) are untrusted — everything is
  * normalized before it reaches data/plugins, and reads reject traversal.
@@ -24,11 +30,15 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
   MY_SKILLS_PLUGIN_ID,
+  PLUGIN_MIRROR_ROOT,
   RELATIVITY_PLUGINS_DIR,
   customPluginsDir,
+  buildPluginMirror,
   parseSkillMarkdown,
+  pluginMirrorSkillsDir,
   type HarnessSkill,
 } from "./skills.js";
+import { discoverLocalSkills } from "./agents/skill-paths.js";
 import {
   deletePluginRow,
   getPluginRowSync,
@@ -71,11 +81,15 @@ export function pluginOrigin(id: string): "relativity" | "custom" | null {
   return null;
 }
 
-/** The skills dir of a plugin (where deepagents mounts its skill sources). */
+/** The skills dir a plugin serves from — the derived mirror (skills.ts).
+ *  Built on first access so fresh checkouts and tests need no boot step. */
 export function pluginSkillsDir(id: string): string | null {
   const dir = pluginDir(id);
   if (!dir) return null;
-  const skills = join(dir, "skills");
+  const skills = pluginMirrorSkillsDir(id);
+  if (!isDir(skills)) {
+    if (buildPluginMirror(id, dir) === 0) return null; // nothing discovered
+  }
   return isDir(skills) ? skills : null;
 }
 
@@ -196,22 +210,20 @@ function recordFor(id: string, dir: string, origin: "relativity" | "custom", row
   return { ...merged, dir, skill_count: skillCount, agent_category: disk.agent_category };
 }
 
-function scanRoot(root: string, origin: "relativity" | "custom"): { id: string; dir: string; skills: string }[] {
+function scanRoot(root: string, origin: "relativity" | "custom"): { id: string; dir: string }[] {
   let entries: string[];
   try {
     entries = readdirSync(root).sort();
   } catch {
     return [];
   }
-  const out: { id: string; dir: string; skills: string }[] = [];
+  const out: { id: string; dir: string }[] = [];
   for (const id of entries) {
     const dir = join(root, id);
     if (!isDir(dir)) continue;
-    const skills = join(dir, "skills");
-    const count = isDir(skills) ? skillSubdirs(skills).length : 0;
-    // A plugin is a dir with a manifest or at least one skill.
-    if (!count && !existsSync(join(dir, "plugin.json"))) continue;
-    out.push({ id, dir, skills });
+    // A plugin is a dir with a manifest or a skills/ dir.
+    if (!isDir(join(dir, "skills")) && !existsSync(join(dir, "plugin.json"))) continue;
+    out.push({ id, dir });
   }
   return out;
 }
@@ -225,7 +237,8 @@ export function listPlugins(): PluginRecord[] {
     [customPluginsDir(), "custom"],
   ] as const) {
     for (const d of scanRoot(root, origin)) {
-      out.push(recordFor(d.id, d.dir, origin, rows.get(d.id) ?? null, skillSubdirs(d.skills).length));
+      // Skill count from the mirror — the clone's own layout varies upstream.
+      out.push(recordFor(d.id, d.dir, origin, rows.get(d.id) ?? null, pluginSkillIds(d.id).length));
     }
   }
   return out;
@@ -262,9 +275,9 @@ export function pluginSkillIds(id: string): string[] {
 
 /**
  * Upstream file URL for one skill — `<repo>/blob/<branch>/<path>`, where the
- * path comes from the manifest's skillSources map (sync script fills it) and
- * falls back to the Claude-plugin convention `skills/<id>.md`. Null when the
- * plugin carries no GitHub source at all.
+ * path is where the skill was found inside the vendored clone (the mirror's
+ * sources.json, written by buildPluginMirror) and falls back to the Claude
+ * convention `skills/<id>.md`. Null when the plugin has no GitHub source.
  */
 export function skillSourceUrl(pluginId: string, skillId: string): string | null {
   const dir = pluginDir(pluginId);
@@ -277,7 +290,13 @@ export function skillSourceUrl(pluginId: string, skillId: string): string | null
     (row?.install_source?.startsWith("https://github.com/") ? row.install_source : null) ??
     (m?.developerUrl && GITHUB_URL.test(m.developerUrl) ? m.developerUrl : null);
   if (!gh) return null;
-  const path = m?.skillSources?.[skillId] ?? `skills/${skillId}.md`;
+  let relPaths: Record<string, string> = {};
+  try {
+    relPaths = JSON.parse(readFileSync(join(PLUGIN_MIRROR_ROOT, pluginId, "sources.json"), "utf8"));
+  } catch {
+    // no mirror map — fall through to the convention path
+  }
+  const path = relPaths[skillId] ?? `skills/${skillId}.md`;
   const branch = m?.sourceBranch ?? "main";
   const encoded = path.split("/").map(encodeURIComponent).join("/");
   return `${gh.replace(/\.git$/, "").replace(/\/+$/, "")}/blob/${branch}/${encoded}`;
@@ -293,7 +312,15 @@ export function skillSourceUrl(pluginId: string, skillId: string): string | null
 export function selectRunSkills(pluginIds: string[], requested?: string[] | null): string[] {
   const all = [...new Set(pluginIds.flatMap((p) => pluginSkillIds(p)))];
   if (!requested?.length) return all;
-  const selected = [...new Set(pluginIds.length ? requested.filter((s) => all.includes(s)) : requested)];
+  if (!pluginIds.length) return [...new Set(requested)];
+  const owned = requested.filter((s) => all.includes(s));
+  const rest = requested.filter((s) => !all.includes(s));
+  // Every requested id resolved to a selected plugin — no disk scan needed.
+  if (!rest.length) return [...new Set(owned)];
+  // Machine-local skills (agents/skill-paths.ts) ride along even though no
+  // plugin owns them; ids that are neither drop out.
+  const local = new Set(discoverLocalSkills().map((s) => s.id));
+  const selected = [...new Set([...owned, ...rest.filter((s) => local.has(s))])];
   return selected.length ? selected : all;
 }
 

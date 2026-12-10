@@ -1,16 +1,21 @@
 :root {
-  /* Surfaces */
-  --surface-canvas: #F4F2EE;
+  /* Surfaces — neutral paper: canvas a step below cards, no colour cast. */
+  --surface-canvas: #F4F4F2;
   --surface-panel: #FFFFFF;
   --surface-floating: #FFFFFF;
-  --surface-recessed: #EBE8E2;
+  --surface-recessed: #ECECEA;
+  --surface-sunken: #FAFAF9;
   /* Row/card highlight: resting and hover steps, plain values (no color-mix)
      so they render in every browser. */
-  --surface-raised: #EBEBE8;
-  --surface-raised-hover: #DFDFDC;
+  --surface-raised: #ECECEA;
+  --surface-raised-hover: #E2E2E0;
   --surface-inverse: #101215;
-  --hairline: #D9D9D5;
-  --grid-line: #C7C7C2;
+  --hairline: #DEDEDC;
+  --grid-line: #CFCFCC;
+
+  /* Elevation — cards separate from the canvas by shadow, not border.
+     Light: a soft ambient drop, tight contact layer + wide diffuse layer. */
+  --shadow-card: 0 1px 2px rgba(16, 18, 22, 0.05), 0 12px 32px -12px rgba(16, 18, 22, 0.16);
 
   /* Structure. Referenced by the compat/ui primitives; without these every
      border-radius and border-width in those components silently resolves to 0. */
@@ -18,17 +23,20 @@
   --radius-box: 6px;
 
   /* Ink */
-  --ink-primary: #16181B;
-  --ink-secondary: #5A6270;
-  --ink-tertiary: #6B7280;
+  --ink-primary: #191918;
+  --ink-secondary: #5B5B57;
+  --ink-tertiary: #75756F;
 
   /* Inverse surface ink (always used against --surface-inverse, near-black) */
   --ink-inverse-primary: #EDEDEC;
   --ink-inverse-secondary: #9AA0A6;
   --ink-inverse-tertiary: #6B7280;
 
-  /* Accent — 4.8:1 on white panel, so it is legal as text, not just as fill */
-  --accent-primary: #6b7280;
+  /* Accent — cool signal cyan ("Harbor"). 5.4:1 on the white panel and
+     4.9:1 on the canvas, so it is legal as text, not just as fill;
+     --accent-ink is the ink that sits ON the accent. */
+  --accent-primary: #0E7490;
+  --accent-ink: #FFFFFF;
 
   /* Ambient blobs — light value (dark overrides below) */
   --blob-opacity: 0.2;
@@ -38,8 +46,8 @@
   --signal-caution: #B8935A;
   --signal-warning: #FFB300;
   --signal-negative: #B85C5C;
-  /* Live/agent pulse — bright blue that holds up on both canvases */
-  --signal-live: #3B82F6;
+  /* Live/agent pulse — the accent's cyan, so "working" reads as ours */
+  --signal-live: #0891B2;
 
   /* Text-safe twins of the signal inks: same hues, darkened to clear 4.5:1 as
      text on the light canvas, its 14% verdict-chip tint and raised/recessed
@@ -77,26 +85,32 @@ html.dark {
     filter: invert(1);
   }
 
-  --surface-canvas: #1A1A1A;
-  --surface-panel: #212121;
-  --surface-floating: #212121;
-  --surface-recessed: #121212;
-  --surface-raised: #212121;
-  --surface-raised-hover: #2C2C2C;
+  --surface-canvas: #161616;
+  --surface-panel: #242424;
+  --surface-floating: #242424;
+  --surface-recessed: #0F0F0F;
+  --surface-sunken: #1D1D1D;
+  --surface-raised: #242424;
+  --surface-raised-hover: #313131;
   --surface-inverse: #0A0A0A;
-  --hairline: #343B43;
-  --grid-line: #414A54;
+  --hairline: #2C2C2C;
+  --grid-line: #383838;
 
-  --ink-primary: #EDEDEC;
-  --ink-secondary: #9AA0A6;
-  --ink-tertiary: #868D95;
+  /* Shadows barely read on a near-black canvas, so dark elevation is a 1px
+     top highlight (light catching the card's edge) over a deep under-shadow. */
+  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 40px -12px rgba(0, 0, 0, 0.7);
 
-  /* Accent lifts on dark so it stays AA as text — the light value goes to 4.0:1 here */
-  --accent-primary: #9ca3af;
+  --ink-primary: #EDEDEB;
+  --ink-secondary: #A6A6A1;
+  --ink-tertiary: #8F8F89;
+
+  /* Accent lifts on dark so it stays AA as text; the on-accent ink flips dark */
+  --accent-primary: #22D3EE;
+  --accent-ink: #06222B;
 
   --blob-opacity: 0.22;
 
-  --signal-live: #60A5FA;
+  --signal-live: #22D3EE;
 
   /* Signal text twins, dark values — 5.21–6.48:1 on canvas/panel/raised/own
      tint (caution already passed here, so it keeps the original). */
@@ -117,16 +131,47 @@ html.dark img[data-mono-dark] {
   filter: invert(1);
 }
 
+/* Card elevation — every floating surface (home cards, navbar) carries the
+   themed --shadow-card token. One class, so the elevation language stays
+   identical everywhere it's used. */
+.card-shadow {
+  box-shadow: var(--shadow-card);
+}
+
+/* ── Run result dossier ─────────────────────────────────────────────────────
+   Long-form reading: one regular face everywhere — no mono (feed chips, tool
+   args, code spans included), no thin weight. !important is the point: the
+   vendored feed elements and Tailwind arbitrary classes set mono/light
+   inline-and-by-class, and this page's brief overrides both. */
+.run-result,
+.run-result code,
+.run-result pre,
+.run-result kbd,
+.run-result samp {
+  font-family: var(--font-body) !important;
+}
+.run-result [class*="font-mono"],
+.run-result [class*="font-app-mono"],
+.run-result [class*="font-tabular"],
+.run-result [class*="font-app-tabular"] {
+  font-family: var(--font-body) !important;
+}
+.run-result [class*="font-light"],
+.run-result [class*="font-thin"] {
+  font-weight: 400 !important;
+}
+
 /* Watchlist verdict badge colours come from the docs' custom-color recipes
    (see VerdictBadge in WatchlistPanel) — no per-badge CSS needed here. */
 
 /* ── GitHub Primer accents ──────────────────────────────────────────────────
    Used by the runs page (insights cards + runs table). Flat and borderless —
-   colour lives in glyphs and words, never in boxes. */
+   colour lives in glyphs and words, never in boxes. The "blue" is the app's
+   own accent now — the old Primer blue read as a second brand on the page. */
 :root {
   --gh-fg: #1f2328;
   --gh-muted: #57606a;
-  --gh-blue: #0969da;
+  --gh-blue: var(--accent-primary);
   --gh-green: #1a7f37;
   --gh-amber: #9a6700;
   --gh-red: #cf222e;
@@ -135,7 +180,7 @@ html.dark img[data-mono-dark] {
 html.dark {
   --gh-fg: #e6edf3;
   --gh-muted: #8b949e;
-  --gh-blue: #4493f8;
+  --gh-blue: var(--accent-primary);
   --gh-green: #3fb950;
   --gh-amber: #d29922;
   --gh-red: #f85149;
@@ -693,98 +738,6 @@ html.dark .sectoral-title {
 
 .listbox-panel [role="option"]:hover {
   background-color: var(--surface-recessed) !important;
-}
-
-/* FullCalendar (Pulse theme) in the house type: Inter Light — the
-   theme ships its own weights (600/700) and a white canvas; neither is ours.
-   v7 has no .fc root class, so the calendar passes className="rel-cal". */
-.rel-cal,
-.rel-cal * {
-  font-family: var(--font-body);
-  font-weight: 300 !important;
-}
-
-/* FullCalendar paints the event box with --fc-event-color, which it writes
-   inline as var(--fc-pulse-event) — so neutralise the var it references, not
-   the property (an inline declaration beats an inherited !important). The
-   chip brings its own tinted fill, so the box colour is only a stray frame. */
-.rel-cal {
-  --fc-pulse-event: transparent;
-}
-
-/* Home rail: the toolbar (‹ › · title · today) must stay on one line in the
-   narrow right column. v7 mangles class names, so target structure — the
-   toolbar is the first child of the calendar root — and shrink its buttons. */
-.rel-cal--mini > div:first-child,
-.rel-cal--mini > div:first-child > * {
-  flex-wrap: nowrap !important;
-}
-.rel-cal--mini > div:first-child {
-  gap: 6px;
-}
-.rel-cal--mini > div:first-child > * {
-  flex: 0 1 auto;
-  min-width: 0;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.rel-cal--mini > div:first-child button {
-  height: 30px;
-  min-height: 30px;
-  padding-inline: 8px;
-  font-size: 12px;
-}
-.rel-cal--mini > div:first-child > *:nth-child(2) {
-  flex: 1 1 auto;
-  text-align: center;
-  font-size: 15px;
-}
-
-/* Home rail calendar: collapse the empty time gutter to zero width — NOT
-   display:none, the slot rows take their height from these cells. Four
-   gutter cells are left (v7's hashed classes, pinned FullCalendar):
-   the slot-label cells, the day-header corner, the "Timed" section label and
-   the all-day row's label. Hourly rules drop to a whisper; day separators
-   stay. The white logo plate needs no inversion, so the mono-dark flip is
-   off here. */
-.rel-cal--mini .rel-cal-axis {
-  width: 0 !important;
-  min-width: 0 !important;
-  max-width: 0 !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  border: 0 !important;
-  overflow: hidden !important;
-  white-space: nowrap !important;
-}
-.rel-cal--mini div:has(> .rel-cal-axis:only-child),
-.rel-cal--mini div:has(> .fc-bx:only-child),
-.rel-cal--mini .fc-eN > .fc-bx:first-child,
-.rel-cal--mini [class*="fc-86"] > :first-child {
-  width: 0 !important;
-  min-width: 0 !important;
-  max-width: 0 !important;
-  padding: 0 !important;
-  margin: 0 !important;
-  border: 0 !important;
-  overflow: hidden !important;
-  white-space: nowrap !important;
-}
-.rel-cal--mini .rel-cal-lane {
-  border-top-color: color-mix(in srgb, var(--hairline) 35%, transparent) !important;
-}
-.rel-cal--mini img[data-mono-dark] {
-  filter: none !important;
-}
-
-/* The calendar sits on the app canvas in both themes, not FullCalendar's white. */
-:root,
-[data-color-scheme="light"] {
-  --fc-pulse-background: var(--surface-canvas) !important;
-}
-[data-color-scheme="dark"] {
-  --fc-pulse-background: var(--surface-canvas) !important;
 }
 
 /* First-watchlist nudge: the arrow + line shake every few seconds so a new

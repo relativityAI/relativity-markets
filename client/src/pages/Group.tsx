@@ -1,17 +1,20 @@
 /**
  * Group page — /group/:key — one sector/industry group's constituent listing.
- * Deliberately NOT a watchlist: logo + name only; a row click goes to that
- * stock's page. The two actions are "Create a watchlist" (the whole group, in
- * one click) and "Run analysis" (the New Run form with the group preselected).
+ *
+ * Header card: the group's mark, its name with the level chip, where it sits
+ * in the taxonomy tree, and the two things you can do with it (run the group,
+ * save it as a watchlist). Below, the constituents as the app's table —
+ * hairline rows, quiet header, hover-recessed — with a filter for the long
+ * lists. Deliberately NOT a watchlist: a row click goes to that stock.
  */
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ListPlus, Play } from "lucide-react";
-import { Box, Flex, Spinner, Text } from "@/compat/ui";
+import { ArrowUpRight, ListPlus, Play, Search } from "lucide-react";
 import { TaxonomyService, WatchlistService, type GroupDetail } from "@/db";
+import { toaster, Spinner } from "@/compat/ui";
+import { shortCompanyName } from "@/lib/utils";
 import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
-import { toaster } from "@/compat/ui";
-import { GroupMark } from "@/components/search/EntitySearch";
+import { GroupMark, TypeTag } from "@/components/search/EntitySearch";
 
 const LEVEL_WORD: Record<string, string> = {
     sector: "Sector",
@@ -21,16 +24,20 @@ const LEVEL_WORD: Record<string, string> = {
     sub_industry: "Sub-industry",
 };
 
+const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
+
 export default function Group() {
     const { key } = useParams();
     const navigate = useNavigate();
     const [group, setGroup] = useState<GroupDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [creating, setCreating] = useState(false);
+    const [filter, setFilter] = useState("");
 
     useEffect(() => {
         setGroup(null);
         setError(null);
+        setFilter("");
         TaxonomyService.group(String(key || ""))
             .then(setGroup)
             .catch((e) => setError(e?.response?.data?.error || e?.message || "Couldn't load this group."));
@@ -61,106 +68,168 @@ export default function Group() {
         }
     };
 
+    const needle = filter.trim().toLowerCase();
+    const rows = useMemo(() => {
+        const list = group?.constituents ?? [];
+        if (!needle) return list;
+        return list.filter((c) => `${c.name} ${c.symbol}`.toLowerCase().includes(needle));
+    }, [group, needle]);
+
     return (
-        <Box bg="var(--surface-canvas)" minH="100vh" fontFamily="var(--font-body)">
-            <Box py={{ base: 4, md: 6 }} maxW="1400px" mx="auto" px={4}>
+        <div className="min-h-full bg-[var(--surface-canvas)] pb-16 text-[var(--ink-primary)]">
+            <section className="pt-8">
                 {error && (
-                    <Text fontSize="13px" color="var(--signal-negative-text)" px={2}>
+                    <p className="font-app-body text-[13px] font-normal text-[var(--signal-negative-text)]">
                         {error}
-                    </Text>
+                    </p>
                 )}
                 {!error && !group && (
-                    <Flex justify="center" align="center" gap={3} py={16} color="var(--ink-secondary)">
+                    <div className="flex items-center justify-center gap-3 py-20 text-[var(--ink-secondary)]">
                         <Spinner size="sm" borderWidth="2px" />
-                        <Text fontSize="13px">Loading group…</Text>
-                    </Flex>
+                        <span className="font-app-body text-[13px] font-normal">Loading group…</span>
+                    </div>
                 )}
+
                 {group && (
                     <>
-                        {/* Header — mark, name, breadcrumb, counts, the two actions. */}
-                        <Flex align="flex-start" gap={3} flexWrap="wrap">
-                            <GroupMark level={group.level} market={group.market} size={96} />
-                            <Box minW={0} flex={1}>
-                                <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                                    {group.name}
-                                </h1>
-                                <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-app-body text-[12.5px] text-console-ink-2">
-                                    <FlagLogo source={group.market} size={13} />
-                                    <span>{LEVEL_WORD[group.level] || group.level}</span>
-                                    <span aria-hidden className="text-console-ink-4">·</span>
-                                    <span className="truncate">
-                                        {group.path.join(" › ")}
-                                    </span>
-                                    <span aria-hidden className="text-console-ink-4">·</span>
-                                    <span>{group.count} stocks</span>
+                        {/* Header card — mark, name, level chip, the tree it
+                            sits in, and the two actions on the right. */}
+                        <div className={`${CARD_CLS} p-4`}>
+                            <div className="flex flex-wrap items-start gap-4">
+                                <GroupMark size={56} />
+                                <div className="min-w-0 flex-1">
+                                    <div className="flex flex-wrap items-center gap-2.5">
+                                        <h1 className="font-app-body text-[26px] leading-tight font-light tracking-tight text-[var(--ink-primary)]">
+                                            {group.name}
+                                        </h1>
+                                        <TypeTag>{LEVEL_WORD[group.level] || group.level}</TypeTag>
+                                    </div>
+                                    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
+                                        <FlagLogo source={group.market} size={13} />
+                                        <span>{group.market === "NSE" ? "India" : "United States"}</span>
+                                        {group.path.length > 1 && (
+                                            <>
+                                                <span aria-hidden="true">·</span>
+                                                <span className="truncate">{group.path.slice(0, -1).join(" › ")}</span>
+                                            </>
+                                        )}
+                                        <span aria-hidden="true">·</span>
+                                        <span className="tabular-nums">{group.count} stocks</span>
+                                    </div>
                                 </div>
-                            </Box>
-                            <Flex gap={2} align="center">
-                                <Link to={`/new-run?group=${encodeURIComponent(group.key)}`} style={{ textDecoration: "none" }}>
-                                    <button
-                                        type="button"
+                                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                    <Link
+                                        to={`/new-run?group=${encodeURIComponent(group.key)}`}
                                         data-testid="group-run"
-                                        className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full px-4 font-app-body text-[13px] font-normal text-[var(--primary-foreground,var(--surface-canvas))] transition-opacity hover:opacity-90"
-                                        style={{ background: "var(--primary)" }}
+                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
                                     >
                                         <Play size={14} aria-hidden /> Run analysis
+                                    </Link>
+                                    <button
+                                        type="button"
+                                        data-testid="group-watchlist"
+                                        onClick={() => void createWatchlist()}
+                                        disabled={creating}
+                                        aria-busy={creating || undefined}
+                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] disabled:cursor-default disabled:opacity-60"
+                                    >
+                                        {creating ? <Spinner size="xs" borderWidth="2px" /> : <ListPlus size={14} aria-hidden />}
+                                        Create a watchlist
                                     </button>
-                                </Link>
-                                <button
-                                    type="button"
-                                    data-testid="group-watchlist"
-                                    onClick={() => void createWatchlist()}
-                                    disabled={creating}
-                                    aria-busy={creating || undefined}
-                                    className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-[color:var(--hairline)] px-4 font-app-body text-[13px] font-normal text-console-ink transition-colors hover:bg-[color-mix(in_srgb,var(--ink-primary)_5%,transparent)] disabled:cursor-default disabled:opacity-60"
-                                >
-                                    {creating ? <Spinner size="xs" borderWidth="2px" /> : <ListPlus size={14} aria-hidden />}
-                                    Create a watchlist
-                                </button>
-                            </Flex>
-                        </Flex>
+                                </div>
+                            </div>
+                        </div>
 
-                        {/* Constituents — the watchlist table's look: hairline
-                            dividers, quiet header, hover-recessed rows; logo +
-                            name, and a row is a link to the stock page. */}
-                        <div className="mt-6 w-full overflow-x-auto">
-                            <table className="w-full border-collapse text-left">
-                                <thead>
-                                    <tr className="border-b border-[var(--hairline)]">
-                                        <th scope="col" className="py-2 pr-2 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">Symbol</th>
-                                        <th scope="col" aria-hidden="true" className="py-2" />
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {group.constituents.map((c) => (
-                                        <tr
-                                            key={`${c.source}:${c.symbol}`}
-                                            className="border-b border-[var(--hairline)] transition-colors last:border-b-0 hover:bg-[var(--surface-recessed)]"
-                                        >
-                                            <th scope="row" className="py-2.5 pr-2 align-middle font-light">
-                                                <Link
-                                                    to={`/stock/${encodeURIComponent(c.symbol)}?source=${c.source}`}
-                                                    data-testid={`group-stock-${c.symbol}`}
-                                                    className="flex min-w-0 items-center gap-2.5 hover:opacity-80"
-                                                    style={{ textDecoration: "none" }}
-                                                >
-                                                    <TickerLogo symbol={c.symbol} size={40} />
-                                                    <span className="truncate font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
-                                                        {c.name}
-                                                    </span>
-                                                </Link>
+                        {/* Constituents — the app's table: hairline rows,
+                            quiet header, hover-recessed; a filter for the
+                            groups that run long. */}
+                        <div className={`${CARD_CLS} mt-5 p-3`}>
+                            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+                                <h2 className="flex items-center gap-2 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                                    Constituents
+                                    <span
+                                        aria-hidden="true"
+                                        className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-[10px] font-light tabular-nums text-[var(--accent-primary)]"
+                                    >
+                                        {group.count}
+                                    </span>
+                                </h2>
+                                <div className="relative">
+                                    <Search
+                                        aria-hidden="true"
+                                        className="pointer-events-none absolute top-1/2 left-3 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                                    />
+                                    <input
+                                        type="text"
+                                        value={filter}
+                                        onChange={(e) => setFilter(e.target.value)}
+                                        placeholder="Filter companies…"
+                                        aria-label="Filter companies"
+                                        className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-app-body text-[13px] font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 sm:w-56"
+                                    />
+                                </div>
+                            </div>
+
+                            <div className="mt-2 overflow-x-auto">
+                                <table className="w-full border-collapse text-left">
+                                    <thead>
+                                        <tr className="border-b border-[var(--hairline)]">
+                                            <th scope="col" className="py-2 pr-2 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">
+                                                Company
                                             </th>
-                                            <td className="py-2.5 text-right align-middle font-app-body text-[13px] text-[var(--ink-tertiary)]">
-                                                {c.symbol}
-                                            </td>
+                                            <th scope="col" className="py-2 text-right font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">
+                                                Symbol
+                                            </th>
                                         </tr>
-                                    ))}
-                                </tbody>
-                            </table>
+                                    </thead>
+                                    <tbody>
+                                        {rows.map((c) => (
+                                            <tr
+                                                key={`${c.source}:${c.symbol}`}
+                                                className="group/row border-b border-[var(--hairline)] transition-colors last:border-b-0 hover:bg-[var(--surface-recessed)]"
+                                            >
+                                                <td className="py-2.5 pr-2 align-middle">
+                                                    <Link
+                                                        to={`/stock/${encodeURIComponent(c.symbol)}?source=${c.source}`}
+                                                        data-testid={`group-stock-${c.symbol}`}
+                                                        className="flex min-w-0 items-center gap-2.5 hover:opacity-80"
+                                                        style={{ textDecoration: "none" }}
+                                                    >
+                                                        <TickerLogo symbol={c.symbol} size={28} />
+                                                        <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                            {shortCompanyName(c.name, c.symbol)}
+                                                        </span>
+                                                    </Link>
+                                                </td>
+                                                <td className="py-2.5 text-right align-middle">
+                                                    <span className="flex items-center justify-end gap-2 font-app-body text-[13px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                                                        {c.symbol}
+                                                        <ArrowUpRight
+                                                            size={13}
+                                                            aria-hidden="true"
+                                                            className="shrink-0 opacity-0 transition-opacity group-hover/row:opacity-100"
+                                                        />
+                                                    </span>
+                                                </td>
+                                            </tr>
+                                        ))}
+                                        {rows.length === 0 && (
+                                            <tr>
+                                                <td
+                                                    colSpan={2}
+                                                    className="py-6 text-center font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]"
+                                                >
+                                                    {needle ? "No companies match your filter." : "No constituents in this group."}
+                                                </td>
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
                         </div>
                     </>
                 )}
-            </Box>
-        </Box>
+            </section>
+        </div>
     );
 }

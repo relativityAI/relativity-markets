@@ -4,12 +4,17 @@ import { MemoryRouter, Routes, Route } from "react-router-dom";
 
 vi.mock("@/db", () => ({
     AnalysisService: { readAnalysis: vi.fn(), cancelAnalysis: vi.fn() },
+    AgentService: { list: vi.fn(async () => []) },
     API_BASE: "/api",
 }));
 vi.mock("@/lib/skillLibrary", () => ({
     useSkillLibrary: () => ({ library: [] }),
 }));
-vi.mock("../components/shared/AgentActivity", () => ({ default: () => null }));
+vi.mock("../components/shared/AgentActivity", () => ({
+    default: () => null,
+    planFromTrace: () => null,
+    ContextMeterFromTrace: () => null,
+}));
 vi.mock("@/components/report/ReportMarkdown", () => ({
     ReportMarkdown: () => <div data-testid="report-doc" />,
 }));
@@ -55,7 +60,7 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
         expect(await screen.findByText("Acme Ltd")).toBeTruthy();
 
-        expect(screen.getByRole("link", { name: /back to runs/i })).toBeTruthy();
+        expect(screen.getByRole("link", { name: /back to all runs/i })).toBeTruthy();
         for (const label of ["Report", "Reasoning", "Run Info"]) {
             expect(screen.getByRole("tab", { name: new RegExp(`^${label}`, "i") })).toBeTruthy();
         }
@@ -69,7 +74,7 @@ describe("AnalysisResult navbar", () => {
         await expectRunInfoHasDuration();
     });
 
-    it("harness run: report / agent workspace / run info on one line", async () => {
+    it("harness run: report left, run facts right, no tabs, no column scrollbars", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
             report: { markdown: "# Report" },
@@ -77,16 +82,21 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
         expect(await screen.findByTestId("report-doc")).toBeTruthy();
 
-        expect(screen.getByRole("link", { name: /back to runs/i })).toBeTruthy();
-        for (const label of ["Report", "Agent Workspace", "Run Info"]) {
-            expect(screen.getByRole("tab", { name: new RegExp(`^${label}`, "i") })).toBeTruthy();
-        }
+        expect(screen.getByRole("link", { name: /back to all runs/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /download as pdf/i })).toBeTruthy();
-
-        await expectRunInfoHasDuration();
+        // The three tabs are gone: one page, two sections.
+        expect(screen.queryByRole("tab")).toBeNull();
+        // The right column owns the run's record: started, duration, stock.
+        expect(screen.getByTestId("run-sidebar")).toBeTruthy();
+        expect(screen.getByText("Run metadata")).toBeTruthy();
+        expect(screen.getByText("Started")).toBeTruthy();
+        expect(screen.getByText("42s")).toBeTruthy();
+        expect(screen.getByText("Duration")).toBeTruthy();
+        // The reasoning well starts collapsed — nothing expands itself.
+        expect(screen.getByTestId("reasoning-toggle").getAttribute("aria-expanded")).toBe("false");
     });
 
-    it("harness run: big logo, identity line and verdict lead the report", async () => {
+    it("harness run: logo and verdict lead the report, facts live in the metadata card", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
             source: "SEC",
@@ -102,18 +112,22 @@ describe("AnalysisResult navbar", () => {
         // the img itself (the 70% inset only made sense for the old circle clip).
         expect((logo.parentElement as HTMLElement).style.width).toBe("128px");
         expect(parseFloat(logo.style.width)).toBe(128);
+        // The logo itself opens the stock page in a new tab.
+        expect(screen.getByRole("link", { name: /open acme stock page/i }).getAttribute("target")).toBe("_blank");
 
-        // One identity line above the logo: ticker · full name · run date · duration.
-        const identity = screen.getByRole("heading");
-        expect(identity.textContent).toContain("ACME");
-        expect(identity.textContent).toContain("Acme Ltd");
-        expect(identity.textContent).toMatch(/\d{1,2} \w{3} \d{4}/);
-        expect(identity.textContent).toContain("42s");
-        // Name link opens the stock page in a new tab.
-        expect(screen.getByRole("link", { name: /Acme Ltd/i }).getAttribute("target")).toBe("_blank");
-        // No ticker beside the name, no "Verdict" label.
+        // The verdict word is the page's headline — the h1, and big.
+        const h1 = screen.getByRole("heading", { level: 1 });
+        expect(h1.textContent).toContain("Fair");
+        expect(parseFloat(getComputedStyle(h1).fontSize)).toBeGreaterThan(40);
+        // No "Verdict" label over the word, no identity line under it.
         expect(screen.queryByText("Verdict")).toBeNull();
-        expect(parseFloat(getComputedStyle(screen.getByText("Fair")).fontSize)).toBeGreaterThan(40);
+        expect(screen.queryByText(/ACME ·/)).toBeNull();
+
+        // What the identity line used to carry is in the metadata card:
+        // the date (Started), the duration, the ticker — each shown once.
+        expect(screen.getByText("Started")).toBeTruthy();
+        expect(screen.getByText("42s")).toBeTruthy();
+        expect(screen.getByText("ACME")).toBeTruthy();
     });
 
     it("failed harness run: says why it failed, points at Settings keys, offers retry", async () => {
@@ -142,8 +156,7 @@ describe("AnalysisResult navbar", () => {
         // The report shipped — an unavailable source never earns the chip.
         expect(screen.queryByRole("button", { name: /report incomplete/i })).toBeNull();
 
-        // It still surfaces, quietly, on the Run info tab.
-        fireEvent.click(screen.getByRole("tab", { name: /run info/i }));
+        // It still surfaces, quietly, in the sidebar's Run notes.
         expect(await screen.findByText("Run notes")).toBeTruthy();
         expect(screen.getByText(/unavailable data sources: tradingview/)).toBeTruthy();
     });
@@ -162,17 +175,17 @@ describe("AnalysisResult navbar", () => {
         expect(await screen.findByText(/1 of 7 todo\(s\) still open/)).toBeTruthy();
     });
 
-    it("running run: kill switch on the agent workspace, armed only while live", async () => {
+    it("running run: live feed on the right, kill switch armed only while live", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
             ...baseRun,
             status: "running",
         });
         render(wrap(<AnalysisResult />));
 
-        // Workspace-first while running — the stop control lives there.
-        expect(await screen.findByRole("tab", { name: /agent workspace/i })).toBeTruthy();
-        expect(screen.queryByRole("tab", { name: /^report/i })).toBeNull();
-        const stop = screen.getByRole("button", { name: /stop the analysis/i });
+        // The report is not reachable mid-run; the live feed fills the right.
+        expect(screen.queryByTestId("report-doc")).toBeNull();
+        expect(screen.queryByRole("tab")).toBeNull();
+        const stop = await screen.findByRole("button", { name: /stop the analysis/i });
 
         vi.mocked(AnalysisService.cancelAnalysis).mockResolvedValue({ canceled: true });
         fireEvent.click(stop);

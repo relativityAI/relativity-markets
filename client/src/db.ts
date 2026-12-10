@@ -54,6 +54,8 @@ export type PayloadSpec =
           max_steps?: number | null;
           /** Per-run MCP allowlist (server names), same as a single run. */
           mcp_enabled?: string[];
+          /** Agent card this schedule rides — absent = the built-in default. */
+          agent_id?: string;
       }
     | { kind: "command"; command: string; timeoutMs?: number };
 
@@ -347,6 +349,8 @@ export interface GroupConstituent {
     symbol: string;
     name: string;
     source: "NSE" | "SEC";
+    /** Listing venue where the dataset knows it (NYSE/NASDAQ…); India is NSE. */
+    exchange?: string;
 }
 
 export interface GroupDetail {
@@ -362,6 +366,18 @@ export interface GroupDetail {
 
 export interface SectorRow extends GroupDetail {
     children: number;
+}
+
+/** One row of /stocks/:symbol/groups — a group the stock belongs to,
+ *  without its members (fetch those through group() when one is selected). */
+export interface StockGroup {
+    key: string;
+    market: "NSE" | "SEC";
+    level: EntityLevel;
+    code: string;
+    name: string;
+    path: string[];
+    count: number;
 }
 
 export const TaxonomyService = {
@@ -383,6 +399,15 @@ export const TaxonomyService = {
             params: { ...(market ? { market } : {}), level: level || "sector" },
         });
         return response.data as SectorRow[];
+    },
+
+    /** Every group this stock belongs to, shallow → deep (the Peers toggle). */
+    async groupsFor(symbol: string, source?: string, signal?: AbortSignal): Promise<StockGroup[]> {
+        const response = await axios.get(
+            `${API_BASE}/stocks/${encodeURIComponent(symbol)}/groups`,
+            { params: source ? { source } : {}, signal },
+        );
+        return response.data as StockGroup[];
     },
 };
 
@@ -413,6 +438,52 @@ export function runPluginLabel(
 function notifyCronJobsChanged() {
     if (typeof window !== "undefined") window.dispatchEvent(new Event("cron-jobs-changed"));
 }
+
+/** One agent card — a saved configuration a run rides (GET /agents).
+ *  `built_in` marks the shipped default, which the API refuses to edit. */
+export interface AgentCardSummary {
+    id: string;
+    name: string;
+    description: string;
+    category: string;
+    icon: string;
+    skills: string[];
+    llm: string;
+    system_prompt: string;
+    tools: string[];
+    max_rpm: number | null;
+    max_retry_limit: number | null;
+    subagents: Record<string, unknown>[];
+    memory: string[];
+    allow_code_execution: boolean;
+    permissions: Record<string, unknown>[];
+    todo_list: boolean;
+    built_in: boolean;
+}
+
+export const AgentService = {
+    /** Built-ins first (default, then recommended), then the user's saved agents. */
+    async list(): Promise<AgentCardSummary[]> {
+        const response = await axios.get(`${API_BASE}/agents`);
+        return response.data;
+    },
+
+    async create(input: Partial<Omit<AgentCardSummary, "id" | "built_in">>): Promise<AgentCardSummary> {
+        const response = await axios.post(`${API_BASE}/agents`, input);
+        return response.data;
+    },
+
+    /** Merge-patch — built-in ids answer 403. */
+    async update(id: string, patch: Partial<Omit<AgentCardSummary, "id" | "built_in">>): Promise<AgentCardSummary> {
+        const response = await axios.put(`${API_BASE}/agents/${encodeURIComponent(id)}`, patch);
+        return response.data;
+    },
+
+    async remove(id: string): Promise<{ ok: boolean }> {
+        const response = await axios.delete(`${API_BASE}/agents/${encodeURIComponent(id)}`);
+        return response.data;
+    },
+};
 
 export const AnalysisService = {
     async listAnalyses() {
@@ -462,11 +533,13 @@ export const AnalysisService = {
         return response.data;
     },
 
-    /** Start a plugin-powered analysis run; resolves with the run id. */
+    /** Start an analysis run; resolves with the run id. */
     async runAnalysis(config: {
         symbol: string;
-        /** Selected plugins — at least one (server enforces). */
-        plugin_ids: string[];
+        /** Agent card this run rides — the server defaults to the built-in one. */
+        agent_id?: string;
+        /** Selected plugins — at least one (server enforces) when no agent_id. */
+        plugin_ids?: string[];
         /** Chosen skills (subset of the selected plugins' skills); absent = all. */
         skills?: string[];
         model?: string;

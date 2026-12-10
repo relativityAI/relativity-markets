@@ -86,7 +86,7 @@ export function parseDailyCaps(env: Record<string, string | undefined> = process
 }
 
 export const config = {
-  port: Number(process.env.PORT || 8501),
+  port: Number(process.env.PORT || 7649),
   // Scoring must be deterministic (plan 0.4/A6): the LLM quant judge is OFF
   // unless explicitly enabled with QUANT_LLM_JUDGE=1. Lazy so tests and
   // late-set env vars are honored.

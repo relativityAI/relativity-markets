@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { API_BASE } from "@/db";
 import { supabase } from "@/lib/supabase";
-import type { TraceEvent } from "@/pages/shared/TracePanel";
+import type { TraceEvent } from "@/lib/traceTypes";
 
 /**
  * Live SSE trace stream with automatic reconnect — the one implementation

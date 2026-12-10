@@ -28,7 +28,7 @@
   max-width: 100%;
 }
 .report-md a {
-  color: var(--signal-live);
+  color: var(--accent-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

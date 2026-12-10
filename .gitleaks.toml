@@ -1,0 +1,8 @@
+# Secret scanning config for the `secrets` job (security.yml).
+#
+# services/harness/plugins/ holds full vendored copies of upstream GitHub
+# repos (refreshed via `npm run --workspace=services plugin:pull`). Their
+# test fixtures, detect-secrets baselines and example keys trip generic rules
+# — upstream scans their own trees, so the scan covers first-party code only.
+[allowlist]
+paths = ['''services/harness/plugins/''']

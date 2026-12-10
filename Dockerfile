@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# One image = web app + API in one process on :8501. Web search (Tavily) and
+# One image = web app + API in one process on :7649. Web search (Tavily) and
 # market data (yahoo-finance2) run in-process; only the TradingView MCP runs
 # as a separate container via docker-compose.yml.
 #
@@ -27,7 +27,8 @@ RUN npm run --workspace=client build
 
 FROM --platform=$BUILDPLATFORM node:22-alpine AS api
 WORKDIR /src
-# The skill packs are pulled from GitHub during build (sync-plugin --all).
+# Skill packs are vendored into the repo at services/harness/plugins — nothing
+# is downloaded during build. git stays available for the agent's shell.
 RUN apk add --no-cache git ca-certificates
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
@@ -41,7 +42,7 @@ RUN npm run --workspace=services build
 
 FROM node:22-alpine
 WORKDIR /app
-ENV NODE_ENV=production PORT=8501 RELATIVITY_HOST=0.0.0.0 SQLITE_PATH=/app/data/relativity.db
+ENV NODE_ENV=production PORT=7649 RELATIVITY_HOST=0.0.0.0 SQLITE_PATH=/app/data/relativity.db
 COPY --from=api /src/services/dist ./dist
 # Runtime reads these relative to cwd: skills (config/skills), skill-repos.json,
 # harness prompt assets and default agents. See harness/skills.ts + harness/config.ts.
@@ -65,10 +66,10 @@ COPY services/package.json ./package.json
 # from services/ and uses the ../client/dist default instead).
 ENV CLIENT_DIST=./client/dist
 COPY --from=client /src/client/dist ./client/dist
-EXPOSE 8501
+EXPOSE 7649
 # Liveness: process + SQLite only (no MCP deps — a toolbox outage must not
 # flap this). The compose restart policy handles crashes; this surfaces a
 # hung event loop as unhealthy.
 HEALTHCHECK --interval=30s --timeout=5s --start-period=30s --retries=3 \
-  CMD wget -qO- "http://127.0.0.1:${PORT:-8501}/health" >/dev/null || exit 1
+  CMD wget -qO- "http://127.0.0.1:${PORT:-7649}/health" >/dev/null || exit 1
 CMD ["node", "--disable-warning=ExperimentalWarning", "dist/api/index.js"]

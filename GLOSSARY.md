@@ -47,11 +47,13 @@ codebase-design skill, not from here.
 ### Persistence
 
 - **Plugins** — one directory per plugin (`harness/plugins.ts`):
-  `config/plugins/<id>/` (Relativity built-ins, read-only) and
-  `data/plugins/<id>/` (custom/imported). Layout is the Claude plugin shape —
-  `plugin.json` + `skills/<skill>/SKILL.md`. Editable metadata (sources, tags,
-  version, disclaimer) lives in the `plugins` SQLite row; files stay on disk
-  and mount as the run's deepagents skill sources. Every skill in the app
+  `harness/plugins/<id>/` (vendored full clones of upstream GitHub repos,
+  committed — refresh with `npm run plugin:pull`) and `data/plugins/<id>/`
+  (custom/imported). Skill discovery is layout-agnostic: a `.md` with
+  frontmatter or under a `skills/` dir is a skill; the harness serves them
+  from a derived mirror in `data/plugin-mirrors/`. Editable metadata (sources,
+  tags, version, disclaimer) lives in the `plugins` SQLite row; files stay on
+  disk and mount as the run's deepagents skill sources. Every skill in the app
   lives inside a plugin; custom saves land in the implicit `my-skills` plugin.
 - **Runs** — `analysis_runs.plugin_ids` records the plugins a run used
   (`skill_ids` mirrors their skills); `mcp_enabled` records the per-run MCP

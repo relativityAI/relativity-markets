@@ -7,6 +7,9 @@ export default defineConfig({
     env: { SQLITE_PATH: "data/test.db" },
     // default excludes (node_modules) + built output — stale compiled test
     // copies in dist/ otherwise get picked up and double-count.
-    exclude: ["**/node_modules/**", "dist/**"],
+    // Vendored plugin packs under harness/plugins/ carry their OWN upstream
+    // test suites (node:test, their own deps); they aren't ours to run and
+    // would make this suite depend on third-party repo health.
+    exclude: ["**/node_modules/**", "dist/**", "**/harness/plugins/**"],
   },
 });

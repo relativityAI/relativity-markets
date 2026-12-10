@@ -13,10 +13,10 @@
 # Web search needs no config: DuckDuckGo + Jina Reader by default; a Tavily
 # key in Settings upgrades both. Nothing else to point at.
 prompts:
-  agents: prompts/AGENTS.md
+  agents: ../agents/AGENTS.md
   brief: prompts/BRIEF.md
 limits:
-  spillThresholdChars: 8000
+  spillThresholdChars: 4000
   spillHeadChars: 2000
 run:
   saveWorkspace: true

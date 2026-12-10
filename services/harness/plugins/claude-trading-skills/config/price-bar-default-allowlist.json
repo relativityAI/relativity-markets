@@ -1,0 +1,4 @@
+{
+  "_comment": "Ratchet allowlist for scripts/check_price_bar_defaults.py (issue #655). Each entry is keyed by path + scope (enclosing qualname or <module>) + field; count must equal the findings for that key. Never add new entries.",
+  "entries": []
+}

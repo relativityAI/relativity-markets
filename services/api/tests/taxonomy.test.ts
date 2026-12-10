@@ -4,7 +4,7 @@
  * typos still find stocks, aliases expand.
  */
 import { describe, it, expect } from "vitest";
-import { searchEntities, listSectors, listLevel, getGroup } from "../taxonomy.js";
+import { searchEntities, listSectors, listLevel, getGroup, groupsForSymbol } from "../taxonomy.js";
 
 const names = (q: string) => searchEntities(q).map((h) => `${h.type}:${h.symbol ?? h.key}`);
 const topType = (q: string) => searchEntities(q)[0]?.type;
@@ -79,5 +79,28 @@ describe("searchEntities ranking", () => {
     expect(g).toBeTruthy();
     expect(g!.level).toBeTruthy();
     expect(g!.count!).toBeGreaterThan(0);
+  });
+});
+
+describe("groupsForSymbol", () => {
+  it("returns a stock's own groups, shallow → deep, without their members", () => {
+    const us = groupsForSymbol("AAPL", "SEC");
+    expect(us.length).toBeGreaterThanOrEqual(3);
+    expect(us[0].level).toBe("sector");
+    expect(us[us.length - 1].level).toBe("sub_industry");
+    // Members are fetched per selected level, never shipped in this list.
+    expect(us.every((g) => !("constituents" in g))).toBe(true);
+    expect(us.every((g) => g.market === "SEC")).toBe(true);
+    expect(us.every((g) => g.count > 0)).toBe(true);
+  });
+
+  it("is market-scoped and case-insensitive, and empty for a stranger", () => {
+    const india = groupsForSymbol("tcs", "NSE");
+    expect(india.length).toBeGreaterThan(0);
+    expect(india.every((g) => g.market === "NSE")).toBe(true);
+    expect(india[india.length - 1].level).toBe("basic_industry");
+    // The same ticker on the other market's books is not a match.
+    expect(groupsForSymbol("AAPL", "NSE")).toEqual([]);
+    expect(groupsForSymbol("")).toEqual([]);
   });
 });

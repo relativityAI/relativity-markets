@@ -16,12 +16,15 @@
 import { mkdirSync, readdirSync, readFileSync, existsSync, statSync, writeFileSync, rmSync, cpSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
+// Function-level cycle with agents/skill-paths.ts (it parses via here) —
+// safe: neither side calls the other at module load.
+import { discoverLocalSkills } from "./agents/skill-paths.js";
 
 export const SPEC_NAME_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const SPEC_NAME_ERR =
   "name must be 1-64 chars of lowercase letters, digits and single hyphens (no leading, trailing or doubled hyphen)";
 
-export type SkillSource = "builtin" | "custom";
+export type SkillSource = "builtin" | "custom" | "local";
 
 export interface HarnessSkill {
   id: string;
@@ -60,13 +63,19 @@ export interface SkillParseResult {
 // ── Paths ───────────────────────────────────────────────────────────────────
 
 /**
- * Skills now live INSIDE plugin directories (one layout for seeded and
- * imported plugins — the deepagents routes mount plugin skill dirs):
- *   config/plugins/<pluginId>/skills/<skillId>/SKILL.md   (Relativity, read-only)
- *   data/plugins/<pluginId>/skills/<skillId>/SKILL.md     (custom, editable)
+ * Skills now live INSIDE plugin directories. Plugins are vendored full clones
+ * of upstream GitHub repos (harness/plugins/<id>, committed; refresh with
+ * `npm run plugin:pull`) plus custom/imported plugins in data/plugins:
+ *   harness/plugins/<pluginId>/…                (vendored clone, as upstream)
+ *   data/plugins/<pluginId>/skills/<skillId>/SKILL.md   (custom, editable)
  * "my-skills" is the implicit custom plugin every saved custom skill lands in.
+ *
+ * Upstream layouts vary, so the harness serves skills from a DERIVED mirror
+ * (data/plugin-mirrors, never committed) that normalizes every candidate .md
+ * into the one convention below:
+ *   data/plugin-mirrors/<pluginId>/skills/<skillId>/SKILL.md
  */
-export const RELATIVITY_PLUGINS_DIR = join(process.cwd(), "config", "plugins");
+export const RELATIVITY_PLUGINS_DIR = join(process.cwd(), "harness", "plugins");
 export const MY_SKILLS_PLUGIN_ID = "my-skills";
 
 /** Custom plugin root — resolved at call time so cwd-isolated tests stay isolated. */
@@ -84,9 +93,9 @@ export function customSkillDir(userId: string, skillId: string): string {
   return join(customSkillsDir(userId), skillId);
 }
 
-/** A Relativity plugin's skills dir. */
+/** A Relativity plugin's skills dir — the derived mirror (see header). */
 export function relativityPluginSkillsDir(pluginId: string): string {
-  return join(RELATIVITY_PLUGINS_DIR, pluginId, "skills");
+  return pluginMirrorSkillsDir(pluginId);
 }
 
 // ── Parsing (agentskills.io) ────────────────────────────────────────────────
@@ -211,6 +220,183 @@ export function parseSkillMarkdown(
   };
 }
 
+// ── Vendored plugin mirrors ─────────────────────────────────────────────────
+//
+// One general rule replaces upstream-layout detection: a .md inside a vendored
+// clone is a SKILL when it carries YAML frontmatter OR sits under a skills/
+// (or codex-skills/) directory — the ecosystem convention. Everything else
+// (READMEs, docs, the author's own notes) is ignored. Each candidate becomes
+// a normalized <slug>/SKILL.md in the mirror so parseSkillMarkdown and
+// deepagents (one-level scan: <source>/<skill>/SKILL.md) always agree.
+
+export const PLUGIN_MIRROR_ROOT = join(process.cwd(), "data", "plugin-mirrors");
+
+const MIRROR_SKIP = new Set([".git", "node_modules", "__pycache__", ".venv"]);
+
+export function pluginMirrorSkillsDir(pluginId: string): string {
+  return join(PLUGIN_MIRROR_ROOT, pluginId, "skills");
+}
+
+/** spec-valid skill id, or null (also used to derive slugs from filenames). */
+function mirrorSlug(raw: string): string | null {
+  const slug = raw.toLowerCase().replace(/\.md$/, "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+  return SPEC_NAME_RE.test(slug) ? slug : null;
+}
+
+/** YAML frontmatter block between --- fences, else null. */
+function mirrorFrontmatter(src: string): Record<string, unknown> | null {
+  const m = src.match(/^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/);
+  if (!m || !m[1]) return null;
+  try {
+    const parsed = parseYaml(m[1]);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return null; // broken frontmatter → not a skill
+  }
+}
+
+interface MirrorCandidate {
+  slug: string;
+  /** Absolute path of the source .md. */
+  src: string;
+  /** Repo-relative path (forward slashes) — the upstream Source link. */
+  rel: string;
+  /** Dir-based skill: copy this folder into the mirror, SKILL.md included. */
+  dir: string | null;
+  /** Frontmatter override (codex-skills/<slug>/SKILL.md). */
+  override: Record<string, unknown> | null;
+}
+
+/**
+ * Collect skill candidates from a plugin tree. One general rule: a SKILL.md at
+ * the root of a directory is one skill (support files ride along — the walk
+ * does not descend into claimed skill dirs); a flat .md directly under a
+ * skills/ directory is one skill (filename = slug). Docs, examples, READMEs
+ * and the author's own reports are ignored.
+ */
+function collectMirrorCandidates(base: string, rel: string, out: MirrorCandidate[]): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(base).sort();
+  } catch {
+    return;
+  }
+  if (entries.includes("SKILL.md")) {
+    try {
+      const src = join(base, "SKILL.md");
+      if (mirrorFrontmatter(readFileSync(src, "utf8")) === null) return; // broken frontmatter — not a skill
+      const slug = mirrorSlug(base.split("/").pop()!);
+      if (slug) out.push({ slug, src, rel: `${rel}/SKILL.md`, dir: base, override: null });
+    } catch {
+      // unreadable — skip the subtree
+    }
+    return;
+  }
+  for (const entry of entries) {
+    const p = join(base, entry);
+    const relPath = rel ? `${rel}/${entry}` : entry;
+    try {
+      const st = statSync(p);
+      if (st.isDirectory()) {
+        if (MIRROR_SKIP.has(entry) || entry.startsWith(".")) continue;
+        collectMirrorCandidates(p, relPath, out);
+      } else if (st.isFile() && entry.toLowerCase().endsWith(".md") && !/^(readme|index)\.md$/.test(entry.toLowerCase())) {
+        const segments = relPath.split("/");
+        if (!segments.slice(0, -1).includes("skills")) continue; // flat skills only
+        const slug = mirrorSlug(entry);
+        if (!slug) continue;
+        // codex-skills/<slug>/SKILL.md supplies frontmatter for canonical .md
+        // files that lack it (ai-berkshire convention).
+        let override: Record<string, unknown> | null = null;
+        const codexPath = join(base.replace(/skills$/, "codex-skills"), slug, "SKILL.md");
+        try {
+          override = mirrorFrontmatter(readFileSync(codexPath, "utf8"));
+        } catch {
+          // no codex twin — frontmatter synthesized below
+        }
+        out.push({ slug, src: p, rel: relPath, dir: null, override });
+      }
+    } catch {
+      // unreadable — skip
+    }
+  }
+}
+
+/** Canonical skills/ paths beat codex-skills/ twins when both exist. */
+function mirrorPriority(c: MirrorCandidate): number {
+  if (c.rel.startsWith("skills/")) return 0;
+  if (c.rel.includes("/skills/")) return 1;
+  return 2; // codex-skills/
+}
+
+/**
+ * Rebuild the derived skill mirror for one plugin (vendored clone by default;
+ * pass src for custom plugin dirs). Returns the skill count (0 also when the
+ * source dir is missing — the mirror is cleared).
+ * ponytail: rebuilt by the pull script + lazily on first access; a clone
+ * hand-edited mid-session goes stale until the next build/boot.
+ */
+export function buildPluginMirror(pluginId: string, src?: string): number {
+  const pluginRoot = src ?? join(RELATIVITY_PLUGINS_DIR, pluginId);
+  const mirrorRoot = join(PLUGIN_MIRROR_ROOT, pluginId);
+  rmSync(mirrorRoot, { recursive: true, force: true });
+  const skillsDir = join(mirrorRoot, "skills");
+  let candidates: MirrorCandidate[] = [];
+  try {
+    if (!statSync(pluginRoot).isDirectory()) return 0;
+  } catch {
+    return 0;
+  }
+  collectMirrorCandidates(pluginRoot, "", candidates);
+  candidates.sort((a, b) => mirrorPriority(a) - mirrorPriority(b) || a.rel.localeCompare(b.rel));
+  mkdirSync(skillsDir, { recursive: true });
+  const sources: Record<string, string> = {};
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    try {
+      const src = readFileSync(c.src, "utf8");
+      if (seen.has(c.slug)) continue; // first wins
+      const fm = c.override ?? mirrorFrontmatter(src) ?? {};
+      const heading = src.match(/^#{1,2}\s+(.+)$/m)?.[1]?.trim();
+      let description = typeof fm.description === "string" && fm.description.trim() ? fm.description.trim() : heading ?? "";
+      if (!description) continue; // nothing to catalog — not a skill
+      if (description.length > 1024) description = description.slice(0, 1023) + "…";
+      const out: Record<string, unknown> = { ...fm, name: c.slug, description };
+      const rest = src.match(/^---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)([\s\S]*)$/)?.[1] ?? src;
+      const body = (c.override ? src : rest).replace(/^\n+/, "");
+      const skillDir = join(skillsDir, c.slug);
+      mkdirSync(skillDir, { recursive: true });
+      if (c.dir) cpSync(c.dir, skillDir, { recursive: true });
+      writeFileSync(join(skillDir, "SKILL.md"), `---\n${stringifyYaml(out)}---\n${body.startsWith("\n") ? body : `\n${body}`}`);
+      sources[c.slug] = c.rel;
+      seen.add(c.slug);
+    } catch (e: any) {
+      console.warn(`[skills] mirror ${pluginId}/${c.slug} failed: ${e?.message || e}`);
+    }
+  }
+  writeFileSync(join(mirrorRoot, "sources.json"), JSON.stringify(sources, null, 2));
+  return seen.size;
+}
+
+/** Rebuild mirrors for every vendored plugin (pull script; boot is lazy). */
+export function buildAllPluginMirrors(): void {
+  let ids: string[] = [];
+  try {
+    ids = readdirSync(RELATIVITY_PLUGINS_DIR);
+  } catch {
+    return;
+  }
+  for (const id of ids) {
+    if (id.startsWith(".") || id.endsWith(".json")) continue;
+    try {
+      if (!statSync(join(RELATIVITY_PLUGINS_DIR, id)).isDirectory()) continue;
+    } catch {
+      continue;
+    }
+    buildPluginMirror(id);
+  }
+}
+
 // ── Built-ins ───────────────────────────────────────────────────────────────
 
 let builtinCache: HarnessSkill[] | null = null;
@@ -220,12 +406,12 @@ function builtinSkillFiles(): { slug: string; file: string; dir: string }[] {
   const seen = new Set<string>();
   let plugins: string[];
   try {
-    plugins = readdirSync(RELATIVITY_PLUGINS_DIR).sort();
+    plugins = readdirSync(PLUGIN_MIRROR_ROOT).sort();
   } catch {
     return out;
   }
   for (const plugin of plugins) {
-    const skillsDir = join(RELATIVITY_PLUGINS_DIR, plugin, "skills");
+    const skillsDir = join(PLUGIN_MIRROR_ROOT, plugin, "skills");
     let entries: string[];
     try {
       entries = readdirSync(skillsDir).sort();
@@ -394,15 +580,22 @@ export function deleteCustomSkill(userId: string, skillId: string): boolean {
 }
 
 export function resolveSkill(userId: string, skillId: string): HarnessSkill | null {
-  return getCustomSkill(userId, skillId) ?? getBuiltinSkill(skillId);
+  return getCustomSkill(userId, skillId) ?? getBuiltinSkill(skillId) ?? getLocalSkill(skillId);
+}
+
+/** The standard local-machine locations (agents/skill-paths.ts) — the last
+ *  fallback, so cards can reference skills that live anywhere on disk. */
+function getLocalSkill(skillId: string): HarnessSkill | null {
+  return discoverLocalSkills().find((s) => s.id === skillId) ?? null;
 }
 
 /** A custom skill may shadow a builtin id; builtins always keep their id. */
 export function listAllSkillsForUser(userId: string): HarnessSkill[] {
   const builtins = loadBuiltinSkills();
   const customs = listCustomSkills(userId);
-  const customIds = new Set(customs.map((c) => c.id));
-  return [...builtins.filter((b) => !customIds.has(b.id)), ...customs];
+  const known = new Set([...builtins.map((b) => b.id), ...customs.map((c) => c.id)]);
+  const locals = discoverLocalSkills().filter((l) => !known.has(l.id));
+  return [...builtins, ...customs, ...locals];
 }
 
 /** Import a downloaded skill directory into the user's custom library. */

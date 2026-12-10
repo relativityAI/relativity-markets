@@ -4,7 +4,6 @@ import { BadgeCheck, ChevronRight, Globe, Link2, List, PenLine, Plus, Search, Up
 import { PluginService, type PluginSkillRow } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { MarketFlags } from "@/lib/sourceLogos";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
@@ -14,33 +13,24 @@ import {
     DropdownMenuItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import WorkspaceDesk from "./WorkspaceDesk";
+import { DeskPanel } from "@/components/shared/PageDesk";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
 
 /**
- * Plugins — one table of every SKILL across every plugin (denormalized: the
- * plugin's identity rides on each skill row). Same title/typography as the
- * other pages; search + origin toggle + Add ▾ sit above the table.
+ * Plugins & Skills — one table of every SKILL across every plugin
+ * (denormalized: the plugin's identity rides on each skill row), inside the
+ * workspace desk: heading line with the count and Add, a control strip
+ * (search + origin filter), then the table on the card's rhythm.
  */
 
-const FIELD_INPUT =
-    "h-9 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2.5 text-sm shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent";
-const HEAD_CLS = "font-app-body text-[13px] font-normal whitespace-nowrap text-console-ink";
-/** Header cells — a touch more air than a data cell, never allowed to wrap
- *  (a wrapped header would stretch the whole row). */
-const HEAD_TD_CLS = "py-2.5 pr-2 align-middle";
-const CELL_CLS = "font-app-body text-[14px] font-normal text-console-ink";
-const ROW_CLS =
-    "transition-colors hover:bg-[var(--surface-recessed)]";
-/** The New Run page's field bar (Analysis' FIELD_BAR): a raised pill. */
+const HEAD_CLS = "py-2.5 pr-3 align-bottom text-left font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]";
+const CELL_CLS = "py-3 pr-3 align-top font-app-body text-[14px] font-normal text-[var(--ink-primary)]";
+const ROW_CLS = "transition-colors hover:bg-[var(--surface-recessed)]";
+/** The search bar's chrome — the same raised pill every page wears. */
 const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
-/** The Built-in badge — GitHub blue, tinted. */
-const BUILTIN_CLS =
-    "gap-1 border-0 bg-[color-mix(in_srgb,var(--gh-blue)_10%,transparent)] font-app-body font-normal text-[var(--gh-blue)]";
-const CUSTOM_CLS = "gap-1 border-0 bg-transparent font-app-body font-normal text-console-ink";
-/** Every cell's padding — tightened so rows stay compact. */
-const TD_CLS = "py-1.5 pr-2 align-middle";
+    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
 
 type Filter = "all" | "relativity" | "custom";
 const FILTERS: { value: Filter; label: string; Icon: LucideIcon }[] = [
@@ -85,7 +75,7 @@ function sourceEntries(row: PluginSkillRow): { url: string; github: boolean }[] 
 
 function SourceIcons({ row }: { row: PluginSkillRow }) {
     const entries = sourceEntries(row);
-    if (!entries.length) return <span className="text-console-ink-4">—</span>;
+    if (!entries.length) return <span className="text-[var(--ink-tertiary)]">—</span>;
     return (
         <span className="flex items-center gap-2.5">
             {entries.map((e) => (
@@ -96,7 +86,7 @@ function SourceIcons({ row }: { row: PluginSkillRow }) {
                     rel="noreferrer noopener"
                     title={e.url}
                     aria-label={`Source: ${e.url}`}
-                    className="text-[var(--gh-fg)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                    className="text-[var(--ink-secondary)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                 >
                     {e.github ? <GitHubMark className="size-4" /> : <Globe className="size-4" />}
                 </a>
@@ -191,222 +181,254 @@ export default function PluginLibrary() {
     );
 
     return (
-        <div className="w-full">
-            {/* ── One sticky line: title, search, filters, Add. The search bar
-                never scrolls away, and the title sits in line with it. ── */}
-            <div className="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-console-canvas pt-8 pb-3">
-                <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                    Plugins
-                </h1>
-                <div className="relative min-w-[220px] flex-1">
-                    <Search aria-hidden className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4" />
-                    <input
-                        type="search"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Search"
-                        aria-label="Search skills"
-                        data-testid="plugin-search"
-                        className={SEARCH_CLS}
-                    />
-                </div>
-                {/* Origin toggle — a horizontal icon segmented control:
-                    recessed track, canvas-colored thumb with a soft shadow. */}
-                <div
-                    role="group"
-                    aria-label="Filter by origin"
-                    className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
-                >
-                    {FILTERS.map(({ value, label, Icon }) => {
-                        const on = filter === value;
-                        return (
-                            <button
-                                key={value}
-                                type="button"
-                                aria-pressed={on}
-                                aria-label={label}
-                                title={label}
-                                onClick={() => setFilter(value)}
-                                data-testid={`plugin-filter-${value}`}
-                                className={cn(
-                                    "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/50",
-                                    on
-                                        ? "bg-console-canvas text-console-ink shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
-                                        : "text-console-ink-4 hover:text-console-ink-2",
-                                )}
+        <WorkspaceDesk section="knowledge">
+            <DeskPanel
+                heading="All skills"
+                actions={
+                    <>
+                        <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                                <Button size="sm" className="h-8 gap-1.5 px-3.5" data-testid="add-plugin">
+                                    <Plus className="size-4" /> Add
+                                    <ChevronRight aria-hidden className="size-3 rotate-90" />
+                                </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent
+                                align="end"
+                                className="min-w-[210px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
                             >
-                                <Icon className="size-4" aria-hidden />
-                                <span className="sr-only">{label}</span>
-                            </button>
-                        );
-                    })}
-                </div>
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <Button size="sm" className="h-10 shrink-0 gap-1.5 px-4" data-testid="add-plugin">
-                            <Plus className="size-4" /> Add
-                            <ChevronRight aria-hidden className="size-3 rotate-90" />
-                        </Button>
-                    </DropdownMenuTrigger>
-                    <DropdownMenuContent
-                        align="end"
-                        className="min-w-[210px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
-                    >
-                        <DropdownMenuItem className="text-[14px]" onSelect={() => setUrlOpen(true)}>
-                            <Link2 className="mr-2 size-4" /> Import from GitHub URL…
-                        </DropdownMenuItem>
-                        <DropdownMenuItem className="text-[14px]" onSelect={() => fileInputRef.current?.click()}>
-                            <Upload className="mr-2 size-4" /> Upload a plugin.zip…
-                        </DropdownMenuItem>
-                    </DropdownMenuContent>
-                </DropdownMenu>
-                <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".zip"
-                    className="sr-only"
-                    aria-hidden
-                    tabIndex={-1}
-                    onChange={(e) => {
-                        void runUpload(e.target.files?.[0]);
-                        e.target.value = "";
-                    }}
-                />
-            </div>
-
-            {/* ── Import from URL — one field ── */}
-            <Dialog open={urlOpen} onOpenChange={(open) => { if (!open) setUrlOpen(false); }}>
-                <DialogContent className="sm:max-w-lg" data-testid="add-plugin-form">
-                    <DialogTitle className="font-app-body text-lg font-light text-console-ink">Import from GitHub</DialogTitle>
-                    <p className="font-app-body text-[13px] font-light text-console-ink-3">
-                        Claude plugin layout — a repo with plugin.json and/or skills/.
-                    </p>
-                    <div className="flex items-center gap-2">
-                        <Input
-                            value={importUrl}
-                            onChange={(e) => setImportUrl(e.target.value)}
-                            onKeyDown={(e) => { if (e.key === "Enter") void runImport(); }}
-                            placeholder="https://github.com/owner/repo"
-                            aria-label="Plugin repository URL"
-                            className={FIELD_INPUT}
-                            data-testid="plugin-url-input"
+                                <DropdownMenuItem className="text-[14px]" onSelect={() => setUrlOpen(true)}>
+                                    <Link2 className="mr-2 size-4" /> Import from GitHub URL…
+                                </DropdownMenuItem>
+                                <DropdownMenuItem className="text-[14px]" onSelect={() => fileInputRef.current?.click()}>
+                                    <Upload className="mr-2 size-4" /> Upload a knowledge.zip…
+                                </DropdownMenuItem>
+                            </DropdownMenuContent>
+                        </DropdownMenu>
+                        <input
+                            ref={fileInputRef}
+                            type="file"
+                            accept=".zip"
+                            className="sr-only"
+                            aria-hidden
+                            tabIndex={-1}
+                            onChange={(e) => {
+                                void runUpload(e.target.files?.[0]);
+                                e.target.value = "";
+                            }}
                         />
-                        <Button size="sm" className="shrink-0 px-4" disabled={!importUrl.trim() || importing} onClick={runImport} data-testid="plugin-url-import">
-                            {importing ? "Importing…" : "Import"}
-                        </Button>
-                    </div>
-                </DialogContent>
-            </Dialog>
+                    </>
+                }
+                strip={
+                    <>
+                        <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                            <div className="relative w-52 sm:w-60">
+                                <Search
+                                    aria-hidden
+                                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                                />
+                                <input
+                                    type="search"
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    placeholder="Search skills"
+                                    aria-label="Search skills"
+                                    data-testid="plugin-search"
+                                    className={SEARCH_CLS}
+                                />
+                            </div>
+                            {!loading && (
+                                <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                                    {rows.length} skill{rows.length === 1 ? "" : "s"}
+                                </span>
+                            )}
+                        </div>
+                        {/* Origin filter — a horizontal icon segmented control:
+                            recessed track, canvas-colored thumb with a soft shadow. */}
+                        <div
+                            role="group"
+                            aria-label="Filter by origin"
+                            className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
+                        >
+                            {FILTERS.map(({ value, label, Icon }) => {
+                                const on = filter === value;
+                                return (
+                                    <button
+                                        key={value}
+                                        type="button"
+                                        aria-pressed={on}
+                                        aria-label={label}
+                                        title={label}
+                                        onClick={() => setFilter(value)}
+                                        data-testid={`plugin-filter-${value}`}
+                                        className={cn(
+                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                                            on
+                                                ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
+                                                : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
+                                        )}
+                                    >
+                                        <Icon className="size-4" aria-hidden />
+                                        <span className="sr-only">{label}</span>
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    </>
+                }
+            >
+                {/* ── Import from URL — one field ── */}
+                <Dialog open={urlOpen} onOpenChange={(open) => { if (!open) setUrlOpen(false); }}>
+                    <DialogContent className="sm:max-w-lg" data-testid="add-plugin-form">
+                        <DialogTitle className="font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
+                            Import from GitHub
+                        </DialogTitle>
+                        <p className="font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                            Claude plugin layout — a repo with plugin.json and/or skills/.
+                        </p>
+                        <div className="flex items-center gap-2">
+                            <Input
+                                value={importUrl}
+                                onChange={(e) => setImportUrl(e.target.value)}
+                                onKeyDown={(e) => { if (e.key === "Enter") void runImport(); }}
+                                placeholder="https://github.com/owner/repo"
+                                aria-label="Plugin repository URL"
+                                className="h-9 rounded-full bg-[var(--surface-raised)] px-4 text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                                data-testid="plugin-url-input"
+                            />
+                            <Button size="sm" className="shrink-0 px-4" disabled={!importUrl.trim() || importing} onClick={runImport} data-testid="plugin-url-import">
+                                {importing ? "Importing…" : "Import"}
+                            </Button>
+                        </div>
+                    </DialogContent>
+                </Dialog>
 
-            {/* ── One table: every skill of every plugin ── */}
-            <div className="mt-3 pb-8">
+                {/* ── One table: every skill of every plugin ── */}
                 {loading ? (
-                    <div className="space-y-4">
+                    <div className="space-y-3 px-4 py-4" role="status" aria-label="Loading skills">
                         {Array.from({ length: 5 }).map((_, i) => (
-                            <div key={i} className="h-9 animate-pulse rounded-none bg-console-recessed/30" />
+                            <div key={i} className="h-9 animate-pulse rounded-[6px] bg-[var(--surface-recessed)]" />
                         ))}
                     </div>
                 ) : fetchError ? (
-                    <div className="flex flex-col items-center justify-center py-12 text-center">
-                        <p className="font-app-body text-lg font-light text-console-ink">The Workspace could not reach the server.</p>
-                        <Button className="mt-4" variant="outline" onClick={loadSkills}>Retry</Button>
+                    <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
+                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                            The Workspace could not reach the server.
+                        </p>
+                        <Button className="mt-4" variant="outline" size="sm" onClick={loadSkills}>Retry</Button>
                     </div>
                 ) : rows.length === 0 ? (
-                    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
-                        <p className="font-app-body text-[15px] font-light text-console-ink">
+                    <div className="m-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
+                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
                             {lower || filter !== "all" ? "No skills match that search." : "No skills yet."}
                         </p>
                         {!lower && filter === "all" && (
                             <>
-                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] font-light text-console-ink-2">
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
                                     Import one from GitHub or upload a zip — its skills become available to every run.
                                 </p>
                                 <Button className="mt-4" size="sm" onClick={() => setUrlOpen(true)}>
-                                    <Plus className="size-4" /> Add plugin
+                                    <Plus className="size-4" /> Add knowledge
                                 </Button>
                             </>
                         )}
                     </div>
                 ) : (
-                    <div className="overflow-x-auto">
-                        <table className="w-full border-collapse text-left">
+                    <div className="overflow-x-auto px-4 pt-1 pb-3">
+                        <table className="w-full min-w-[700px] table-fixed border-collapse text-[15px]">
+                            {/* Fixed rhythm: the skill name takes the slack, the
+                                rest hold their widths — rows line up no matter
+                                what each cell holds. */}
+                            <colgroup>
+                                <col className="w-[48px]" />
+                                <col />
+                                <col className="w-[180px]" />
+                                <col className="w-[88px]" />
+                                <col className="w-[104px]" />
+                                <col className="w-[68px]" />
+                            </colgroup>
                             <thead>
-                                <tr className="border-b border-[color:var(--hairline)]">
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "w-12 pl-4")}>
-                                        <span className="sr-only">Skill logo</span>
+                                <tr className="border-b border-[var(--hairline)]">
+                                    <th scope="col" className={cn(HEAD_CLS, "pl-1")}>
+                                        <span className="sr-only">Skill</span>
                                     </th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Name</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Plugin</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "w-[30%]")}>Desc</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Type</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Support</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS)}>Last updated</th>
-                                    <th scope="col" className={cn(HEAD_CLS, HEAD_TD_CLS, "pr-4")}>Source</th>
+                                    <th scope="col" className={HEAD_CLS}>Name</th>
+                                    <th scope="col" className={HEAD_CLS}>Desc</th>
+                                    <th scope="col" className={HEAD_CLS}>Type</th>
+                                    <th scope="col" className={HEAD_CLS}>Updated</th>
+                                    <th scope="col" className={cn(HEAD_CLS, "pr-1 text-right")}>Source</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {rows.map((s) => (
                                     <tr key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
-                                        {/* A block wrapper keeps the chip off the text
-                                            baseline, so it adds no extra row height. */}
-                                        <td className={cn(TD_CLS, "pl-4")}>
-                                            <span className="flex">
-                                                <PluginAvatar
-                                                    plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
-                                                    size={32}
-                                                />
-                                            </span>
+                                        <td className={cn(CELL_CLS, "pl-1")}>
+                                            <PluginAvatar
+                                                plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
+                                                size={32}
+                                                animated={false}
+                                            />
                                         </td>
-                                        <td className={cn(TD_CLS, CELL_CLS)}>
-                                            <Link
-                                                to={`/plugins/${encodeURIComponent(s.plugin.id)}?skill=${encodeURIComponent(s.id)}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                title={s.id}
-                                                className="font-normal text-console-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                            >
-                                                {s.name}
-                                            </Link>
-                                        </td>
-                                        <td className={cn(TD_CLS, CELL_CLS, "whitespace-nowrap")}>
-                                            <Link
-                                                to={`/plugins/${encodeURIComponent(s.plugin.id)}`}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                title={s.plugin.display_name}
-                                                className="font-normal text-console-ink underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                            >
-                                                <span className="inline-flex items-center gap-1.5 underline-offset-4 hover:underline">
-                                                    {s.plugin.display_name}
+                                        <td className={CELL_CLS}>
+                                            <div className="flex min-w-0 flex-col gap-0.5">
+                                                {/* In place — the skill renders in the workspace's
+                                                    right area (SkillInPlace), never a new tab. */}
+                                                <Link
+                                                    to={`/workspace/knowledge/${encodeURIComponent(s.plugin.id)}/${encodeURIComponent(s.id)}`}
+                                                    title={s.id}
+                                                    className="truncate text-[15px] text-[var(--ink-primary)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                >
+                                                    {s.name}
+                                                </Link>
+                                                <span className="flex min-w-0 items-center gap-1.5 font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                                    <Link
+                                                        to={`/plugins/${encodeURIComponent(s.plugin.id)}`}
+                                                        title={s.plugin.display_name}
+                                                        className="truncate underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                    >
+                                                        {s.plugin.display_name}
+                                                    </Link>
                                                     {!!s.plugin.verified && (
-                                                        <BadgeCheck className="size-4 shrink-0 text-[var(--gh-blue)]" aria-label="Built-in" />
+                                                        <BadgeCheck
+                                                            className="size-3.5 shrink-0 text-[var(--accent-primary)]"
+                                                            aria-label="Built-in"
+                                                        />
                                                     )}
+                                                    <MarketFlags country={s.plugin.country} size={14} />
                                                 </span>
-                                            </Link>
+                                            </div>
                                         </td>
                                         {/* One line that fades out instead of clamping hard. */}
-                                        <td className={cn(TD_CLS, "max-w-0")}>
-                                            <span className="block truncate font-app-body text-[13px] font-normal whitespace-nowrap text-console-ink [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
+                                        <td className="py-3 pr-3 align-top">
+                                            <span className="block truncate font-app-body text-[13px] whitespace-nowrap text-[var(--ink-tertiary)] [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
                                                 {s.description}
                                             </span>
                                         </td>
-                                        <td className={TD_CLS}>
-                                            <Badge
-                                                variant="outline"
-                                                className={s.plugin.origin === "relativity" ? BUILTIN_CLS : CUSTOM_CLS}
+                                        <td className={CELL_CLS}>
+                                            <span
+                                                className="card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] leading-none whitespace-nowrap"
+                                                style={{
+                                                    background:
+                                                        s.plugin.origin === "relativity"
+                                                            ? "color-mix(in srgb, var(--accent-primary) 12%, transparent)"
+                                                            : "var(--surface-recessed)",
+                                                    color:
+                                                        s.plugin.origin === "relativity"
+                                                            ? "var(--accent-primary)"
+                                                            : "var(--ink-secondary)",
+                                                }}
                                             >
-                                                {s.plugin.origin === "relativity" && <BadgeCheck className="size-3.5" />}
+                                                {s.plugin.origin === "relativity" && <BadgeCheck className="size-3" aria-hidden />}
                                                 {s.plugin.origin === "relativity" ? "Built-in" : "Custom"}
-                                            </Badge>
+                                            </span>
                                         </td>
-                                        <td className={TD_CLS}>
-                                            <MarketFlags country={s.plugin.country} />
-                                        </td>
-                                        <td className={cn(TD_CLS, CELL_CLS, "whitespace-nowrap")}>
+                                        <td className={cn(CELL_CLS, "whitespace-nowrap font-app-body text-[13px] text-[var(--ink-secondary)]")}>
                                             {s.plugin.version_date || s.plugin.updated_at?.slice(0, 10) || "—"}
                                         </td>
-                                        <td className={cn(TD_CLS, "pr-4")}>
-                                            <SourceIcons row={s} />
+                                        <td className={cn(CELL_CLS, "pr-1")}>
+                                            <span className="flex justify-end">
+                                                <SourceIcons row={s} />
+                                            </span>
                                         </td>
                                     </tr>
                                 ))}
@@ -414,7 +436,7 @@ export default function PluginLibrary() {
                         </table>
                     </div>
                 )}
-            </div>
-        </div>
+            </DeskPanel>
+        </WorkspaceDesk>
     );
 }

@@ -1,12 +1,12 @@
 #!/bin/sh
 # E2E test for install.sh + bin/relativity: checkout install, piped/download
 # install, uninstall (data kept), package-manager guards, and the detached
-# start / already-running / stop cycle. Needs Docker and a FREE port 8501
+# start / already-running / stop cycle. Needs Docker and a FREE port 7649
 # (stop a running app first); the first run downloads images (a few minutes).
 #   sh bin/relativity.test.sh
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
-URL=http://127.0.0.1:8501
+URL=http://127.0.0.1:7649
 FAKE=$(mktemp -d)
 
 cleanup() {
@@ -207,7 +207,7 @@ fi
 "$FAKE/home/.local/bin/relativity" >"$FAKE/launch.log" 2>&1 ||
   { tail -30 "$FAKE/launch.log" >&2; fail "launcher failed"; }
 wait_healthy || { tail -30 "$FAKE/launch.log" >&2; fail "app not healthy after start"; }
-ss -ltn 2>/dev/null | grep -q '127.0.0.1:8501' || fail "port 8501 is not loopback-only"
+ss -ltn 2>/dev/null | grep -q '127.0.0.1:7649' || fail "port 7649 is not loopback-only"
 
 # the update check must complete before `up` — otherwise the container is
 # recreated from the previous image (the stale-image bug this guards against)
@@ -239,6 +239,7 @@ for arg in "$@"; do
   esac
 done
 case "$1" in
+  info) exit 0 ;;
   image) echo sha256:latest; exit 0 ;;
   inspect) echo sha256:old; exit 0 ;;
 esac
@@ -256,17 +257,17 @@ grep -q recreated "$FAKE/recreate.log" || fail "app container was not recreated 
 # 9. stop path: `relativity stop` takes the stack down and frees the port.
 "$FAKE/home/.local/bin/relativity" stop >/dev/null ||
   fail "relativity stop failed"
-wait_port_free || fail "port 8501 still serving after stop"
+wait_port_free || fail "port 7649 still serving after stop"
 
-# 10. a local app already owns :8501 (npm run dev): `relativity` must start the
+# 10. a local app already owns :7649 (npm run dev): `relativity` must start the
 #     toolbox only — no second app container fighting for the port.
-node -e 'require("http").createServer((q,s)=>s.end("ok")).listen(8501,"127.0.0.1")' &
+node -e 'require("http").createServer((q,s)=>s.end("ok")).listen(7649,"127.0.0.1")' &
 dummy=$!
 sleep 1
 out=$("$FAKE/home/.local/bin/relativity" 2>&1)
-echo "$out" | grep -q "already serving" || fail "start did not detect local dev on :8501"
+echo "$out" | grep -q "already serving" || fail "start did not detect local dev on :7649"
 [ -z "$(docker compose -f "$ROOT/docker-compose.yml" ps -q app)" ] ||
-  fail "app container was started while local dev owns :8501"
+  fail "app container was started while local dev owns :7649"
 kill $dummy
 "$FAKE/home/.local/bin/relativity" stop >/dev/null || fail "final stop failed"
 

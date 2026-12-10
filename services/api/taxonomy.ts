@@ -16,6 +16,8 @@ export interface GroupConstituent {
   symbol: string;
   name: string;
   source: "NSE" | "SEC";
+  /** Listing venue where the dataset knows it (NYSE/NASDAQ…); India is NSE. */
+  exchange?: string;
 }
 
 export interface GroupDef {
@@ -95,7 +97,7 @@ function load(): void {
       }
       // Each stock sits on exactly one path, so the dedupe never double-adds.
       if (g.constituents.every((x) => x.symbol !== symbol)) {
-        g.constituents.push({ symbol, name, source: "NSE" });
+        g.constituents.push({ symbol, name, source: "NSE", exchange: "NSE" });
         g.count = g.constituents.length;
       }
     }
@@ -127,7 +129,7 @@ function load(): void {
         groups.set(key, g);
       }
       if (g.constituents.every((x) => x.symbol !== symbol)) {
-        g.constituents.push({ symbol, name, source: "SEC" });
+        g.constituents.push({ symbol, name, source: "SEC", ...(r.exchange ? { exchange: r.exchange } : {}) });
         g.count = g.constituents.length;
       }
     }
@@ -162,6 +164,25 @@ export function listLevel(market: string | undefined, level: GroupLevel): (Group
 export function getGroup(key: string): GroupDef | null {
   load();
   return groups.get(key) || null;
+}
+
+/**
+ * Every group one stock belongs to — the peer picker's categories.
+ * Ordered shallow → deep (sector first) so the client's toggle reads as a
+ * zoom-in, and filtered to the stock's own market when one is given.
+ * Constituents are left on the group: the caller resolves the selected one
+ * through GET /groups/:key instead of shipping four full member lists.
+ */
+export function groupsForSymbol(symbol: string, market?: string): Omit<GroupDef, "constituents">[] {
+  load();
+  const sym = String(symbol || "").trim().toUpperCase();
+  if (!sym) return [];
+  const want = (market || "").toUpperCase();
+  return [...groups.values()]
+    .filter((g) => (!want || g.market === want) && g.constituents.some((c) => c.symbol.toUpperCase() === sym))
+    .filter((g) => g.name !== "Other" && g.name !== "Unclassified")
+    .sort((a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level) || b.count - a.count)
+    .map(({ constituents: _drop, ...rest }) => rest);
 }
 
 export function allGroups(): GroupDef[] {

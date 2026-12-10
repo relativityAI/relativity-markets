@@ -8,19 +8,25 @@ import {
     Container,
     Button,
     HStack,
-    VStack,
     Tabs,
 } from "@/compat/ui";
-import { AnalysisService, API_BASE } from "@/db";
+import { AnalysisService, AgentService, API_BASE, type AgentCardSummary } from "@/db";
 import { toaster } from "@/components/ui/toaster";
 import axios from "axios";
 import { formatSeconds } from "@/utils";
 import PluginAvatar from "@/components/shared/PluginAvatar";
-import AgentActivity from "../components/shared/AgentActivity";
-import { MdArrowBack, MdInfo } from "react-icons/md";
-import { Download, TriangleAlert, ArrowUpRight, Square } from "lucide-react";
+import AgentIcon from "@/components/shared/AgentIcon";
+import AgentActivity, { planFromTrace } from "../components/shared/AgentActivity";
+import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
+import { MdInfo } from "react-icons/md";
+import { ChevronDown, RotateCw, TriangleAlert, Square } from "lucide-react";
 import { motion, useReducedMotion } from "motion/react";
 import { dur, ease } from "@/lib/motion";
+import { DownloadIcon } from "@/components/icons/download";
+import { ArrowLeftIcon } from "@/components/icons/arrow-left";
+import { BrainIcon } from "@/components/icons/brain";
+import { LoaderCircleIcon, type LoaderCircleIconHandle } from "@/components/icons/loader-circle";
+import { useIconHover } from "@/components/icons/useIconHover";
 import { ReportBlockRenderer } from "../components/builder/ReportBlockRenderer";
 import { ReportMarkdown } from "../components/report/ReportMarkdown";
 import { AgentStatus } from "@/components/assistant-ui/elements/agent-status";
@@ -32,8 +38,9 @@ import { formatTokenCount } from "@/components/assistant-ui/utils/tokens";
 
 import SkillResultCard from "./sections/SkillResultCard";
 import { useSkillLibrary } from "@/lib/skillLibrary";
-import { SkillLinks, runSkillIds, skillLabel, skillHref, useSkillIndex } from "@/lib/skillLinks";
+import { SkillChips, SkillLinks, runSkillIds, skillLabel, skillHref, useSkillIndex } from "@/lib/skillLinks";
 import { SourceMark, TickerLogo } from "@/lib/sourceLogos";
+import StatusTag from "@/components/shared/StatusTag";
 import { ModelLogo } from "@/lib/modelLogos";
 import {
     coverageLabel,
@@ -70,9 +77,11 @@ export function formatTokens(n: number): string {
     return String(n);
 }
 
-/** Icon-only PDF export at the right end of the result navbar. */
+/** Icon-only PDF export at the right end of the result navbar. The glyph
+ *  drops into its tray on hover — the animated kind, played by the control. */
 function DownloadButton({ runId, name }: { runId?: string; name?: string }) {
     const [state, setState] = useState<"idle" | "busy" | "error">("idle");
+    const glyph = useIconHover();
     if (!runId) return null;
     const download = async () => {
         try {
@@ -99,20 +108,46 @@ function DownloadButton({ runId, name }: { runId?: string; name?: string }) {
         }
     };
     return (
-        <Button
-            as={motion.button}
-            whileTap={{ scale: 0.96 }}
-            variant="subtle"
-            size="sm"
-            px={2}
-            color="var(--ink-secondary)"
-            _hover={{ color: "var(--ink-primary)" }}
+        <button
+            type="button"
             onClick={download}
             disabled={state === "busy"}
+            aria-busy={state === "busy"}
             aria-label={state === "busy" ? "Generating PDF…" : state === "error" ? "Export failed — retry" : "Download as PDF"}
+            onMouseEnter={glyph.onMouseEnter}
+            onMouseLeave={glyph.onMouseLeave}
+            className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-[12.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+            style={{ gap: 8 }}
         >
-            <Download size={15} aria-hidden="true" />
-        </Button>
+            {state === "busy" ? (
+                <>
+                    <span
+                        aria-hidden="true"
+                        className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent"
+                    />
+                    Downloading…
+                </>
+            ) : (
+                <DownloadIcon ref={glyph.ref} size={15} aria-hidden="true" />
+            )}
+        </button>
+    );
+}
+
+/** Back to the runs list — the arrow nudges left when the link is hovered. */
+function BackToRuns() {
+    const glyph = useIconHover();
+    return (
+        <Link
+            to="/runs"
+            aria-label="Back to all runs"
+            onMouseEnter={glyph.onMouseEnter}
+            onMouseLeave={glyph.onMouseLeave}
+            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-[13px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+        >
+            <ArrowLeftIcon ref={glyph.ref} size={15} className="shrink-0" aria-hidden="true" />
+            <span className="hidden sm:inline">Back to all runs</span>
+        </Link>
     );
 }
 
@@ -184,6 +219,9 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
         rows.push({ label, value: value ?? "—" });
     };
 
+    // The run's state leads the record — the same badge the past-runs table
+    // shows, so a run reads the same everywhere it appears.
+    rows.push({ label: "Status", value: <StatusTag status={run?.status} /> });
     push("Tool calls", trace.length ? String(toolCalls.length) : "—");
     push("Model rounds", rounds ? String(rounds) : "—");
     push("Started", ts(started));
@@ -195,7 +233,7 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     // that SKILL.md in a new tab; legacy rows without skills keep agent_name.
     const skillIds = runSkillIds(run);
     push(
-        skillIds.length ? "Skill" : "Plugin",
+        skillIds.length ? "Skill" : "Knowledge",
         skillIds.length
             ? <SkillLinks ids={skillIds} fallback={run?.agent_name} />
             : run?.agent_name,
@@ -401,8 +439,13 @@ export default function AnalysisResult() {
                     } else {
                         setError("Run not found");
                     }
-                } catch {
-                    if (!fetchCancelled.current) setError("Failed to load run result");
+                } catch (e) {
+                    // A missing run is a 404 from the API, not a transport
+                    // failure — say so, so the state can word it as such.
+                    if (!fetchCancelled.current) {
+                        const status = (e as { response?: { status?: number } })?.response?.status;
+                        setError(status === 404 ? "Run not found" : "Failed to load run result");
+                    }
                 } finally {
                     if (!fetchCancelled.current) setLoading(false);
                 }
@@ -525,77 +568,67 @@ export default function AnalysisResult() {
     })();
 
     if (loading && !analysis) {
-        // 5e: skeleton of the real layout instead of a bare spinner — no layout shift.
+        // Quiet load state: one looping loader glyph and a line of text —
+        // the page's geometry is unknown until the run lands, so boxes that
+        // guess at it just flash. Reduced motion: the loader holds still.
         return (
             <Box bg="var(--surface-canvas)" minH="100%">
-                <Container maxW="full" px={0} py={6}>
-                    <VStack gap={4} align="stretch">
-                        <HStack justify="space-between" align="center">
-                            <HStack gap={3}>
-                                <Box h="24px" w="90px" bg="var(--surface-recessed)" borderRadius="6px" />
-                                <Box h="24px" w="180px" bg="var(--surface-recessed)" borderRadius="6px" />
-                            </HStack>
-                            <Box h="28px" w="120px" bg="var(--surface-recessed)" borderRadius="6px" />
-                        </HStack>
-                        <Box h="20px" w="60%" bg="var(--surface-recessed)" borderRadius="6px" />
-                        <Box border="1px solid var(--hairline)" borderRadius="6px" p={6}>
-                            <HStack gap={8} align="flex-start">
-                                <Box>
-                                    <Box h="16px" w="160px" bg="var(--surface-recessed)" borderRadius="6px" mb={2} />
-                                    <Box h="52px" w="110px" bg="var(--surface-recessed)" borderRadius="6px" />
-                                </Box>
-                                <Box flex={1}>
-                                    <Box h="16px" w="90px" bg="var(--surface-recessed)" borderRadius="6px" mb={2} />
-                                    <Box h="6px" w="100%" bg="var(--surface-recessed)" borderRadius="3px" />
-                                </Box>
-                                <Box flex={1}>
-                                    <Box h="16px" w="90px" bg="var(--surface-recessed)" borderRadius="6px" mb={2} />
-                                    <Box h="6px" w="100%" bg="var(--surface-recessed)" borderRadius="3px" />
-                                </Box>
-                            </HStack>
-                        </Box>
-                        {[0, 1, 2].map((i) => (
-                            <Box key={i} border="1px solid var(--hairline)" borderRadius="6px" px={4} py={3}>
-                                <HStack justify="space-between">
-                                    <Box h="16px" w={`${45 - i * 8}%`} bg="var(--surface-recessed)" borderRadius="6px" />
-                                    <Box h="16px" w="48px" bg="var(--surface-recessed)" borderRadius="6px" />
-                                </HStack>
-                            </Box>
-                        ))}
-                        <Flex justify="center" py={2}>
-                            <Spinner size="sm" borderWidth="2px" color="var(--ink-secondary)" />
-                        </Flex>
-                    </VStack>
-                </Container>
+                <Flex direction="column" align="center" justify="center" minH="60vh" gap={3}>
+                    <LoadingGlyph />
+                    <Text fontSize="13px" color="var(--ink-tertiary)">Loading run…</Text>
+                </Flex>
             </Box>
         );
     }
 
     if (error) {
+        // One card, two pills — the app's own action pair (the raised ghost
+        // and the accent fill), never a button nested inside a link.
+        const notFound = error === "Run not found";
         return (
-            <Container maxW="960px" py={12}>
-                <Flex direction="column" align="center" minH="50vh" gap={4}>
-                    <Box maxW="520px">
-                        <Callout tone="negative" title="Something went wrong">
-                            {error}
-                        </Callout>
-                    </Box>
-                    <HStack gap={3}>
-                        <Link to="/runs" style={{ textDecoration: "none" }}>
-                            <Button variant="subtle" size="sm" color="var(--ink-secondary)">
-                                <MdArrowBack style={{ marginRight: 6 }} /> Back to Runs
-                            </Button>
-                        </Link>
-                        <Button
-                            variant="solid"
-                            size="sm"
-                            onClick={reload}
+            <div className="mx-auto max-w-[560px] px-2 py-16">
+                <section
+                    data-testid="run-error"
+                    className="card-shadow rounded-[8px] bg-[var(--surface-floating)] p-5"
+                >
+                    <div className="flex items-start gap-3">
+                        <span
+                            aria-hidden="true"
+                            className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-full"
+                            style={{ background: "color-mix(in srgb, var(--signal-negative) 14%, transparent)" }}
                         >
-                            Retry
-                        </Button>
-                    </HStack>
-                </Flex>
-            </Container>
+                            <TriangleAlert size={16} style={{ color: "var(--signal-negative-text)" }} />
+                        </span>
+                        <div className="min-w-0">
+                            <p className="font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
+                                {notFound ? "This run isn't here" : "Couldn't load this run"}
+                            </p>
+                            <p className="mt-1 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                                {notFound
+                                    ? "It may have been deleted, or the link is out of date."
+                                    : error}
+                            </p>
+                        </div>
+                    </div>
+                    <div className="mt-5 flex flex-wrap items-center gap-2">
+                        <Link
+                            to="/runs"
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                        >
+                            <ArrowLeftIcon size={14} aria-hidden="true" />
+                            Back to Runs
+                        </Link>
+                        <button
+                            type="button"
+                            onClick={reload}
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                        >
+                            <RotateCw size={14} aria-hidden="true" />
+                            Try again
+                        </button>
+                    </div>
+                </section>
+            </div>
         );
     }
 
@@ -665,17 +698,7 @@ export default function AnalysisResult() {
                     data-print-hide
                 >
                     <Flex align="center" gap={2} minH="44px">
-                        {/* Router Link doesn't take Chakra props — this is
-                            styled with utility classes so the icon, label
-                            and hover/focus states actually apply. */}
-                        <Link
-                            to="/runs"
-                            aria-label="Back to runs"
-                            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-[13px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                        >
-                            <MdArrowBack aria-hidden="true" />
-                            <span className="hidden sm:inline">Runs</span>
-                        </Link>
+                        <BackToRuns />
                         {/* One mini navbar: tabs inline, no rule under them —
                             the selected tab is a tinted rounded pill. The strip
                             scrolls itself, scrollbar hidden. */}
@@ -1102,9 +1125,6 @@ function EmptyState({ message }: { message: string }) {
     );
 }
 
-const HARNESS_TABS = ["report", "agent workspace", "run info"] as const;
-type HarnessTab = (typeof HARNESS_TABS)[number];
-
 /** One score inside each verdict band — keeps the big verdict's ink in sync
  *  with verdictForScore(), the single source of truth for verdict colours.
  *  The harness quality grades ride the same bands: they are the words the
@@ -1113,6 +1133,20 @@ const VERDICT_BAND_EXAMPLE: Record<string, number> = {
     Outstanding: 95, Strong: 80, Fair: 60, Underwhelming: 45, Subpar: 20,
     Excellent: 95, Good: 80, Poor: 20, "Very Poor": 20,
 };
+
+/** The page's load state: the loader glyph spins for as long as it's
+ *  mounted (the animation loops once started). */
+function LoadingGlyph() {
+    const ref = useRef<LoaderCircleIconHandle>(null);
+    useEffect(() => {
+        ref.current?.startAnimation();
+    }, []);
+    return (
+        <Box color="var(--ink-secondary)">
+            <LoaderCircleIcon ref={ref} size={22} aria-hidden="true" />
+        </Box>
+    );
+}
 
 /** Harness run result: the typed ReportDocument + the Agent Workspace (reasoning + tool trace). */
 /** The banner's Retry — spins while the relaunch request is in flight, so
@@ -1155,23 +1189,6 @@ function ResumeButton({ onResume }: { onResume: () => void | Promise<void> }) {
     );
 }
 
-/** The 6px circle that separates items on the report identity line. */
-function IdDot() {
-    return (
-        <Box
-            as="span"
-            display="inline-block"
-            w="6px"
-            h="6px"
-            borderRadius="full"
-            bg="var(--ink-tertiary)"
-            mx={2}
-            style={{ verticalAlign: "middle" }}
-            aria-hidden="true"
-        />
-    );
-}
-
 function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void> }) {
     // The report is the agent's file: a markdown string, or {markdown, verdict}
     // once grading lands. Old typed-document rows no longer render.
@@ -1181,25 +1198,18 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
             : typeof run.report?.markdown === "string"
               ? run.report.markdown
               : null;
-    // The run's skill(s) — the name shown and linked, not the plugin.
+    // The run's skill(s) — chips in the identity block carry the links.
     const skillIdx = useSkillIndex();
     const skillIds = runSkillIds(run);
     const skillName = skillLabel(skillIds, skillIdx, run?.agent_name || "");
-    const firstSkill = skillIds[0] && skillIdx.get(skillIds[0]);
-    const skillLink = firstSkill ? skillHref(firstSkill.pluginId, skillIds[0]) : undefined;
     const status = String(run.status || "").toLowerCase();
     const failed = status === "failed" || status === "budget_exhausted" || status === "error";
     // User-stopped via the kill switch — its own label and tone, not a defect.
     const canceled = status === "canceled" || status === "cancelled";
     // Mid-run the canvas pipeline flushes a partial document — but the report
-    // tab stays hidden until the run is terminal; live viewing happens in the
-    // agent workspace (reasoning timeline) behind a spinner.
+    // stays hidden until the run is terminal; live viewing happens in the
+    // reasoning feed (right column) behind a spinner.
     const drafting = status === "running" || status === "pending" || status === "processing";
-    // Derived tab — no effect: while drafting the workspace is the ONLY view;
-    // the moment the run finishes the report is selected (unless the user
-    // picks a tab afterwards, which is what the null default preserves).
-    const [postRunTab, setPostRunTab] = useState<HarnessTab | null>(null);
-    const harnessTab: HarnessTab = drafting ? "agent workspace" : postRunTab ?? "report";
     const hasTrace = Array.isArray(run.trace) && run.trace.length > 0;
     // The harness grade leads — report.verdict from whichever copy of the
     // report actually holds it (grading lands after the report is saved).
@@ -1210,38 +1220,6 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
     const verdictWord = verdictWordFor(run);
     const verdictInk = verdictForScore(VERDICT_BAND_EXAMPLE[verdictWord] ?? null).color;
     const ticker = String(run.symbol || "");
-    const stockName = String(run.share_name || ticker);
-    // Identity line above the logo: human-readable run date + duration.
-    const runAt = run.started_at || run.created_at || null;
-    const runDate = runAt
-        ? new Date(runAt).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-        : "—";
-    const runDur = runDuration(run);
-    // Harness rows store share_name = symbol — when the name is just the
-    // ticker again, look the real company name up so both can show.
-    const sameName = stockName.trim().toLowerCase() === ticker.trim().toLowerCase();
-    const [company, setCompany] = useState<string | null>(null);
-    useEffect(() => {
-        if (!sameName || !ticker) return;
-        const ac = new AbortController();
-        fetch(`${API_BASE}/stocks/search?${new URLSearchParams({ query: ticker })}`, { signal: ac.signal })
-            .then((r) => (r.ok ? r.json() : []))
-            .then((rows: any[]) => {
-                const hit = (Array.isArray(rows) ? rows : []).find(
-                    (r) => String(r?.ticker || r?.SYMBOL || "").toUpperCase() === ticker.toUpperCase(),
-                );
-                const name = String(hit?.name || hit?.NAME || "").trim();
-                if (name) setCompany(name);
-            })
-            .catch(() => {});
-        return () => ac.abort();
-    }, [sameName, ticker]);
-    const displayName = sameName ? company : stockName;
-    // SEC names arrive ALL CAPS; show them in normal case, never uppercased.
-    const prettyName =
-        displayName && displayName === displayName.toUpperCase() && /\p{L}/u.test(displayName)
-            ? displayName.toLowerCase().replace(/(^|\s)\p{L}/gu, (c) => c.toUpperCase())
-            : displayName;
     const stockHref = `/stock/${encodeURIComponent(ticker)}${
         run.source ? `?source=${encodeURIComponent(String(run.source).toUpperCase())}` : ""
     }`;
@@ -1282,62 +1260,45 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
             toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
         }
     };
+
+    // The agent card — icon + name (runs store agent_name; the card carries
+    // the icon). Unknown cards fall back to the monogram.
+    const [agentCard, setAgentCard] = useState<AgentCardSummary | null>(null);
+    useEffect(() => {
+        let alive = true;
+        AgentService.list()
+            .then((all) => {
+                if (!alive) return;
+                const hit =
+                    (run.agent_id && all.find((a) => a.id === run.agent_id)) ||
+                    (run.agent_name && all.find((a) => a.name === run.agent_name)) ||
+                    null;
+                setAgentCard(hit);
+            })
+            .catch(() => { /* monogram fallback */ });
+        return () => { alive = false; };
+    }, [run.agent_id, run.agent_name]);
+    const agentName = agentCard?.name || String(run.agent_name || "") || skillName || "Agent";
+
+    // The agent's plan (the latest write_todos) — lives inside the reasoning
+    // well, above the feed.
+    const plan = useMemo(() => planFromTrace((run.trace || []) as any[]), [run.trace]);
+
+    // Reasoning — collapsed until asked for. The header's spinner is the
+    // live hint while the run works; nothing expands itself.
+    const [reasoningOpen, setReasoningOpen] = useState(false);
+    const brainHover = useIconHover();
+
+    // Run metadata — the run's record, one row each. Skill/Knowledge are
+    // skipped: the identity chips above already name them.
+    const SIDEBAR_SKIP = new Set(["Skill", "Knowledge"]);
+    const infoRows = useMemo(() => runMetadata(run).rows.filter((r) => !SIDEBAR_SKIP.has(r.label)), [run]);
     return (
-        <Box bg="var(--surface-canvas)">
-            <Tabs.Root
-                value={harnessTab}
-                onValueChange={(details) => {
-                    if (!drafting) setPostRunTab(details.value as HarnessTab);
-                }}
-                variant="subtle"
-                size="sm"
-            >
-            <Container maxW="full" px={0} pt={6} pb={2}>
-                {/* One mini navbar: back · tabs · download. Tabs carry no rule —
-                    the selected one is a tinted rounded pill; the strip scrolls
-                    itself with the scrollbar hidden. */}
-                <Flex align="center" gap={2} minH="44px" mb={3}>
-                    <Link
-                        to="/runs"
-                        aria-label="Back to runs"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-[13px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                    >
-                        <MdArrowBack aria-hidden="true" />
-                        <span className="hidden sm:inline">Runs</span>
-                    </Link>
-                    <Tabs.List
-                        flex={1}
-                        minW={0}
-                        gap={1}
-                        overflowX="auto"
-                        css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
-                        data-print-hide
-                    >
-                        {HARNESS_TABS.map((tab) => {
-                            // No report trigger until the run completes — the
-                            // report must not be reachable mid-run at all.
-                            if (drafting && tab !== "agent workspace") return null;
-                            return (
-                            <Tabs.Trigger
-                                key={tab}
-                                value={tab}
-                                fontSize="13px"
-                                fontWeight={400}
-                                color={harnessTab === tab ? "var(--ink-primary)" : "var(--ink-tertiary)"}
-                                bg={harnessTab === tab ? "var(--surface-recessed)" : "transparent"}
-                                textTransform="capitalize"
-                                px={3}
-                                flexShrink={0}
-                                whiteSpace="nowrap"
-                                borderRadius="6px"
-                                _hover={{ color: "var(--ink-primary)" }}
-                                transition="none"
-                            >
-                                {tab}
-                            </Tabs.Trigger>
-                            );
-                        })}
-                    </Tabs.List>
+        <Box bg="var(--surface-canvas)" className="run-result flex min-h-0 flex-col lg:h-full lg:overflow-hidden">
+            <Container maxW="full" px={0} pt={6} pb={2} className="flex min-h-0 flex-1 flex-col">
+                {/* One floating card: back · issue chip · stop · download. */}
+                <Flex align="center" gap={2} minH="48px" mb={4} px={3} flexShrink={0} className="card-shadow rounded-[10px] bg-[var(--surface-floating)]">
+                    <BackToRuns />
                     <HStack gap={2} flexShrink={0} ml="auto" data-print-hide>
                         {hasIssue && (
                             <Button
@@ -1385,6 +1346,7 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                         mt={2}
                         mb={3}
                         pl={3}
+                        flexShrink={0}
                         borderLeft={`2px solid ${issueTone}`}
                     >
                         {issueNotes.length ? (
@@ -1423,171 +1385,209 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                     </Box>
                 )}
 
-                    {/* ── Report ── */}
-                    <Tabs.Content value="report">
-                        {(failed || canceled) && (
-                            <Text mt={4} fontSize="13px" color="var(--ink-secondary)">
-                                {canceled
-                                    ? "The run was stopped — the report below is what had been written before the stop."
-                                    : "The run did not complete — the report below is partial."}
-                            </Text>
-                        )}
-                        {/* Identity line above the logo: ticker ● company name ●
-                            run date ● duration — dots are real circles, not ·. */}
-                        {reportMarkdown && (
-                            <Box mt={6} mb={9}>
-                                <Flex align="center" gap={2} mb={3} minW={0} flexWrap="nowrap">
-                                    <Box
-                                        w="6px"
-                                        h="6px"
-                                        borderRadius="full"
-                                        bg={verdictInk}
-                                        flexShrink={0}
-                                        aria-hidden="true"
-                                    />
-                                    <Text
-                                        as="h1"
-                                        fontSize="13px"
-                                        fontWeight={400}
-                                        fontFamily="var(--font-body)"
-                                        color="var(--ink-primary)"
-                                        minW={0}
-                                        whiteSpace="nowrap"
-                                        overflow="hidden"
-                                        textOverflow="ellipsis"
-                                    >
-                                        {ticker}
-                                        <IdDot />
-                                        {prettyName && (
-                                            <>
+                    {/* The reference layout: the report LEFT, the run's
+                        instruments RIGHT. At lg the page is height-locked and
+                        ONLY the report scrolls — the right column stays put;
+                        its reasoning feed scrolls inside itself when open. */}
+                    <div className="mt-4 flex min-h-0 flex-1 flex-col gap-8 lg:flex-row">
+                        {/* LEFT — the report: open on the canvas (no card),
+                            at the layout's full width like every other page;
+                            figures and tables center within it. */}
+                        <main className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">
+                            {drafting ? (
+                                <Flex justify="center" align="center" minH="60vh">
+                                    <Text fontSize="13px" color="var(--ink-tertiary)">
+                                        The report shows here once the run completes.
+                                    </Text>
+                                </Flex>
+                            ) : (
+                                <div className="w-full pb-10">
+                                    {(failed || canceled) && (
+                                        <Text mt={4} fontSize="13px" color="var(--ink-secondary)">
+                                            {canceled
+                                                ? "The run was stopped — the report below is what had been written before the stop."
+                                                : "The run did not complete — the report below is partial."}
+                                        </Text>
+                                    )}
+                                    {/* The hero: the agent's logo and the verdict word —
+                                        the page's headline. Company, skill, date and
+                                        duration live in the metadata card. */}
+                                    {reportMarkdown && (
+                                        <Box mt={6} mb={9}>
+                                            <Flex align="center" gap={{ base: 5, md: 8 }}>
                                                 <Link
                                                     to={stockHref}
                                                     target="_blank"
                                                     rel="noopener noreferrer"
-                                                    style={{ color: "var(--signal-live)" }}
-                                                    className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                    className="shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                    aria-label={`Open ${ticker} stock page`}
                                                 >
-                                                    {prettyName}
-                                                    <ArrowUpRight
-                                                        size={11}
-                                                        aria-hidden="true"
-                                                        // Tailwind preflight makes svgs display:block, which
-                                                        // breaks this inline link across lines — keep it inline.
-                                                        style={{ verticalAlign: "-1px", marginLeft: 1, display: "inline-block" }}
-                                                    />
+                                                    <TickerLogo symbol={ticker} size={128} shadow />
                                                 </Link>
-                                                <IdDot />
-                                            </>
-                                        )}
-                                        {runAt && (
-                                            <>
-                                                {runDate}
-                                                <IdDot />
-                                            </>
-                                        )}
-                                        {runDur}
-                                    </Text>
-                                    {skillName && (
-                                        <Flex align="center" gap={1} flexShrink={0} minW={0}>
-                                            <IdDot />
-                                            <PluginAvatar
-                                                plugin={firstSkill?.pluginId || skillIds[0] || skillName}
-                                                size={14}
-                                                className="size-[14px] shrink-0"
-                                            />
-                                            {skillLink ? (
-                                                <Link
-                                                    to={skillLink}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    style={{ color: "var(--signal-live)" }}
-                                                    className="whitespace-nowrap hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                <Text
+                                                    as="h1"
+                                                    fontFamily="var(--font-display)"
+                                                    fontWeight={400}
+                                                    fontSize={{ base: "48px", md: "76px" }}
+                                                    lineHeight="0.95"
+                                                    letterSpacing="-0.02em"
+                                                    color={grading ? "var(--ink-tertiary)" : verdictInk}
+                                                    minW={0}
+                                                    className="flex h-[128px] items-center"
                                                 >
-                                                    {skillName}
-                                                </Link>
-                                            ) : (
-                                                <Text as="span" whiteSpace="nowrap" color="var(--ink-primary)">
-                                                    {skillName}
+                                                    {grading ? (
+                                                        <Spinner size="lg" color="var(--ink-tertiary)" aria-label="Waiting for the verdict" />
+                                                    ) : (
+                                                        verdictWord
+                                                    )}
                                                 </Text>
-                                            )}
-                                        </Flex>
+                                            </Flex>
+                                        </Box>
+                                    )}
+                                    <Box mt={4}>
+                                        <ReportMarkdown markdown={reportMarkdown} />
+                                    </Box>
+                                </div>
+                            )}
+                        </main>
+
+                        {/* RIGHT — fixed while the report scrolls: identity,
+                            the run's record in one floating card, then the
+                            reasoning well in a sunken shade (it holds the
+                            long feed). */}
+                        <aside
+                            data-testid="run-sidebar"
+                            className="min-w-0 pb-10 lg:min-h-0 lg:w-[340px] lg:flex-none lg:overflow-y-auto"
+                        >
+                            {/* Identity — the agent and its skills. The run's
+                                status leads the metadata card below. */}
+                            <Flex align="center" gap={3} minW={0}>
+                                <AgentIcon name={agentName} icon={agentCard?.icon} size={72} />
+                                <Flex direction="column" minW={0} gap={1}>
+                                    <Text fontFamily="var(--font-display)" fontSize="18px" fontWeight={400} lineHeight="1.25" color="var(--ink-primary)" truncate>
+                                        {agentName}
+                                    </Text>
+                                    {skillIds.length > 0 && <SkillChips ids={skillIds} />}
+                                </Flex>
+                            </Flex>
+
+                            {/* Run metadata — the whole record in one floating
+                                card: when, how long, what model, what stock,
+                                what it cost. The skill chips above already
+                                name the knowledge. */}
+                            <Box mt={5} className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-4">
+                                <Text as="h2" fontSize="12px" letterSpacing="0.04em" color="var(--ink-tertiary)" mb={3}>
+                                    Run metadata
+                                </Text>
+                                {infoRows.length > 0 && (
+                                    <Flex direction="column" gap={2}>
+                                        {infoRows.map((r) => (
+                                            <Flex key={r.label} gap={3} align="baseline" minW={0}>
+                                                <Text w="96px" flexShrink={0} fontSize="12.5px" color="var(--ink-tertiary)">
+                                                    {r.label}
+                                                </Text>
+                                                <Text fontSize="13px" color="var(--ink-primary)" overflowWrap="anywhere" minW={0}>
+                                                    {r.label === "Model" && typeof r.value === "string" ? (
+                                                        <Flex align="center" gap={1.5}>
+                                                            <ModelLogo model={r.value} size={14} />
+                                                            {r.value}
+                                                        </Flex>
+                                                    ) : r.label === "Stock" && typeof r.value === "string" && r.value !== "—" ? (
+                                                        // The stock page affordance — the ticker links out.
+                                                        <Link
+                                                            to={stockHref}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            style={{ color: "var(--accent-primary)" }}
+                                                            className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                        >
+                                                            {r.value}
+                                                        </Link>
+                                                    ) : (
+                                                        r.value
+                                                    )}
+                                                </Text>
+                                            </Flex>
+                                        ))}
+                                    </Flex>
+                                )}
+                                {infoNotes.length > 0 && (
+                                    <Box mt={4} pt={3} borderTop="1px solid var(--hairline)">
+                                        <Text fontSize="11px" letterSpacing="0.04em" color="var(--ink-tertiary)" mb={1.5}>
+                                            Run notes
+                                        </Text>
+                                        {infoNotes.map((line) => (
+                                            <Text key={line} fontSize="12px" color="var(--ink-tertiary)" lineHeight={1.6} mb={1}>
+                                                {line}
+                                            </Text>
+                                        ))}
+                                    </Box>
+                                )}
+                            </Box>
+
+                            {/* Reasoning — the long-information well: the same
+                                card treatment, one shade darker, collapsed
+                                until asked for. The spinner is the live hint
+                                while the run works. */}
+                            <Box mt={4} className="card-shadow rounded-[10px] bg-[var(--surface-sunken)] p-4">
+                                <Flex align="center" gap={1.5} minW={0}>
+                                    <button
+                                        type="button"
+                                        aria-expanded={reasoningOpen}
+                                        onClick={() => setReasoningOpen((v) => !v)}
+                                        onMouseEnter={brainHover.onMouseEnter}
+                                        onMouseLeave={brainHover.onMouseLeave}
+                                        data-testid="reasoning-toggle"
+                                        className="flex cursor-pointer items-center gap-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                    >
+                                        <ChevronDown
+                                            size={15}
+                                            aria-hidden="true"
+                                            style={{ transform: reasoningOpen ? undefined : "rotate(-90deg)", transition: "transform 150ms" }}
+                                            className="motion-reduce:transition-none"
+                                        />
+                                        <BrainIcon ref={brainHover.ref} size={15} aria-hidden="true" />
+                                        <Text as="h2" fontSize="13px" color="var(--ink-primary)">
+                                            Reasoning
+                                        </Text>
+                                    </button>
+                                    {drafting && (
+                                        <Spinner
+                                            size="xs"
+                                            color="var(--ink-tertiary)"
+                                            aria-label="Run in progress"
+                                            data-testid="reasoning-spinner"
+                                        />
                                     )}
                                 </Flex>
-                                <Flex align="center" gap={{ base: 5, md: 8 }}>
-                                    <Link
-                                        to={stockHref}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        className="shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                                        aria-label={`Open ${ticker} stock page`}
-                                    >
-                                        <TickerLogo symbol={ticker} size={128} />
-                                    </Link>
-                                    <Text
-                                        fontFamily="var(--font-display)"
-                                        fontWeight={400}
-                                        fontSize={{ base: "48px", md: "76px" }}
-                                        lineHeight="0.95"
-                                        color={grading ? "var(--ink-tertiary)" : verdictInk}
-                                        minW={0}
-                                    >
-                                        {grading ? (
-                                            <Spinner size="lg" color="var(--ink-tertiary)" />
-                                        ) : (
-                                            verdictWord
+                                {reasoningOpen && (
+                                    <Box mt={3} minW={0} className="overflow-hidden">
+                                        {plan && plan.steps.length > 0 && (
+                                            <Box mb={3}>
+                                                <AgentPlan title="Plan" steps={plan.steps} activeIndex={plan.activeIndex} />
+                                            </Box>
                                         )}
-                                    </Text>
-                                </Flex>
+                                        {hasTrace ? (
+                                            <AgentActivity
+                                                showIdentity={false}
+                                                events={run.trace || []}
+                                                model={run.model}
+                                                startedAt={run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined}
+                                                active={drafting}
+                                                maxHeight={420}
+                                            />
+                                        ) : (
+                                            <Text mt={2} fontSize="13px" color="var(--ink-tertiary)">
+                                                No activity recorded for this run.
+                                            </Text>
+                                        )}
+                                    </Box>
+                                )}
                             </Box>
-                        )}
-                        <Box mt={4}>
-                            {<ReportMarkdown markdown={reportMarkdown} />}
-                        </Box>
-                    </Tabs.Content>
+                        </aside>
 
-                    {/* ── Agent Workspace ── */}
-                    <Tabs.Content value="agent workspace">
-                        {hasTrace && (
-                            <Box mt={4} mb={2}>
-                                <AgentActivity
-                                    title={`Analyzing ${run.share_name || run.symbol || "…"}`}
-                                    subtitle={drafting ? undefined : "full tool and thought trace"}
-                                    events={run.trace || []}
-                                    agent={run.plugin_ids?.[0] || run.agent_name || undefined}
-                                    model={run.model}
-                                    agentHref={skillLink}
-                                    skillIds={skillIds}
-                                    startedAt={run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined}
-                                    active={drafting}
-                                    maxHeight={620}
-                                />
-                            </Box>
-                        )}
-                        {!drafting && !hasTrace && (
-                            <Text mt={4} fontSize="13px" color="var(--ink-tertiary)">
-                                No activity recorded for this run.
-                            </Text>
-                        )}
-                    </Tabs.Content>
-
-                    {/* ── Run info — what the run recorded, one line each ── */}
-                    <Tabs.Content value="run info">
-                        {infoNotes.length > 0 && (
-                            <Box mt={4} mb={4}>
-                                <Text fontSize="12.5px" fontWeight={600} color="var(--ink-secondary)" mb={1}>
-                                    Run notes
-                                </Text>
-                                {infoNotes.map((line) => (
-                                    <Text key={line} fontSize="12.5px" color="var(--ink-tertiary)" lineHeight={1.6}>
-                                        {line}
-                                    </Text>
-                                ))}
-                            </Box>
-                        )}
-                        <RunMetadata run={run} />
-                    </Tabs.Content>
+                    </div>
             </Container>
-            </Tabs.Root>
         </Box>
     );
 }

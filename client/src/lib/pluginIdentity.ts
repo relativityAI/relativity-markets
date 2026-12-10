@@ -21,6 +21,7 @@ export interface PluginSeedLike {
     name?: string;
     /** Custom image URL — when set it replaces the generated mark. */
     avatar?: string | null;
+    animated?: boolean;
 }
 
 /** Seed precedence: id → plugin_id → display_name → name → fallback. */
@@ -42,20 +43,26 @@ function fitSeed(seed: string): string {
     return `${seed.slice(0, 64)}-${h.toString(36)}`;
 }
 
-/** Inline SVG string for the plugin's avatar. Memoized per seed. */
-export function pluginAvatarSvg(seed: string): string {
-    const cached = svgCache.get(seed);
+/** Inline SVG string for the plugin's avatar. Memoized per seed+mode.
+ *  `animated: false` renders the static first state — long lists (the
+ *  Knowledge table) use it so scrolling is not fighting N running SMIL
+ *  animations; detail pages keep the drift. */
+export function pluginAvatarSvg(seed: string, animated = true): string {
+    const cacheKey = animated ? seed : `static:${seed}`;
+    const cached = svgCache.get(cacheKey);
     if (cached) return cached;
-    const svg = new Avatar(waves, {
+    const svg0 = new Avatar(waves, {
         seed: fitSeed(seed),
         // Bright square backdrop — no transparency, the card supplies none.
         backgroundColor: ELECTRIC,
-        animationVariant: "fastest",
+        ...(animated ? { animationVariant: "fastest" } : {}),
     })
-        .toString()
-        // fastest ships --dbwa-t:0.75; 0.075 = 10x the drift speed.
-        .replace("--dbwa-t:0.75", "--dbwa-t:0.075")
-        .replace("<svg ", '<svg width="100%" height="100%" ');
-    if (svgCache.size < 512) svgCache.set(seed, svg);
+        .toString();
+    // fastest ships --dbwa-t:0.75; 0.075 = 10x the drift speed (animated only).
+    const svg = (animated ? svg0.replace("--dbwa-t:0.75", "--dbwa-t:0.075") : svg0).replace(
+        "<svg ",
+        '<svg width="100%" height="100%" ',
+    );
+    if (svgCache.size < 512) svgCache.set(cacheKey, svg);
     return svg;
 }

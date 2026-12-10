@@ -103,6 +103,52 @@ export async function deleteAgentRow(userId: string, id: string): Promise<void> 
   getSqlite().prepare("DELETE FROM agents WHERE id = ? AND user_id = ?").run(id, userId);
 }
 
+// ── Agent cards (the modular agent system — whole card as one JSON column) ──
+
+export interface AgentCardRow {
+  id: string;
+  user_id: string;
+  card: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export async function listAgentCardRows(userId: string): Promise<AgentCardRow[]> {
+  return getSqlite()
+    .prepare("SELECT * FROM user_agents WHERE user_id = ? ORDER BY created_at, id")
+    .all(userId) as unknown as AgentCardRow[];
+}
+
+export async function getAgentCardRow(userId: string, id: string): Promise<AgentCardRow | null> {
+  const row = getSqlite().prepare("SELECT * FROM user_agents WHERE user_id = ? AND id = ?").get(userId, id);
+  return (row as unknown as AgentCardRow) ?? null;
+}
+
+export async function insertAgentCardRow(row: Record<string, any>): Promise<void> {
+  const r: Record<string, any> = { created_at: now(), updated_at: now(), ...row };
+  getSqlite()
+    .prepare("INSERT INTO user_agents (id, user_id, card, created_at, updated_at) VALUES (?, ?, ?, ?, ?)")
+    .run(r.id, r.user_id, r.card, r.created_at, r.updated_at);
+}
+
+export async function updateAgentCardRow(userId: string, id: string, patch: Record<string, any>): Promise<void> {
+  const sets: string[] = [];
+  const vals: SQLInputValue[] = [];
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined || k === "id" || k === "user_id") continue;
+    sets.push(`${k} = ?`);
+    vals.push(sqlVal(v));
+  }
+  if (!sets.length) return;
+  getSqlite()
+    .prepare(`UPDATE user_agents SET ${sets.join(", ")} WHERE user_id = ? AND id = ?`)
+    .run(...vals, userId, id);
+}
+
+export async function deleteAgentCardRow(userId: string, id: string): Promise<void> {
+  getSqlite().prepare("DELETE FROM user_agents WHERE user_id = ? AND id = ?").run(userId, id);
+}
+
 // ── Skills (custom, per-user) ───────────────────────────────────────────────
 
 export interface SkillRow {
@@ -243,6 +289,8 @@ export interface RunRow {
   symbol: string;
   share_name: string;
   agent_name: string;
+  /** The agent card this run rides ("default" for the built-in one). */
+  agent_id?: string | null;
   model: string | null;
   source: string | null;
   run_mode?: string | null;
@@ -448,6 +496,15 @@ export function listDueCronJobRows(nowMs: number): CronJobRow[] {
       "SELECT * FROM cron_jobs WHERE enabled = 1 AND next_run_at_ms IS NOT NULL AND next_run_at_ms <= ? AND running_at_ms IS NULL",
     )
     .all(nowMs) as unknown as CronJobRow[];
+}
+
+/** Earliest pending deadline across enabled jobs — what the gateway's single
+ *  wake timer arms for (null = no job due, ever). */
+export function minNextRunAtMs(): number | null {
+  const row = getSqlite()
+    .prepare("SELECT MIN(next_run_at_ms) AS n FROM cron_jobs WHERE enabled = 1 AND next_run_at_ms IS NOT NULL")
+    .get() as { n: number | null } | undefined;
+  return row?.n ?? null;
 }
 
 /** Atomic claim: only one dispatcher may hold a job's reservation. */

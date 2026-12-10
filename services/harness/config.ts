@@ -28,7 +28,7 @@ export interface AgentConfig {
 
 export const AGENT_CONFIG_DEFAULT: AgentConfig = {
   prompts: {
-    agents: "prompts/AGENTS.md",
+    agents: "../agents/AGENTS.md",
   },
   limits: { spillThresholdChars: 8_000, spillHeadChars: 2_000 },
   run: { saveWorkspace: false },

@@ -167,8 +167,10 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
             <li key={node.path}>
                 <div
                     className={cn(
-                        "group flex items-center gap-1 rounded pr-1",
-                        active === node.path ? "text-console-ink" : "text-console-ink-2 hover:text-console-ink",
+                        "group mx-1.5 flex items-center gap-1 rounded-[6px] pr-1",
+                        active === node.path
+                            ? "bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)] text-[var(--accent-primary)]"
+                            : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:[background-color:var(--surface-raised)]",
                     )}
                     style={{ paddingLeft: 8 + depth * 14 }}
                 >
@@ -242,11 +244,11 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
     }
 
     return (
-        <div className="flex h-full min-h-[520px] overflow-hidden rounded-xl border border-border bg-console-surface">
+        <div className="flex h-full min-h-[520px] overflow-hidden">
             {/* ── File tree ── */}
-            <aside className="flex w-64 shrink-0 flex-col border-r border-border bg-console-surface">
-                <div className="flex items-center justify-between border-b border-border px-3 py-2">
-                    <span className="font-app-mono text-[10px] font-semibold tracking-[0.14em] text-console-ink-3 uppercase">Files</span>
+            <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--hairline)]">
+                <div className="flex items-center justify-between border-b border-[var(--hairline)] px-3 py-2">
+                    <span className="font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Files</span>
                     {editable && (
                         <button
                             type="button"
@@ -259,7 +261,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                     )}
                 </div>
                 {adding && (
-                    <div className="border-b border-border px-2 py-1.5">
+                    <div className="border-b border-[var(--hairline)] px-2 py-1.5">
                         <input
                             autoFocus
                             value={newPath}
@@ -271,7 +273,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             onBlur={() => setAdding(null)}
                             placeholder="path/to/file.md"
                             aria-label="New file path"
-                            className="h-7 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-console-surface px-2 font-app-mono text-[12px] text-console-ink outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
+                            className="h-7 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-[var(--surface-floating)] px-2 font-app-mono text-[12px] text-console-ink outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
                         />
                     </div>
                 )}
@@ -282,16 +284,21 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
 
             {/* ── Viewer / editor ── */}
             <section className="flex min-w-0 flex-1 flex-col">
-                <div className="flex items-center gap-2 border-b border-border px-3 py-2">
+                <div className="flex items-center gap-2 border-b border-[var(--hairline)] px-3 py-2">
                     <span className="min-w-0 flex-1 truncate font-app-mono text-[12px] text-console-ink-2">{active || "—"}</span>
                     {canPreview && (
-                        <div className="flex shrink-0 items-center gap-1 rounded-[8px] border border-border p-0.5">
+                        <div className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1">
                             <button
                                 type="button"
                                 aria-label="Rendered"
                                 aria-pressed={preview}
                                 onClick={() => setPreview(true)}
-                                className={cn("rounded-[6px] px-2 py-1 font-app-body text-[11px]", preview ? "bg-console-surface text-console-ink" : "text-console-ink-3")}
+                                className={cn(
+                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
+                                    preview
+                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
+                                        : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
+                                )}
                             >
                                 Rendered
                             </button>
@@ -300,7 +307,12 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                                 aria-label="Source"
                                 aria-pressed={!preview}
                                 onClick={() => setPreview(false)}
-                                className={cn("rounded-[6px] px-2 py-1 font-app-body text-[11px]", !preview ? "bg-console-surface text-console-ink" : "text-console-ink-3")}
+                                className={cn(
+                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
+                                    !preview
+                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
+                                        : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
+                                )}
                             >
                                 Source
                             </button>
@@ -309,12 +321,12 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                     {editable && (
                         <span className="flex shrink-0 items-center gap-1.5">
                             <span className={cn("size-1.5 rounded-full", dirty ? "bg-console-negative animate-[pulse_3s_ease-in-out_infinite]" : "bg-console-positive")} />
-                            <span className="text-[11px] font-medium text-console-ink-3">{dirty ? "Unsaved" : "Saved"}</span>
+                            <span className="text-[11px] text-[var(--ink-tertiary)]">{dirty ? "Unsaved" : "Saved"}</span>
                             <button
                                 type="button"
                                 onClick={save}
                                 disabled={saving || !dirty}
-                                className="ml-1 inline-flex items-center gap-1 rounded-[6px] border border-border px-2.5 py-1 font-app-body text-[12px] text-console-ink transition hover:bg-console-recessed disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-full border-0 bg-[var(--primary)] px-3 py-1 font-app-body text-[12px] text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                             >
                                 <Save className="size-3.5" /> {saving ? "Saving…" : "Save"}
                             </button>
@@ -351,7 +363,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                 </div>
 
                 {issues.length > 0 && (
-                    <div className="border-t border-border px-4 py-2">
+                    <div className="border-t border-[var(--hairline)] px-4 py-2">
                         {issues.map((iss, i) => (
                             <p key={i} className="text-[11.5px] text-console-negative">
                                 ✗ line {iss.line}: {iss.message}

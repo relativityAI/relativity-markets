@@ -9,6 +9,8 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import WorkspaceDesk from "@/pages/console/WorkspaceDesk";
+import { DeskPanel } from "@/components/shared/PageDesk";
 
 /**
  * Plugin detail — its own page (never a popup), two tabs:
@@ -122,7 +124,7 @@ export default function PluginDetail() {
             });
             setPlugin((prev) => (prev ? { ...prev, ...updated, skills: prev.skills } : prev));
             setEditing(false);
-            toaster.create({ title: "Plugin details saved", type: "success" });
+            toaster.create({ title: "Details saved", type: "success" });
         } catch (e: any) {
             toaster.create({
                 title: "Couldn't save",
@@ -149,77 +151,92 @@ export default function PluginDetail() {
 
     if (loadError) {
         return (
-            <div className="w-full py-16 text-center">
-                <p className="font-app-body text-lg font-light text-console-ink">Plugin not found.</p>
-                <Button className="mt-4" variant="outline" onClick={() => navigate("/my-workspace")}>
+            <WorkspaceDesk section="knowledge">
+            <DeskPanel heading="Knowledge">
+            <div className="py-16 text-center">
+                <p className="font-app-body text-lg font-normal text-console-ink">Knowledge not found.</p>
+                <Button className="mt-4" variant="outline" size="sm" onClick={() => navigate("/workspace/knowledge")}>
                     Back to Workspace
                 </Button>
             </div>
+            </DeskPanel>
+            </WorkspaceDesk>
         );
     }
     if (!plugin) {
-        return <p className="w-full py-16 text-center font-app-body text-[13px] text-console-ink-3" role="status">Loading…</p>;
+        return (
+            <WorkspaceDesk section="knowledge">
+                <DeskPanel heading="Knowledge">
+                    <div className="space-y-3 px-4 py-4" role="status" aria-label="Loading knowledge">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                            <div key={i} className="h-9 animate-pulse rounded-[6px] bg-[var(--surface-recessed)]" />
+                        ))}
+                    </div>
+                </DeskPanel>
+            </WorkspaceDesk>
+        );
     }
 
     const originLine =
         plugin.origin === "relativity"
-            ? `Relativity plugin · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
+            ? `Relativity knowledge · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
             : plugin.install_source?.startsWith("http")
                 ? `${plugin.install_source.replace(/^https?:\/\//, "")} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
                 : `${plugin.install_source === "upload" ? "Uploaded" : "Custom"} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`;
 
     return (
-        <div className="w-full py-8">
-            {/* Back + header */}
-            <Link
-                to="/my-workspace"
-                className="inline-flex items-center gap-1.5 font-app-body text-[13px] text-console-ink-2 transition hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:ring-offset-2"
-            >
-                <ArrowLeft className="size-4" /> Plugins
-            </Link>
-
-            <div className="mt-4 flex flex-wrap items-start gap-4">
-                <PluginAvatar plugin={plugin} size={64} />
-                <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                        <h1 className="truncate font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                            {plugin.display_name}
-                        </h1>
-                        {!!plugin.verified && <BadgeCheck className="size-5 shrink-0 text-[var(--gh-blue)]" aria-label="Verified" />}
-                        <MarketFlags country={plugin.country} size={18} />
-                    </div>
-                    <p className="mt-2 flex min-w-0 items-baseline gap-1.5 font-app-body text-[13px] font-light text-console-ink-3">
-                        <span className="shrink-0">{originLine}</span>
-                        {plugin.description && (
-                            <>
-                                <span aria-hidden className="shrink-0">·</span>
-                                <span className="truncate">{plugin.description}</span>
-                            </>
+        <WorkspaceDesk section="knowledge">
+            <DeskPanel
+                heading={
+                    <span className="flex min-w-0 items-center gap-2.5">
+                        <PluginAvatar plugin={plugin} size={26} />
+                        <span className="truncate">{plugin.display_name}</span>
+                        {!!plugin.verified && (
+                            <BadgeCheck className="size-4 shrink-0 text-[var(--accent-primary)]" aria-label="Verified" />
                         )}
-                    </p>
-                </div>
-                <div className="flex shrink-0 items-center gap-2">
-                    {editable && !editing && (
-                        <Button size="sm" variant="outline" className="px-4" onClick={startEdit} data-testid="plugin-edit">
-                            <Pencil className="size-4" /> Edit
-                        </Button>
-                    )}
-                    {editable && (
-                        <Button
-                            size="sm"
-                            variant="outline"
-                            className="px-3 border-console-negative/40! text-console-negative"
-                            aria-label="Delete plugin"
-                            onClick={() => setDeleteOpen(true)}
+                        <MarketFlags country={plugin.country} size={16} />
+                    </span>
+                }
+                actions={
+                    <span className="flex items-center gap-2">
+                        {editable && !editing && (
+                            <Button size="sm" className="h-8 gap-1.5 px-3.5" onClick={startEdit} data-testid="plugin-edit">
+                                <Pencil className="size-3.5" /> Edit
+                            </Button>
+                        )}
+                        {editable && (
+                            <Button
+                                size="sm"
+                                variant="ghost"
+                                className="h-8 px-2.5 text-[var(--signal-negative)] hover:text-[var(--signal-negative)]"
+                                aria-label="Delete knowledge"
+                                onClick={() => setDeleteOpen(true)}
+                            >
+                                <Trash2 className="size-4" />
+                            </Button>
+                        )}
+                        <Link
+                            to="/workspace/knowledge"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-[13px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
                         >
-                            <Trash2 className="size-4" />
-                        </Button>
-                    )}
-                </div>
-            </div>
+                            <ArrowLeft className="size-3.5" aria-hidden /> All skills
+                        </Link>
+                    </span>
+                }
+            >
+            {/* Who made it, how many skills, what it is. */}
+            <p className="flex min-w-0 items-baseline gap-1.5 px-4 pt-1 pb-3 font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                <span className="shrink-0">{originLine}</span>
+                {plugin.description && (
+                    <>
+                        <span aria-hidden className="shrink-0">·</span>
+                        <span className="truncate">{plugin.description}</span>
+                    </>
+                )}
+            </p>
 
             {/* Tabs */}
-            <div className="mt-6 flex gap-6 border-b border-[color:var(--hairline)]" role="tablist" aria-label="Plugin sections">
+            <div className="flex gap-6 border-b border-[color:var(--hairline)] px-4" role="tablist" aria-label="Knowledge sections">
                 {(["overview", "files"] as Tab[]).map((t) => (
                     <button
                         key={t}
@@ -241,9 +258,9 @@ export default function PluginDetail() {
             </div>
 
             {tab === "overview" ? (
-                <div className="mt-6 grid gap-10 lg:grid-cols-3">
+                <div className="grid gap-8 px-4 pt-5 pb-8 lg:grid-cols-3">
                     {/* ── Left: description + skills ── */}
-                    <div className="lg:col-span-2">
+                    <div className="min-w-0 lg:col-span-2">
                         {editing ? (
                             <div className="flex flex-col gap-3 rounded-xl border-[0.5px] border-[color:var(--hairline)] p-4">
                                 <div>
@@ -267,12 +284,12 @@ export default function PluginDetail() {
                                 </div>
                             </div>
                         ) : (
-                            <p className="max-w-[70ch] font-app-body text-[16px] font-light leading-relaxed text-console-ink-2">
+                            <p className="max-w-[70ch] font-app-body text-[16px] font-normal leading-relaxed text-console-ink-2">
                                 {plugin.description || "No description yet."}
                             </p>
                         )}
 
-                        <h2 className="mt-8 font-app-body text-[20px] leading-none font-light tracking-tight text-console-ink">
+                        <h2 className="mt-8 font-app-body text-[20px] leading-none font-normal tracking-tight text-console-ink">
                             Skills
                         </h2>
                         <div className="mt-3 overflow-hidden rounded-xl border border-[color:var(--hairline)]">
@@ -296,7 +313,7 @@ export default function PluginDetail() {
                                         <span className="w-[34%] max-w-[210px] shrink-0 truncate font-app-mono text-[13px] text-console-ink">
                                             {s.id}
                                         </span>
-                                        <span className="min-w-0 flex-1 truncate font-app-body text-[13px] font-light text-console-ink-3">
+                                        <span className="min-w-0 flex-1 truncate font-app-body text-[13px] font-normal text-console-ink-3">
                                             {s.description}
                                         </span>
                                         <span className="shrink-0 text-console-ink-4" aria-hidden>›</span>
@@ -321,7 +338,7 @@ export default function PluginDetail() {
                     </div>
 
                     {/* ── Right: metadata sidebar ── */}
-                    <aside className="flex flex-col gap-5">
+                    <aside className="flex min-w-0 flex-col gap-5">
                         <SidebarField label="Developer tier">
                             {plugin.verified ? (
                                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2.5 py-1 font-app-body text-[13px] text-console-ink">
@@ -342,7 +359,7 @@ export default function PluginDetail() {
                                     className={cn(FIELD_INPUT, "h-auto resize-y py-2 leading-relaxed")}
                                 />
                             ) : (
-                                <p className="font-app-body text-[13.5px] font-light leading-relaxed text-console-ink-2">
+                                <p className="font-app-body text-[13.5px] font-normal leading-relaxed text-console-ink-2">
                                     {plugin.safety}
                                 </p>
                             )}
@@ -366,7 +383,7 @@ export default function PluginDetail() {
                                                 href={s.url}
                                                 target="_blank"
                                                 rel="noreferrer noopener"
-                                                className="inline-flex items-center gap-1 font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                                className="flex min-w-0 items-center gap-1 break-words font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
                                             >
                                                 {s.label || s.url}
                                                 <ExternalLink className="size-3.5" aria-hidden />
@@ -472,7 +489,7 @@ export default function PluginDetail() {
                                     href={plugin.developer_url}
                                     target="_blank"
                                     rel="noreferrer noopener"
-                                    className="inline-flex items-center gap-1 font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                    className="flex min-w-0 items-center gap-1 break-words font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
                                 >
                                     Developer website
                                     <ExternalLink className="size-3.5" aria-hidden />
@@ -558,14 +575,14 @@ export default function PluginDetail() {
                     </aside>
                 </div>
             ) : (
-                <div className="mt-6">
+                <div className="pt-1">
                     <PluginFiles key={focusPath ?? "root"} pluginId={plugin.id} editable={!!editable} initialPath={focusPath} />
                 </div>
             )}
 
             <ConfirmDialog
                 open={deleteOpen}
-                title="Delete this plugin?"
+                title="Delete this knowledge?"
                 message={`“${plugin.display_name}” and its ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"} will be removed. This can't be undone.`}
                 confirmLabel="Delete"
                 onCancel={() => setDeleteOpen(false)}
@@ -574,7 +591,7 @@ export default function PluginDetail() {
                     PluginService.remove(plugin.id)
                         .then(() => {
                             toaster.create({ title: `Deleted ${plugin.display_name}`, type: "success" });
-                            navigate("/my-workspace");
+                            navigate("/workspace/knowledge");
                         })
                         .catch((e: any) =>
                             toaster.create({
@@ -585,6 +602,7 @@ export default function PluginDetail() {
                         );
                 }}
             />
-        </div>
+            </DeskPanel>
+        </WorkspaceDesk>
     );
 }

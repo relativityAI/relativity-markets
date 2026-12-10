@@ -11,7 +11,9 @@
  * `hotkey` wires Ctrl/Cmd+K (navbar only — the New Run form omits it).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Search, X } from "lucide-react";
+import { Boxes, X } from "lucide-react";
+import { SearchIcon } from "@/components/icons/search";
+import { useIconHover } from "@/components/icons/useIconHover";
 import {
     AnalysisService,
     PluginService,
@@ -21,9 +23,8 @@ import {
     type EntityLevel,
     type PluginSummary,
 } from "@/db";
-import { TickerLogo, SourceMark, FlagLogo } from "@/lib/sourceLogos";
+import { TickerLogo, SourceMark } from "@/lib/sourceLogos";
 import { cn } from "@/lib/utils";
-import nseIndicesLogo from "@/assets/nse_indices_logo.svg";
 
 export type EntityPick =
     | { kind: "stock"; symbol: string; source: string; name: string; exchange?: string }
@@ -75,44 +76,39 @@ const LEVEL_LABEL: Record<EntityLevel, string> = {
     sub_industry: "SUB-INDUSTRY",
 };
 
-/** The "logo" slot for a group row: India (NSE) groups carry the NSE Indices
- *  mark — the full wordmark for hero spots, a diamond-only crop (properly
- *  aligned at small sizes) for compact rows. US groups get the flag, the same
- *  mark the country toggle uses (no per-level icons). */
-export function GroupMark({ level, market, size = 32, variant = "full" }: { level?: EntityLevel; market?: string; size?: number; variant?: "full" | "compact" }) {
-    if (market?.toUpperCase() === "NSE") {
-        if (variant === "compact") {
-            // Left ~105 units of the 300.7-wide viewBox = the diamond alone.
-            return (
-                <svg
-                    viewBox="0 0 104.7 130.46"
-                    style={{ height: size }}
-                    className="shrink-0 select-none"
-                    aria-hidden="true"
-                >
-                    <image href={nseIndicesLogo} x="0" y="0" width="300.72" height="130.46" />
-                </svg>
-            );
-        }
-        return (
-            <img
-                src={nseIndicesLogo}
-                alt="NSE Indices"
-                title="NSE Indices"
-                style={{ height: size, width: "auto" }}
-                draggable={false}
-                className="shrink-0 select-none"
-            />
-        );
+/** The "logo" slot for a group row: one scheme for every level and market —
+ *  a tinted tile carrying the group glyph. It replaces the NSE wordmark and
+ *  the hotlinked country flag, both of which could render as an empty box
+ *  (a flag that fails to load leaves nothing behind). */
+export function GroupMark({ size = 32 }: { size?: number }) {
+    // Small slots (the picked chip) drop the tile: an outline glyph under
+    // ~16px has nothing left to draw with.
+    if (size < 24) {
+        return <Boxes size={size} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-[var(--accent-primary)]" />;
     }
-    // US (and any other non-NSE market): the plain country flag — no
-    // per-level tinted icon.
-    return <FlagLogo source={market} size={size} />;
+    return (
+        <span
+            aria-hidden="true"
+            style={{
+                width: size,
+                height: size,
+                borderRadius: Math.max(6, Math.round(size * 0.24)),
+            }}
+            className="flex shrink-0 items-center justify-center bg-[color-mix(in_srgb,var(--accent-primary)_13%,transparent)]"
+        >
+            <Boxes
+                size={Math.round(size * 0.54)}
+                strokeWidth={size >= 64 ? 1.6 : 2}
+                className="text-[var(--accent-primary)]"
+            />
+        </span>
+    );
 }
 
 /** Neutral type badge — small, softly-rounded chip after the name: uncolored,
- *  tinted muted bg, static (never clickable, never vanishes on row hover). */
-function TypeTag({ children }: { children: ReactNode }) {
+ *  tinted muted bg, static (never clickable, never vanishes on row hover).
+ *  Also the agent rows' category chip on the homepage rail. */
+export function TypeTag({ children }: { children: ReactNode }) {
     return (
         <span
             aria-hidden="true"
@@ -176,7 +172,7 @@ function Row({
                 active && "bg-[var(--surface-recessed)]",
             )}
         >
-            {isGroup ? <GroupMark level={hit.level} market={hit.source} size={hit.source === "NSE" ? 48 : 40} variant="compact" /> : <TickerLogo symbol={hit.symbol} size={40} />}
+            {isGroup ? <GroupMark size={40} /> : <TickerLogo symbol={hit.symbol} size={40} />}
             <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                     <span
@@ -263,6 +259,9 @@ export default function EntitySearch({
     const [activeIdx, setActiveIdx] = useState(-1);
     const wrapRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
+    // The magnifier plays when the field is hovered or focused — the glyph
+    // answers the control, not its own 16px box.
+    const glyph = useIconHover();
     const abortRef = useRef<AbortController | null>(null);
     const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const listId = "entity-search"; // one live search per page — static ids are safe
@@ -502,13 +501,22 @@ export default function EntitySearch({
 
     return (
         <div ref={wrapRef} onKeyDown={onKeyDown} className="relative" data-testid="entity-search">
-            <div className="relative">
-                <Search
+            <div
+                className="relative"
+                onMouseEnter={glyph.onMouseEnter}
+                onMouseLeave={glyph.onMouseLeave}
+            >
+                <SearchIcon
+                    ref={glyph.ref}
                     size={16}
                     className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[var(--ink-primary)]"
                 />
                 {/* No border: like the alert bell panel, a raised shade +
-                    soft shadow lifts it off the page instead. */}
+                    soft shadow lifts it off the page instead. Hover and
+                    focus each step the surface once (the kill-switch strips
+                    hover:bg utilities, so the arbitrary property carries
+                    them) and the focus ring is the app accent at half
+                    strength — nothing snaps, nothing vanishes. */}
                 <input
                     ref={inputRef}
                     value={query}
@@ -516,6 +524,7 @@ export default function EntitySearch({
                     onFocus={() => {
                         setRecents(loadRecents());
                         onOpenChange(true);
+                        glyph.ref.current?.startAnimation();
                     }}
                     placeholder={picked && !querying ? "" : placeholder}
                     aria-label={placeholder}
@@ -525,9 +534,20 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="h-10 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none dark:bg-[var(--surface-raised-hover)]"
+                    className="card-shadow h-9 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
+                    {/* The shortcut hint while the bar rests — navbar only
+                        (the New Run form's bar omits the hotkey). It steps
+                        aside the moment the picker opens. */}
+                    {hotkey && !querying && !open && (
+                        <kbd
+                            aria-hidden="true"
+                            className="card-shadow rounded-[5px] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none text-[var(--ink-tertiary)]"
+                        >
+                            Ctrl + K
+                        </kbd>
+                    )}
                     {querying && (
                         <button
                             type="button"
@@ -542,17 +562,19 @@ export default function EntitySearch({
                         </button>
                     )}
                     {querying && <span aria-hidden className="h-3.5 w-px bg-[var(--hairline)]" />}
-                    <button
-                        type="button"
-                        aria-label="Close search"
-                        onClick={() => {
-                            onOpenChange(false);
-                            setQuery("");
-                        }}
-                        className="text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
-                    >
-                        <X size={14} aria-hidden />
-                    </button>
+                    {(open || querying) && (
+                        <button
+                            type="button"
+                            aria-label="Close search"
+                            onClick={() => {
+                                onOpenChange(false);
+                                setQuery("");
+                            }}
+                            className="text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
+                        >
+                            <X size={14} aria-hidden />
+                        </button>
+                    )}
                 </span>
                 {/* The picked entity, inside the bar — under the pointer it's
                     still the input: clicking focuses and opens the picker. */}
@@ -592,7 +614,7 @@ export default function EntitySearch({
                                             : "border-transparent text-[var(--ink-primary)] hover:text-[var(--ink-primary)]",
                                     )}
                                 >
-                                    {t[0].toUpperCase() + t.slice(1)}
+                                    {t === "plugins" ? "Knowledge" : t[0].toUpperCase() + t.slice(1)}
                                 </button>
                             ))}
                         </div>
@@ -714,13 +736,13 @@ export default function EntitySearch({
                                             <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-[15px] text-[var(--ink-primary)]">
                                                 {p.name}
                                             </span>
-                                            <TypeTag>PLUGIN</TypeTag>
+                                            <TypeTag>KNOWLEDGE</TypeTag>
                                         </div>
                                     );
                                 })
                             ) : (
                                 <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
-                                    No plugins match “{query}”.
+                                    No knowledge matches “{query}”.
                                 </div>
                             ))}
 

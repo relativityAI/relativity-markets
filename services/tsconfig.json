@@ -13,5 +13,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["api", "harness", "db", "scripts"]
+  "include": ["api", "gateway", "harness", "db", "scripts"],
+  "exclude": ["harness/plugins"]
 }
