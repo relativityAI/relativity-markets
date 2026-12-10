@@ -23,7 +23,7 @@
 ## App screenshots
 
 <p align="center">
-  <img src="assets/homepage.png" alt="Relativity home — market heatmap, watchlist and this week's scheduled runs" width="100%">
+  <img src="assets/homepage-v2.png" alt="Relativity home — market heatmap, watchlist and this week's scheduled runs" width="100%">
 </p>
 <p align="center"><sub>Home — market heatmap, watchlist and this week's scheduled runs</sub></p>
 
@@ -78,7 +78,7 @@ docker compose down                       # stop (raw docker)
 ## Platform Screenshots
 
 <p align="center">
-  <img src="assets/agent_report/agent_report_1.png" alt="Agent report: verdict, thesis and price chart" width="100%">
+  <img src="assets/agent_report/agent_report_1-v2.png" alt="Agent report: verdict, thesis and price chart" width="100%">
 </p>
 <p align="center"><sub>Agent report: verdict, thesis, chart</sub></p>
 
@@ -94,7 +94,7 @@ docker compose down                       # stop (raw docker)
 <p align="center"><sub>/runs Insights: runs, scores, top stocks, models</sub></p>
 
 <p align="center">
-  <img src="assets/workspace.png" alt="Plugin library: shipped and custom plugins" width="100%">
+  <img src="assets/workspace-v2.png" alt="Plugin library: shipped and custom plugins" width="100%">
 </p>
 <p align="center"><sub>Plugin library</sub></p>
 
