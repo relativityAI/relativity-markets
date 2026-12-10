@@ -85,14 +85,14 @@ export function ToolCall({
         <div className={cn(field, "mt-2 overflow-hidden rounded-2xl text-xs")}>
           <div className="px-3.5 pt-2.5 pb-2">
             <p className={cn(mono, "text-muted-foreground mb-1")}>Request</p>
-            <p className="text-muted-foreground font-mono break-words">
+            <p className="text-muted-foreground font-mono break-words whitespace-pre-wrap">
               {request}
             </p>
           </div>
           <div className="bg-foreground/[0.06] mx-3.5 h-px" />
           <div className="px-3.5 pt-2 pb-2.5">
             <p className={cn(mono, "text-muted-foreground mb-1")}>Result</p>
-            <p className="text-foreground/90 break-words">{result}</p>
+            <p className="text-foreground/90 break-words whitespace-pre-wrap">{result}</p>
           </div>
         </div>
       </CollapsibleContent>

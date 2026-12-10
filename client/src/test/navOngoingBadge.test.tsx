@@ -113,7 +113,8 @@ describe("runs list ?ongoing=1", () => {
     );
 
     const row = (await screen.findByText("NVIDIA Corporation")).closest("tr")!;
-    expect(within(row).getByRole("img", { name: "Running" })).toBeTruthy();
+    // The status is the mini-card badge (shared StatusTag), not a glyph.
+    expect(within(row).getByText("Running")).toBeTruthy();
     // Spinner in place of the verdict — no verdict chip, no dash.
     expect(row.querySelector(".animate-spin")).toBeTruthy();
     expect(within(row).queryByText("Good")).toBeNull();

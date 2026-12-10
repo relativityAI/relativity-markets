@@ -1,13 +1,11 @@
 import { useState, useEffect, useCallback, useRef } from "react";
-import { Box } from "@/compat/ui";
 import { Check, X, Trash2, Plus, Pencil, Search, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
 import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
-import { motion } from "motion/react";
-import { dur, ease } from "@/lib/motion";
+import { DeskPanel } from "@/components/shared/PageDesk";
 
 /** One entry of prefs.mcp_servers: a preconfigured server's on/off state,
  *  or a user-added remote server (custom + url + optional key name). */
@@ -488,42 +486,40 @@ export function McpPanel({ prefs, savePrefs }: {
     );
 
     return (
-        <Box
-            as={motion.div}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: dur.base, ease }}
-            className="py-5 md:py-6"
+        <DeskPanel
+            strip={
+                <>
+                    <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                        <div className="relative w-52 sm:w-60">
+                            <Search
+                                aria-hidden
+                                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                            />
+                            <input
+                                type="search"
+                                placeholder="Search tools…"
+                                aria-label="Search tools"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                data-testid="mcp-search"
+                                className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
+                            />
+                        </div>
+                        <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                            {visible.length} tool{visible.length === 1 ? "" : "s"}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setDlg({ open: true, initial: null })}
+                        data-testid="mcp-add"
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 font-app-body text-[13px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+                    >
+                        <Plus size={14} /> Add MCP server
+                    </button>
+                </>
+            }
         >
-            {/* Title on top; search + add on the line below. */}
-            <div className="flex flex-col gap-3">
-                <h2 className="font-app-body shrink-0 text-[17px] leading-none font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
-                    Tools and Integrations
-                </h2>
-                <div className="flex flex-wrap items-center gap-3">
-                    <div className="relative min-w-0 flex-1">
-                    <Search
-                        aria-hidden
-                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-primary)]"
-                    />
-                    <input
-                        type="search"
-                        placeholder="Search tools..."
-                        aria-label="Search tools"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        className="h-8 w-full max-w-[260px] rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
-                    />
-                </div>
-                <button
-                    type="button"
-                    onClick={() => setDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--primary)] px-4 font-app-body text-[13.5px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
-                >
-                    <Plus size={15} /> Add MCP server
-                </button>
-                </div>
-            </div>
 
             {failed && (
                 <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 bg-[var(--surface-recessed)] px-3 py-2.5">
@@ -550,7 +546,8 @@ export function McpPanel({ prefs, savePrefs }: {
             )}
 
             {visible.length > 0 && (
-                <table className="mt-3 w-full border-collapse text-[14px]">
+                <div className="pt-1 pb-3">
+                <table className="w-full border-collapse text-[14px]">
                     <thead>
                         <tr>
                             <th scope="col" className="px-4 py-2.5 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
@@ -666,6 +663,7 @@ export function McpPanel({ prefs, savePrefs }: {
                         })}
                     </tbody>
                 </table>
+                </div>
             )}
 
             <McpServerDialog
@@ -685,7 +683,7 @@ export function McpPanel({ prefs, savePrefs }: {
                 onSave={persistKey}
                 onRemove={(keyName) => persistKey(keyName, null)}
             />
-        </Box>
+        </DeskPanel>
     );
 }
 

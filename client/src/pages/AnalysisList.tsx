@@ -1,14 +1,13 @@
 import { useEffect, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnalysisService, PluginService, SkillService, runPluginLabel, type PluginSummary } from "@/db";
-import { SkillLinks, runSkillIds } from "@/lib/skillLinks";
+import { AnalysisService, PluginService, runPluginLabel, type PluginSummary } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import RunsInsights from "@/components/RunsInsights";
 import { listSystemPrompts } from "@/lib/systemPrompts";
 import { ModelLogo } from "@/lib/modelLogos";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { motion, AnimatePresence } from "motion/react";
-import { stagger, staggerItem } from "@/lib/motion";
+import { dur, ease, stagger, staggerItem } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
 import { Button as ChakraButton } from "@/compat/ui";
@@ -24,7 +23,13 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { runVerdict, verdictPending } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
-import { Calendar, ChevronDown, Clock, Plus, Search, Square, Trash2 } from "lucide-react";
+import { Calendar, ChevronDown, Clock, Search, Square, Trash2 } from "lucide-react";
+import { PlayIcon } from "@/components/icons/play";
+import { ClockIcon } from "@/components/icons/clock";
+import { BrainIcon } from "@/components/icons/brain";
+import { RailTab } from "@/components/shared/PageDesk";
+import StatusTag from "@/components/shared/StatusTag";
+import { NewRunPanel } from "./Analysis";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
 
@@ -74,89 +79,14 @@ function Spinner({ className }: { className?: string }) {
 
 type GroupMode = "individual" | "date" | "agent" | "stock" | "model";
 
-/**
- * GitHub's run status glyph: filled check-circle for a completed run,
- * filled x-circle for a failure, an open dashed ring while running.
- */
-function StatusGlyph({ status }: { status: string }) {
-    if (status === "error" || status === "failed") {
-        return (
-            <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                className="text-[var(--gh-red)]"
-                role="img"
-                aria-label="Failed"
-            >
-                <circle cx="8" cy="8" r="7" fill="currentColor" />
-                <path
-                    d="M5.6 5.6l4.8 4.8M10.4 5.6l-4.8 4.8"
-                    stroke="#fff"
-                    strokeWidth="1.6"
-                    strokeLinecap="round"
-                />
-            </svg>
-        );
-    }
-    if (status === "complete" || status === "completed" || status === "success") {
-        return (
-            <svg
-                width="16"
-                height="16"
-                viewBox="0 0 16 16"
-                className="text-[var(--gh-green)]"
-                role="img"
-                aria-label="Completed"
-            >
-                <circle cx="8" cy="8" r="7" fill="currentColor" />
-                <path
-                    d="M5 8.2l2 2 4-4.4"
-                    stroke="#fff"
-                    strokeWidth="1.6"
-                    fill="none"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                />
-            </svg>
-        );
-    }
-    // Canceled/paused aren't "Running" — name them, same ring, honest label.
-    const label =
-        status === "canceled" || status === "cancelled"
-            ? "Canceled"
-            : status === "paused"
-              ? "Paused"
-              : status === "pending"
-                ? "Pending"
-                : "Running";
-    return (
-        <svg
-            width="16"
-            height="16"
-            viewBox="0 0 16 16"
-            className="text-[var(--gh-amber)]"
-            role="img"
-            aria-label={label}
-        >
-            <circle
-                cx="8"
-                cy="8"
-                r="6.2"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.8"
-                strokeDasharray="7 5"
-                strokeLinecap="round"
-            />
-        </svg>
-    );
-}
+/* ── The desk and its drawers ───────────────────────────────────────────── */
+
+type TabKey = "new-run" | "runs" | "insights";
 
 const GROUP_VIEWS: { key: GroupMode; label: string }[] = [
     { key: "individual", label: "All runs" },
     { key: "date", label: "Date" },
-    { key: "agent", label: "Plugin" },
+    { key: "agent", label: "Knowledge" },
     { key: "stock", label: "Stock" },
     { key: "model", label: "Model" },
 ];
@@ -210,7 +140,7 @@ function MenuButton({
                 <button
                     type="button"
                     className={cn(
-                        "inline-flex items-center gap-1 text-[14px] font-light transition-colors",
+                        "inline-flex items-center gap-1 text-[14px] font-normal transition-colors",
                         active ? "text-[var(--gh-blue)]" : "text-[var(--gh-fg)] hover:text-[var(--gh-blue)]"
                     )}
                 >
@@ -289,12 +219,12 @@ function GroupHeaderRow({
                         )}
                     />
                     {avatar}
-                    <span className="truncate text-[15px] font-light text-[var(--gh-fg)]">{label}</span>
-                    <span className="shrink-0 text-[13px] font-light text-[var(--gh-muted)] tabular-nums">
+                    <span className="truncate text-[15px] font-normal text-[var(--gh-fg)]">{label}</span>
+                    <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">
                         {count} {count === 1 ? "run" : "runs"}
                     </span>
                     {avg != null && (
-                        <span className="ml-auto shrink-0 text-[13px] font-light text-[var(--gh-muted)] tabular-nums">
+                        <span className="ml-auto shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">
                             avg {avg.toFixed(0)}%
                         </span>
                     )}
@@ -306,7 +236,7 @@ function GroupHeaderRow({
 
 export default function AnalysisList() {
     const navigate = useNavigate();
-    const [searchParams] = useSearchParams();
+    const [searchParams, setSearchParams] = useSearchParams();
     // Stock pages deep-link here with ?q=<symbol> so this page's own search box
     // filters the runs to that stock. Typing in the box still works as usual.
     const symbolQuery = searchParams.get("q") || "";
@@ -324,12 +254,32 @@ export default function AnalysisList() {
     // Header controls: sort preset + single-select filters (GitHub's table header).
     const [sort, setSort] = useState("newest");
     const [agentFilter, setAgentFilter] = useState(ALL);
+    const [modelFilter, setModelFilter] = useState(ALL);
     const [verdictFilter, setVerdictFilter] = useState(ALL);
     const [statusFilter, setStatusFilter] = useState(ongoingQuery ? ONGOING : ALL);
     const [deleteTarget, setDeleteTarget] = useState<AnalysisItem | null>(null);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     const [viewMode, setViewMode] = useState<GroupMode>("individual");
     const [query, setQuery] = useState(symbolQuery);
+
+    // The three drawers — New run / Past runs / Insights. The active drawer
+    // lives in the URL (?tab=) so a re-share lands in the same one; the deep
+    // links (?q= from stock pages, ?ongoing=1 from the navbar badge) are list
+    // filters, so with no explicit tab they open Past runs.
+    const rawTab = searchParams.get("tab");
+    const [tab, setTabState] = useState<TabKey>(() =>
+        rawTab === "new-run" || rawTab === "insights" ? rawTab : "runs",
+    );
+    const setTab = (k: TabKey) => {
+        const next = new URLSearchParams(searchParams);
+        if (k === "runs") next.delete("tab");
+        else next.set("tab", k);
+        setSearchParams(next, { replace: true });
+    };
+    // The URL is the source of truth — back/forward and navbar clicks follow.
+    useEffect(() => {
+        setTabState(rawTab === "new-run" || rawTab === "insights" ? rawTab : "runs");
+    }, [rawTab]);
 
     useEffect(() => {
         setQuery(symbolQuery);
@@ -355,17 +305,6 @@ export default function AnalysisList() {
             .then(setPlugins)
             .catch(() => {});
     }, []);
-
-    // Skill runs badge with the skill's name; built from the skill library.
-    const [skills, setSkills] = useState<any[]>([]);
-    useEffect(() => {
-        SkillService.listSkills()
-            .then((data) => {
-                if (Array.isArray(data)) setSkills(data);
-            })
-            .catch(() => {});
-    }, []);
-    const skillName = (id: string | undefined) => skills.find((s) => s.id === id)?.name || id || "—";
 
     // Legacy rows keep their stored label (agent era); plugin runs resolve
     // their plugin_ids to display names below.
@@ -467,7 +406,8 @@ export default function AnalysisList() {
     };
 
     const sorted = useMemo(() => {
-        // Free-text search across share, agent, skill and model.
+        // Free-text search across the stock's name and ticker, the knowledge
+        // (agent/plugin/prompt) and the model: the fields a row shows.
         const q = query.trim().toLowerCase();
         let base = q
             ? uniqueAnalysis.filter((a) =>
@@ -477,12 +417,11 @@ export default function AnalysisList() {
                       a.model,
                       promptName(a.system_prompt),
                       runAgentLabel(a),
-                      skillName(a.skill_id),
-                      ...(Array.isArray(a.skill_ids) ? a.skill_ids.map(skillName) : []),
                   ].some((v) => String(v ?? "").toLowerCase().includes(q))
               )
             : uniqueAnalysis;
         if (agentFilter !== ALL) base = base.filter((a) => runAgentLabel(a) === agentFilter);
+        if (modelFilter !== ALL) base = base.filter((a) => (a.model || "") === modelFilter);
         if (verdictFilter !== ALL) base = base.filter((a) => runVerdict(a)?.label === verdictFilter);
         if (statusFilter === ONGOING) base = base.filter((a) => isOngoingStatus(a.status));
         else if (statusFilter !== ALL)
@@ -527,12 +466,16 @@ export default function AnalysisList() {
             if (aVal > bVal) return s.dir === "asc" ? 1 : -1;
             return 0;
         });
-    }, [uniqueAnalysis, sort, query, agentFilter, verdictFilter, statusFilter, plugins, skills, systemPrompts]);
+    }, [uniqueAnalysis, sort, query, agentFilter, modelFilter, verdictFilter, statusFilter, plugins, systemPrompts]);
 
     // Header filter-menu options, derived from the data actually loaded.
     const agentOptions = useMemo(
         () => uniq(uniqueAnalysis.map(runAgentLabel).filter((l) => l && l !== "—")),
         [uniqueAnalysis, plugins, systemPrompts]
+    );
+    const modelOptions = useMemo(
+        () => uniq(uniqueAnalysis.map((a) => a.model || null)),
+        [uniqueAnalysis]
     );
     const verdictOptions = useMemo(
         () => uniq(uniqueAnalysis.map((a) => runVerdict(a)?.label ?? null)),
@@ -590,131 +533,175 @@ export default function AnalysisList() {
     };
 
     return (
-        <div className="min-h-full bg-[var(--surface-canvas)]">
-            {/*
-             * Masthead. The App wrapper already carries the navbar's 1.5rem
-             * gutter, so this page adds no horizontal padding of its own —
-             * the title lines up with the nav above it.
-             */}
-            <div className="flex w-full flex-col">
-                {/* One line, Workspace-style — and sticky with it: title,
-                    search pill and New Run never scroll away. */}
-                <header className="sticky top-0 z-20 flex flex-wrap items-center gap-3 bg-console-canvas pt-8 pb-3">
-                    <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-console-ink">
-                        Runs
-                    </h1>
-                    <div className="relative min-w-[220px] flex-1">
-                        <Search
-                            aria-hidden
-                            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4"
-                        />
-                        <input
-                            type="text"
-                            placeholder="Search runs"
-                            aria-label="Search runs"
-                            value={query}
-                            onChange={(e) => setQuery(e.target.value)}
-                            className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
-                        />
-                    </div>
-                    <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
-                        <Button
-                            size="sm"
-                            onClick={() => navigate("/new-run")}
-                            className="h-10 shrink-0 gap-1.5 px-4"
-                        >
-                            <Plus className="size-4" /> New Run
-                        </Button>
-                    </motion.div>
-                </header>
-
+        <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
+            <div className="flex w-full flex-col pt-6">
                 {/*
-                 * Two columns: insights stacked on the left (one width each),
-                 * the runs table taking the wide right half.
+                 * The desk and its drawers: a sticky rail of tabs on the left,
+                 * the active drawer's panel taking the rest of the width.
                  */}
-                <div className="mt-3 grid grid-cols-1 gap-x-16 gap-y-8 pb-8 lg:grid-cols-[minmax(0,22rem)_minmax(0,1fr)]">
-                    {/* Left — insights in the home page's card shell. self-start:
-                        the grid row is as tall as the runs table, and the default
-                        stretch would pad the card down to match it. Full width
-                        below lg (the 22rem column caps it above lg). */}
-                    <div className="min-w-0 self-start rounded-[8px] bg-[var(--surface-floating)] p-5">
-                        <RunsInsights runs={uniqueAnalysis} labelPlugin={runAgentLabel} />
+                <div className="grid grid-cols-1 gap-6 pb-10 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8">
+                    {/* The rail's cell stretches the full row height; the card
+                        inside it sticks, so its top edge sits flush with the
+                        panel's and stays in view while the table scrolls. */}
+                    <div>
+                        <nav
+                            aria-label="Runs sections"
+                            data-testid="runs-rail"
+                            className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-2 md:sticky md:top-6"
+                        >
+                            <div className="flex flex-col gap-1">
+                                <RailTab
+                                    testid="runs-tab-new"
+                                    active={tab === "new-run"}
+                                    icon={PlayIcon}
+                                    label="New run"
+                                    onClick={() => setTab("new-run")}
+                                />
+                                <RailTab
+                                    testid="runs-tab-past"
+                                    active={tab === "runs"}
+                                    icon={ClockIcon}
+                                    label="Past runs"
+                                    count={uniqueAnalysis.length}
+                                    onClick={() => setTab("runs")}
+                                />
+                                <RailTab
+                                    testid="runs-tab-insights"
+                                    active={tab === "insights"}
+                                    icon={BrainIcon}
+                                    label="Insights"
+                                    onClick={() => setTab("insights")}
+                                />
+                            </div>
+                        </nav>
                     </div>
 
-                    {/* Main table */}
-                    <div className="min-w-0">
-                    {loading && uniqueAnalysis.length === 0 ? (
-                        <div className="flex justify-center gap-3 py-16 text-[var(--gh-muted)]">
-                            <Spinner />
-                            <span className="text-[15px] font-light">Loading runs…</span>
-                        </div>
-                    ) : (
-                            <div className="overflow-x-auto">
-                                <table className="w-full min-w-[560px] border-collapse text-[15px]">
-                                    <thead>
-                                        <tr>
-                                            <th colSpan={colSpan} className="p-0 text-left font-normal">
-                                                <div className="flex flex-wrap items-center justify-between gap-2 py-2">
-                                                    <div className="flex flex-wrap items-center gap-x-5 gap-y-1">
-                                                        <span className="text-[15px] font-light text-[var(--gh-fg)] tabular-nums">
-                                                            {sorted.length} run{sorted.length === 1 ? "" : "s"}
-                                                        </span>
-                                                        <MenuButton
-                                                            label="Sort"
-                                                            value={sort}
-                                                            def="newest"
-                                                            showAll={false}
-                                                            items={SORTS.map((s) => ({ value: s.key, label: s.label }))}
-                                                            onChange={setSort}
+                    <section className="min-w-0">
+                        <AnimatePresence mode="wait" initial={false}>
+                            <motion.div
+                                key={tab}
+                                initial={{ opacity: 0, y: 6 }}
+                                animate={{ opacity: 1, y: 0 }}
+                                exit={{ opacity: 0, y: -4 }}
+                                transition={{ duration: dur.base, ease }}
+                            >
+                                {/* New run — the form, embedded whole */}
+                                {tab === "new-run" && <NewRunPanel />}
+
+                                {/* Insights — the charts, one floating card */}
+                                {tab === "insights" && (
+                                    <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-5">
+                                        <RunsInsights runs={uniqueAnalysis} labelPlugin={runAgentLabel} />
+                                    </div>
+                                )}
+
+                                {/* Past runs — the table in one floating card */}
+                                {tab === "runs" && (
+                                    <div className="card-shadow overflow-hidden rounded-[10px] bg-[var(--surface-floating)]">
+                                        {/* The card's control strip: search and
+                                            the count on the left, every control
+                                            on the right — one quiet row. */}
+                                        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--hairline)] px-4 py-2.5">
+                                            <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                                                <div className="w-52 sm:w-60">
+                                                    <div className="relative">
+                                                        <Search
+                                                            aria-hidden
+                                                            className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-console-ink-4"
                                                         />
-                                                        <MenuButton
-                                                            label="Group by"
-                                                            value={viewMode === "individual" ? ALL : viewMode}
-                                                            showAll={false}
-                                                            items={[
-                                                                { value: ALL, label: "All runs" },
-                                                                ...GROUP_VIEWS.filter((g) => g.key !== "individual").map(
-                                                                    (g) => ({ value: g.key, label: g.label })
-                                                                ),
-                                                            ]}
-                                                            onChange={(v) =>
-                                                                setViewMode((v === ALL ? "individual" : v) as GroupMode)
-                                                            }
-                                                        />
-                                                    </div>
-                                                    <div className="flex flex-wrap items-center gap-1.5">
-                                                        <MenuButton
-                                                            label="Plugin"
-                                                            value={agentFilter}
-                                                            items={agentOptions.map((a) => ({ value: a, label: a }))}
-                                                            onChange={setAgentFilter}
-                                                            align="end"
-                                                        />
-                                                        <MenuButton
-                                                            label="Verdict"
-                                                            value={verdictFilter}
-                                                            items={verdictOptions.map((v) => ({ value: v, label: v }))}
-                                                            onChange={setVerdictFilter}
-                                                            align="end"
-                                                        />
-                                                        <MenuButton
-                                                            label="Status"
-                                                            value={statusFilter}
-                                                            items={[
-                                                                { value: ONGOING, label: "Ongoing" },
-                                                                ...statusOptions.map((s) => ({
-                                                                    value: s,
-                                                                    label: s.charAt(0).toUpperCase() + s.slice(1),
-                                                                })),
-                                                            ]}
-                                                            onChange={setStatusFilter}
-                                                            align="end"
+                                                        <input
+                                                            type="text"
+                                                            placeholder="Search runs"
+                                                            aria-label="Search runs"
+                                                            value={query}
+                                                            onChange={(e) => setQuery(e.target.value)}
+                                                            className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
                                                         />
                                                     </div>
                                                 </div>
-                                            </th>
-                                        </tr>
-                                    </thead>
+                                                <span className="shrink-0 text-[14px] font-normal text-[var(--gh-muted)] tabular-nums">
+                                                    {sorted.length} run{sorted.length === 1 ? "" : "s"}
+                                                </span>
+                                            </div>
+                                            <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-5 gap-y-1">
+                                                <MenuButton
+                                                    label="Sort"
+                                                    value={sort}
+                                                    def="newest"
+                                                    showAll={false}
+                                                    items={SORTS.map((s) => ({ value: s.key, label: s.label }))}
+                                                    onChange={setSort}
+                                                />
+                                                <MenuButton
+                                                    label="Group by"
+                                                    value={viewMode === "individual" ? ALL : viewMode}
+                                                    showAll={false}
+                                                    items={[
+                                                        { value: ALL, label: "All runs" },
+                                                        ...GROUP_VIEWS.filter((g) => g.key !== "individual").map(
+                                                            (g) => ({ value: g.key, label: g.label })
+                                                        ),
+                                                    ]}
+                                                    onChange={(v) =>
+                                                        setViewMode((v === ALL ? "individual" : v) as GroupMode)
+                                                    }
+                                                />
+                                                <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--hairline)]" />
+                                                <MenuButton
+                                                    label="Knowledge"
+                                                    value={agentFilter}
+                                                    items={agentOptions.map((a) => ({ value: a, label: a }))}
+                                                    onChange={setAgentFilter}
+                                                    align="end"
+                                                />
+                                                <MenuButton
+                                                    label="Model"
+                                                    value={modelFilter}
+                                                    items={modelOptions.map((m) => ({ value: m, label: m }))}
+                                                    onChange={setModelFilter}
+                                                    align="end"
+                                                />
+                                                <MenuButton
+                                                    label="Verdict"
+                                                    value={verdictFilter}
+                                                    items={verdictOptions.map((v) => ({ value: v, label: v }))}
+                                                    onChange={setVerdictFilter}
+                                                    align="end"
+                                                />
+                                                <MenuButton
+                                                    label="Status"
+                                                    value={statusFilter}
+                                                    items={[
+                                                        { value: ONGOING, label: "Ongoing" },
+                                                        ...statusOptions.map((s) => ({
+                                                            value: s,
+                                                            label: s.charAt(0).toUpperCase() + s.slice(1),
+                                                        })),
+                                                    ]}
+                                                    onChange={setStatusFilter}
+                                                    align="end"
+                                                />
+                                            </div>
+                                        </div>
+                    {loading && uniqueAnalysis.length === 0 ? (
+                        <div className="flex justify-center gap-3 py-16 text-[var(--gh-muted)]">
+                            <Spinner />
+                            <span className="text-[15px] font-normal">Loading runs…</span>
+                        </div>
+                    ) : (
+                            <div className="overflow-x-auto px-4 pt-1 pb-3">
+                                <table className="w-full min-w-[680px] table-fixed border-collapse text-[15px]">
+                                    {/* Fixed rhythm: the run column takes the
+                                        slack, every other column holds its
+                                        width — rows line up no matter what
+                                        each cell holds. */}
+                                    <colgroup>
+                                        <col />
+                                        <col className="w-[96px]" />
+                                        <col className="w-[104px]" />
+                                        <col className="w-[176px]" />
+                                        <col className="w-[84px]" />
+                                    </colgroup>
                                     <motion.tbody variants={stagger} initial="initial" animate="animate">
                                         <AnimatePresence initial={false}>
                                         {loading ? (
@@ -722,17 +709,17 @@ export default function AnalysisList() {
                                                 <td colSpan={colSpan} className="py-12">
                                                     <div className="flex justify-center gap-3 text-[var(--gh-muted)]">
                                                         <Spinner />
-                                                        <span className="text-[15px] font-light">Loading runs…</span>
+                                                        <span className="text-[15px] font-normal">Loading runs…</span>
                                                     </div>
                                                 </td>
                                             </motion.tr>
                                         ) : fetchError ? (
                                             <motion.tr key="error" variants={staggerItem} exit={{ opacity: 0 }}>
                                                 <td colSpan={colSpan} className="py-8">
-                                                    <p className="text-[15px] font-light text-[var(--gh-fg)]">
+                                                    <p className="text-[15px] font-normal text-[var(--gh-fg)]">
                                                         Failed to fetch runs.
                                                     </p>
-                                                    <p className="mt-1 text-[14px] font-light text-[var(--gh-muted)]">
+                                                    <p className="mt-1 text-[14px] font-normal text-[var(--gh-muted)]">
                                                         Check if the backend service is running.
                                                     </p>
                                                     <Button
@@ -749,10 +736,10 @@ export default function AnalysisList() {
                                             <motion.tr key="empty" variants={staggerItem} exit={{ opacity: 0 }}>
                                                 <td
                                                     colSpan={colSpan}
-                                                    className="py-12 text-center text-[15px] font-light text-[var(--gh-muted)]"
+                                                    className="py-12 text-center text-[15px] font-normal text-[var(--gh-muted)]"
                                                 >
                                                     {uniqueAnalysis.length === 0 ? (
-                                                        "No runs yet — start one from New Run."
+                                                        "No runs yet, start one from New Run."
                                                     ) : (
                                                         <span>
                                                             No runs match your filters.{" "}
@@ -761,6 +748,7 @@ export default function AnalysisList() {
                                                                 onClick={() => {
                                                                     setQuery("");
                                                                     setAgentFilter(ALL);
+                                                                    setModelFilter(ALL);
                                                                     setVerdictFilter(ALL);
                                                                     setStatusFilter(ALL);
                                                                 }}
@@ -856,64 +844,58 @@ export default function AnalysisList() {
                                                         }}
                                                         className="group cursor-pointer transition-colors duration-[160ms] hover:bg-[var(--surface-recessed)]"
                                                     >
-                                                        {/* Status glyph — leading check/x */}
-                                                        <td className="w-[42px] py-3.5 pr-2 align-top">
-                                                            <StatusGlyph status={itemStatus} />
-                                                        </td>
-
-                                                        {/* Run — title line + meta line; agent and model
-                                                            fold into the meta cell */}
-                                                        <td className="max-w-[420px] py-3.5 pr-4 align-top">
+                                                        {/* Run: the stock leads (logo, name, ticker
+                                                            beside it); the knowledge (agent) and the
+                                                            model each get their own line beneath */}
+                                                        <td className="py-3 pr-6 align-top">
                                                             <div className="flex min-w-0 items-center gap-2">
                                                                 <TickerLogo symbol={item.symbol} size={18} />
                                                                 <Link
                                                                     to={`/runs/${id}`}
-                                                                    className="truncate text-[16px] font-light text-[var(--gh-fg)]"
+                                                                    className="truncate text-[16px] font-normal text-[var(--gh-fg)]"
                                                                 >
                                                                     {item.share_name || item.symbol || "—"}
                                                                 </Link>
-                                                            </div>
-                                                            <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-[13px] font-light text-[var(--gh-muted)]">
                                                                 {item.share_name &&
                                                                     item.symbol &&
                                                                     item.share_name !== item.symbol && (
-                                                                        <>
-                                                                            <span>{item.symbol}</span>
-                                                                            <span aria-hidden="true">·</span>
-                                                                        </>
+                                                                        <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                            {item.symbol}
+                                                                        </span>
                                                                     )}
-                                                                <PluginAvatar
-                                                                    plugin={
-                                                                        item.plugin_ids?.[0] ||
-                                                                        item.agent_name ||
-                                                                        item.system_prompt
-                                                                    }
-                                                                    size={16}
-                                                                />
-                                                                <span className="truncate" title={agentLabel}>
-                                                                    <SkillLinks
-                                                                        ids={runSkillIds(item)}
-                                                                        fallback={agentLabel}
-                                                                        className="hover:underline"
-                                                                    />
-                                                                </span>
-                                                                {item.run_mode !== "agent" && (
-                                                                    <span aria-hidden="true">·</span>
-                                                                )}
-                                                                {item.run_mode !== "agent" && (
-                                                                    <span className="text-[13px] text-[var(--gh-muted)]">
-                                                                        skill run
-                                                                    </span>
-                                                                )}
-                                                                <span aria-hidden="true">·</span>
-                                                                <ModelLogo model={item.model} size={14} />
-                                                                <span
-                                                                    className="truncate"
-                                                                    title={item.model || undefined}
-                                                                >
-                                                                    {item.model || "—"}
-                                                                </span>
                                                             </div>
+                                                            {agentLabel && agentLabel !== "—" && (
+                                                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                    <PluginAvatar
+                                                                        plugin={
+                                                                            item.plugin_ids?.[0] ||
+                                                                            item.agent_name ||
+                                                                            item.system_prompt
+                                                                        }
+                                                                        size={16}
+                                                                    />
+                                                                    <span className="truncate" title={agentLabel}>
+                                                                        {agentLabel}
+                                                                    </span>
+                                                                </div>
+                                                            )}
+                                                            {item.model && (
+                                                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                    <ModelLogo model={item.model} size={14} />
+                                                                    <span
+                                                                        className="truncate"
+                                                                        title={item.model}
+                                                                    >
+                                                                        {item.model}
+                                                                    </span>
+                                                                </div>
+                                                            )}
+                                                        </td>
+
+                                                        {/* Status — the mini-card badge, right
+                                                            after the run it describes */}
+                                                        <td className="py-3 pr-4 align-top">
+                                                            <StatusTag status={item.status} />
                                                         </td>
 
                                                         {/* Verdict — tinted word, no pill. A run still
@@ -921,14 +903,14 @@ export default function AnalysisList() {
                                                             where the verdict will land instead of a dash.
                                                             Same for the seconds a finished agent run
                                                             waits on its background grade. */}
-                                                        <td className="py-3.5 pr-4 align-top">
+                                                        <td className="py-3 pr-4 align-top">
                                                             {isOngoingStatus(itemStatus) ? (
-                                                                <span className="inline-flex items-center gap-2 text-[15px] font-light text-[var(--gh-muted)]">
+                                                                <span className="inline-flex items-center gap-2 text-[15px] font-normal text-[var(--gh-muted)]">
                                                                     <Spinner className="text-[#C49A6C]" />
                                                                     Analyzing…
                                                                 </span>
                                                             ) : verdictPending(item) ? (
-                                                                <span className="inline-flex items-center gap-2 text-[15px] font-light text-[var(--gh-muted)]">
+                                                                <span className="inline-flex items-center gap-2 text-[15px] font-normal text-[var(--gh-muted)]">
                                                                     <Spinner className="text-[#C49A6C]" />
                                                                     Generating verdict…
                                                                 </span>
@@ -940,21 +922,21 @@ export default function AnalysisList() {
                                                                     {verdict.label}
                                                                 </span>
                                                             ) : (
-                                                                <span className="text-[15px] font-light text-[var(--gh-muted)]">
+                                                                <span className="text-[15px] font-normal text-[var(--gh-muted)]">
                                                                     —
                                                                 </span>
                                                             )}
                                                         </td>
 
                                                         {/* When + duration — icon-stacked right block */}
-                                                        <td className="py-3.5 pr-4 align-top">
+                                                        <td className="py-3 pr-4 align-top">
                                                             <div className="grid grid-cols-[16px_1fr] items-center gap-x-2 gap-y-1">
                                                                 <Calendar
                                                                     aria-hidden
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
                                                                 <span
-                                                                    className="text-[15px] font-light whitespace-nowrap text-[var(--gh-fg)]"
+                                                                    className="text-[15px] font-normal whitespace-nowrap text-[var(--gh-fg)]"
                                                                     title={
                                                                         item.created_at
                                                                             ? new Date(
@@ -971,7 +953,7 @@ export default function AnalysisList() {
                                                                     aria-hidden
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
-                                                                <span className="text-[15px] font-light whitespace-nowrap text-[var(--gh-muted)] tabular-nums">
+                                                                <span className="text-[15px] font-normal whitespace-nowrap text-[var(--gh-muted)] tabular-nums">
                                                                     {durSec != null && durSec >= 0
                                                                         ? formatDuration(durSec)
                                                                         : "—"}
@@ -983,7 +965,7 @@ export default function AnalysisList() {
                                                             runs, trash for the rest. The Stop
                                                             control mirrors the result page's
                                                             kill switch exactly. */}
-                                                        <td className="py-3 pr-3 text-right align-top">
+                                                        <td className="py-3 text-right align-top">
                                                             {(itemStatus === "pending" ||
                                                                 itemStatus === "running" ||
                                                                 itemStatus === "processing") ? (
@@ -1029,7 +1011,11 @@ export default function AnalysisList() {
                                 </table>
                             </div>
                     )}
-                    </div>
+                                    </div>
+                                )}
+                            </motion.div>
+                        </AnimatePresence>
+                    </section>
                 </div>
             </div>
 

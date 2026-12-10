@@ -1,0 +1,63 @@
+import { cn } from "@/lib/utils";
+
+/**
+ * A run's status as a mini-card badge — the scheduled-agents tag's
+ * language: a rounded chip wearing the card's shadow, a quiet tint in the
+ * status's own tone, text-safe ink so it stays readable on the tint in
+ * both themes. One component, three homes: the past-runs table, the run
+ * result page's metadata card, anywhere a run state is shown.
+ */
+export function statusTone(status: string | null | undefined): {
+    label: string;
+    bg: string;
+    color: string;
+} {
+    const key = String(status || "").toLowerCase();
+    if (["completed", "complete", "success"].includes(key)) {
+        return {
+            label: "Completed",
+            bg: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
+            color: "var(--signal-positive-text)",
+        };
+    }
+    if (["error", "failed", "budget_exhausted"].includes(key)) {
+        return {
+            label: "Failed",
+            bg: "color-mix(in srgb, var(--signal-negative) 14%, transparent)",
+            color: "var(--signal-negative-text)",
+        };
+    }
+    if (["canceled", "cancelled", "paused"].includes(key)) {
+        return { label: key === "paused" ? "Paused" : "Stopped", bg: "var(--surface-recessed)", color: "var(--ink-secondary)" };
+    }
+    if (["pending", "queued"].includes(key)) {
+        return { label: "Queued", bg: "var(--surface-recessed)", color: "var(--ink-secondary)" };
+    }
+    // Running / processing / anything unrecognised-but-alive: the accent.
+    return {
+        label: "Running",
+        bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)",
+        color: "var(--signal-live)",
+    };
+}
+
+export default function StatusTag({
+    status,
+    className,
+}: {
+    status: string | null | undefined;
+    className?: string;
+}) {
+    const tone = statusTone(status);
+    return (
+        <span
+            className={cn(
+                "card-shadow inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal leading-none whitespace-nowrap",
+                className,
+            )}
+            style={{ background: tone.bg, color: tone.color }}
+        >
+            {tone.label}
+        </span>
+    );
+}

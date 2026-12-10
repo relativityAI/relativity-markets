@@ -93,9 +93,10 @@ describe("Plugins — one skills table", () => {
     expect(screen.getByText("My Skills")).toBeTruthy();
     expect(screen.getAllByText("Built-in").length).toBeGreaterThan(0);
     expect(screen.getAllByText("Custom").length).toBeGreaterThan(0);
-    // A skill name links straight to that skill's file (?skill=<id>).
-    const nameLinks = [...document.querySelectorAll('a[href*="?skill="]')].map((a) => a.getAttribute("href"));
-    expect(nameLinks).toContain("/plugins/ai-berkshire?skill=dyp-ask");
+    // A skill name opens that skill in place (never a new tab).
+    const nameLinks = [...document.querySelectorAll("a")].map((a) => a.getAttribute("href"));
+    expect(nameLinks).toContain("/workspace/knowledge/ai-berkshire/dyp-ask");
+    expect(document.querySelector('a[href="/workspace/knowledge/ai-berkshire/dyp-ask"]')?.getAttribute("target")).toBeNull();
     // Last updated: manifest date when present, else the row's updated_at day.
     expect(screen.getByText("2026-11-27")).toBeTruthy();
     expect(screen.getByText("2026-11-28")).toBeTruthy();

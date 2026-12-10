@@ -1,8 +1,8 @@
 /**
- * New Run form — the Category select is gone (category is inferred from the
- * picked entity and shown as a badge), the skill bar stays shut until an entity
- * is picked, skills the entity can't run stay in the list disabled behind a
- * caution badge, and the group payload carries the taxonomy key.
+ * New Run form: the skill bar is gone, so one searchable Agent dropdown over
+ * GET /agents carries the pick in its bar (the card's config lives on the
+ * agents page). The run payload carries agent_id (the server derives
+ * skills/tools/prompt from the card); the entity still rides as the symbol.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -35,6 +35,45 @@ const GROUP = {
   constituents: [],
 };
 
+/** The shipped default card — same values services/harness/agents/default-agent.json carries. */
+const DEFAULT_CARD = {
+  id: "default",
+  name: "Default",
+  description: "Relativity's default analyst — evidence-first research reports",
+  category: "equity",
+  icon: "",
+  skills: ["i-have-adhd", "uptrend-analyzer"],
+  llm: "default_llm",
+  system_prompt: "",
+  tools: [
+    "web_search", "web_read", "search", "quote", "quoteSummary", "chart", "historical",
+    "options", "screener", "trendingSymbols", "recommendationsBySymbol", "insights",
+    "fundamentalsTimeSeries", "resolve_group",
+  ],
+  max_rpm: null,
+  max_retry_limit: null,
+  subagents: [],
+  memory: [],
+  allow_code_execution: true,
+  permissions: [],
+  todo_list: false,
+  built_in: true,
+};
+
+const USER_CARD = {
+  ...DEFAULT_CARD,
+  id: "value-investor",
+  name: "Value Investor",
+  description: "deep value",
+  skills: [],
+  llm: "opencode/deepseek-v4.1-flash",
+  tools: ["web_search"],
+  max_rpm: 30,
+  max_retry_limit: 3,
+  allow_code_execution: false,
+  built_in: false,
+};
+
 vi.mock("@/db", () => ({
   API_BASE: "/api",
   TaxonomyService: {
@@ -43,17 +82,12 @@ vi.mock("@/db", () => ({
     sectors: vi.fn(async () => []),
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
+  AgentService: {
+    list: vi.fn(async () => [DEFAULT_CARD, USER_CARD]),
+  },
   PluginService: {
-    list: vi.fn(async () => [
-      { id: "chartist", display_name: "Chartist", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "equity" },
-      { id: "sectoral-rotation", display_name: "Sectoral Rotation", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "industry" },
-      { id: "value", display_name: "Value", description: "", origin: "relativity", verified: 1, skill_count: 1, sources: [], categories: [], agent_category: "industry" },
-    ]),
-    read: vi.fn(async (id: string) => ({
-      id,
-      skills: [{ id: `${id}-skill`, name: `${id} skill`, description: "" }],
-      skill_count: 1,
-    })),
+    list: vi.fn(async () => []),
+    read: vi.fn(async () => ({ skills: [] })),
     mcpSources: vi.fn(async () => ({ servers: [] })),
   },
   AnalysisService: {
@@ -74,9 +108,9 @@ vi.mock("@/components/ui/color-mode", () => ({ useColorMode: () => ({ colorMode:
 
 import Analysis from "@/pages/Analysis";
 
-const renderForm = () =>
+const renderForm = (entry = "/new-run") =>
   render(
-    <MemoryRouter initialEntries={["/new-run"]}>
+    <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/new-run" element={<Analysis />} />
         <Route path="/runs/:id" element={<div />} />
@@ -90,58 +124,64 @@ beforeEach(() => {
 });
 
 describe("new run form", () => {
-  it("has no category select — and no category badge", () => {
+  it("no skill picker: the agent bar defaults to the built-in card", async () => {
     renderForm();
-    expect(screen.queryByTestId("run-category")).not.toBeInTheDocument();
-    // The category badge is gone: the entity itself carries the category.
-    expect(screen.queryByTestId("run-category-badge")).not.toBeInTheDocument();
-    // The skill bar sits closed until an entity gives it a category.
-    expect(screen.getByLabelText("Search skills")).toBeDisabled();
-    expect(screen.getByPlaceholderText("Pick an entity first…")).toBeInTheDocument();
+    expect(screen.queryByTestId("skill-picker")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Search skills")).not.toBeInTheDocument();
+    // The config panel is gone: the card's details live on the agents page.
+    expect(screen.queryByTestId("agent-config")).not.toBeInTheDocument();
+
+    // The closed bar shows the picked card's name.
+    const input = await screen.findByPlaceholderText("Search agents…");
+    expect(input).toHaveValue("Default");
+
+    // More agents opens the agents page in a new tab.
+    const more = screen.getByTestId("more-agents-link");
+    expect(more).toHaveAttribute("href", "/workspace/agents");
+    expect(more).toHaveAttribute("target", "_blank");
   });
 
-  it("preselects a group from ?group= and flips the badge to Industry", async () => {
+  it("picks a card from the searchable dropdown", async () => {
     const user = userEvent.setup();
-    render(
-      <MemoryRouter initialEntries={["/new-run?group=IN:SECTOR:IN08"]}>
-        <Routes>
-          <Route path="/new-run" element={<Analysis />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(await screen.findByText("Information Technology")).toBeInTheDocument();
-    // Every skill stays in the list; the wrong-kind one is disabled, not hidden.
-    await user.click(screen.getByLabelText("Search skills"));
-    expect(await screen.findByTestId("skill-check-sectoral-rotation-skill")).toBeEnabled();
-    expect(screen.getByTestId("skill-check-chartist-skill")).toBeDisabled();
-    expect(screen.getByTestId("skill-unavailable-chartist-skill")).toHaveTextContent(
-      "Not available for this entity",
+    renderForm();
+
+    const input = await screen.findByPlaceholderText("Search agents…");
+    await user.click(input);
+    // In place: the bar becomes the search box, both cards are listed.
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Default/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Value Investor/ })).toBeInTheDocument();
+
+    // Typing filters the list; picking swaps the bar to that card.
+    await user.type(input, "value");
+    expect(screen.queryByRole("option", { name: /Default/ })).not.toBeInTheDocument();
+    await user.click(screen.getByRole("option", { name: /Value Investor/ }));
+    await vi.waitFor(
+      () => {
+        expect(input).toHaveValue("Value Investor");
+        expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+      },
+      { timeout: 3000 },
     );
   });
 
-  it("runs a group with the taxonomy key as the symbol", async () => {
+  it("preselects a group from ?group=", async () => {
+    renderForm("/new-run?group=IN:SECTOR:IN08");
+    expect(await screen.findByText("Information Technology")).toBeInTheDocument();
+  });
+
+  it("runs a group with the taxonomy key as the symbol and the agent's id", async () => {
     const { AnalysisService } = await import("@/db");
     const user = userEvent.setup();
-    render(
-      <MemoryRouter initialEntries={["/new-run?group=IN:SECTOR:IN08"]}>
-        <Routes>
-          <Route path="/new-run" element={<Analysis />} />
-          <Route path="/runs/:id" element={<div />} />
-        </Routes>
-      </MemoryRouter>,
-    );
+    renderForm("/new-run?group=IN:SECTOR:IN08");
 
     await screen.findByText("Information Technology");
-    await user.type(screen.getByPlaceholderText("Search skills…"), "sectoral");
-    const skillBox = await screen.findByTestId("skill-check-sectoral-rotation-skill");
-    await user.click(skillBox);
 
     // Pick the model (required before the run button enables).
     await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
     await user.click(await screen.findByRole("option", { name: /deepseek/i }));
 
-    const runButton = await screen.findByRole("button", { name: /Start run/i });
-    await user.click(runButton);
+    await user.click(await screen.findByRole("button", { name: /Start run/i }));
     await vi.waitFor(() => {
       expect(AnalysisService.runAnalysis).toHaveBeenCalled();
     });
@@ -149,42 +189,9 @@ describe("new run form", () => {
     expect(payload.symbol).toBe("IN:SECTOR:IN08");
     expect(payload.share_name).toBe("Information Technology");
     expect(payload.source).toBe("NSE");
-  });
-
-  it("separate runs: big K label, token warning, and one runAnalysis per skill with its owning plugin", async () => {
-    const { AnalysisService } = await import("@/db");
-    const user = userEvent.setup();
-    render(
-      <MemoryRouter initialEntries={["/new-run?group=IN:SECTOR:IN08"]}>
-        <Routes>
-          <Route path="/new-run" element={<Analysis />} />
-          <Route path="/runs" element={<div />} />
-          <Route path="/runs/:id" element={<div />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    await screen.findByText("Information Technology");
-    await user.click(screen.getByLabelText("Search skills"));
-    await user.click(await screen.findByTestId("skill-check-sectoral-rotation-skill"));
-    // Picking a skill closes the bar — reopen for the second one.
-    await user.click(screen.getByLabelText("Search skills"));
-    await user.click(await screen.findByTestId("skill-check-value-skill"));
-
-    // Pick the model (required before the run button enables).
-    await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
-    await user.click(await screen.findByRole("option", { name: /deepseek/i }));
-
-    // Unchecked: plain label. Checked: the warning shows and the K goes big.
-    expect(screen.getByRole("button", { name: /Start run/i })).toBeInTheDocument();
-    await user.click(screen.getByTestId("separate-runs"));
-    expect(screen.getByText("This will cause more token usage than usual.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: /Start 2 runs/i }));
-
-    await vi.waitFor(() => {
-      expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(2);
-    });
-    const payloads = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls.map((c) => c[0]);
-    expect(payloads.map((p) => p.skills)).toEqual([["sectoral-rotation-skill"], ["value-skill"]]);
-    expect(payloads.map((p) => p.plugin_ids)).toEqual([["sectoral-rotation"], ["value"]]);
+    expect(payload.agent_id).toBe("default");
+    // The card owns the skills/tools — the form no longer sends them.
+    expect(payload.skills).toBeUndefined();
+    expect(payload.plugin_ids).toBeUndefined();
   });
 });

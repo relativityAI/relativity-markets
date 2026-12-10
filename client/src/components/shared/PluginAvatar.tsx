@@ -17,6 +17,8 @@ export interface PluginAvatarProps {
      * decorative and aria-hidden).
      */
     label?: string;
+    /** false = static first state (no SMIL drift). Long lists pass false. */
+    animated?: boolean;
 }
 
 /**
@@ -26,9 +28,9 @@ export interface PluginAvatarProps {
  * it on hover (transform/width only — the chip's box never grows, so nothing
  * around it moves).
  */
-export default function PluginAvatar({ plugin, size = 24, label, className }: PluginAvatarProps) {
+export default function PluginAvatar({ plugin, size = 24, label, className, animated = true }: PluginAvatarProps) {
     const seed = useMemo(() => pluginSeed(plugin), [plugin]);
-    const svg = useMemo(() => pluginAvatarSvg(seed), [seed]);
+    const svg = useMemo(() => pluginAvatarSvg(seed, animated), [seed, animated]);
     const custom = typeof plugin === "object" ? plugin?.avatar?.trim() : "";
     // A dead image URL falls back to the generated mark instead of a broken box.
     const [imgFailed, setImgFailed] = useState(false);

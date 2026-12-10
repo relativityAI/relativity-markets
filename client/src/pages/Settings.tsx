@@ -1,12 +1,11 @@
 import { useState, useEffect, useRef } from "react";
-import {
-    Flex, Box
-} from "@/compat/ui";
+import { useSearchParams } from "react-router-dom";
 import {
     Check, Eye, EyeOff, X, Trash2, Plus, Pencil, ExternalLink,
     Search,
     ChevronsUpDown, ArrowUp, ArrowDown,
     ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
+    KeyRound, Link2, Newspaper,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
@@ -15,8 +14,7 @@ import { toaster } from "@/components/ui/toaster";
 import { SettingsService } from "@/db";
 import { McpPanel } from "./McpPanel";
 import { ModelLogo } from "@/lib/modelLogos";
-import { motion } from "motion/react";
-import { dur, ease } from "@/lib/motion";
+import { PageDesk, DeskPanel, type DeskTab } from "@/components/shared/PageDesk";
 
 // One card per provider. Every provider the backend can actually route a model
 // to is listed here — model_id -> provider is a fixed map server-side, so a
@@ -627,45 +625,42 @@ function ModelProvidersPanel({
     const target = editing ? MODEL_PROVIDERS.find((p) => p.value === editing) : null;
 
     return (
-        <Box
-            as={motion.div}
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: dur.base, ease }}
-            className="py-5 md:py-6"
+        <DeskPanel
+            strip={
+                <>
+                    <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                        <div className="relative w-52 sm:w-60">
+                            <Search
+                                aria-hidden
+                                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                            />
+                            <input
+                                type="search"
+                                placeholder="Search providers…"
+                                aria-label="Search providers"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                data-testid="provider-search"
+                                className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
+                            />
+                        </div>
+                        <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                            {filtered.length} provider{filtered.length === 1 ? "" : "s"}
+                        </span>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={() => setCustomDlg({ open: true, initial: null })}
+                        data-testid="provider-add"
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 font-app-body text-[13px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+                    >
+                        <Plus size={14} /> Add provider
+                    </button>
+                </>
+            }
         >
-            {/* Title on top; search + add on the line below. */}
-            <div className="flex flex-col gap-3">
-                <h2 className="font-app-body shrink-0 text-[17px] leading-none font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
-                    AI Providers
-                </h2>
-                <div className="flex flex-wrap items-center gap-3">
-                    <div className="relative min-w-0 flex-1">
-                    <Search
-                        aria-hidden
-                        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-primary)]"
-                    />
-                    <input
-                        type="search"
-                        placeholder="Search providers..."
-                        aria-label="Search providers"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        className="h-8 w-full max-w-[260px] rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-[family-name:var(--font-body)] text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)]"
-                    />
-                </div>
-                <button
-                    type="button"
-                    onClick={() => setCustomDlg({ open: true, initial: null })}
-                    className="inline-flex h-9 shrink-0 items-center gap-1.5 rounded-[8px] bg-[var(--primary)] px-4 font-app-body text-[13.5px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
-                >
-                    <Plus size={15} /> Add provider
-                </button>
-                </div>
-            </div>
-
             {/* Table */}
-            <div className="mt-3">
+            <div className="pt-1 pb-3">
                 <table className="w-full border-collapse text-[14px]">
                     <thead>
                         <tr>
@@ -755,7 +750,7 @@ function ModelProvidersPanel({
             </div>
 
             {/* Footer — count, rows per page, pagination */}
-            <div className="mt-3 flex flex-wrap items-center justify-between gap-x-6 gap-y-3 text-[13px] text-[var(--ink-tertiary)]">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--hairline)] px-4 py-2.5 text-[13px] text-[var(--ink-tertiary)]">
                 <span className="tabular-nums">
                     {filtered.length} of {rows.length} row(s)
                 </span>
@@ -819,24 +814,19 @@ function ModelProvidersPanel({
                 onSave={onSaveCustom}
                 onDelete={onDeleteCustom}
             />
-        </Box>
+        </DeskPanel>
     );
 }
 
-function GridSkeleton() {
-    return (
-        <Box display="grid" gridTemplateColumns={{ base: "1fr", sm: "repeat(2, 1fr)", xl: "repeat(3, 1fr)" }} gap={5}>
-            {[0, 1, 2, 3, 4, 5].map((i) => (
-                <Box key={i} h="96px">
-                    <Flex gap={3} align="center">
-                        <Box boxSize="34px" borderRadius="2px" bg="var(--surface-recessed)" />
-                        <Box h="13px" w="90px" borderRadius="2px" bg="var(--surface-recessed)" />
-                    </Flex>
-                </Box>
-            ))}
-        </Box>
-    );
-}
+/** Settings' drawers — the same desk the workspace wears. Channels is built
+ *  later: it stays on the rail, greyed, with its own note. */
+const SETTINGS_TABS: DeskTab[] = [
+    { key: "providers", label: "Model Providers", icon: KeyRound, testid: "settings-tab-providers" },
+    { key: "tools", label: "Tools & Integrations", icon: Link2, testid: "settings-tab-tools" },
+    { key: "channels", label: "Channels", icon: Newspaper, disabled: true, note: "Soon", testid: "settings-tab-channels" },
+];
+
+type SettingsTab = "providers" | "tools" | "channels";
 
 export default function Settings() {
     const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
@@ -845,6 +835,17 @@ export default function Settings() {
     const [modelIds, setModelIds] = useState<Record<string, string[]>>({});
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(false);
+    // The active drawer lives in the URL (?tab=) so a re-share lands in the
+    // same one; the rail is the only thing that changes it.
+    const [searchParams, setSearchParams] = useSearchParams();
+    const rawTab = searchParams.get("tab");
+    const tab: SettingsTab = rawTab === "tools" || rawTab === "channels" ? rawTab : "providers";
+    const selectTab = (key: string) => {
+        const next = new URLSearchParams(searchParams);
+        if (key === "providers") next.delete("tab");
+        else next.set("tab", key);
+        setSearchParams(next, { replace: true });
+    };
 
     const loadSettings = () => {
         setLoading(true);
@@ -962,57 +963,73 @@ export default function Settings() {
     };
 
     return (
-        <Box bg="var(--surface-canvas)" minH="100%" className="font-normal">
-            {/* No horizontal padding of its own: the route wrapper's 1.5rem is
-                the navbar's px-6, so the content column lands on the same
-                edges as the nav (every other page does the same). */}
-            <Flex direction="column" gap={6} w="full" py={6}>
-                {/* One column at full layout width: the MCP section (which took
-                    the account rail's place) sits above the keys. */}
-                <Box display="flex" flexDirection="column" gap={6}>
-                        {loading ? (
-                            <GridSkeleton />
-                        ) : (
-                            <>
-                                {loadError && (
-                                    <div role="alert" className="flex flex-wrap items-center gap-3 bg-[var(--surface-recessed)] px-3 py-2.5">
-                                        <span className="font-app-body text-[13px] text-[var(--signal-negative-text)]">
-                                            Couldn't load your settings — the statuses below may be out of date.
-                                        </span>
-                                        <button
-                                            type="button"
-                                            onClick={loadSettings}
-                                            className="font-app-body ml-auto cursor-pointer text-[13px] font-normal text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
-                                        >
-                                            Retry
-                                        </button>
-                                    </div>
-                                )}
-                                {/* Side by side with the key table on desktop: the
-                                    MCP column is fixed-width so the provider
-                                    table keeps its full width. */}
-                                <div className="grid grid-cols-1 items-start gap-6 min-[992px]:grid-cols-2 [&>*]:min-w-0">
-                                    <div className="flex min-w-0 flex-col gap-6">
-                                        <McpPanel prefs={prefs} savePrefs={savePrefs} />
-                                    </div>
+        <PageDesk
+            title="Settings"
+            tabs={SETTINGS_TABS}
+            active={tab}
+            onSelect={selectTab}
+            railLabel="Settings sections"
+            testid="settings-rail"
+        >
+            {loading ? (
+                <DeskPanel>
+                    <div className="space-y-3 px-4 py-4" role="status" aria-label="Loading settings">
+                        {Array.from({ length: 5 }).map((_, i) => (
+                            <div key={i} className="h-9 animate-pulse rounded-[6px] bg-[var(--surface-recessed)]" />
+                        ))}
+                    </div>
+                </DeskPanel>
+            ) : (
+                <>
+                    {loadError && (
+                        <div
+                            role="alert"
+                            className="mb-3 flex flex-wrap items-center gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-4 py-2.5"
+                        >
+                            <span className="font-app-body text-[13px] text-[var(--signal-negative-text)]">
+                                Couldn't load your settings — the statuses below may be out of date.
+                            </span>
+                            <button
+                                type="button"
+                                onClick={loadSettings}
+                                className="font-app-body ml-auto cursor-pointer text-[13px] text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
+                            >
+                                Retry
+                            </button>
+                        </div>
+                    )}
 
-                                    <ModelProvidersPanel
-                                        savedKeys={savedKeys}
-                                        prefs={prefs}
-                                        catalog={catalog}
-                                        modelIds={modelIds}
-                                        onSave={handleSaveKey}
-                                        onRemove={handleRemoveKey}
-                                        onSaveCustom={handleSaveCustom}
-                                        onDeleteCustom={handleDeleteCustom}
-                                    />
-                                </div>
+                    {tab === "providers" && (
+                        <ModelProvidersPanel
+                            savedKeys={savedKeys}
+                            prefs={prefs}
+                            catalog={catalog}
+                            modelIds={modelIds}
+                            onSave={handleSaveKey}
+                            onRemove={handleRemoveKey}
+                            onSaveCustom={handleSaveCustom}
+                            onDeleteCustom={handleDeleteCustom}
+                        />
+                    )}
 
+                    {tab === "tools" && <McpPanel prefs={prefs} savePrefs={savePrefs} />}
 
-                            </>
-                        )}
-                </Box>
-            </Flex>
-        </Box>
+                    {/* Built but not wired: the drawer is on the rail, greyed,
+                        so the shape of what's coming stays visible. */}
+                    {tab === "channels" && (
+                        <DeskPanel heading="Channels">
+                            <div className="flex flex-col items-center justify-center px-5 py-14 text-center">
+                                <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                                    Channels are on their way.
+                                </p>
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                    Email and chat notifications for run verdicts and schedule failures will land here.
+                                </p>
+                            </div>
+                        </DeskPanel>
+                    )}
+                </>
+            )}
+        </PageDesk>
     );
 }

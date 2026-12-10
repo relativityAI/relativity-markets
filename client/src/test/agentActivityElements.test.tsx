@@ -40,7 +40,7 @@ import { render, screen } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import AgentActivity from "../components/shared/AgentActivity";
 import { RunMetadata } from "../pages/AnalysisResult";
-import type { TraceEvent } from "../pages/shared/TracePanel";
+import type { TraceEvent } from "../lib/traceTypes";
 import fixture from "./fixtures/harness-trace.json";
 
 function wrap(ui: ReactElement) {

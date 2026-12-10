@@ -7,6 +7,8 @@ export interface SystemPromptSummary {
   name: string;
   description: string;
   default?: boolean;
+  /** The prompt's markdown body. */
+  body?: string;
 }
 
 export async function listSystemPrompts(): Promise<SystemPromptSummary[]> {

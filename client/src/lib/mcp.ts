@@ -5,9 +5,9 @@ import duckduckgoLogo from "@/assets/duckduckgo.png";
 import jinaLogo from "@/assets/jina.png";
 
 /** Server-name → logo (navbar chips and Settings cards share one map).
- *  `tavily` / `yfinance` are the built-in tools, not MCP servers — the navbar
- *  shows them alongside the probed ones. `duckduckgo` / `jina` are the free
- *  web-search lanes (settings row + new-run form render them directly). */
+ *  `tavily` / `yfinance` / `duckduckgo` are the built-in tools, not MCP
+ *  servers — the navbar shows them alongside the probed ones. `jina` is the
+ *  free web-read lane (settings row + new-run form render it directly). */
 export const MCP_LOGOS: Record<string, string> = {
     tavily: tavilyLogo,
     yfinance: yahooLogo,

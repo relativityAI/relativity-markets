@@ -165,7 +165,9 @@ export default function RunsInsights({
         <section className="flex flex-col gap-5">
             <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-                    <h2 className="text-[22px] leading-tight font-light text-[var(--gh-fg)]">Runs insights</h2>
+                    <h2 className="font-[family-name:var(--font-display)] text-[24px] leading-tight font-normal tracking-tight text-[var(--gh-fg)]">
+                        Runs insights
+                    </h2>
                     {range && <span className="text-[14px] text-[var(--gh-muted)]">{range}</span>}
                 </div>
                 <PeriodMenu value={period} onChange={setPeriod} />
@@ -173,7 +175,7 @@ export default function RunsInsights({
 
             {/* Overview — two count-strips + one summary line, no stat boxes */}
             <div className="flex flex-col gap-3">
-                <h3 className="text-[17px] leading-none font-light text-[var(--gh-fg)]">Overview</h3>
+                <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Overview</h3>
                 {empty ? (
                     <InsightEmpty />
                 ) : (
@@ -186,7 +188,7 @@ export default function RunsInsights({
                             ]}
                             label={
                                 <>
-                                    <span className="text-[16px] font-light text-[var(--gh-fg)]">{total}</span> runs ·{" "}
+                                    <span className="text-[16px] font-normal text-[var(--gh-fg)]">{total}</span> runs ·{" "}
                                     {failed} failed
                                 </>
                             }
@@ -199,7 +201,7 @@ export default function RunsInsights({
                             ]}
                             label={
                                 <>
-                                    <span className="text-[16px] font-light text-[var(--gh-fg)]">
+                                    <span className="text-[16px] font-normal text-[var(--gh-fg)]">
                                         {verdictCounts.good}
                                     </span>{" "}
                                     good · {verdictCounts.caution} fair · {verdictCounts.bad} poor
@@ -208,39 +210,41 @@ export default function RunsInsights({
                         />
                         <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 text-[14px] text-[var(--gh-muted)]">
                             <span>
-                                <span className="text-[16px] font-light text-[var(--gh-fg)]">{total}</span> runs
+                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{total}</span> runs
                             </span>
                             <span>
-                                <span className="text-[16px] font-light text-[var(--gh-fg)]">
+                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">
                                     {medianDur != null ? fmtDur(medianDur) : "—"}
                                 </span>{" "}
                                 median run
                             </span>
                             <span>
-                                <span className="text-[16px] font-light text-[var(--gh-fg)]">
+                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">
                                     {avgScore != null ? String(avgScore) : "—"}
                                 </span>{" "}
                                 avg score
                             </span>
                             <span>
-                                <span className="text-[16px] font-light text-[var(--gh-fg)]">{stockCount}</span> stocks
+                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
                             </span>
                         </p>
                     </div>
                 )}
             </div>
 
-            {/* All insights stacked — same width, one below the other */}
-            <div className="flex flex-col gap-6">
+            {/* The four charts fill the panel's width: two columns at lg —
+                the time chart beside the stocks, the knowledge beside the
+                models. Below lg they stack in reading order. */}
+            <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
                 {/* Runs over time — column chart */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-light text-[var(--gh-fg)]">Runs over time</h3>
+                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Runs over time</h3>
                     {empty ? (
                         <InsightEmpty />
                     ) : (
                         <>
                             <p className="text-[14px] text-[var(--gh-muted)]">
-                                <span className="text-[22px] font-light text-[var(--gh-fg)]">{total}</span> runs ·{" "}
+                                <span className="text-[22px] font-normal text-[var(--gh-fg)]">{total}</span> runs ·{" "}
                                 {failed} failed
                             </p>
                             <ColumnChart
@@ -253,7 +257,7 @@ export default function RunsInsights({
 
                 {/* Top stocks */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-light text-[var(--gh-fg)]">Top stocks</h3>
+                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top stocks</h3>
                     {topStocks.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -277,9 +281,9 @@ export default function RunsInsights({
                     )}
                 </div>
 
-                {/* Top plugins */}
+                {/* Top knowledge */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-light text-[var(--gh-fg)]">Top plugins</h3>
+                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top knowledge</h3>
                     {topPlugins.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -308,7 +312,7 @@ export default function RunsInsights({
 
                 {/* Most used models */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-light text-[var(--gh-fg)]">Most used models</h3>
+                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Most used models</h3>
                     {topModels.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -339,14 +343,14 @@ function PeriodMenu({ value, onChange }: { value: string; onChange: (v: string) 
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
-                    className="inline-flex shrink-0 items-center gap-1.5 text-[14px] font-light text-[var(--gh-fg)] hover:text-[var(--gh-blue)] focus-visible:outline-none"
+                    className="inline-flex shrink-0 items-center gap-1.5 text-[14px] font-normal text-[var(--gh-fg)] hover:text-[var(--gh-blue)] focus-visible:outline-none"
                 >
                     <span className="text-[var(--gh-muted)]">Period:</span> {label}
                     <ChevronDown className="size-3.5 text-[var(--gh-muted)]" aria-hidden />
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[150px]">
-                <DropdownMenuLabel className="text-[13px] font-light text-[var(--gh-muted)]">
+                <DropdownMenuLabel className="text-[13px] font-normal text-[var(--gh-muted)]">
                     Period
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
@@ -365,7 +369,7 @@ function InsightEmpty() {
     return (
         <div className="flex flex-col items-start gap-1 py-3">
             <Activity className="size-5 text-[var(--gh-muted)]" aria-hidden />
-            <p className="text-[15px] font-light text-[var(--gh-fg)]">Not enough data yet.</p>
+            <p className="text-[15px] font-normal text-[var(--gh-fg)]">Not enough data yet.</p>
             <p className="text-[13px] text-[var(--gh-muted)]">Runs in this period will show up here.</p>
         </div>
     );
@@ -399,7 +403,7 @@ function BarLine({ parts, label }: { parts: { name: string; value: number; color
                     ) : null
                 )}
             </svg>
-            <span className="text-[14px] font-light whitespace-nowrap text-[var(--gh-muted)]">{label}</span>
+            <span className="text-[14px] font-normal whitespace-nowrap text-[var(--gh-muted)]">{label}</span>
         </div>
     );
 }
@@ -532,7 +536,7 @@ function TopRow({
                 >
                     {name}
                 </span>
-                <span className="shrink-0 text-[13px] font-light text-[var(--gh-muted)] tabular-nums">{meta}</span>
+                <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">{meta}</span>
             </div>
             <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="mt-1 h-[3px] w-full" aria-hidden="true">
                 <rect width="100" height="4" fill="var(--gh-muted)" fillOpacity="0.25" />
