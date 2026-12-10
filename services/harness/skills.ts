@@ -13,7 +13,7 @@
  * Spec: https://agentskills.io/specification
  */
 
-import { mkdirSync, readdirSync, readFileSync, existsSync, statSync, writeFileSync, rmSync, cpSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, existsSync, statSync, writeFileSync, rmSync, cpSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 // Function-level cycle with agents/skill-paths.ts (it parses via here) —
@@ -339,8 +339,14 @@ function mirrorPriority(c: MirrorCandidate): number {
 export function buildPluginMirror(pluginId: string, src?: string): number {
   const pluginRoot = src ?? join(RELATIVITY_PLUGINS_DIR, pluginId);
   const mirrorRoot = join(PLUGIN_MIRROR_ROOT, pluginId);
-  rmSync(mirrorRoot, { recursive: true, force: true });
-  const skillsDir = join(mirrorRoot, "skills");
+  // Build into a sibling temp dir and swap it in at the end. Rebuilding
+  // straight into mirrorRoot meant two workers cold-starting the same plugin
+  // (vitest forks on a fresh checkout) rmSync'd each other mid-copy — the
+  // loser's writes landed in a directory that had just been deleted, every
+  // candidate threw, and the plugin came back with 0 skills.
+  const tmpRoot = `${mirrorRoot}.tmp-${process.pid}`;
+  rmSync(tmpRoot, { recursive: true, force: true });
+  const skillsDir = join(tmpRoot, "skills");
   let candidates: MirrorCandidate[] = [];
   try {
     if (!statSync(pluginRoot).isDirectory()) return 0;
@@ -374,7 +380,16 @@ export function buildPluginMirror(pluginId: string, src?: string): number {
       console.warn(`[skills] mirror ${pluginId}/${c.slug} failed: ${e?.message || e}`);
     }
   }
-  writeFileSync(join(mirrorRoot, "sources.json"), JSON.stringify(sources, null, 2));
+  writeFileSync(join(tmpRoot, "sources.json"), JSON.stringify(sources, null, 2));
+  // Swap: readers see either the previous complete mirror or this complete
+  // one — never a half-built directory.
+  rmSync(mirrorRoot, { recursive: true, force: true });
+  try {
+    renameSync(tmpRoot, mirrorRoot);
+  } catch {
+    // Another worker won the swap with the same content — keep theirs.
+    rmSync(tmpRoot, { recursive: true, force: true });
+  }
   return seen.size;
 }
 
