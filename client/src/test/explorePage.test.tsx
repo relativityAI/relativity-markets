@@ -1,0 +1,78 @@
+/**
+ * Explore — the opportunities feed: the coming-soon mark up top, six cards
+ * at their real shape (image, headline, standfirst, agent, time), each one a
+ * link to the run that produced it.
+ */
+import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
+
+beforeAll(() => {
+  if (!window.matchMedia) {
+    Object.defineProperty(window, "matchMedia", {
+      writable: true,
+      value: (q: string) => ({
+        matches: false, media: q, onchange: null,
+        addListener: () => {}, removeListener: () => {},
+        addEventListener: () => {}, removeEventListener: () => {},
+        dispatchEvent: () => false,
+      }),
+    });
+  }
+});
+
+const state = vi.hoisted(() => ({ agents: [] as any[] }));
+
+vi.mock("@/db", () => ({
+  API_BASE: "/api",
+  AgentService: { list: vi.fn(async () => state.agents) },
+}));
+
+import Explore from "@/pages/Explore";
+
+function PathProbe() {
+  const loc = useLocation();
+  return <div data-testid="path">{loc.pathname}</div>;
+}
+
+const renderExplore = () =>
+  render(
+    <MemoryRouter initialEntries={["/explore"]}>
+      <Routes>
+        <Route path="/explore" element={<><Explore /><PathProbe /></>} />
+        <Route path="*" element={<PathProbe />} />
+      </Routes>
+    </MemoryRouter>,
+  );
+
+describe("explore page", () => {
+  beforeEach(() => {
+    state.agents = [];
+  });
+
+  it("carries the coming-soon mark over the whole feed", async () => {
+    renderExplore();
+    expect(await screen.findByRole("heading", { name: "Explore" })).toBeTruthy();
+    expect(screen.getByTestId("coming-soon-badge")).toHaveTextContent("Coming soon");
+    expect(screen.getByText("Market opportunities, surfaced daily by your agents.")).toBeTruthy();
+  });
+
+  it("shows six cards, each opening its run", async () => {
+    renderExplore();
+    const cards = await screen.findAllByTestId(/^opportunity-/);
+    expect(cards.length).toBe(6);
+    for (const card of cards) {
+      expect(card.getAttribute("href")).toMatch(/^\/runs\//);
+    }
+  });
+
+  it("names the agent behind each card", async () => {
+    state.agents = [{ id: "a1", name: "Momentum Agent", icon: "" }];
+    const user = (await import("@testing-library/user-event")).default.setup();
+    renderExplore();
+    expect(await screen.findAllByText("Momentum Agent").then((n) => n.length)).toBeGreaterThan(0);
+
+    await user.click(screen.getAllByTestId(/^opportunity-/)[0]);
+    expect(screen.getByTestId("path").textContent).toMatch(/^\/runs\//);
+  });
+});

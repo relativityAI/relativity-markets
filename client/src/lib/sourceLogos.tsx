@@ -150,7 +150,7 @@ function isDarkMono(img: HTMLImageElement): boolean {
     }
 }
 
-export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: number }) {
+export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: string; size?: number; shadow?: boolean }) {
     const sym = String(symbol || "").trim();
     const [failed, setFailed] = useState(false);
     const [monoDark, setMonoDark] = useState(false);
@@ -181,6 +181,7 @@ export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: numb
                     fontSize: Math.max(9, Math.round(size * 0.5)),
                     fontWeight: 600,
                     lineHeight: 1,
+                    boxShadow: shadow ? "var(--shadow-card)" : undefined,
                 }}
             >
                 {sym[0].toUpperCase()}
@@ -201,6 +202,7 @@ export function TickerLogo({ symbol, size = 20 }: { symbol?: string; size?: numb
                 flexShrink: 0,
                 borderRadius: radius,
                 overflow: "hidden",
+                boxShadow: shadow ? "var(--shadow-card)" : undefined,
                 // No plate: the logos are SVGs with their own art — render as-is.
             }}
         >

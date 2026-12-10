@@ -1,95 +1,414 @@
-import { useEffect, useState, type CSSProperties, type ReactNode, type ComponentType } from "react";
+import { useEffect, useState, type ComponentType, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Clock, Play, Earth, LayoutGrid, CalendarDays, ArrowRight, RotateCcwClock } from "lucide-react";
-import { AnalysisService, API_BASE, PluginService, WatchlistService, type CronJobRow, type PluginSummary } from "@/db";
+import { Plus, Newspaper } from "lucide-react";
+import { ClockIcon } from "@/components/icons/clock";
+import { PlayIcon } from "@/components/icons/play";
+import { useIconHover } from "@/components/icons/useIconHover";
+import { AnalysisService, AgentService, API_BASE, PluginService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
 import sp500Logo from "@/assets/indices/s-and-p-500.svg";
 import nasdaq100Logo from "@/assets/indices/nasdaq-100.svg";
 import sensexLogo from "@/assets/indices/bse-sensex.svg";
-import ScheduleCalendar from "@/components/ScheduleCalendar";
 import WatchlistPanel from "@/components/WatchlistPanel";
-import { TickerLogo } from "@/lib/sourceLogos";
+import ComingSoonBadge from "@/components/ComingSoonBadge";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
-import { Tooltip } from "radix-ui";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import AgentIcon from "@/components/shared/AgentIcon";
+import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
+
+/** Shared card shell: the inbox, opportunities, the market overview and
+ *  every watchlist on home. */
+const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
+
+/** Skeleton bar ink — a translucent step of the page ink, so the same
+ *  value reads as a quiet fill on the white card and the dark one alike. */
+const FILL_CLS = "bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)]";
 
 /** Big borderless pill shown under an empty section. */
 function BigGhost({ to, icon: Icon, children }: { to: string; icon: ComponentType<{ size?: number }>; children: ReactNode }) {
     return (
         <Link
             to={to}
-            className="mt-3 flex h-14 w-full items-center justify-center gap-2.5 rounded-[12px] border-0 bg-[var(--surface-raised)] font-app-body text-[15px] font-normal text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
+            className="mt-3 flex h-12 w-full items-center justify-center gap-2.5 rounded-[10px] border-0 bg-[var(--surface-raised)] font-app-body text-[14px] font-normal text-[var(--ink-secondary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
         >
-            <Icon size={18} />
+            <Icon size={16} />
             {children}
         </Link>
     );
 }
 
-/** One left-rail tool: icon button + tooltip opening to its right. Active
- *  tools get the raised chip and full ink; the calendar keeps its live blue
- *  via `color`. `hover:[background-color:…]` (not hover:bg-*) because
- *  index.css kills every hover:bg utility globally. */
-function RailIcon({ icon: Icon, label, tip, active, color, onPress }: {
-    icon: ComponentType<{ size?: number }>;
-    label: string;
-    tip: string;
-    active: boolean;
-    color?: string;
-    onPress: () => void;
-}) {
+/** Compact label for a wall-clock ms: "in 2h" when it points forward,
+ *  "2h ago" back, "now"/"just now" inside the first minute. */
+function fmtWhen(ms: number, future: boolean): string {
+    const diff = Math.abs(ms - Date.now());
+    const mins = Math.floor(diff / 60_000);
+    if (mins < 1) return future ? "now" : "just now";
+    let out: string;
+    if (mins < 60) out = `${mins}m`;
+    else if (mins < 60 * 24) out = `${Math.floor(mins / 60)}h`;
+    else out = `${Math.floor(mins / (60 * 24))}d`;
+    return future ? `in ${out}` : `${out} ago`;
+}
+
+const PASSED = ["success", "complete", "completed", "ok"];
+const FAILED = ["error", "failed", "timeout", "canceled", "cancelled"];
+
+/** The agent a scheduled run rides: the payload's agent card, falling back
+ *  to the built-in Default, then to the raw id spelled out. */
+function agentFor(job: CronJobRow, agents: AgentCardSummary[]): AgentCardSummary | undefined {
+    if (job.payload.kind !== "agentTurn") return undefined;
+    const id = job.payload.agent_id;
+    return agents.find((a) => a.id === id) ?? agents.find((a) => a.id === "default");
+}
+
+/** Scheduled agents as an inbox — one row per recurring run, read like a
+ *  status from a coworker: the agent's mark, its name, a one-line status
+ *  (cadence · last outcome) and the time on the right. Rows sort live
+ *  runs first, then by next run, paused last. */
+function ScheduledAgentsCard({ jobs, agents }: { jobs: CronJobRow[]; agents: AgentCardSummary[] }) {
+    const sorted = [...jobs].sort((a, b) => {
+        const rank = (j: CronJobRow) => (j.state?.runningAtMs != null ? 0 : j.enabled ? 1 : 2);
+        const next = (j: CronJobRow) => j.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER;
+        return rank(a) - rank(b) || next(a) - next(b);
+    });
+
     return (
-        <Tooltip.Provider delayDuration={0}>
-            <Tooltip.Root>
-                <Tooltip.Trigger asChild>
-                    <button
-                        type="button"
-                        onClick={onPress}
-                        aria-pressed={active}
-                        aria-label={label}
-                        className={`flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-[8px] transition-colors ${
-                            active
-                                ? "bg-[var(--surface-raised)] text-[var(--ink-primary)]"
-                                : "text-[var(--ink-tertiary)] hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
-                        }`}
-                        style={color ? { color } : undefined}
-                    >
-                        <Icon size={20} />
-                    </button>
-                </Tooltip.Trigger>
-                <Tooltip.Portal>
-                    <Tooltip.Content
-                        side="right"
-                        sideOffset={6}
-                        style={{
-                            background: "var(--surface-inverse)",
-                            color: "var(--ink-inverse-primary)",
-                            fontSize: "11.5px",
-                            padding: "5px 8px",
-                            borderRadius: 4,
-                            zIndex: 60,
-                        }}
-                    >
-                        {tip}
-                    </Tooltip.Content>
-                </Tooltip.Portal>
-            </Tooltip.Root>
-        </Tooltip.Provider>
+        <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} h-full p-3`}>
+            <div className="flex items-center justify-between px-1">
+                <h2 className="font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">Scheduled agents</h2>
+                <Link
+                    to="/workspace/agents?tab=schedule"
+                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none"
+                >
+                    <Plus size={13} aria-hidden="true" />
+                    Schedule
+                </Link>
+            </div>
+
+            {sorted.length > 0 ? (
+                <ul className="mt-1.5">
+                    {sorted.map((job) => {
+                        const agent = agentFor(job, agents);
+                        const running = job.state?.runningAtMs != null;
+                        const symbol = job.payload.kind === "agentTurn" ? job.payload.symbol : null;
+                        const status = String(job.state?.lastStatus || "").toLowerCase();
+                        const outcome = running
+                            ? "Running now"
+                            : !status
+                                ? "Waiting for the first run"
+                                : PASSED.includes(status)
+                                    ? "Last run passed"
+                                    : FAILED.includes(status)
+                                        ? "Last run failed"
+                                        : `Last run ${job.state.lastStatus}`;
+                        const when = running
+                            ? "now"
+                            : !job.enabled
+                                ? "Paused"
+                                : job.state?.nextRunAtMs != null
+                                    ? fmtWhen(job.state.nextRunAtMs, true)
+                                    : job.state?.lastRunAtMs != null
+                                        ? fmtWhen(job.state.lastRunAtMs, false)
+                                        : "—";
+                        const href = job.state?.lastRunId
+                            ? `/runs/${encodeURIComponent(job.state.lastRunId)}`
+                            : agent
+                                ? `/workspace/agents/${encodeURIComponent(agent.id)}`
+                                : "/workspace/agents?tab=schedule";
+                        const preview = `${outcome} · ${scheduleLabel(job.schedule)}`;
+                        // The time tag reads as a mini card: paused sits quiet
+                        // and recessed, an armed schedule wears the accent,
+                        // a live run the live signal.
+                        const whenTone = !job.enabled
+                            ? { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" }
+                            : running
+                                ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }
+                                : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+
+                        return (
+                            <li
+                                key={job.id}
+                                className="relative flex items-center gap-3 rounded-[8px] px-2 py-2.5 transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            >
+                                <Link
+                                    to={href}
+                                    aria-label={`${!agent?.name || agent.name === "Default" ? "Relativity agent" : agent.name} — ${outcome}`}
+                                    title={job.state?.lastError || preview}
+                                    className="absolute inset-0 rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                />
+                                <AgentIcon name={agent?.name || "Default"} icon={agent?.icon} size={36} />
+                                <span className="flex min-w-0 flex-1 flex-col gap-1">
+                                    <span className="flex min-w-0 items-baseline gap-2">
+                                        <span className="truncate font-app-body text-[13.5px] font-normal text-[var(--ink-primary)]">
+                                            {!agent?.name || agent.name === "Default" ? "Relativity agent" : agent.name}
+                                        </span>
+                                        {symbol && (
+                                            <span className="shrink-0 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                                {symbol}
+                                            </span>
+                                        )}
+                                    </span>
+                                    <span className="flex min-w-0 items-center gap-1.5">
+                                        {running && (
+                                            <span
+                                                aria-hidden="true"
+                                                className="size-[6px] shrink-0 animate-pulse rounded-full"
+                                                style={{ background: "var(--signal-live)" }}
+                                            />
+                                        )}
+                                        <span className="truncate font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                                            {outcome}
+                                            {/* The cadence is the line's live
+                                                part — it wears the accent. */}
+                                            <span className="text-[var(--accent-primary)]">
+                                                {" · "}{scheduleLabel(job.schedule)}
+                                            </span>
+                                        </span>
+                                    </span>
+                                </span>
+                                <span
+                                    className="card-shadow shrink-0 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal tabular-nums"
+                                    style={{ background: whenTone.bg, color: whenTone.color }}
+                                >
+                                    {when}
+                                </span>
+                            </li>
+                        );
+                    })}
+                </ul>
+            ) : (
+                <BigGhost to="/workspace/agents?tab=schedule" icon={ClockIcon}>
+                    Schedule your first agent
+                </BigGhost>
+            )}
+        </section>
     );
 }
 
-/** TradingView heatmap embed (iframe widget). NIFTY50 is in TradingView's
- *  dataset list but the embed silently falls back to SPX500 for it — verified
- *  by rendering SPX500/NIFTY50/NIFTY/SENSEX side by side — so India is SENSEX. */
-const HEATMAP_SOURCES = [
-    { id: "SPX500", label: "S&P 500", symbol: "^GSPC", logo: sp500Logo },
-    { id: "NASDAQ100", label: "Nasdaq 100", symbol: "^NDX", logo: nasdaq100Logo },
-    { id: "SENSEX", label: "Sensex", symbol: "^BSESN", logo: sensexLogo },
-] as const;
+/** Opportunities — a news carousel that hasn't launched. The header carries
+ *  the "Coming soon" mark; the body sketches the cards that will live here
+ *  (thumbnail + two lines, widths varied so it reads as headlines), so the
+ *  shape of the feature is visible without faking content. */
+function OpportunitiesCard() {
+    const rows = [
+        { w: "72%", s: "42%" },
+        { w: "58%", s: "34%" },
+        { w: "66%", s: "50%" },
+    ];
+    return (
+        <section aria-label="Opportunities" data-testid="opportunities" className={`${CARD_CLS} h-full p-3`}>
+            <div className="flex items-center justify-between px-1">
+                <h2 className="flex items-center gap-1.5 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                    <Newspaper size={14} aria-hidden="true" />
+                    Opportunities
+                </h2>
+                <ComingSoonBadge />
+            </div>
+            <div className="mt-3 flex flex-col gap-3.5 px-1 pb-2">
+                {rows.map((r, i) => (
+                    <div key={i} className="flex items-center gap-3" aria-hidden="true">
+                        <span className={`size-9 shrink-0 rounded-[6px] ${FILL_CLS}`} />
+                        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+                            <span className={`h-2 rounded-full ${FILL_CLS}`} style={{ width: r.w }} />
+                            <span className={`h-2 rounded-full ${FILL_CLS}`} style={{ width: r.s }} />
+                        </span>
+                    </div>
+                ))}
+            </div>
+            <p className="mt-1 px-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                Market opportunities, surfaced daily by your agents.
+            </p>
+        </section>
+    );
+}
 
-const HEATMAP_KEY = "relativity.heatmapSource";
+/** The home section switch, above the watchlist. Portfolios has no feature
+ *  behind it yet, so it renders disabled: visible, honest, inert. */
+function SectionToggle() {
+    return (
+        <div
+            role="group"
+            aria-label="Home sections"
+            className="inline-flex w-fit items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
+        >
+            <button
+                type="button"
+                aria-pressed="true"
+                className="h-7 cursor-pointer rounded-full bg-[var(--surface-floating)] px-3.5 font-app-body text-[12.5px] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+            >
+                Watchlist
+            </button>
+            <button
+                type="button"
+                disabled
+                aria-disabled="true"
+                title="Portfolios — coming soon"
+                className="h-7 cursor-not-allowed rounded-full px-3.5 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)] opacity-60"
+            >
+                Portfolios
+            </button>
+        </div>
+    );
+}
 
-/** Market overview's built-in tab toggle: the same indices the heatmap
- *  offers, plus the large caps the watchlist tracks. */
+/** The market overview's region switch — the same two markets the rest of
+ *  the app covers, each with its flag. The track is the recessed ink so the
+ *  selected side reads against the card it sits on. */
+function RegionToggle({ region, onRegion }: { region: "us" | "in"; onRegion: (r: "us" | "in") => void }) {
+    return (
+        <div
+            role="group"
+            aria-label="Market region"
+            className="inline-flex items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
+        >
+            {(["us", "in"] as const).map((r) => (
+                <button
+                    key={r}
+                    type="button"
+                    aria-pressed={region === r}
+                    onClick={() => onRegion(r)}
+                    className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-[11px] transition-colors ${
+                        region === r
+                            ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
+                    }`}
+                >
+                    <FlagLogo source={r === "in" ? "NSE" : "SEC"} size={13} />
+                    {REGIONS[r].label}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+/** Indices per region — the same two markets the run sources cover. */
+const REGIONS: Record<"us" | "in", { label: string; indices: { symbol: string; name: string; logo?: string }[] }> = {
+    us: {
+        label: "US",
+        indices: [
+            { symbol: "^GSPC", name: "S&P 500", logo: sp500Logo },
+            { symbol: "^NDX", name: "Nasdaq 100", logo: nasdaq100Logo },
+            { symbol: "^DJI", name: "Dow Jones" },
+        ],
+    },
+    in: {
+        label: "India",
+        indices: [
+            { symbol: "^BSESN", name: "Sensex", logo: sensexLogo },
+            { symbol: "^NSEI", name: "Nifty 50" },
+        ],
+    },
+};
+
+type IndexQuote = { last: number | null; pct: number | null };
+
+/** One intraday fetch per index (server caches 60s) — the tile's Last and
+ *  day change read the same closes, so they never drift. */
+function useIndexQuotes(region: "us" | "in"): Record<string, IndexQuote> {
+    const [map, setMap] = useState<Record<string, IndexQuote>>({});
+    const symbols = REGIONS[region].indices.map((i) => i.symbol).join(",");
+
+    useEffect(() => {
+        let alive = true;
+        Promise.all(
+            symbols.split(",").map((symbol) =>
+                fetch(`${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m`, { cache: "no-store" })
+                    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+                    .then((d: { closes?: number[]; previous_close?: number | null }) => {
+                        const closes: number[] = d.closes || [];
+                        if (closes.length < 2) return [symbol, null] as const;
+                        const last = closes[closes.length - 1];
+                        const prev = typeof d.previous_close === "number" ? d.previous_close : null;
+                        const pct = prev ? ((last - prev) / prev) * 100 : null;
+                        return [symbol, { last, pct }] as const;
+                    })
+                    .catch(() => [symbol, null] as const),
+            ),
+        ).then((entries) => {
+            if (!alive) return;
+            const out: Record<string, IndexQuote> = {};
+            for (const [symbol, q] of entries) if (q) out[symbol] = q;
+            setMap(out);
+        });
+        return () => { alive = false; };
+    }, [symbols]);
+
+    return map;
+}
+
+/** Market overview — the image's card: a region switch and one tile per
+ *  index (logo, name, last, day change). The region is owned by the page
+ *  so the TradingView widgets below follow it. */
+function MarketOverviewCard({ region, onRegion }: { region: "us" | "in"; onRegion: (r: "us" | "in") => void }) {
+    const quotes = useIndexQuotes(region);
+    const indices = REGIONS[region].indices;
+
+    return (
+        <section aria-label="Market overview" data-testid="market-overview" className={`${CARD_CLS} p-3`}>
+            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <h2 className="font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">Market overview</h2>
+                <RegionToggle region={region} onRegion={onRegion} />
+            </div>
+            <div className={`mt-2.5 grid gap-2.5 ${region === "in" ? "sm:grid-cols-[repeat(2,minmax(0,1fr))]" : "sm:grid-cols-[repeat(3,minmax(0,1fr))]"}`}>
+                {indices.map((idx) => {
+                    const q = quotes[idx.symbol];
+                    const pct = q?.pct;
+                    return (
+                        <div key={idx.symbol} className="flex min-w-0 items-center gap-2 rounded-[8px] bg-[var(--surface-recessed)] p-2.5">
+                            {idx.logo ? (
+                                <img src={idx.logo} alt="" aria-hidden="true" className="size-6 shrink-0 rounded-full object-contain" />
+                            ) : (
+                                <TickerLogo symbol={idx.symbol} size={24} />
+                            )}
+                            <div className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
+                                <span className="truncate font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">{idx.name}</span>
+                                <span className="truncate whitespace-nowrap font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
+                                    {/* Five-figure indices drop the decimals so the value never truncates */}
+                                    {q?.last != null ? q.last.toLocaleString(undefined, { maximumFractionDigits: q.last >= 10000 ? 0 : 2 }) : "—"}
+                                </span>
+                            </div>
+                            <span
+                                className="w-12 shrink-0 text-right font-app-body text-[11.5px] font-normal tabular-nums"
+                                style={{ color: pct == null ? "var(--ink-tertiary)" : pct >= 0 ? "var(--signal-up)" : "var(--signal-down)" }}
+                            >
+                                {pct != null ? `${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(2)}%` : "—"}
+                            </span>
+                        </div>
+                    );
+                })}
+            </div>
+        </section>
+    );
+}
+
+/** One TradingView embed in a card shell: the heatmap, the market overview
+ *  and the stock screener, side by side. The script re-injects on theme
+ *  change (TvWidget handles that); the height lives on the wrapper because
+ *  the embed overwrites its own container with height:100%. */
+function WidgetCard({ name, config, testId }: { name: string; config: Record<string, unknown>; testId: string }) {
+    return (
+        <div className={`${CARD_CLS} h-[360px] overflow-hidden p-1.5`} data-testid={testId}>
+            <TvWidget
+                src={EMBED(name)}
+                config={config}
+                className="h-full w-full"
+            />
+        </div>
+    );
+}
+
+const HEATMAP_CONFIG = {
+    exchanges: [],
+    dataSource: "SPX500",
+    grouping: "sector",
+    blockSize: "market_cap_basic",
+    blockColor: "change",
+    symbolUrl: "",
+    hasTopBar: false,
+    isDataSetEnabled: false,
+    isZoomEnabled: true,
+    hasSymbolTooltip: true,
+    isMonoSize: false,
+};
+
 const OVERVIEW_TABS = [
     {
         title: "Indices",
@@ -113,180 +432,48 @@ const OVERVIEW_TABS = [
     },
 ];
 
-/** Market widget in one of the rail's two views. The view toggle lives in
- *  the left tool rail; this panel carries the per-widget controls (the
- *  heatmap's index chips + day-change badges) and the embed itself. */
-function MarketPanel({ view }: { view: string }) {
-    const [source, setSource] = useState<string>(() => {
-        const saved = localStorage.getItem(HEATMAP_KEY);
-        return HEATMAP_SOURCES.some((s) => s.id === saved) ? String(saved) : HEATMAP_SOURCES[0].id;
-    });
-    const [changes, setChanges] = useState<Record<string, number | null>>({});
+const SCREENER_CONFIG = {
+    defaultColumn: "overview",
+    defaultScreen: "most_capitalized",
+    showToolbar: false,
+};
 
-    // Source choice survives a reload.
-    useEffect(() => { localStorage.setItem(HEATMAP_KEY, source); }, [source]);
-
-    // Day change per index: last intraday close vs the feed's previous close.
-    useEffect(() => {
-        let alive = true;
-        Promise.all(
-            HEATMAP_SOURCES.map((s) =>
-                fetch(`${API_BASE}/market/chart/${encodeURIComponent(s.symbol)}?range=1d&interval=5m`, { cache: "no-store" })
-                    .then((r) => (r.ok ? r.json() : null))
-                    .catch(() => null)
-                    .then((d: { closes?: number[]; previous_close?: number | null } | null) => {
-                        const last = d?.closes?.[d.closes.length - 1];
-                        const prev = d?.previous_close;
-                        return [s.id, typeof last === "number" && prev ? ((last - prev) / prev) * 100 : null] as const;
-                    }),
-            ),
-        ).then((rows) => { if (alive) setChanges(Object.fromEntries(rows)); });
-        return () => { alive = false; };
-    }, []);
-
-    return (
-        <section>
-            {/* No pill: the shadcn default (bg-muted / border / p-1) is
-                overridden so the buttons sit on the canvas, and the selected
-                chip uses the watchlist's own bg-console-surface. */}
-            {view === "heatmap" && (
-                <Tooltip.Provider delayDuration={0}>
-                    <ToggleGroup
-                        type="single"
-                        value={source}
-                        onValueChange={(v) => { if (v) setSource(v); }}
-                        aria-label="Heatmap index"
-                        className="mt-3 flex h-auto justify-start gap-4 border-0 bg-transparent p-0"
-                    >
-                        {HEATMAP_SOURCES.map((s) => {
-                            const ch = changes[s.id];
-                            return (
-                                <Tooltip.Root key={s.id}>
-                                    <Tooltip.Trigger asChild>
-                                        <ToggleGroupItem
-                                            value={s.id}
-                                            // Base shadcn gives every item flex-1 (full-width,
-                                            // content centred); the rail needs content-width,
-                                            // left-packed chips — inline style beats the cascade.
-                                            style={{ flex: "0 0 auto" }}
-                                            aria-label={ch == null ? s.label : `${s.label}, day change ${ch >= 0 ? "plus" : "minus"} ${Math.abs(ch).toFixed(1)} percent`}
-                                            className="w-[34px] flex-col items-center gap-1 rounded-[8px] border-0 bg-transparent px-0 py-1 font-app-body font-normal text-console-ink-3 transition-colors hover:bg-transparent hover:text-console-ink data-[state=on]:bg-transparent data-[state=on]:text-console-ink data-[state=on]:shadow-none"
-                                        >
-                                            <img src={s.logo} alt="" aria-hidden="true" className="size-[26px] shrink-0 rounded-full" />
-                                            <span
-                                                className="font-app-tabular text-[10px] leading-none"
-                                                style={{ color: ch == null ? undefined : ch >= 0 ? "var(--signal-positive-text)" : "var(--signal-negative-text)" }}
-                                            >
-                                                {ch == null ? "—" : `${ch >= 0 ? "+" : "−"}${Math.abs(ch).toFixed(1)}%`}
-                                            </span>
-                                        </ToggleGroupItem>
-                                    </Tooltip.Trigger>
-                                    <Tooltip.Portal>
-                                        <Tooltip.Content
-                                            sideOffset={6}
-                                            style={{
-                                                background: "var(--surface-inverse)",
-                                                color: "var(--ink-inverse-primary)",
-                                                fontSize: "11.5px",
-                                                padding: "5px 8px",
-                                                borderRadius: 4,
-                                                zIndex: 60,
-                                            }}
-                                        >
-                                            {s.label}
-                                        </Tooltip.Content>
-                                    </Tooltip.Portal>
-                                </Tooltip.Root>
-                            );
-                        })}
-                    </ToggleGroup>
-                </Tooltip.Provider>
-            )}
-            {/* Portrait on purpose: the widget's treemap packs sector groups
-                along the short edge, so a tall box keeps it to ~2 sectors
-                wide instead of 8 unreadable slivers. Height lives on the
-                WRAPPER — the embed script overwrites its own container with
-                inline height:100%, which would otherwise resolve to auto. */}
-            <div className={`h-[600px] w-full overflow-hidden rounded-xl border border-[var(--hairline)] bg-[var(--surface-canvas)] ${view === "heatmap" ? "mt-3" : ""}`}>
-                {view === "heatmap" ? (
-                    <TvWidget
-                        src={EMBED("stock-heatmap")}
-                        config={{
-                            exchanges: [],
-                            dataSource: source,
-                            grouping: "sector",
-                            blockSize: "market_cap_basic",
-                            blockColor: "change",
-                            symbolUrl: "",
-                            hasTopBar: false,
-                            isDataSetEnabled: false,
-                            isZoomEnabled: true,
-                            hasSymbolTooltip: true,
-                            isMonoSize: false,
-                        }}
-                        className="h-full w-full"
-                    />
-                ) : (
-                    <TvWidget
-                        src={EMBED("market-overview")}
-                        config={{
-                            showChart: true,
-                            dateRange: "12M",
-                            showSymbolLogo: true,
-                            showFloatingTooltip: false,
-                            largeChartUrl: "",
-                            tabs: OVERVIEW_TABS,
-                        }}
-                        className="h-full w-full"
-                    />
-                )}
-            </div>
-        </section>
-    );
-}
-
-/** Shared card shell: the composer and every watchlist on the home rail. */
-const CARD_CLS = "rounded-[8px] bg-[var(--surface-floating)]";
-
-/** Homepage card order for the watchlists — a local layout preference, so it
- *  lives in localStorage rather than a column on the row. Unknown/new ids
- *  fall to the end in their fetched order (sort is stable). */
-const WL_ORDER_KEY = "rel.home.watchlist-order";
-function applyWatchlistOrder<T extends { id: string }>(list: T[]): T[] {
-    let order: unknown = null;
-    try { order = JSON.parse(localStorage.getItem(WL_ORDER_KEY) || "null"); } catch { /* corrupt → fetched order */ }
-    const ids = Array.isArray(order) ? order.filter((x): x is string => typeof x === "string") : [];
-    const pos = new Map(ids.map((id, i) => [id, i]));
-    return [...list].sort((a, b) => (pos.get(a.id) ?? ids.length) - (pos.get(b.id) ?? ids.length));
-}
+/** India's tabs for the market-overview embed — the same shape as the US
+ *  ones (the region switch swaps the whole config, and the embed re-injects). */
+const OVERVIEW_TABS_IN = [
+    {
+        title: "Indices",
+        symbols: [
+            { s: "BSE:SENSEX", d: "Sensex" },
+            { s: "NSE:NIFTY", d: "Nifty 50" },
+            { s: "NSE:BANKNIFTY", d: "Bank Nifty" },
+        ],
+    },
+    {
+        title: "Stocks",
+        symbols: [
+            { s: "NSE:RELIANCE", d: "Reliance" },
+            { s: "NSE:TCS", d: "TCS" },
+            { s: "NSE:HDFCBANK", d: "HDFC Bank" },
+            { s: "NSE:INFY", d: "Infosys" },
+            { s: "NSE:SBIN", d: "SBI" },
+        ],
+    },
+];
 
 export default function HomePage() {
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
     const [runs, setRuns] = useState<any[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
-    const [watchlists, setWatchlists] = useState<{ id: string }[]>([]);
-    // Left tool rail: three SELECTIONS — heatmap, overview, calendar — that
-    // share ONE panel track next to the rail (market and calendar are two
-    // views of the same track, like heatmap and overview), so at most one
-    // shows at a time and every open animates identically: the track grows
-    // in place. Panels always start closed on a fresh land/refresh. Pressing
-    // the active icon again collapses everything.
-    const [activePanel, setActivePanel] = useState<"heatmap" | "overview" | "calendar" | null>(null);
+    const [agents, setAgents] = useState<AgentCardSummary[]>([]);
+    // Market region — the overview's tiles AND the three TradingView
+    // widgets below it all read from this one switch.
+    const [region, setRegion] = useState<"us" | "in">("us");
+    // The CTAs' icons are the animated kind — hovering the pill plays the
+    // glyph (the clock winds, the play triangle nudges into its frame).
+    const scheduleHover = useIconHover();
+    const runHover = useIconHover();
     const navigate = useNavigate();
-
-    // Rail press: select that panel (closing whichever was open) — or, when
-    // it is already the open one, collapse the whole panel area.
-    const pressTool = (id: "heatmap" | "overview" | "calendar") =>
-        setActivePanel((cur) => (cur === id ? null : id));
-
-    // Latest runs — the three most recent run symbols (the cluster the navbar
-    // used to carry), now a card beside the run composer. Same sort/filter
-    // the navbar used: newest first, only runs that have a symbol.
-    const latestRuns = runs
-        .filter((r) => r?.symbol)
-        .sort((a, b) => +new Date(b.created_at || 0) - +new Date(a.created_at || 0))
-        .slice(0, 3)
-        .map((r) => ({ id: String(r.id || r.analysis_id || ""), symbol: String(r.symbol) }));
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
     useEffect(() => {
@@ -300,204 +487,116 @@ export default function HomePage() {
         return () => window.removeEventListener("keydown", onKey);
     }, [navigate]);
 
+    // The watchlist panel fetches its own lists; home feeds it the runs and
+    // knowledge it reads verdicts and agent names from.
     useEffect(() => {
         Promise.allSettled([
             AnalysisService.listCronJobs(),
             AnalysisService.listAnalyses(),
             PluginService.list(),
-            WatchlistService.list(),
-        ]).then(([s, r, a, w]) => {
+            AgentService.list(),
+        ]).then(([s, r, a, g]) => {
             if (s.status === "fulfilled" && Array.isArray(s.value)) setJobs(s.value);
             if (r.status === "fulfilled" && Array.isArray(r.value)) setRuns(r.value);
             if (a.status === "fulfilled" && Array.isArray(a.value)) setPlugins(a.value);
-            if (w.status === "fulfilled" && Array.isArray(w.value)) setWatchlists(applyWatchlistOrder(w.value));
+            if (g.status === "fulfilled" && Array.isArray(g.value)) setAgents(g.value);
         });
     }, []);
 
-    // ↑/↓ on a card swaps it with its neighbour and remembers the order.
-    const moveWatchlist = (i: number, dir: -1 | 1) =>
-        setWatchlists((prev) => {
-            const j = i + dir;
-            if (j < 0 || j >= prev.length) return prev;
-            const next = [...prev];
-            [next[i], next[j]] = [next[j], next[i]];
-            try { localStorage.setItem(WL_ORDER_KEY, JSON.stringify(next.map((w) => w.id))); } catch { /* private mode */ }
-            return next;
-        });
-
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-            <div>
-                {/* Action row — Scheduled / Single / Latest runs, one card
-                    each, equal height, full layout width ABOVE the rail +
-                    panel + watchlist. Pinned like the rail: it holds at the
-                    top of the scroller while the page scrolls, opaque so the
-                    panels slide under it; the sticky rail/panels sit at
-                    top-20 to clear its pinned height. The old Start-a-run
-                    card is gone — these two cards cover it, and N still
-                    jumps to /new-run. */}
-                <div className="sticky top-0 z-30 bg-[var(--surface-canvas)] pb-3 pt-3">
-                    <div className="flex flex-wrap items-stretch gap-4">
-                        {/* Hover fill via arbitrary property, not hover:bg-* —
-                            index.css has a global [class*="hover:bg"] { background:
-                            transparent !important } that kills every hover:bg
-                            utility (that's why the highlight "disappeared"). */}
-                        {/* Scheduled carries the caution tint — recurring runs
-                            are the point; Single gets the live blue the old
-                            play chip had. */}
+            <div className="pb-12 pt-2">
+                {/* The image's grid: two content columns over the market row,
+                    the watchlist column beside all of it. Row 1 carries the
+                    run actions and the section toggle, each left-aligned to
+                    the columns they introduce. */}
+                <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,28rem)] lg:gap-y-5">
+                    {/* Run actions — left-aligned to the columns below, as
+                        in the reference. Hover via the arbitrary property:
+                        the global kill-switch strips every hover:bg utility. */}
+                    <div className="flex items-center justify-start gap-2.5 lg:col-span-2">
                         <Link
-                            to="/new-run?mode=alert"
-                            className="flex h-16 min-w-0 flex-[1_1_220px] cursor-pointer items-center justify-center gap-2.5 rounded-[8px] bg-[color-mix(in_srgb,var(--signal-caution)_26%,transparent)] px-4 text-[16px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            to="/workspace/agents?tab=schedule"
+                            onMouseEnter={scheduleHover.onMouseEnter}
+                            onMouseLeave={scheduleHover.onMouseLeave}
+                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
                         >
-                            <Clock size={20} style={{ color: "var(--signal-caution)" }} /> Schedule a run
+                            <ClockIcon ref={scheduleHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            Schedule agent
                         </Link>
                         <Link
                             to="/new-run"
-                            className="flex h-16 min-w-0 flex-[1_1_220px] cursor-pointer items-center justify-center gap-2.5 rounded-[8px] bg-[color-mix(in_srgb,var(--signal-live)_26%,transparent)] px-4 text-[16px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            onMouseEnter={runHover.onMouseEnter}
+                            onMouseLeave={runHover.onMouseLeave}
+                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
                         >
-                            <Play size={20} style={{ color: "var(--signal-live)" }} /> New run
-                        </Link>
-
-                        {/* Latest runs — a history icon plus the three most
-                            recent symbols as an overlapping tile stack,
-                            newest rightmost and on top. Resting = collapsed;
-                            hovering the card fans the tiles apart a little,
-                            navbar data-source style. One link to /runs. */}
-                        {latestRuns.length > 0 && (
-                            <Link
-                                to="/runs"
-                                aria-label="Latest runs"
-                                className={`${CARD_CLS} group/runs relative flex h-16 shrink-0 cursor-pointer items-center gap-4 px-4 transition-colors hover:[background-color:var(--surface-raised-hover)]`}
+                            <PlayIcon ref={runHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            Run agent
+                            <kbd
+                                aria-hidden="true"
+                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none md:block"
+                                style={{ background: "color-mix(in srgb, var(--accent-ink) 16%, transparent)" }}
                             >
-                                <RotateCcwClock size={24} aria-hidden="true" style={{ color: "var(--ink-primary)" }} />
-                                <span className="flex items-center">
-                                    {[...latestRuns].reverse().map((r, i) => (
-                                        <span
-                                            key={r.id || i}
-                                            className={`relative flex shrink-0 transition-transform duration-300 ease-in-out delay-150 will-change-transform group-hover/runs:delay-0 group-hover/runs:[transform:translateX(calc((var(--i)_-_1)_*_12px))] ${i > 0 ? "-ml-2" : ""}`}
-                                            style={{ "--i": i } as CSSProperties}
-                                        >
-                                            <TickerLogo symbol={r.symbol} size={40} />
-                                        </span>
-                                    ))}
-                                </span>
-                                <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)]">
-                                    <ArrowRight size={14} aria-hidden="true" />
-                                </span>
-                                {/* Quick popup on hover/focus — same treatment as
-                                    the navbar's data-source chips: floats below,
-                                    Inter regular. */}
-                                <span className="pointer-events-none invisible absolute left-1/2 top-full z-40 mt-1.5 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-canvas)] px-2 py-1 font-[family-name:var(--font-body)] text-xs font-normal text-[var(--ink-primary)] opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-all duration-150 group-hover/runs:delay-150 group-hover/runs:visible group-hover/runs:opacity-100 group-focus-within/runs:visible group-focus-within/runs:opacity-100 group-focus-within/runs:delay-0 group-active/runs:visible group-active/runs:opacity-100">
-                                    Latest runs
-                                </span>
-                            </Link>
-                        )}
+                                N
+                            </kbd>
+                        </Link>
                     </div>
-                </div>
 
-                {/* Left tool rail + the panel track + the watchlist column.
-                    The rail is always visible (60px track: 36px icon + gap);
-                    all three selections SHARE one panel track, so exactly one
-                    of them can be open — the track animates in place (0fr →
-                    2fr or 3fr) and the freed width flows to the watchlist
-                    column. Panels space themselves with lg:pr-6 instead of a
-                    column gap so a closed panel leaves no dead gap behind.
-                    Below lg everything stacks in reading order. */}
-                <div
-                    className={`grid items-start gap-y-10 transition-[grid-template-columns] duration-500 ease-out ${
-                        activePanel === null
-                            ? "lg:grid-cols-[60px_minmax(0,0fr)_minmax(0,5fr)]"
-                            : activePanel === "calendar"
-                                ? "lg:grid-cols-[60px_minmax(0,3fr)_minmax(0,5fr)]"
-                                : "lg:grid-cols-[60px_minmax(0,2fr)_minmax(0,5fr)]"
-                    }`}
-                >
-                    {/* Tool rail — heatmap / overview / calendar, one icon
-                        each, vertical from lg up. Sticky: it holds below the
-                        pinned action row while the panels and the watchlist
-                        column scroll. Explicit
-                        col/row start: a display:none panel must never let
-                        the other tracks slide over. */}
-                    <div role="group" aria-label="Panels" className="order-1 pb-12 lg:col-start-1 lg:row-start-1 lg:sticky lg:top-24 lg:pr-6">
-                        {/* Slight card-tinted strip behind the rail icons —
-                            the same surface the run cards use. */}
-                        <div className={`${CARD_CLS} flex w-fit gap-1.5 p-1 lg:flex-col`}>
-                        <RailIcon
-                            icon={Earth}
-                            label="Heatmap"
-                            tip={activePanel === "heatmap" ? "Hide heatmap" : "Heatmap"}
-                            active={activePanel === "heatmap"}
-                            onPress={() => pressTool("heatmap")}
-                        />
-                        <RailIcon
-                            icon={LayoutGrid}
-                            label="Market overview"
-                            tip={activePanel === "overview" ? "Hide overview" : "Market overview"}
-                            active={activePanel === "overview"}
-                            onPress={() => pressTool("overview")}
-                        />
-                        <RailIcon
-                            icon={CalendarDays}
-                            label="Schedule calendar"
-                            tip={activePanel === "calendar" ? "Collapse calendar" : "Expand calendar"}
-                            active={activePanel === "calendar"}
-                            color="var(--signal-live)"
-                            onPress={() => pressTool("calendar")}
-                        />
+                    {/* Section toggle — left-aligned over the watchlist column */}
+                    <div className="flex justify-start">
+                        <SectionToggle />
+                    </div>
+
+                    {/* Scheduled agents — the inbox */}
+                    <div className="min-w-0 lg:col-start-1 lg:row-start-2">
+                        <ScheduledAgentsCard jobs={jobs} agents={agents} />
+                    </div>
+
+                    {/* Opportunities — beside the inbox */}
+                    <div className="min-w-0 lg:col-start-2 lg:row-start-2">
+                        <OpportunitiesCard />
+                    </div>
+
+                    {/* Watchlist — one list at a time (the switcher by the
+                        name picks which), beside everything, spanning down. */}
+                    <div className="flex min-w-0 flex-col lg:col-start-3 lg:row-span-3 lg:row-start-2">
+                        <div className={`${CARD_CLS} flex-1 p-3 [&>section]:pb-0`}>
+                            <WatchlistPanel runs={runs} plugins={plugins} />
                         </div>
                     </div>
 
-                    {/* Market panel — the heatmap or the overview, whichever
-                        the rail has selected. Shares the panel track with the
-                        calendar (one of the two is display:none, so they
-                        stack in the same cell); display:none (not unmount)
-                        keeps the embeds' state for the next open. Sticky:
-                        it holds below the pinned action row (lg+). */}
-                    <div className={`order-2 min-w-0 pb-12 lg:col-start-2 lg:row-start-1 lg:sticky lg:top-24 lg:pr-6 ${activePanel === "heatmap" || activePanel === "overview" ? "" : "hidden"}`}>
-                        <MarketPanel view={activePanel === "overview" ? "overview" : "heatmap"} />
+                    {/* Market overview — under the two boxes */}
+                    <div className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-start-3">
+                        <MarketOverviewCard region={region} onRegion={setRegion} />
                     </div>
 
-                    {/* The watchlists — the column the collapsed panel's
-                        width flows into. */}
-                    <div className="order-3 flex min-w-0 flex-col gap-4 pb-12 lg:col-start-3 lg:row-start-1">
-                        {/* Watchlist — every list in its own card, one below the other.
-                            The panel's own pb-12 is page spacing, useless inside a card.
-                            ↑/↓ (in the panel's icon row) reorder the cards; the
-                            first/last card disables its dead direction. */}
-                        {(watchlists.length ? watchlists.map((w) => w.id) : [undefined]).map((id, i) => (
-                            <div key={id ?? i} className={`${CARD_CLS} p-3 [&>section]:pb-0`}>
-                                <WatchlistPanel
-                                    listId={id}
-                                    runs={runs}
-                                    plugins={plugins}
-                                    reorder={
-                                        id
-                                            ? {
-                                                up: i > 0,
-                                                down: i < watchlists.length - 1,
-                                                onMove: (dir) => moveWatchlist(i, dir),
-                                            }
-                                            : undefined
-                                    }
-                                />
-                            </div>
-                        ))}
-                    </div>
-
-                    {/* Schedule calendar — the rail's third tool, the second
-                        view of the shared panel track (same cell as the
-                        market; one of them is display:none). Sticky and
-                        height-capped with its own scrollbar: the month view
-                        runs past the fold, so the panel scrolls the last few
-                        weeks instead of dragging the sticky panel out of
-                        reach. */}
-                    <div className={`order-4 min-w-0 pb-12 lg:col-start-2 lg:row-start-1 lg:sticky lg:top-24 lg:pr-6 ${activePanel === "calendar" ? "" : "hidden"}`}>
-                        <section className="min-w-0 lg:max-h-[calc(100vh-9rem)] lg:overflow-y-auto">
-                            <ScheduleCalendar view="month" minimal />
-                            {jobs.length === 0 && (
-                                <BigGhost to="/new-run" icon={Clock}>Set up a schedule</BigGhost>
-                            )}
-                        </section>
+                    {/* The three TradingView widgets — heatmap, market
+                        overview, stock screener — re-embed for the region.
+                        Three-across only when there's room for them (xl):
+                        below that each gets the full row. */}
+                    <div className="grid min-w-0 gap-5 xl:grid-cols-3 lg:col-span-2 lg:col-start-1 lg:row-start-4">
+                        <WidgetCard
+                            name="stock-heatmap"
+                            testId="widget-heatmap"
+                            config={{ ...HEATMAP_CONFIG, dataSource: region === "in" ? "SENSEX" : "SPX500" }}
+                        />
+                        <WidgetCard
+                            name="market-overview"
+                            testId="widget-overview"
+                            config={{
+                                showChart: true,
+                                dateRange: "12M",
+                                showSymbolLogo: true,
+                                showFloatingTooltip: false,
+                                largeChartUrl: "",
+                                tabs: region === "in" ? OVERVIEW_TABS_IN : OVERVIEW_TABS,
+                            }}
+                        />
+                        <WidgetCard
+                            name="screener"
+                            testId="widget-screener"
+                            config={{ ...SCREENER_CONFIG, market: region === "in" ? "india" : "america" }}
+                        />
                     </div>
                 </div>
             </div>

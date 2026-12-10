@@ -1,47 +1,64 @@
-import { useEffect, useMemo, useState, type CSSProperties, type ComponentType } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { Moon, Sun, Check, TriangleAlert, Settings as SettingsIcon, House, Play, Factory, List, Bookmark, SquarePen } from "lucide-react";
+import { TriangleAlert, ArrowUpRight } from "lucide-react";
+import { MoonIcon } from "@/components/icons/moon";
+import { SunIcon } from "@/components/icons/sun";
+import { SettingsIcon as SettingsAnimated } from "@/components/icons/settings";
+import { EarthIcon } from "@/components/icons/earth";
+import { useIconHover } from "@/components/icons/useIconHover";
 import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import { AnalysisService, API_BASE, SettingsService } from "@/db";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { isOngoingStatus, ongoingLabel } from "@/lib/runStatus";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 
-// Navbar data-source chips — the MCP servers come from GET /health/sources,
+// "About data" popover — the MCP servers come from GET /health/sources,
 // which the server derives from harness config (one probe per configured MCP
 // server, cached a minute; key-gated sources are skipped there).
 type SourceStatus = { ok?: boolean; href?: string; label?: string };
 
-// The two built-in tools run in-process (Tavily web search, yfinance market
-// data) — there is no server to probe, so they carry a permanent status here
-// and are merged with the fetched ones below.
+// The built-in tools run in-process (Tavily or free DuckDuckGo web search,
+// yfinance market data) — there is no server to probe, so they carry a
+// permanent status here and are merged with the fetched ones below.
 const BUILTIN_SOURCES: Record<string, SourceStatus> = {
   tavily: { ok: true, href: "https://www.tavily.com", label: "Tavily" },
+  duckduckgo: { ok: true, href: "https://duckduckgo.com", label: "DuckDuckGo" },
   yfinance: { ok: true, href: "https://pypi.org/project/yfinance/", label: "Yahoo Finance" },
 };
 
 // Logos are chrome, keyed by server name (shared with the Settings cards);
 // unknown servers get an initial.
-// Stable chip order regardless of fetch/merge order.
-const CHIP_ORDER = ["tavily", "yfinance"];
+// Stable row order regardless of fetch/merge order.
+const CHIP_ORDER = ["tavily", "duckduckgo", "yfinance"];
 const chipRank = (id: string) => {
   const i = CHIP_ORDER.indexOf(id);
   return i === -1 ? 99 : i;
 };
 
-type StockRow = {
-  ticker?: string;
-  SYMBOL?: string;
-  name?: string;
-  NAME?: string;
-  source?: string;
-};
+// One name per concept, used by nav, page h1s and the document title.
+// "Home" is the root tab; NavLink needs `end` there or "/" would match
+// every route and keep the tab lit everywhere.
+const NAV_LINKS = [
+  { to: "/", label: "Home" },
+  { to: "/workspace", label: "Agents" },
+  { to: "/runs", label: "Runs" },
+  { to: "/explore", label: "Explore" },
+  { to: "/watchlists", label: "Watchlists" },
+] as const;
 
 export default function NavBar() {
   const { colorMode, toggleColorMode } = useColorMode();
   const navigate = useNavigate();
   const [sources, setSources] = useState<Record<string, SourceStatus>>({});
+
+  // The navbar's icons are the animated kind — hovering the control plays
+  // the glyph's motion (the globe rocks, the moon darkens, the gear turns).
+  const aboutHover = useIconHover();
+  const moonHover = useIconHover();
+  const sunHover = useIconHover();
+  const settingsHover = useIconHover();
 
   // Built-ins first (they never change), then whatever the probe returned.
   const allSources = useMemo<Record<string, SourceStatus>>(
@@ -73,8 +90,8 @@ export default function NavBar() {
   // Setup nag: a missing LLM key (no model provider configured) shows as a
   // small amber dot on the settings icon; hovering names what's missing. A
   // failed check (logged out, API down) stays silent — same as the source
-  // chips above. Tavily is deliberately not nagged: free search runs on
-  // DuckDuckGo, so a Tavily key is optional.
+  // rows in the About-data popover. Tavily is deliberately not nagged: free
+  // search runs on DuckDuckGo, so a Tavily key is optional.
   const [setupWarn, setSetupWarn] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
@@ -105,9 +122,9 @@ export default function NavBar() {
     }
   };
 
-  // Level-1 "ongoing" badge: one list poll — fast (2.5s) while runs are live so
-  // the badge clears promptly when one completes, 10s once idle. Paused while
-  // the tab is hidden. The homepage's latest-runs card reads the same feed.
+  // Ongoing badge: one list poll — fast (2.5s) while runs are live so the
+  // badge clears promptly when one completes, 10s once idle. Paused while
+  // the tab is hidden. The homepage's inbox reads the same feed.
   const [ongoingCount, setOngoingCount] = useState(0);
   useEffect(() => {
     let alive = true;
@@ -147,103 +164,57 @@ export default function NavBar() {
   }, []);
 
   return (
-    <nav className="bg-[var(--surface-canvas)]">
-      <div className="max-w-[1400px] mx-auto">
-        {/* Level 1 — mast (wraps: search drops to its own row below md).
-            lg+: a 1fr / auto / 1fr grid, so the search sits dead centre of the
-            navbar instead of centred in whatever space the two uneven side
-            groups (wide mast, narrow controls) leave over. Below lg the sides
-            are too unequal to share space without crowding, so it stays flex. */}
-        <div className="px-6 flex flex-wrap items-center justify-between pt-6 pb-2 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center">
-        <div className="flex items-center gap-5">
+    <nav className="p-3">
+      {/* The bar itself — full width, floating on the canvas like the
+          reference: its own raised surface, rounded, no divider line under
+          it. A 1fr/auto/1fr grid keeps the search centred on the whole bar. */}
+      {/* auto | 1fr | auto: the links keep their full width, the search
+          absorbs whatever remains (centred in it) — labels never clip. */}
+      <div className="card-shadow flex items-center gap-4 h-14 rounded-[10px] bg-[var(--surface-floating)] px-4 lg:grid lg:grid-cols-[auto_1fr_auto]">
+        <div className="flex shrink-0 items-center gap-4">
           <Link
             to="/"
-            className="text-[var(--ink-primary)] select-none cursor-pointer"
-            style={{ fontFamily: "var(--font-display)", fontWeight: 400, fontSize: 26 }}
+            className="shrink-0 select-none cursor-pointer text-[var(--ink-primary)]"
+            style={{ fontFamily: "var(--font-display)", fontWeight: 400, fontSize: 21 }}
           >
             Relativity.
           </Link>
-          <div className="flex items-center gap-3">
-            <span className="hidden md:inline text-sm text-[var(--ink-tertiary)] font-light">Data sources</span>
-            {/* Generous hit box (pad + negative margin keeps layout put): the fan-out moves chips
-                right, so hover must survive the chase. delay-150 on exit = grace before collapse.
-                Hidden below sm: four logos plus their hover padding don't fit beside the brand on
-                a phone (they'd push the account controls onto their own line), and their labels
-                are hover-only anyway — no hover on touch. */}
-            {/* role=group, not list/listitem: the chips are now real controls
-                (a link when there is one, a button when there isn't), and
-                listitem role would strip that semantics. */}
-            <div
-              className="group hidden items-center -mx-3 px-3 -my-2 py-2 pr-12 -mr-4 sm:flex"
-              role="group"
-              aria-label="Data sources"
-            >
-              {dataSources.map((s, i) => {
-                const st = allSources[s.id];
-                const down = st?.ok === false;
-                const href = st?.href;
-                const label = `${s.name} — ${st == null ? "checking" : down ? "not connected" : "connected"}`;
-                const chipCls = cn(
-                  // Global `:focus-visible` (index.css) supplies the ring —
-                  // after:-inset-2 = 44px hit box (WCAG 2.5.8 / 44px touch).
-                  "group/src relative block h-7 w-7 shrink-0 rounded-full bg-[color-mix(in_srgb,var(--ink-primary)_12%,var(--surface-canvas))] p-[5px] shadow-[0_0_0_2px_var(--surface-canvas)] transition-transform duration-300 ease-in-out delay-150 group-hover:delay-0 will-change-transform group-hover:[transform:translateX(calc(var(--i)*12px))] after:absolute after:-inset-2 after:rounded-full after:content-['']",
-                  i > 0 && "-ml-2",
-                  href ? "cursor-pointer" : "cursor-default",
-                );
-                const inner = (
+
+          {/* Nav links — text only; the active page carries the accent tab
+              under the row. Scrollable, scrollbar hidden, on narrow screens. */}
+          <div className="flex min-w-0 items-center self-stretch overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {NAV_LINKS.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                end={item.to === "/"}
+                className={({ isActive }) =>
+                  cn(
+                    "relative flex h-14 shrink-0 cursor-pointer items-center px-2.5 font-app-body text-[13.5px] transition-colors",
+                    isActive ? "font-medium text-[var(--ink-primary)]" : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                  )
+                }
+              >
+                {({ isActive }) => (
                   <>
-                    {s.img ? (
-                      <img
-                        src={s.img}
-                        alt=""
-                        aria-hidden="true"
-                        className={cn(
-                          "h-full w-full object-contain",
-                          down && "grayscale opacity-40",
-                        )}
-                      />
-                    ) : (
-                      // No logo for this server name — an honest initial beats a broken img.
+                    {item.label}
+                    {isActive && (
                       <span
                         aria-hidden="true"
-                        className="flex h-full w-full items-center justify-center font-[family-name:var(--font-body)] text-[10px] font-medium text-[var(--ink-secondary)]"
-                      >
-                        {s.name.slice(0, 1).toUpperCase()}
-                      </span>
+                        className="absolute inset-x-2.5 bottom-0 h-[2px] rounded-full bg-[var(--accent-primary)]"
+                      />
                     )}
-                    {/* Reveal on hover, keyboard focus and press (touch never
-                        fires :hover on iOS, so the tap has to work too). */}
-                    <span className="pointer-events-none invisible absolute left-1/2 top-full z-40 mt-1.5 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-[4px] border border-[var(--hairline)] bg-[var(--surface-canvas)] px-2 py-1 font-[family-name:var(--font-body)] text-xs text-[var(--ink-primary)] opacity-0 shadow-[0_8px_24px_rgba(0,0,0,0.12)] transition-all duration-150 group-hover/src:delay-300 group-hover/src:visible group-hover/src:opacity-100 group-focus-within/src:visible group-focus-within/src:opacity-100 group-focus-within/src:delay-0 group-active/src:visible group-active/src:opacity-100">
-                      {s.name}
-                      {st?.ok === true && <Check size={12} style={{ color: "#7A9E7E" }} />}
-                      {down && <TriangleAlert size={12} style={{ color: "#C49A6C" }} />}
-                    </span>
                   </>
-                );
-                const shared = {
-                  "aria-label": label,
-                  style: { "--i": i } as CSSProperties,
-                  className: chipCls,
-                };
-                return href ? (
-                  <a key={s.id} href={href} target="_blank" rel="noreferrer" {...shared}>
-                    {inner}
-                  </a>
-                ) : (
-                  <button key={s.id} type="button" {...shared}>
-                    {inner}
-                  </button>
-                );
-              })}
-            </div>
+                )}
+              </NavLink>
+            ))}
           </div>
         </div>
 
-        {/* Global search — TradingView-style entity search (stocks, groups,
-            plugins, runs); centered between the mast and the account controls
-            on md+, own row on phones. */}
-        <div className="relative order-3 flex basis-full items-center justify-center pb-3 md:order-none md:basis-auto md:flex-1 md:pb-0">
-          <div className="w-72 md:w-96">
+        {/* Global search — centred in the leftover space. Hidden below lg:
+            the row's budget there goes to brand and links. */}
+        <div className="hidden min-w-0 justify-center px-2 lg:flex lg:px-4">
+          <div className="mx-auto w-full max-w-[384px]">
             <EntitySearch
               open={searchOpen}
               onOpenChange={setSearchOpen}
@@ -253,10 +224,94 @@ export default function NavBar() {
           </div>
         </div>
 
-        {/* Controls: `ml-auto` keeps them pinned right if they ever land on a
-            line of their own (narrow phone, big system font) — with
-            justify-between a lone item falls back to the left edge. */}
-        <div className="order-2 ml-auto flex items-center gap-5 md:order-none lg:justify-self-end">
+        {/* Controls: `ml-auto` keeps them pinned right if they ever land on
+            a line of their own (narrow phone, big system font). */}
+        <div className="ml-auto flex shrink-0 items-center gap-1 md:gap-2">
+          {/* About data — one quiet control; the popover carries the
+              sources (logo, name, live status) the old chip fan used to. */}
+          <Popover>
+            <PopoverTrigger asChild>
+              <button
+                type="button"
+                aria-label="About data — sources and status"
+                title="About data"
+                onMouseEnter={aboutHover.onMouseEnter}
+                onMouseLeave={aboutHover.onMouseLeave}
+                className="flex h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-[12.5px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
+              >
+                <EarthIcon ref={aboutHover.ref} size={14} className="shrink-0" aria-hidden="true" />
+                <span className="hidden md:inline">About data</span>
+              </button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              sideOffset={8}
+              className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.18)]"
+            >
+              <p className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">Data sources</p>
+              <p className="mt-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                Where Relativity's agents get their data.
+              </p>
+              <ul className="mt-3 flex flex-col gap-0.5" role="group" aria-label="Data sources">
+                {dataSources.map((s) => {
+                  const st = allSources[s.id];
+                  const down = st?.ok === false;
+                  const href = st?.href;
+                  const status =
+                    st == null
+                      ? { text: "Checking…", color: "var(--ink-tertiary)" }
+                      : down
+                        ? { text: "Not connected", color: "var(--signal-negative-text)" }
+                        : { text: "Connected", color: "var(--signal-positive-text)" };
+                  const row = (
+                    <>
+                      {s.img ? (
+                        <img src={s.img} alt="" aria-hidden="true" className="size-5 shrink-0 object-contain" />
+                      ) : (
+                        <span
+                          aria-hidden="true"
+                          className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-[10px] font-medium text-[var(--ink-secondary)]"
+                        >
+                          {s.name.slice(0, 1).toUpperCase()}
+                        </span>
+                      )}
+                      <span className="min-w-0 flex-1 truncate font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
+                        {s.name}
+                      </span>
+                      <span
+                        className="flex shrink-0 items-center gap-1.5 font-app-body text-[11.5px] font-normal"
+                        style={{ color: status.color }}
+                      >
+                        <span
+                          aria-hidden="true"
+                          className="size-[6px] rounded-full"
+                          style={{ background: status.color }}
+                        />
+                        {status.text}
+                      </span>
+                      {href && <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 text-[var(--ink-tertiary)]" />}
+                    </>
+                  );
+                  const rowCls =
+                    "flex w-full items-center gap-2.5 rounded-[6px] px-2 py-1.5 transition-colors hover:[background-color:var(--surface-raised-hover)]";
+                  return (
+                    <li key={s.id}>
+                      {href ? (
+                        <a href={href} target="_blank" rel="noreferrer" className={rowCls} aria-label={`${s.name} — ${status.text}`}>
+                          {row}
+                        </a>
+                      ) : (
+                        <div className={rowCls} aria-label={`${s.name} — ${status.text}`}>
+                          {row}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </PopoverContent>
+          </Popover>
+
           {/* Ongoing analyses — only while something is in flight. Click
               jumps to the runs list pre-filtered to just those runs. */}
           {ongoingCount > 0 && (
@@ -269,101 +324,52 @@ export default function NavBar() {
             >
               <span
                 aria-hidden="true"
-                className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[#E8A33D]"
+                className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--signal-live)]"
               />
-              <span className="whitespace-nowrap">{ongoingLabel(ongoingCount)}</span>
+              <span className="hidden whitespace-nowrap lg:inline">{ongoingLabel(ongoingCount)}</span>
+              <span aria-hidden="true" className="whitespace-nowrap tabular-nums lg:hidden">
+                {ongoingCount}
+              </span>
             </button>
           )}
 
           <button
             aria-label="Toggle color mode"
             onClick={toggleColorMode}
-            className="text-[var(--ink-primary)] hover:opacity-60 transition-opacity cursor-pointer"
+            onMouseEnter={colorMode === "dark" ? moonHover.onMouseEnter : sunHover.onMouseEnter}
+            onMouseLeave={colorMode === "dark" ? moonHover.onMouseLeave : sunHover.onMouseLeave}
+            className="flex size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
           >
-            {colorMode === "dark" ? <Moon size={18} /> : <Sun size={18} />}
+            {colorMode === "dark" ? (
+              <MoonIcon ref={moonHover.ref} size={17} aria-hidden="true" />
+            ) : (
+              <SunIcon ref={sunHover.ref} size={17} aria-hidden="true" />
+            )}
           </button>
 
-          {/* Settings — the account menu went away with the avatar; one icon, one destination.
-              The amber dot marks incomplete setup (missing LLM key). */}
+          {/* Settings — one icon, one destination. The amber dot marks
+              incomplete setup (missing LLM key). */}
           <button
             type="button"
             aria-label={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
             title={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
             onClick={() => navigate("/settings")}
-            className="relative cursor-pointer text-[var(--ink-primary)] transition-opacity hover:opacity-60"
+            onMouseEnter={settingsHover.onMouseEnter}
+            onMouseLeave={settingsHover.onMouseLeave}
+            className="relative flex size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
           >
-            <SettingsIcon size={18} />
+            <SettingsAnimated ref={settingsHover.ref} size={17} aria-hidden="true" />
             {setupWarn && (
               <span
                 aria-hidden="true"
-                className="absolute -top-1 -right-1 flex size-3.5 items-center justify-center rounded-full"
-                style={{ background: "var(--signal-warning)", boxShadow: "0 0 0 2px var(--surface-canvas)" }}
+                className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full"
+                style={{ background: "var(--signal-warning)", boxShadow: "0 0 0 2px var(--surface-floating)" }}
               >
-                <TriangleAlert size={9} strokeWidth={2.5} className="fill-[var(--surface-canvas)] text-[var(--surface-canvas)]" />
+                <TriangleAlert size={9} strokeWidth={2.5} className="fill-[var(--surface-floating)] text-[var(--surface-floating)]" />
               </span>
             )}
           </button>
-
         </div>
-      </div>
-
-      {/* Line between levels */}
-      <div className="px-6"><div className="h-px bg-[var(--ink-primary)]" /></div>
-
-      {/* Level 2 — nav links (horizontally scrollable, scrollbar hidden) */}
-      <div className="overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
-        <div className="px-6 flex items-center gap-6 h-9 font-[family-name:var(--font-body)] font-normal min-w-max">
-          <NavLink
-            to="/"
-            end
-            className={({ isActive }) =>
-              cn(
-                "flex items-center gap-2 text-sm transition-colors cursor-pointer shrink-0",
-                isActive ? "font-medium" : "hover:opacity-70",
-                "text-[var(--ink-primary)]",
-              )
-            }
-          >
-            <House size={14} style={{ color: "#C49A6C" }} aria-hidden="true" />
-            Home
-          </NavLink>
-          <div className="h-4 w-px bg-[var(--hairline)]" />
-          <div className="flex items-center gap-6">
-            {(
-              [
-                // One name per concept, used by nav, h1, tab title and footer.
-                { to: "/my-workspace", label: "Workspace", end: true, icon: SquarePen, color: "#7A8B9E" },
-                { to: "/new-run", label: "New Run", end: false, icon: Play, color: "#7A9E7E" },
-                { to: "/runs", label: "Runs", end: false, icon: List, color: "#C49A6C" },
-                { to: "/sectors", label: "Sectors", end: false, icon: Factory, color: "#9E7AC4" },
-                { to: "/watchlists", label: "Watchlist", end: false, icon: Bookmark, color: "#3B82F6" },
-              ] as { to: string; label: string; end?: boolean; icon: ComponentType<{ size?: number; style?: CSSProperties }>; color: string }[]
-            ).map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-2 text-sm transition-colors cursor-pointer shrink-0 text-[var(--ink-primary)]",
-                    isActive ? "font-medium" : "hover:opacity-70",
-                  )
-                }
-              >
-                <item.icon size={14} style={{ color: item.color }} aria-hidden="true" />
-                {item.label}
-              </NavLink>
-            ))}
-          </div>
-
-        </div>
-      </div>
-
-      {/* Ultra thin light grey line below level 2 */}
-      <div className="px-6"><div className="h-px bg-[var(--hairline)]" /></div>
-
-      {/* No hamburger menu: level 2 is the full nav and never hides — a
-          second copy of the same links below md was pure duplication. */}
       </div>
     </nav>
   );

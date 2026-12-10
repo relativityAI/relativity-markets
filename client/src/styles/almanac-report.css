@@ -20,16 +20,11 @@
   font-family: var(--font-body);
   color: var(--ink-secondary);
   font-size: 0.94rem;
-  font-weight: 300;
+  font-weight: 400;
 }
 
-/* Prose column: text caps at ~56% on wide screens; figures/tables/ledger
-   stay full width. Phones and narrower laptops get full width. */
-@media (min-width: 1024px) {
-  .almanac-report :is(h1, h2, h3, h4, p):not(.ledger p):not(.fig-measure) {
-    max-width: 56%;
-  }
-}
+/* The report is one document column (the JSX wrapper caps and centres it) —
+   text, figures and tables share the same axis, like a normal document. */
 
 html.dark .almanac-report {
   --slate: #7E7E88;
@@ -47,26 +42,48 @@ html.dark .almanac-report [data-level="1"] {
   color: #ffffff;
 }
 
-/* One domain ink per section (rules 3–4) — equity research → economy.
- * ponytail: fixed .dom-economy; add a symbol→domain map when other domains ship. */
+/* One domain ink per section (rules 3–4) — equity research → the app's own
+ * accent family (Harbor cyan), so the report reads as this product's. */
 .almanac-report.dom-economy {
-  --c: #3A5BD0;
-  --c-ink: #2A45A8;
+  --c: #0891B2;
+  --c-ink: #0E7490;
   --on-c: #ffffff;
 }
 
 html.dark .almanac-report.dom-economy {
-  --c: #7D94EE;
-  --c-ink: #9DB2F2;
+  --c: #22D3EE;
+  --c-ink: #67E8F9;
 }
 
 /* Extreme type contrast (rule 2): Newsreader heads at normal weight over
- * Inter body — Newsreader never renders light in the report. */
-.almanac-report :is(h1, h2, h3, h4) {
+ * Inter body — Newsreader never renders light in the report. Sizes are
+ * explicit and far above the ~15px prose so structure reads at a glance;
+ * the doubled class outranks the console's .skill-md heading scale. */
+.report-md.almanac-report :is(h1, h2, h3, h4) {
   font-family: var(--font-display);
   font-weight: 400;
   letter-spacing: -0.01em;
   color: var(--ink);
+}
+.report-md.almanac-report h1 {
+  font-size: 2.1rem;
+  line-height: 1.15;
+  margin: 1.4em 0 0.45em;
+}
+.report-md.almanac-report h2 {
+  font-size: 1.6rem;
+  line-height: 1.2;
+  margin: 1.5em 0 0.45em;
+}
+.report-md.almanac-report h3 {
+  font-size: 1.3rem;
+  line-height: 1.3;
+  margin: 1.4em 0 0.4em;
+}
+.report-md.almanac-report h4 {
+  font-size: 1.08rem;
+  line-height: 1.35;
+  margin: 1.3em 0 0.35em;
 }
 
 /* Section sub-title: coloured tagline (3–5 words) under the Newsreader title.
@@ -114,10 +131,10 @@ html.dark .almanac-report.dom-economy {
   width: 100%;
 }
 
-/* Figure frame (rule 7): Fig. N, title, measure, how-to-read, source, downloads.
- * No rules above/below the plot — the figure reads as one open block. */
+/* Figure frame (rule 7): title, measure, plot, caption, downloads — one
+ * floating card (the homepage's surface language), not an open block. */
 .almanac-report .fig-frame {
-  margin: 30px 0 36px;
+  margin: 26px 0 30px;
 }
 
 .almanac-report .fig-head {
@@ -127,14 +144,13 @@ html.dark .almanac-report.dom-economy {
   flex-wrap: wrap;
 }
 
-/* Figure title: one line, one voice — Inter light (the "My agents"
-   heading style), just bigger. Fig. N and the finding share font, size,
-   weight, height and colour so they read as a single title. */
+/* Figure title: one line, one voice — Inter light, quiet inside the card.
+   The plot is the figure's loud element; its title keeps the noise down. */
 .almanac-report .fig-n {
   font-family: var(--font-body);
-  font-weight: 300;
-  font-size: 1.6rem;
-  line-height: 1.25;
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--ink);
   max-width: none;
@@ -143,9 +159,9 @@ html.dark .almanac-report.dom-economy {
 
 .almanac-report .fig-title {
   font-family: var(--font-body);
-  font-weight: 300;
-  font-size: 1.6rem;
-  line-height: 1.25;
+  font-weight: 400;
+  font-size: 1rem;
+  line-height: 1.35;
   letter-spacing: -0.01em;
   color: var(--ink);
   max-width: none;
@@ -161,22 +177,32 @@ html.dark .almanac-report.dom-economy {
 
 .almanac-report .fig-body {
   margin-top: 12px;
+  /* The plot centres in its card whatever its artboard width */
+  display: flex;
+  justify-content: center;
 }
 
 /* Draw at the width you show: render at the artboard's own size — never
    upscale a compact figure to fill the column (that's what made hbars read
-   as double size); narrow screens still cap at 100%. */
+   as double size); narrow screens still cap at 100%. Centred in the column. */
 .almanac-report .fig-body svg {
   display: block;
   width: auto;
   max-width: 100%;
   height: auto;
 }
+.almanac-report .card-row {
+  justify-content: center;
+}
+/* Hand-written inline SVG from older runs centres too */
+.almanac-report svg:not(.fig-body svg) {
+  margin-inline: auto;
+}
 
 .almanac-report .fig-cap {
   font-family: var(--font-display);
   font-style: italic;
-  font-weight: 400; /* inherits the report's light body weight otherwise */
+  font-weight: 400; /* body weight — the report reads regular, never light */
   font-size: 0.95rem;
   color: var(--mid);
   margin-top: 10px;
@@ -233,15 +259,15 @@ html.dark .almanac-report.dom-economy {
   font-size: 0.88rem;
   line-height: 1.45;
   font-variant-numeric: tabular-nums lining-nums;
-  border-top: 1px solid var(--ink);
-  border-bottom: 1px solid var(--ink);
+  border-top: 1px solid var(--rule);
+  border-bottom: 1px solid var(--rule);
 }
 
 .almanac-report thead th {
   font-size: 0.7rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  font-weight: 300;
+  font-weight: 400;
   color: var(--dim);
   text-align: left;
   padding: 9px 12px;
@@ -269,7 +295,7 @@ html.dark .almanac-report.dom-economy {
 }
 
 .almanac-report th[scope="row"] {
-  font-weight: 300;
+  font-weight: 400;
   color: var(--ink);
 }
 
@@ -306,7 +332,7 @@ html.dark .almanac-report.dom-economy {
   font-size: 0.8rem;
   letter-spacing: 0.01em;
   text-transform: none;
-  font-weight: 300;
+  font-weight: 400;
   color: var(--ink);
   margin-bottom: 6px;
 }
@@ -343,7 +369,7 @@ html.dark .almanac-report.dom-economy {
   padding: 3px 9px;
   font-family: var(--font-body);
   font-size: 0.66rem;
-  font-weight: 300;
+  font-weight: 400;
   letter-spacing: 0.06em;
   text-transform: uppercase;
   color: var(--mid);
@@ -369,7 +395,7 @@ html.dark .almanac-report.dom-economy {
    (never a separate sources list) */
 .almanac-report sup.fn {
   font-size: 0.64em;
-  font-weight: 300;
+  font-weight: 400;
   vertical-align: super;
   line-height: 0;
   color: var(--c-ink);

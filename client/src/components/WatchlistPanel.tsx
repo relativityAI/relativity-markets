@@ -1,18 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
-import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, ChevronUp, Download, Loader2, Pencil, Plus, RotateCw, Search, Trash2, X } from "lucide-react";
+import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Plus, RotateCw, Search, X } from "lucide-react";
 import { AnalysisService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { badgeAge, badgeIcons, verdictTone } from "@/lib/analysisFormat";
+import { verdictInk, verdictTone } from "@/lib/analysisFormat";
 import { DropdownItem } from "@/pages/shared/AnalysisControls";
-import PluginAvatar from "@/components/shared/PluginAvatar";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toaster } from "@/compat/ui";
 import { Tooltip } from "radix-ui";
@@ -23,12 +21,10 @@ import { Tooltip } from "radix-ui";
  *  and the full-page /watchlists route. */
 
 /** Shared shell of every header icon button; colour comes per button so the
- *  destructive one can stay red without fighting the muted hover. */
+ *  destructive menu item can stay red without fighting the muted hover. */
 const ICON_BTN = "flex h-7 w-7 items-center justify-center rounded-[6px] transition-colors";
 const ICON_BTN_MUTED =
     `${ICON_BTN} text-[var(--ink-tertiary)] hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)] focus-visible:text-[var(--ink-primary)]`;
-const ICON_BTN_DANGER =
-    `${ICON_BTN} text-[var(--signal-negative-text)] hover:bg-[var(--surface-recessed)] hover:text-[var(--signal-negative-text)]`;
 
 /** Both menus in this panel: same rounded shell and rounded rows. */
 const MENU_CLS = "rounded-[12px] [&_[data-slot=dropdown-menu-item]]:rounded-[8px]";
@@ -81,13 +77,6 @@ function timeAgo(dateStr: string): string {
 /** Verdict word → status band — delegates to the app's canonical
  *  verdictTone (harness five-band + score words + buy/sell vocabulary),
  *  so a "Good"/"Poor" run bands the same here as everywhere else. */
-function verdictBand(verdict?: string | null): "up" | "mid" | "down" | null {
-    const tone = verdictTone(verdict);
-    return tone === "good" ? "up" : tone === "caution" ? "mid" : tone === "bad" ? "down" : null;
-}
-
-/** Sort weight for an agent column: strong beats watch beats weak. */
-const VERDICT_RANK: Record<"up" | "mid" | "down", number> = { up: 3, mid: 2, down: 1 };
 
 type Agent = {
     agent?: string;
@@ -159,10 +148,10 @@ function useQuotes(pairs: { symbol: string; source?: string }[]): Record<string,
     return map;
 }
 
-/** The whole chart: ~48×20, line only — big enough to read the shape. */
+/** The whole chart: ~56×24, line only — big enough to read the shape. */
 function SparkSvg({ pts, color }: { pts: string; color: string }) {
     return (
-        <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-7 w-16" aria-hidden="true">
+        <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-6 w-14" aria-hidden="true">
             <polyline
                 points={pts}
                 fill="none"
@@ -176,26 +165,25 @@ function SparkSvg({ pts, color }: { pts: string; color: string }) {
     );
 }
 
+/** The verdict, redrawn quiet: a band-coloured dot, the word in the band's
+ *  text-safe ink, and the agent that ran it — no pill, no glyph, no time
+ *  (the tooltip carries when it ran). The badge itself is the link to that
+ *  run. `data-tone` carries the band so styling and tests can key off it. */
 function VerdictBadge({ agent }: { agent: Agent }) {
-    const Icons = badgeIcons(agent.verdict);
-    const age = badgeAge(agent.createdAt);
-    // Docs' own custom-colour recipes (ui.shadcn.com Badge → Custom Colors):
-    // tint + dark tint in light (the -50 washes vanished on the white canvas,
-    // so -100 fill, -800 ink, -200 hairline), deep tint + light tint in dark.
     const tone = verdictTone(agent.verdict);
-    const toneCls =
+    const dot =
         tone === "good"
-            ? "border border-green-200 bg-green-100 text-green-800 dark:border-transparent dark:bg-green-950 dark:text-green-300"
+            ? "var(--signal-positive-text)"
             : tone === "bad"
-                ? "border border-red-200 bg-red-100 text-red-800 dark:border-transparent dark:bg-red-950 dark:text-red-300"
+                ? "var(--signal-negative-text)"
                 : tone === "caution"
-                    ? "border border-amber-200 bg-amber-100 text-amber-800 dark:border-transparent dark:bg-amber-950 dark:text-amber-300"
-                    : "border border-zinc-200 bg-zinc-100 text-zinc-800 dark:border-transparent dark:bg-zinc-800 dark:text-zinc-200";
+                    ? "var(--signal-caution-text)"
+                    : "var(--ink-tertiary)";
+    const ink = verdictInk(agent.verdict) ?? "var(--ink-primary)";
     return (
         // Hover tooltip (Radix — the compat Tooltip is click-triggered):
         // instant, leads with when the last run happened. The badge itself
-        // is the link to that run; the age sits on the badge so "old
-        // verdict" reads without hovering.
+        // is the link to that run.
         <Tooltip.Root>
             <Tooltip.Trigger asChild>
                 <Link
@@ -206,23 +194,15 @@ function VerdictBadge({ agent }: { agent: Agent }) {
                     // ancestor its containing block is the body, so it
                     // escapes main's clip and adds dead scroll past the page
                     // end that shoves the navbar up.
-                    className={`relative verdict-badge flex max-w-[190px] shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-2 text-left ${toneCls}`}
+                    className="relative verdict-badge flex max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-[6px] px-2 py-1.5 transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                    data-tone={tone}
                 >
-                    {/* The glyph carries the verdict down the column — big
-                        enough to read before the word. Icon and text share one
-                        height (h-7) so their tops and bottoms line up. */}
-                    <span className="flex h-7 shrink-0 items-center justify-center gap-0.5" aria-hidden="true">
-                        {Icons.map((Glyph, i) => (
-                            <Glyph key={i} size={26} className="shrink-0" />
-                        ))}
+                    <span aria-hidden="true" className="size-[6px] shrink-0 rounded-full" style={{ background: dot }} />
+                    <span className="shrink-0 whitespace-nowrap text-[12.5px] leading-none font-normal" style={{ color: ink }}>
+                        {agent.verdict || "Run"}
                     </span>
-                    <span className="flex h-7 min-w-0 flex-col justify-center gap-1">
-                        {/* Line 1: the verdict. Line 2: the run's duration, or
-                            the verdict's age when there's no duration. */}
-                        <span className="truncate text-[13px] leading-none font-semibold">{agent.verdict || "Run"}</span>
-                        <span className="truncate text-[11px] leading-none font-normal opacity-75">
-                            {[agent.dur, age].filter(Boolean).join(" · ") || "—"}
-                        </span>
+                    <span className="min-w-0 truncate text-[11.5px] leading-none font-normal text-[var(--ink-tertiary)]">
+                        {agent.agent || "Knowledge"}
                     </span>
                     {/* Screen readers get the hover-only info as text. */}
                     <span className="sr-only"> — last run {agent.when}{agent.dur ? ` · ${agent.dur}` : ""}</span>
@@ -248,9 +228,7 @@ function VerdictBadge({ agent }: { agent: Agent }) {
     );
 }
 
-/** Sort key: a price column, or one agent column (`agent:<name>`). */
-type SortKey = "last" | "pct" | `agent:${string}`;
-
+/** Schedule presets for the per-verdict quick actions. */
 const SCHEDULE_FREQS = [
     ["daily", "Daily"],
     ["weekly", "Weekly"],
@@ -375,38 +353,12 @@ function AgentActions({ row, agent, job, onScheduled }: {
                             {label} · 9:00 AM
                         </DropdownMenuItem>
                     ))}
-                    <DropdownMenuItem onSelect={() => navigate("/new-run?mode=alert")}>
+                    <DropdownMenuItem onSelect={() => navigate("/workspace/agents?tab=schedule")}>
                         Manage schedules
                     </DropdownMenuItem>
                 </DropdownMenuContent>
             </DropdownMenu>
         </span>
-    );
-}
-
-function SortTh({ label, k, sort, onSort, align = "center" }: {
-    label: ReactNode;
-    k: SortKey;
-    sort: { k: SortKey; dir: 1 | -1 } | null;
-    onSort: (k: SortKey) => void;
-    align?: "left" | "right" | "center";
-}) {
-    const on = sort?.k === k;
-    return (
-        <th
-            scope="col"
-            aria-sort={on ? (sort!.dir === 1 ? "ascending" : "descending") : "none"}
-            className={`py-2 px-2.5 ${align === "right" ? "text-right" : align === "center" ? "text-center" : "text-left"}`}
-        >
-            <button
-                type="button"
-                onClick={() => onSort(k)}
-                className="inline-flex items-center gap-1.5 font-app-body text-[11px] font-normal text-[var(--ink-primary)] transition-colors hover:text-[var(--ink-primary)]"
-            >
-                {label}
-                {on && <ChevronDown size={11} className={sort!.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />}
-            </button>
-        </th>
     );
 }
 
@@ -420,7 +372,7 @@ type StockRow = { ticker?: string; SYMBOL?: string; name?: string; NAME?: string
 
 /** `reorder` (home rail only): ↑/↓ in the icon row move this card in the
  *  homepage's stack — `up`/`down` disable the dead direction. */
-export default function WatchlistPanel({ runs, plugins, page = false, listId, reorder }: { runs: any[]; plugins: PluginSummary[]; page?: boolean; listId?: string; reorder?: { up: boolean; down: boolean; onMove: (dir: -1 | 1) => void } }) {
+export default function WatchlistPanel({ runs, plugins, page = false }: { runs: any[]; plugins: PluginSummary[]; page?: boolean }) {
     const [lists, setLists] = useState<WatchlistRow[]>([]);
     const [activeId, setActiveId] = useState<string | null>(() => {
         try { return localStorage.getItem(ACTIVE_KEY); } catch { return null; }
@@ -439,7 +391,6 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
     const [searching, setSearching] = useState(false);
     /** Highlighted row of the search results — moved with ArrowUp/ArrowDown. */
     const [cursor, setCursor] = useState(-1);
-    const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 } | null>(null);
     /** Cron jobs — so a scheduled cell shows its check instead of re-asking. */
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
     /** Skill id → name: agent columns read as skills, not plugins. */
@@ -448,9 +399,9 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
     const debounceRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const abortRef = useRef<AbortController | null>(null);
 
-    // `listId` pins one list (the home rail stacks every watchlist); without
-    // it the last-opened list wins.
-    const active = listId ? lists.find((l) => l.id === listId) ?? null : lists.find((l) => l.id === activeId) || lists[0];
+    // The last-opened list wins — one list shows at a time, picked from the
+    // switcher by its name.
+    const active = lists.find((l) => l.id === activeId) || lists[0];
 
     useEffect(() => {
         AnalysisService.listCronJobs()
@@ -645,7 +596,7 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
         const seen = new Set<string>();
         for (const r of rs) {
             const ids = Array.isArray(r.skill_ids) ? r.skill_ids.map(String) : [];
-            const a = skillLabel(ids, skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || r.agent_name || r.agent || "Plugin");
+            const a = skillLabel(ids, skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || r.agent_name || r.agent || "Knowledge");
             if (seen.has(a)) continue;
             seen.add(a);
             agents.push({
@@ -673,35 +624,10 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
     const rows = active ? rowsFor(active) : [];
     // One column per agent that actually ran on THIS list's symbols — never
     // the whole plugin library.
-    const agentColumns = Array.from(new Set(rows.flatMap((r) => r.agents.map((a) => a.agent || "Plugin"))))
+    const agentColumns = Array.from(new Set(rows.flatMap((r) => r.agents.map((a) => a.agent || "Knowledge"))))
         .sort((a, b) => a.localeCompare(b));
     const quotes = useQuotes(rows.map((r) => ({ symbol: r.symbol, source: r.source })));
     const quoteOf = (row: RowData) => quotes[`${row.symbol}:${row.source || ""}`];
-
-    const onSort = (k: SortKey) =>
-        setSort((s) => (s?.k === k ? { k, dir: s.dir === 1 ? -1 : 1 } : { k, dir: -1 }));
-    // Price columns sort by number; an agent column sorts by that agent's
-    // verdict band (unclassified verdicts sit mid, no-run rows sink).
-    const rankOf = (r: RowData, k: SortKey): number | null => {
-        if (k.startsWith("agent:")) {
-            const name = k.slice("agent:".length);
-            const hit = r.agents.find((a) => (a.agent || "Plugin") === name);
-            if (!hit?.verdict) return 0;
-            const band = verdictBand(hit.verdict);
-            return band ? VERDICT_RANK[band] : 2;
-        }
-        return quoteOf(r)?.[k as "last" | "pct"] ?? null;
-    };
-    const sorted = sort
-        ? [...rows].sort((a, b) => {
-            const va = rankOf(a, sort.k);
-            const vb = rankOf(b, sort.k);
-            if (va == null && vb == null) return 0;
-            if (va == null) return 1; // unpriced / unranked rows sink
-            if (vb == null) return -1;
-            return (va - vb) * sort.dir;
-        })
-        : rows;
 
     /** The active list as CSV — symbol/name/source, the live quote columns,
      *  then one column per agent verdict. */
@@ -712,7 +638,7 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
             return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
         };
         const head = ["Symbol", "Name", "Source", "Last", "Chg%", ...agentColumns];
-        const body = sorted.map((r) => {
+        const body = rows.map((r) => {
             const q = quoteOf(r);
             return [
                 r.symbol,
@@ -720,7 +646,7 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                 r.source || "",
                 q?.last ?? "",
                 q?.pct ?? "",
-                ...agentColumns.map((a) => r.agents.find((x) => (x.agent || "Plugin") === a)?.verdict || ""),
+                ...agentColumns.map((a) => r.agents.find((x) => (x.agent || "Knowledge") === a)?.verdict || ""),
             ]
                 .map(cell)
                 .join(",");
@@ -749,20 +675,31 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
         <section aria-label="Watchlist" className="pb-12">
             {/* Page masthead — same shape as the Runs page's. */}
             {page && (
-                <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-5 pt-6">
+                <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-4 pt-8">
                     <div className="min-w-0">
-                        <h1 className="text-[30px] leading-tight font-light tracking-[-0.01em] text-[var(--gh-fg)]">
+                        <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-[var(--ink-primary)]">
                             Watchlist
                         </h1>
                     </div>
                     <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
-                        <Button variant="outline" size="sm" onClick={startCreate} className="px-4">
-                            <Plus /> New Watchlist
-                        </Button>
+                        {/* The accent pill — the home page's "Run agent"
+                            treatment, so a primary action looks like one
+                            everywhere instead of a bordered Chakra button. */}
+                        <button
+                            type="button"
+                            onClick={startCreate}
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                        >
+                            <Plus size={15} aria-hidden="true" /> New watchlist
+                        </button>
                     </motion.div>
                 </header>
             )}
 
+            {/* Page mode sits the whole list on one card — the shell every
+                other page's table lives in. The homepage rail already sits
+                in a card, so it stays bare. */}
+            <div className={page ? "card-shadow rounded-[8px] bg-[var(--surface-floating)] p-3" : undefined}>
             {/* Header — list switcher left, then the icon row (+ / open /
                 export / rename / delete), with the empty-list nudge
                 tucked in front of the + when the list is still empty. */}
@@ -796,19 +733,6 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                         <Loader2 size={16} className="animate-spin" />
                         <span className="font-app-body text-[13px] font-normal">Loading watchlists…</span>
                     </div>
-                ) : listId ? (
-                    // Pinned list (home rail): avatar, name, count under it.
-                    <div className="flex min-w-0 items-center gap-2.5 px-2 py-1">
-                        <ListAvatar seed={active?.id || "watchlist"} size={26} />
-                        <div className="flex min-w-0 flex-col gap-1.5">
-                            <span className="truncate text-[16px] leading-none font-normal text-[var(--ink-primary)]">
-                                {active?.name || "Watchlist"}
-                            </span>
-                            <span className="text-[12px] leading-none font-normal" style={{ color: "var(--gh-blue)" }}>
-                                {active?.items.length ?? 0} stocks
-                            </span>
-                        </div>
-                    </div>
                 ) : (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
@@ -816,18 +740,20 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                                 type="button" aria-label="Switch watchlist" title="Switch watchlist"
                                 className="group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1 text-left transition-colors hover:[background-color:var(--surface-raised-hover)]"
                             >
-                                <ListAvatar seed={active?.id || "watchlist"} size={26} />
-                                <span className="flex min-w-0 flex-col gap-1.5">
-                                    <span className="truncate text-[16px] leading-none font-normal text-[var(--ink-primary)]">
+                                {/* The avatar matches the two lines beside it —
+                                    name over count — so the head reads as one
+                                    block, not a disc and some text. */}
+                                <ListAvatar seed={active?.id || "watchlist"} size={30} />
+                                <span className="flex min-w-0 flex-col gap-1">
+                                    <span className="truncate text-[15px] leading-tight font-normal text-[var(--ink-primary)]">
                                         {active?.name || "Watchlist"}
                                     </span>
-                                    <span className="text-[12px] leading-none font-normal" style={{ color: "var(--gh-blue)" }}>
+                                    <span className="text-[11.5px] leading-tight font-normal text-[var(--ink-tertiary)]">
                                         {active?.items.length ?? 0} stocks
                                     </span>
                                 </span>
-                                {/* The title IS the menu trigger — without the
-                                    caret it reads as plain text (the home rail
-                                    keeps the static, caret-less version). */}
+                                {/* The title IS the menu trigger — the mini
+                                    dropdown that picks which list shows. */}
                                 <ChevronDown size={15} className="shrink-0 text-[var(--ink-tertiary)] transition-colors group-hover:text-[var(--ink-primary)]" aria-hidden="true" />
                             </button>
                         </DropdownMenuTrigger>
@@ -868,26 +794,6 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                             />
                         </span>
                     )}
-                    {/* Homepage card order — first/last card greys its dead
-                        direction out instead of offering a no-op. */}
-                    {reorder && (
-                        <>
-                            <button
-                                type="button" onClick={() => reorder.onMove(-1)} disabled={!reorder.up}
-                                aria-label="Move watchlist up" title="Move up"
-                                className={`${ICON_BTN_MUTED} disabled:pointer-events-none disabled:opacity-40`}
-                            >
-                                <ChevronUp size={16} />
-                            </button>
-                            <button
-                                type="button" onClick={() => reorder.onMove(1)} disabled={!reorder.down}
-                                aria-label="Move watchlist down" title="Move down"
-                                className={`${ICON_BTN_MUTED} disabled:pointer-events-none disabled:opacity-40`}
-                            >
-                                <ChevronDown size={16} />
-                            </button>
-                        </>
-                    )}
                     <button
                         type="button" onClick={() => setAdding((v) => !v)}
                         aria-label="Add stock" title="Add stock" aria-expanded={adding}
@@ -904,27 +810,33 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                             <ArrowUpRight size={16} />
                         </a>
                     )}
-                    <button
-                        type="button" onClick={exportCsv} disabled={!active}
-                        aria-label="Export watchlist as CSV" title="Export watchlist as CSV"
-                        className={ICON_BTN_MUTED}
-                    >
-                        <Download size={16} />
-                    </button>
-                    <button
-                        type="button" onClick={startRename} disabled={!active}
-                        aria-label="Rename watchlist" title="Rename watchlist"
-                        className={ICON_BTN_MUTED}
-                    >
-                        <Pencil size={16} />
-                    </button>
-                    <button
-                        type="button" onClick={() => setConfirmDelete(true)} disabled={!active}
-                        aria-label="Delete watchlist" title="Delete watchlist"
-                        className={ICON_BTN_DANGER}
-                    >
-                        <Trash2 size={16} />
-                    </button>
+                    {/* Export / rename / delete — the rarer actions, kept one
+                        menu behind the two the list lives by (add, open). */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button" aria-label="More options" title="More options"
+                                className={ICON_BTN_MUTED}
+                            >
+                                <MoreHorizontal size={16} />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className={`min-w-[150px] ${MENU_CLS}`}>
+                            <DropdownMenuItem onSelect={exportCsv} disabled={!active}>
+                                Export CSV
+                            </DropdownMenuItem>
+                            <DropdownMenuItem onSelect={startRename} disabled={!active}>
+                                Rename
+                            </DropdownMenuItem>
+                            <DropdownMenuItem
+                                onSelect={() => setConfirmDelete(true)}
+                                disabled={!active}
+                                className="text-[var(--signal-negative-text)]"
+                            >
+                                Delete
+                            </DropdownMenuItem>
+                        </DropdownMenuContent>
+                    </DropdownMenu>
                 </div>
             </div>
 
@@ -997,52 +909,39 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
             )}
 
             {active && rows.length > 0 ? (
-                <div className="mt-2 w-full overflow-x-auto">
+                <div className="mt-2 w-full">
                     <Tooltip.Provider delayDuration={0}>
-                    <table className="w-full min-w-[720px] border-collapse text-left">
+                    {/* Fixed layout: the table can never exceed the card, so
+                        nothing pokes past the border and no column squeezes
+                        its neighbour — every track truncates inside itself. */}
+                    <table className="w-full table-fixed border-collapse text-left">
+                        <colgroup>
+                            <col className={page ? "w-[32%]" : "w-[38%]"} />
+                            <col className={page ? "w-[15%]" : "w-[16%]"} />
+                            <col className={page ? "w-[12%]" : "w-[12%]"} />
+                            {page && <col className="w-[12%]" />}
+                            <col className={page ? "w-[29%]" : "w-[34%]"} />
+                        </colgroup>
                         <thead>
                             <tr className="border-b border-[var(--hairline)]">
-                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-primary)]">Symbol</th>
-                                <th scope="col" className="py-2 px-2 text-center font-app-body text-[11px] font-normal text-[var(--ink-primary)]">Chart</th>
-                                {/* Last / Chg% are no longer columns: price and
-                                    change sit under the ticker in the Symbol
-                                    cell, which pulls the verdict columns in. */}
-                                {agentColumns.map((name) => (
-                                    <SortTh
-                                        key={name}
-                                        k={`agent:${name}`}
-                                        align="center"
-                                        sort={sort}
-                                        onSort={onSort}
-                                        label={
-                                            <span className="flex items-center gap-1.5 whitespace-nowrap text-[14px] font-normal text-[var(--ink-primary)]">
-                                                <PluginAvatar plugin={name} size={26} />
-                                                {name}
-                                            </span>
-                                        }
-                                    />
-                                ))}
-                                {/* Trailing spacer — it soaks up every spare
-                                    pixel so the real columns stay packed at
-                                    their content width instead of each one
-                                    ballooning to fill the card. Row hairlines
-                                    still span the full width. */}
-                                <td className="w-full p-0" aria-hidden="true" />
+                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Symbol</th>
+                                <th scope="col" className="py-2 px-2 text-right font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Last</th>
+                                <th scope="col" className="py-2 px-2 text-right font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Chg%</th>
+                                {page && (
+                                    <th scope="col" className="py-2 px-2 text-center font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Chart</th>
+                                )}
+                                <th scope="col" className={`py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-tertiary)] ${page ? "" : "min-w-0"}`}>Verdict</th>
                             </tr>
                         </thead>
                         <tbody>
-                            {sorted.map((row, i) => {
+                            {rows.map((row, i) => {
                                 const q = quoteOf(row);
                                 return (
                                     <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group border-b border-[var(--hairline)] transition-colors hover:bg-[var(--surface-recessed)]">
-                                        {/* One block per row: the logo at poster
-                                            size, ticker over price over change
-                                            beside it — the stack is as tall as
-                                            the logo, so the row breathes and the
-                                            verdict columns sit that much closer
-                                            to the eye. */}
-                                        <th scope="row" className="py-3 px-2 text-left align-middle font-normal">
-                                            <div className="flex items-center gap-3">
+                                        {/* Symbol cell: the logo, then ticker over
+                                            the company name — one quiet block. */}
+                                        <th scope="row" className="overflow-hidden py-2.5 px-2 text-left align-middle font-normal">
+                                            <div className="flex items-center gap-2.5">
                                                 {/* The logo is a link too — same
                                                     target as the ticker, so any
                                                     part of the row head opens
@@ -1053,43 +952,19 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                                                     aria-label={`Open ${row.symbol} stock page`}
                                                     className="block shrink-0 rounded-full transition-opacity hover:opacity-80"
                                                 >
-                                                    <TickerLogo symbol={row.symbol} size={56} />
+                                                    <TickerLogo symbol={row.symbol} size={32} />
                                                 </Link>
-                                                <div className="flex min-w-0 flex-col gap-1 leading-tight">
+                                                <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
                                                     <Link
                                                         to={row.href} target="_blank" rel="noreferrer" data-solid=""
                                                         title={row.name}
-                                                        className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                        className="block truncate font-app-body text-[13px] font-medium text-[var(--ink-primary)] hover:opacity-80"
                                                     >
                                                         {row.symbol}
                                                     </Link>
-                                                    {/* Price and change keep their
-                                                        sort, folded into the row
-                                                        header now that they have
-                                                        no column of their own. */}
-                                                    <button
-                                                        type="button"
-                                                        title="Sort by last price"
-                                                        onClick={() => onSort("last")}
-                                                        className="flex cursor-pointer items-center gap-1.5 text-left font-app-tabular text-[15px] text-[var(--ink-primary)] transition-opacity hover:opacity-70"
-                                                    >
-                                                        {q?.last != null ? fmtLast(q.last) : "—"}
-                                                        {sort?.k === "last" && (
-                                                            <ChevronDown size={11} className={sort.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />
-                                                        )}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        title="Sort by change"
-                                                        onClick={() => onSort("pct")}
-                                                        className="flex cursor-pointer items-center gap-1.5 text-left font-app-tabular text-[13px] transition-opacity hover:opacity-70"
-                                                        style={{ color: changeColor(q?.pct ?? null) }}
-                                                    >
-                                                        {q?.pct != null ? fmtPct(q.pct) : "—"}
-                                                        {sort?.k === "pct" && (
-                                                            <ChevronDown size={11} className={sort.dir === -1 ? "rotate-180" : ""} aria-hidden="true" />
-                                                        )}
-                                                    </button>
+                                                    <span className="max-w-[110px] truncate text-[10.5px] leading-tight text-[var(--ink-tertiary)]">
+                                                        {row.name}
+                                                    </span>
                                                 </div>
                                                 <button
                                                     type="button"
@@ -1098,57 +973,73 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                                                     onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
                                                     className="ml-auto shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
                                                 >
-                                                    <X size={16} />
+                                                    <X size={15} />
                                                 </button>
                                             </div>
                                         </th>
-                                        <td className="py-3 px-2 align-middle">
-                                            <div className="flex justify-center">
-                                                {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-7 w-16" aria-hidden="true" />}
+                                        <td className="overflow-hidden py-2.5 px-2 text-right align-middle font-app-body text-[12.5px] tabular-nums whitespace-nowrap text-[var(--ink-primary)]">
+                                            {q?.last != null ? fmtLast(q.last) : "—"}
+                                        </td>
+                                        <td
+                                            className="overflow-hidden py-2.5 px-2 text-right align-middle font-app-body text-[12px] tabular-nums whitespace-nowrap"
+                                            style={{ color: changeColor(q?.pct ?? null) }}
+                                        >
+                                            {q?.pct != null ? fmtPct(q.pct) : "—"}
+                                        </td>
+                                        {page && (
+                                            <td className="py-2.5 px-2 align-middle">
+                                                <div className="flex justify-center">
+                                                    {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-6 w-14" aria-hidden="true" />}
+                                                </div>
+                                            </td>
+                                        )}
+                                        {/* One verdict column: every agent that ran
+                                            on this symbol, latest first, stacked
+                                            (three, then a quiet "+N" that opens
+                                            the stock page). Each chip keeps its
+                                            own hover actions (run again /
+                                            schedule) floating beside it — the
+                                            column is the last one, so they
+                                            never cover a neighbour. */}
+                                        <td className="overflow-hidden py-2.5 px-2 align-middle">
+                                            <div className="flex flex-col items-start gap-0.5">
+                                                {row.agents.slice(0, 3).map((hit) => {
+                                                    const job = jobs.find((j) =>
+                                                        j.enabled
+                                                        && j.payload.kind === "agentTurn"
+                                                        && j.payload.symbol === row.symbol
+                                                        && (j.payload.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
+                                                    const canFire = !!hit.pluginIds?.length || !!hit.skills?.length;
+                                                    return (
+                                                        <div key={hit.agent || "knowledge"} className="group/vb relative flex max-w-full items-center">
+                                                            <VerdictBadge agent={hit} />
+                                                            {canFire && (
+                                                                <span className="absolute left-full top-1/2 z-10 ml-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/vb:opacity-100">
+                                                                    <AgentActions
+                                                                        row={row}
+                                                                        agent={hit}
+                                                                        job={job}
+                                                                        onScheduled={(j) => setJobs((prev) => [...prev.filter((x) => x.id !== j.id), j])}
+                                                                    />
+                                                                </span>
+                                                            )}
+                                                        </div>
+                                                    );
+                                                })}
+                                                {row.agents.length > 3 && (
+                                                    <Link
+                                                        to={row.href} target="_blank" rel="noreferrer"
+                                                        title={row.agents.slice(3).map((a) => `${a.agent || "Knowledge"} — ${a.verdict || "run"}`).join("\n")}
+                                                        className="rounded-[6px] px-2 py-0.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)]"
+                                                    >
+                                                        +{row.agents.length - 3} more
+                                                    </Link>
+                                                )}
+                                                {!row.agents.length && (
+                                                    <span className="font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">—</span>
+                                                )}
                                             </div>
                                         </td>
-                                        {agentColumns.map((name) => {
-                                            const hit = row.agents.find((a) => (a.agent || "Plugin") === name);
-                                            const job = hit && jobs.find((j) =>
-                                                j.enabled
-                                                && j.payload.kind === "agentTurn"
-                                                && j.payload.symbol === row.symbol
-                                                && (j.payload.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
-                                            const canFire = !!hit && (!!hit.pluginIds?.length || !!hit.skills?.length);
-                                            return (
-                                                <td key={name} className="py-3 px-2.5 align-middle">
-                                                    {/* Badge over its actions, both
-                                                        centred: the columns are
-                                                        packed to content width, so
-                                                        side-by-side hover actions
-                                                        would land on top of the
-                                                        badge. The action row's
-                                                        height is reserved in every
-                                                        cell so badges and dashes
-                                                        share one baseline down the
-                                                        column. */}
-                                                    <div className="flex flex-col items-center gap-1">
-                                                        <div className="flex items-center justify-center">
-                                                            {hit
-                                                                ? <VerdictBadge agent={hit} />
-                                                                : <span className="font-app-body text-[11px] font-normal text-[var(--ink-primary)]">—</span>}
-                                                        </div>
-                                                        <span className="flex h-7 items-center gap-1 opacity-0 transition-opacity focus-within:opacity-100 group-hover:opacity-100">
-                                                            {hit && canFire && (
-                                                                <AgentActions
-                                                                    row={row}
-                                                                    agent={hit}
-                                                                    job={job}
-                                                                    onScheduled={(j) => setJobs((prev) => [...prev.filter((x) => x.id !== j.id), j])}
-                                                                />
-                                                            )}
-                                                        </span>
-                                                    </div>
-                                                </td>
-                                            );
-                                        })}
-                                        {/* Mirrors the header's spacer column. */}
-                                        <td className="w-full p-0" aria-hidden="true" />
                                     </tr>
                                 );
                             })}
@@ -1157,6 +1048,8 @@ export default function WatchlistPanel({ runs, plugins, page = false, listId, re
                     </Tooltip.Provider>
                 </div>
             ) : null}
+
+            </div>
 
             <ConfirmDialog
                 open={confirmDelete}

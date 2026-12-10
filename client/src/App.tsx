@@ -4,6 +4,7 @@ import {
   Route,
   useLocation,
   useParams,
+  useSearchParams,
   Navigate
 } from 'react-router';
 
@@ -19,7 +20,7 @@ import Analysis from "./pages/Analysis";
 import AnalysisResult from "./pages/AnalysisResult";
 import Stock from "./pages/Stock";
 import Group from "./pages/Group";
-import Sectors from "./pages/Sectors";
+import Explore from "./pages/Explore";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 import Privacy from "./pages/Privacy";
@@ -31,9 +32,14 @@ import ApiKeySetupDialog from "./components/ApiKeySetupDialog";
 import RunWatcher from "./components/RunWatcher";
 import { MotionConfig } from "motion/react";
 import { Toaster } from "./components/ui/toaster";
-// My Workspace — plugins + active runs (shell + the plugin directory).
+// Workspace — icon rail (Agents / Knowledge) + the section content.
 import ConsoleLayout from "./pages/console/ConsoleLayout";
+import ScheduledAgents from "./pages/console/ScheduledAgents";
 import PluginLibrary from "./pages/console/PluginLibrary";
+import AgentLibrary from "./pages/console/AgentLibrary";
+import AgentForm from "./pages/console/AgentForm";
+import AgentDetail from "./pages/console/AgentDetail";
+import SkillInPlace from "./pages/console/SkillInPlace";
 import PluginDetail from "./pages/plugins/PluginDetail";
 
 // App is usable without a sign-in — no auth gate, no redirect to /login.
@@ -65,7 +71,7 @@ function UnknownRoute() {
 
 /** Old agent editor URLs open the workspace (agents are gone → plugins). */
 function AgentRedirect() {
-  return <Navigate to="/my-workspace" replace />;
+  return <Navigate to="/workspace" replace />;
 }
 
 /** Old run-result URLs → /runs/:id (same result page). */
@@ -74,12 +80,46 @@ function LegacyRunResultRedirect() {
   return <Navigate to={`/runs/${encodeURIComponent(id ?? "")}`} replace />;
 }
 
-/** Old /console URLs → /my-workspace, keeping the sub-path and query. */
+/** /new-run and /analysis fold into the Runs page's New-run tab — the query
+ *  string rides along, so ?symbol=, ?group= and ?agent= still preset the
+ *  form. Scheduling moved to the workspace's Schedule drawer. */
+function NewRunRedirect() {
+  const [sp] = useSearchParams();
+  const next = new URLSearchParams(sp);
+  next.set("tab", "new-run");
+  return <Navigate to={`/runs?${next.toString()}`} replace />;
+}
+
+/** The Agents path serves two drawers: Manage by default, Schedule with
+ *  ?tab=schedule — the same address either way, so the rail never moves. */
+function AgentsRoute() {
+  const [sp] = useSearchParams();
+  return sp.get("tab") === "schedule" ? <ScheduledAgents /> : <AgentLibrary />;
+}
+
+/** Old /plugins/:id URLs → the workspace's knowledge detail (same page). */
+function PluginRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/workspace/knowledge/${encodeURIComponent(id ?? "")}`} replace />;
+}
+
+/** Old /console URLs → /workspace, keeping the sub-path and query. */
 function ConsoleLegacyRedirect() {
   const location = useLocation();
   return (
     <Navigate
-      to={location.pathname.replace(/^\/console/, "/my-workspace") + location.search}
+      to={location.pathname.replace(/^\/console/, "/workspace") + location.search}
+      replace
+    />
+  );
+}
+
+/** Old /my-workspace URLs → /workspace (and any deeper path). */
+function MyWorkspaceRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={location.pathname.replace(/^\/my-workspace/, "/workspace") + location.search}
       replace
     />
   );
@@ -108,11 +148,12 @@ function AppRoutes() {
       if (path === "/new-run" || path === "/new-analysis" || path === "/analysis") return "New Run";
       if (path === "/runs" || path === "/analysis-list") return "Runs";
       if (path === "/watchlists") return "Watchlist";
+      if (path === "/explore" || path === "/sectors") return "Explore";
       if (path.startsWith("/runs/") || path.startsWith("/analysis-result/")) return "Run Result";
-      if (path.startsWith("/plugins/")) return "Plugin";
+      if (path.startsWith("/plugins/")) return "Knowledge";
       if (path.startsWith("/stock/")) return "Stock";
       if (path === "/settings") return "Settings";
-      if (path === "/my-workspace" || path.startsWith("/my-workspace/")) return "Workspace";
+      if (path === "/workspace" || path.startsWith("/workspace/")) return "Workspace";
       return "Relativity";
     };
 
@@ -121,7 +162,7 @@ function AppRoutes() {
   }, [locationPath, user]);
 
   const isLogin = locationPath === "/login";
-  const isConsole = locationPath.startsWith("/my-workspace") || locationPath.startsWith("/plugins");
+  const isConsole = locationPath.startsWith("/workspace") || locationPath.startsWith("/plugins");
   const isPublicPage = PUBLIC_PATHS.includes(locationPath);
   // The new run page owns the whole viewport — no footer under it.
   // "/" is always footerless: HomePage renders its own.
@@ -136,7 +177,7 @@ function AppRoutes() {
     locationPath.startsWith("/agent/");
   const showNav = !isLogin;
   // Remove footer from analysis result page (and analysis-related pages as requested)
-  const showFooter = showNav && !isPublicPage && !isConsole && !isAnalysisPage && locationPath !== "/settings" && !locationPath.startsWith("/stock") && !locationPath.startsWith("/group") && locationPath !== "/sectors";
+  const showFooter = showNav && !isPublicPage && !isConsole && !isAnalysisPage && locationPath !== "/settings" && !locationPath.startsWith("/stock") && !locationPath.startsWith("/group") && locationPath !== "/explore" && locationPath !== "/sectors";
 
   return (
     <Flex direction="column" h="100dvh" overflow="hidden">
@@ -171,13 +212,13 @@ function AppRoutes() {
                     <Route path="/analysis-list" element={<Navigate to="/runs" replace />} />
                     <Route path="/analysis-result/:id" element={<LegacyRunResultRedirect />} />
                     <Route path="/analysis-result" element={<Navigate to="/runs" replace />} />
-                    <Route path="/agents" element={<Navigate to="/my-workspace" replace />} />
-                    <Route path="/agent" element={<Navigate to="/my-workspace" replace />} />
+                    <Route path="/agents" element={<Navigate to="/workspace" replace />} />
+                    <Route path="/agent" element={<Navigate to="/workspace" replace />} />
                     <Route path="/agent/builder" element={<AgentRedirect />} />
                     <Route path="/agent/builder/:id" element={<AgentRedirect />} />
                     <Route path="/agent/new" element={<AgentRedirect />} />
                     <Route path="/agent/:id" element={<AgentRedirect />} />
-                    <Route path="/plugins" element={<Navigate to="/my-workspace" replace />} />
+                    <Route path="/plugins" element={<Navigate to="/workspace/knowledge" replace />} />
                     <Route
                       path="/runs"
                       element={
@@ -198,7 +239,7 @@ function AppRoutes() {
                       path="/new-run"
                       element={
                         <Protected>
-                          <Analysis />
+                          <NewRunRedirect />
                         </Protected>
                       }
                     />
@@ -206,7 +247,7 @@ function AppRoutes() {
                       path="/analysis"
                       element={
                         <Protected>
-                          <Analysis />
+                          <NewRunRedirect />
                         </Protected>
                       }
                     />
@@ -220,7 +261,9 @@ function AppRoutes() {
                     />
                     <Route path="/stock/:symbol" element={<Stock />} />
                     <Route path="/group/:key" element={<Group />} />
-                    <Route path="/sectors" element={<Sectors />} />
+                    <Route path="/explore" element={<Explore />} />
+                    {/* Old group-browsing URLs fold into Explore. */}
+                    <Route path="/sectors" element={<Navigate to="/explore" replace />} />
                     <Route
                       path="/settings"
                       element={
@@ -233,29 +276,32 @@ function AppRoutes() {
                     <Route path="/terms" element={<Terms />} />
                     <Route path="/thank-you" element={<ThankYou />} />
                     <Route path="/index.html" element={<Navigate to="/" replace />} />
-                    {/* My Workspace — plugins + active runs. */}
+                    {/* Workspace — the icon rail (Agents / Knowledge) + content. */}
                     <Route
-                      path="/my-workspace"
+                      path="/workspace"
                       element={
                         <Protected>
                           <ConsoleLayout />
                         </Protected>
                       }
                     >
-                      <Route index element={<PluginLibrary />} />
+                      <Route index element={<Navigate to="/workspace/agents" replace />} />
+                      <Route path="agents" element={<AgentsRoute />} />
+                      <Route path="agents/new" element={<AgentForm />} />
+                      <Route path="agents/:id/edit" element={<AgentForm />} />
+                      <Route path="agents/:id" element={<AgentDetail />} />
+                      <Route path="knowledge" element={<PluginLibrary />} />
+                      <Route path="knowledge/:id" element={<PluginDetail />} />
+                      <Route path="knowledge/:pluginId/:skillId" element={<SkillInPlace />} />
+                      <Route path="knowledge/:pluginId/:skillId" element={<SkillInPlace />} />
                     </Route>
-                    {/* Plugin detail — its own page (Overview / Files). */}
-                    <Route
-                      path="/plugins/:id"
-                      element={
-                        <Protected>
-                          <PluginDetail />
-                        </Protected>
-                      }
-                    />
-                    {/* Old /console URLs keep working. */}
-                    <Route path="/console" element={<Navigate to="/my-workspace" replace />} />
+                    {/* Plugin detail — old /plugins/:id URLs redirect in. */}
+                    <Route path="/plugins/:id" element={<PluginRedirect />} />
+                    {/* Old /console and /my-workspace URLs keep working. */}
+                    <Route path="/console" element={<Navigate to="/workspace" replace />} />
                     <Route path="/console/*" element={<ConsoleLegacyRedirect />} />
+                    <Route path="/my-workspace" element={<Navigate to="/workspace" replace />} />
+                    <Route path="/my-workspace/*" element={<MyWorkspaceRedirect />} />
                     <Route path="*" element={<UnknownRoute />} />
                   </Routes>
                 </Suspense>
