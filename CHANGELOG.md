@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.5](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.4...relativity-markets-v0.17.5) (2026-12-10)
+
+
+### Bug Fixes
+
+* **installer:** drop the stray block that garbled MARKETS ([b0c1bcc](https://github.com/relativityAI/relativity-markets/commit/b0c1bcc1a83a9b33278d92b49d586be37118c8f2))
+
 ## [0.17.4](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.3...relativity-markets-v0.17.4) (2026-12-10)
 
 
