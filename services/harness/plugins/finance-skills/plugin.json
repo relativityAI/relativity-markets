@@ -1,0 +1,15 @@
+{
+  "name": "finance-skills",
+  "displayName": "Finance Skills",
+  "description": "A collection of skills for AI financial analysis.",
+  "version": "main@a085078",
+  "versionDate": "2026-10-25",
+  "license": "MIT",
+  "sources": [
+    {
+      "label": "github.com/himself65/finance-skills",
+      "url": "https://github.com/himself65/finance-skills"
+    }
+  ],
+  "sourceBranch": "main"
+}

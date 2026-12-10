@@ -65,6 +65,8 @@ export type TraceEvent =
       tokensOut: number;
       totalIn: number;
       peakInput: number;
+      /** The latest single model call's input — the meter's live fill. */
+      lastInput: number;
       steps: number;
       toolCalls: number;
       userMessages: number;

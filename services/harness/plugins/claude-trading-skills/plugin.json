@@ -1,0 +1,15 @@
+{
+  "name": "claude-trading-skills",
+  "displayName": "Claude Trading Skills",
+  "description": "Claude Code skills for equity investors and traders — market analysis, technical charting, economic calendars, screeners, and trading strategy development.",
+  "version": "main@0dd9353",
+  "versionDate": "2026-12-07",
+  "license": "MIT",
+  "sources": [
+    {
+      "label": "github.com/tradermonty/claude-trading-skills",
+      "url": "https://github.com/tradermonty/claude-trading-skills"
+    }
+  ],
+  "sourceBranch": "main"
+}

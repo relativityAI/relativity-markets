@@ -24,15 +24,10 @@ docs/
 ANALYSIS_WORKFLOW.md
 /2026-*/
 skills-lock.json
-# Plugin content ships from services/config/plugins; personal/custom plugins
-# live under services/data (already ignored) — see harness/plugins.ts.
-#
-# The three GitHub packs (AI Berkshire, Claude Trading Skills, Finance Skills)
-# keep only their plugin.json pointer in git: the skill bodies stay in their
-# own repos and are pulled on install/test/build by
-#   npm run --workspace=services plugin:sync -- --all
-services/config/plugins/*/skills/
-services/config/plugins/*/tools/
+# Plugins are vendored full copies of upstream GitHub repos (refresh with
+# `npm run --workspace=services plugin:pull`) and ARE committed — see
+# services/harness/plugins/repos.json. Their derived per-run skill mirrors
+# live under services/data (already ignored).
 research
 
 # harness run artifacts (project root)

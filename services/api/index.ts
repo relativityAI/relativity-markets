@@ -26,7 +26,7 @@ import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
 import { getAgentCategories } from "./categories.js";
 import { getSources, searchStocks } from "./discovery.js";
-import { searchEntities, listLevel, getGroup, type GroupLevel } from "./taxonomy.js";
+import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
 import { getMetricsCatalog, getFlatCatalog, mergeCatalogFields, normalizeQuantRules, type MetricDef } from "./metrics.js";
@@ -53,6 +53,7 @@ import { fetchSkillMarkdown, listRepoSkills, listSkillRepos, resolveSkillPath } 
 // trace imports below), so a tsx-watch restart binds the port in ~1s instead
 // of re-importing LangChain on every save.
 import { listAgents as listHarnessAgents } from "../harness/store.js"; // legacy read only: resolves old UUID agent_name in PDF exports
+import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
 import { loadSystemPrompts } from "../harness/prompts.js";
 import {
   listPlugins,
@@ -70,10 +71,14 @@ import {
 } from "../harness/plugins.js";
 import { renderFigures } from "../harness/report/builder.js"; // re-render stored figures on read — old runs pick up figure-kit style changes
 import type { PluginRecord, ReportDocument, Verdict } from "../harness/index.js";
-import { startCronService, stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "./cron.js";
+import { stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "../gateway/scheduler.js";
+import { createGateway } from "../gateway/index.js";
+import { laneAcquire, laneRelease } from "../gateway/lanes.js";
+import { publish } from "../gateway/hub.js";
+import { resourceUsage } from "../gateway/health.js";
 import { extractText } from "./upload.js";
 import multer from "multer";
-import { requireAuth, type AuthedRequest } from "./auth.js";
+import { requireAuth, resolveUserFromToken, type AuthedRequest } from "./auth.js";
 import { log, paint } from "./logger.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { bootTracing } from "../harness/tracing.js";
@@ -228,7 +233,8 @@ app.get("/health", async (_req, res) => {
   } catch {
     dbOk = false;
   }
-  res.json({ ok: 1, db: dbOk });
+  // `resources`: the gateway process's own usage (cpu/memory/event-loop/lanes).
+  res.json({ ok: 1, db: dbOk, resources: resourceUsage() });
 });
 
 // Data-source chips in the navbar — one real probe per configured MCP
@@ -332,9 +338,64 @@ app.delete("/user/settings/llm-key/:keyName", requireAuth, async (req, res) => {
 
 // ---- categories (run form company-class list) ----
 
-/** Agent class/category list (services/config/categories.yaml) — static, no auth. */
+/** Agent class/category list (harness/agents/schema.ts) — static, no auth. */
 app.get("/categories", (_req, res) => {
   res.json(getAgentCategories());
+});
+
+// ---- agents (saved configuration cards) ----
+// The built-in `default` card ships in the codebase and is read-only; user
+// cards live in the user_agents table. Every run rides one (default when
+// no agent_id is sent).
+
+/** The built-in default first, then the user's saved agents. */
+app.get("/agents", requireAuth, async (req, res) => {
+  try {
+    res.json(await listAgentCards((req as AuthedRequest).user.id));
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+/** Create an agent card; the id is slugged from the name. */
+app.post("/agents", requireAuth, async (req, res) => {
+  try {
+    const card = await createAgentCard((req as AuthedRequest).user.id, req.body);
+    if (!card) return res.status(400).json({ error: "Invalid agent card — check the fields and try again." });
+    res.status(201).json({ ...card, built_in: false });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/** Merge a partial update; built-in cards are read-only (403). */
+app.put("/agents/:id", requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    if (isBuiltinAgentId(id)) {
+      return res.status(403).json({ error: "Built-in agents are read-only." });
+    }
+    const card = await updateAgentCard((req as AuthedRequest).user.id, id, req.body);
+    if (!card) return res.status(404).json({ error: "Agent not found." });
+    res.json({ ...card, built_in: false });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
+});
+
+/** Delete a user agent; built-in cards are protected (403). */
+app.delete("/agents/:id", requireAuth, async (req, res) => {
+  try {
+    const id = String(req.params.id);
+    if (isBuiltinAgentId(id)) {
+      return res.status(403).json({ error: "Built-in agents are read-only." });
+    }
+    const ok = await deleteAgentCard((req as AuthedRequest).user.id, id);
+    if (!ok) return res.status(404).json({ error: "Agent not found." });
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(500).json({ error: e.message });
+  }
 });
 
 // ---- plugins ----
@@ -783,16 +844,32 @@ app.post("/analysis", requireAuth, async (req, res) => {
     const source = String(body.source || "NSE").toUpperCase();
     if (!symbol) return res.status(400).json({ error: "symbol is required" });
     if (source !== "NSE" && source !== "SEC") return res.status(400).json({ error: "source must be NSE or SEC" });
-    // Request contract: plugin(s) required — every skill inside them loads.
+    // Request contract: an agent card, plugin(s) or skills — at least one.
     const pluginIds = Array.isArray(body.plugin_ids) ? body.plugin_ids.map(String).filter(Boolean) : [];
     const skillIds = Array.isArray(body.skills) && body.skills.length ? body.skills.map(String) : undefined;
-    if (!pluginIds.length && !skillIds?.length) {
-      return res.status(400).json({ error: "plugin_ids is required — select at least one plugin" });
+    const agentId = body.agent_id ? String(body.agent_id) : undefined;
+    if (!pluginIds.length && !skillIds?.length && !agentId) {
+      return res.status(400).json({ error: "agent_id, plugin_ids or skills is required — pick an agent or a plugin" });
     }
     const mcpEnabled = Array.isArray(body.mcp_enabled) ? body.mcp_enabled.map(String).filter(Boolean) : undefined;
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : undefined;
 
     const userId = (req as AuthedRequest).user.id;
+
+    // Main lane: manual runs hold their own admission pool, so a burst of
+    // scheduled fires can never starve this button. Released when the run
+    // settles (onDone fires exactly once — runs.ts contract).
+    const slot = randomUUID();
+    if (!laneAcquire("main", slot)) {
+      return res.status(429).json({ error: "Too many runs in flight — wait for one to finish." });
+    }
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        laneRelease("main", slot);
+      }
+    };
 
     // Budget override (--max-steps): only present keys are
     // forwarded, so an absent flag keeps the default budget.
@@ -808,19 +885,35 @@ app.post("/analysis", requireAuth, async (req, res) => {
     // harness graph (langgraph, deepagents, provider SDKs) loads here, not
     // at boot.
     const { startAnalysisRun } = await import("./runs.js");
-    const runId = await startAnalysisRun({
-      userId,
-      symbol,
-      shareName: body.share_name ? String(body.share_name) : undefined,
-      source,
-      pluginIds: pluginIds.length ? pluginIds : undefined,
-      skillIds,
-      mcpEnabled,
-      model: body.model ? String(body.model) : undefined,
-      systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
-      prompt,
-      budget: budgetOverride,
-    });
+    let runId: string;
+    try {
+      runId = await startAnalysisRun({
+        userId,
+        symbol,
+        shareName: body.share_name ? String(body.share_name) : undefined,
+        source,
+        pluginIds: pluginIds.length ? pluginIds : undefined,
+        skillIds,
+        mcpEnabled,
+        model: body.model ? String(body.model) : undefined,
+        systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
+        prompt,
+        budget: budgetOverride,
+        agentId,
+        onDone: (err, id) => {
+          release();
+          publish("agent", userId, {
+            event: err ? "failed" : "done",
+            run_id: id ?? null,
+            error: err?.message ?? null,
+          });
+        },
+      });
+    } catch (e) {
+      release();
+      throw e;
+    }
+    publish("agent", userId, { event: "started", run_id: runId, symbol, source });
     res.json({ id: runId, status: "RUNNING" });
   } catch (e: any) {
     console.error("POST /analysis ERROR:", e);
@@ -950,12 +1043,16 @@ app.delete("/cron/jobs/:id", requireAuth, async (req, res) => {
 });
 
 // Manual trigger (cron.run) — reserved + dispatched through the engine, so it
-// lands in history like a scheduled fire.
+// lands in history like a scheduled fire. Rides the main lane: never blocked
+// by a full cron lane; 409 when every lane slot is taken.
 app.post("/cron/jobs/:id/run", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
     const out = await runCronJobNow(userId, String(req.params.id));
-    if (!out.ok) return res.status(404).json({ error: "Job not found" });
+    if (!out.ok) {
+      if (out.error) return res.status(409).json({ error: out.error });
+      return res.status(404).json({ error: "Job not found" });
+    }
     res.json(out);
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not run the job" });
@@ -1285,6 +1382,17 @@ app.get("/stocks/search", (req, res) => {
   res.json(searchStocks(q, source || undefined));
 });
 
+// Groups one stock belongs to (sector / industry / sub-industry …) — the
+// categories the stock page's Peers card toggles between. Members are NOT
+// shipped here: the client resolves the selected group through /groups/:key,
+// so one response stays small no matter how big the sector is.
+app.get("/stocks/:symbol/groups", (req, res) => {
+  const symbol = String(req.params.symbol || "");
+  const source = String(req.query.source || "").toUpperCase();
+  const market = !source ? undefined : source === "NSE" || source === "BSE" ? "NSE" : "SEC";
+  res.json(groupsForSymbol(symbol, market));
+});
+
 // ── Sector/industry groups (services/api/taxonomy.ts) ──────────────────────
 // Open like /stocks/search: public market data.
 
@@ -1476,7 +1584,14 @@ app.get("/tool-catalog", (_req, res) => {
 app.get("/harness/system-prompts", requireAuth, async (_req, res) => {
   try {
     res.json(
-      loadSystemPrompts().map((t) => ({ id: t.id, name: t.name, description: t.description, default: !!t.default })),
+      loadSystemPrompts().map((t) => ({
+        id: t.id,
+        name: t.name,
+        description: t.description,
+        default: !!t.default,
+        /** The prompt's markdown — the run form shows it when a card carries no prompt. */
+        body: t.body,
+      })),
     );
   } catch (e: any) {
     res.status(503).json({ error: e.message });
@@ -1630,7 +1745,7 @@ app.post("/builder/extract-signals", requireAuth, async (req, res) => {
 
 // Draft qualitative parameters from an investor's persona text via their LLM key.
 // Serve the built web app when present — the docker image ships UI+API as one
-// process on :8501. Bare dev (vite:5173 + `npm run dev`) is unaffected: this is
+// process on :7649. Bare dev (vite:5173 + `npm run dev`) is unaffected: this is
 // a no-op unless client/dist exists.
 const clientDist = path.resolve(process.cwd(), process.env.CLIENT_DIST || "../client/dist");
 if (existsSync(path.join(clientDist, "index.html"))) {
@@ -1672,7 +1787,8 @@ const server = app.listen(config.port, host, () => {
   // process open at shutdown).
   sweepStaleRuns("Server restarted while this run was in progress.", 0);
   setInterval(() => sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
-  startCronService();
+  // The gateway kernel: WS event hub + scheduler wake, on this same server.
+  createGateway(server, resolveUserFromToken);
 });
 
 let shuttingDown = false;

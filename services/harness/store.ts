@@ -25,7 +25,7 @@ export interface AgentDefinition {
   id: string;
   userId: string;
   name: string;
-  /** The agent's one class/category (services/config/categories.yaml). */
+  /** The agent's one class/category (harness/agents/schema.ts). */
   category: string;
   soulPrompt: string;
   skillIds: string[];

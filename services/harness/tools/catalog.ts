@@ -26,6 +26,9 @@ export const TOOL_CATALOG: { name: string; description: string }[] = [
   { name: "insights", description: "Yahoo analyst insights, reports, significant developments, and events." },
   { name: "fundamentalsTimeSeries", description: "Financial statement time series (income, balance sheet, cash flow; pass period1 + module)." },
 
+  // Taxonomy: resolve a group key to its constituents (group runs).
+  { name: "resolve_group", description: "Resolve a taxonomy key (sector/industry) to its constituent symbols and metadata." },
+
 ];
 
 /** Server-name → human label (GET /mcp-sources, navbar tooltips). Custom

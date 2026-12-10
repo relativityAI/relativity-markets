@@ -1,0 +1,74 @@
+name: Packaged deps nightly smoke
+
+# Scheduled clean-room smoke for issue #330, fail-closed since #349: for
+# each executable skill with third-party requirements, install ONLY the declared
+# dependencies in a fresh venv and import every required distribution.
+# PRs run the offline declaration check + golden smoke in ci.yml instead;
+# orchestration uses uv.lock; isolated standalone requirements installs are
+# intentionally unlocked compatibility probes, not project CI environments.
+# This run also executes the declarative per-skill smoke contracts from
+# check_skill_deps.SMOKE_CONTRACTS via scripts/smoke_contracts_runner.py
+# (issue #349 checklist item 2). The runner exits 0 (pass), 1 (fail) or
+# 2 (incomplete: pending/skipped contracts, tracked under #507). The step
+# fails on 1 or any other nonzero code and stays green with a warning on 2,
+# so a red run means a real failure; the aggregate `outcome` is in the
+# uploaded JSON. The job is fail-closed (#349 checklist item 4) after the
+# 2-week green window: all 46 runs from 2026-09-27 to 2026-11-11 were green
+# at job and step level.
+
+on:
+  schedule:
+    - cron: "0 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: Clean-room import smoke (fail-closed)
+    # Python 3.9 binaries are unavailable on Ubuntu 26.04 (ubuntu-latest).
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python 3.9
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.9"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.10"
+      - name: Offline dependency declaration report
+        run: >
+          uv run --isolated --no-project --with packaging --with pyyaml
+          python scripts/check_skill_deps.py report > deps-report.json
+
+      - name: Clean-room venv smoke per skill
+        # Keep the smoke evidence even when the declaration report crashes.
+        if: ${{ !cancelled() }}
+        shell: bash
+        run: |
+          uv run --isolated --no-project --with packaging \
+            python scripts/smoke_contracts_runner.py --output deps-nightly-smoke.json || status=$?
+          # Runner exit codes: 0 pass, 1 fail, 2 incomplete coverage.
+          # `|| status=$?` captures the code because the default shell is `bash -e`.
+          status="${status:-0}"
+          if [ "$status" -eq 2 ]; then
+            echo "::warning::Clean-room smoke incomplete (runner exit 2); see aggregate outcome in deps-nightly-smoke.json"
+            exit 0
+          fi
+          exit "$status"
+
+      - name: Upload nightly smoke evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: packaged-deps-nightly-report
+          path: |
+            deps-report.json
+            deps-nightly-smoke.json
+          if-no-files-found: warn
+          retention-days: 14

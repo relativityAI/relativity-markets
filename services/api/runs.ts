@@ -19,6 +19,8 @@ import { getModels } from "./models.js";
 import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
+import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
+import type { AgentCard } from "../harness/agents/schema.js";
 import { insertRunRow, updateRunRow, getRunRow } from "../db/repo.js";
 import {
   getPlugin,
@@ -104,7 +106,7 @@ export function toLegacyTrace(events: HarnessTraceEvent[]): TraceRowEvent[] {
  * no token columns). RunMetadata reads it to feed the cost meter and the
  * tokens-in/out rows.
  */
-function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; toolCalls?: number; steps?: number; userMessages?: number }): TraceRowEvent {
+function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInput?: number; lastInput?: number; toolCalls?: number; steps?: number; userMessages?: number }): TraceRowEvent {
   return {
     seq: Number.MAX_SAFE_INTEGER,
     ts: Date.now(),
@@ -114,6 +116,7 @@ function usageTraceEvent(stats: { inputTokens?: number; tokens?: number; peakInp
       tokens_in: Math.max(0, Math.round(stats.inputTokens ?? 0)),
       tokens_out: Math.max(0, Math.round(stats.tokens ?? 0)),
       peak_input: Math.max(0, Math.round(stats.peakInput ?? 0)),
+      last_input: Math.max(0, Math.round(stats.lastInput ?? 0)),
       tool_calls: Math.max(0, Math.round(stats.toolCalls ?? 0)),
       // Model rounds — RunMetadata shows them beside the tool-call count.
       steps: Math.max(0, Math.round(stats.steps ?? 0)),
@@ -131,6 +134,7 @@ function serverTraceFields(e: any): Omit<TraceRowEvent, "seq" | "ts" | "type" | 
         tokens_out: Math.max(0, Math.round(e.tokensOut ?? 0)),
         total_in: Math.max(0, Math.round(e.totalIn ?? 0)),
         peak_input: Math.max(0, Math.round(e.peakInput ?? 0)),
+        last_input: Math.max(0, Math.round(e.lastInput ?? 0)),
         steps: Math.max(0, Math.round(e.steps ?? 0)),
         tool_calls: Math.max(0, Math.round(e.toolCalls ?? 0)),
       },
@@ -173,9 +177,18 @@ interface RunHarnessOptions {
   /** Per-run MCP allowlist (server names); absent = every configured source. */
   mcpEnabled?: string[];
   budgetOverride?: { maxSteps?: number };
+  /** The agent card this run rides — resolved by startAnalysisRun. */
+  agentCard?: AgentCard;
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
+}
+
+/** Agent-card max_retry_limit → the model client's retry ladder (langchain
+ *  withRetry). Absent = the client's own default. */
+function withMaxRetries<T>(model: T, maxRetries?: number): T {
+  if (maxRetries == null) return model;
+  return (model as any).withRetry({ maxRetries }) as T;
 }
 
 /** Display label for a plugin selection (raw ids as the fallback). */
@@ -247,15 +260,23 @@ export async function runHarnessSymbol(
   };
   runAborts.set(runId, { ctrl: abort, settled, finish });
   const pluginIds = o.pluginIds ?? [];
-  const label = pluginLabel(pluginIds) || "Run";
+  // The card's saved settings fill in what the request didn't specify —
+  // explicit values (request args) always win over the card.
+  const cardInputs = o.agentCard ? cardToRunInputs(o.agentCard) : null;
+  const label = o.agentCard?.name || pluginLabel(pluginIds) || "Run";
   const profile = compileProfile(pluginIds, label, o.skillIds);
+  if (cardInputs?.tools.length) profile.allowedTools = cardInputs.tools;
 
   // A sector/industry run: `symbol` is a taxonomy key — resolve the group so
   // the prompt reads naturally and the agent gets pointed at resolve_group.
   const group = GROUP_KEY.test(symbol) ? getGroup(symbol) : null;
 
+  // A card's free-text instructions beat the named-prompt fallback; an
+  // explicitly requested named prompt still wins over the card.
   const systemPrompt = requestedSystemPrompt || undefined;
-  const template: SystemPrompt | null = getSystemPrompt(systemPrompt || "");
+  const template: SystemPrompt | null = cardInputs?.systemPrompt && !systemPrompt
+    ? { id: "agent-card", name: o.agentCard!.name, description: "", body: cardInputs.systemPrompt }
+    : getSystemPrompt(systemPrompt || "");
   const compiled = compileAgent(userId, profile, {
     template,
     vars: {
@@ -269,7 +290,9 @@ export async function runHarnessSymbol(
     },
   });
   const { llmKeys, prefs } = await fetchUserKeys(userId);
-  let modelId = requestedModel || keyPool.getDefaultModel(llmKeys);
+  // Precedence: request override > card's llm (unless "default_llm") > the
+  // user's default model from their keys > harness.config.json.
+  let modelId = requestedModel || cardInputs?.model || keyPool.getDefaultModel(llmKeys);
   const { config: cliCfg } = loadRunFileConfig();
   const resolved = resolveRunConfig(process.env, cliCfg);
   // Precedence: request override > HARNESS_* env / harness.config.json > built-ins.
@@ -355,7 +378,7 @@ export async function runHarnessSymbol(
       result = await runAgent({
         runId,
         userId,
-        model: buildModel(modelId, llmKeys as LlmKeys, apiKey),
+        model: withMaxRetries(buildModel(modelId, llmKeys as LlmKeys, apiKey), cardInputs?.maxRetryLimit),
         modelId,
         agent: { name: label },
         pluginIds,
@@ -374,6 +397,13 @@ export async function runHarnessSymbol(
               `then write the report to report.md in your workspace.`
             : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`),
         budget,
+        // Agent-card knobs — absent fields keep deepagents' own defaults.
+        ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
+        ...(cardInputs?.subagents.length ? { subagents: cardInputs.subagents } : {}),
+        ...(cardInputs?.memory.length ? { memory: cardInputs.memory } : {}),
+        ...(cardInputs?.maxRpm ? { maxRpm: cardInputs.maxRpm } : {}),
+        allowCodeExecution: cardInputs?.allowCodeExecution ?? true,
+        todoList: cardInputs?.todoList ?? true,
         abortSignal: abort.signal,
         initialWorkspace,
         onEvent: (e) => {
@@ -529,11 +559,18 @@ async function resumeRun(
   const pluginIds = row.plugin_ids?.length ? row.plugin_ids : pluginsForSkills(row.skill_ids ?? []);
   const label = String(row.agent_name ?? "") || pluginLabel(pluginIds) || "Run";
   const profile = compileProfile(pluginIds, label, row.skill_ids);
+  // The run's agent card — same resolution as a fresh run (missing/corrupt →
+  // default), so resumes keep the card's tools/prompt/knobs.
+  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""));
+  const cardInputs = cardToRunInputs(card);
+  if (cardInputs.tools.length) profile.allowedTools = cardInputs.tools;
 
   const { llmKeys, prefs } = await fetchUserKeys(userId);
   const modelId = (row.model as string) || keyPool.getDefaultModel(llmKeys);
   const { apiKey } = keyPool.pickKey(modelId, llmKeys);
-  const template = getSystemPrompt(systemPrompt || "");
+  const template: SystemPrompt | null = cardInputs.systemPrompt && !systemPrompt
+    ? { id: "agent-card", name: card.name, description: "", body: cardInputs.systemPrompt }
+    : getSystemPrompt(systemPrompt || "");
   const compiled = compileAgent(userId, profile, { template });
   const { config: cliCfg } = loadRunFileConfig();
   const resolved = resolveRunConfig(process.env, cliCfg);
@@ -576,17 +613,25 @@ async function resumeRun(
     {
       runId,
       userId,
-      model: buildModel(modelId, llmKeys as LlmKeys, apiKey),
+      model: withMaxRetries(buildModel(modelId, llmKeys as LlmKeys, apiKey), cardInputs.maxRetryLimit),
       modelId,
       agent: { name: label },
       pluginIds,
       skills: compiled.skills,
       tools,
+      ...(cardInputs.tools.length ? { allowedTools: cardInputs.tools } : {}),
       template: compiled.template,
       systemPromptName: systemPrompt ?? undefined,
       symbol,
       source,
       budget,
+      // Agent-card knobs — absent fields keep deepagents' own defaults.
+      ...(cardInputs.permissions.length ? { permissions: cardInputs.permissions } : {}),
+      ...(cardInputs.subagents.length ? { subagents: cardInputs.subagents } : {}),
+      ...(cardInputs.memory.length ? { memory: cardInputs.memory } : {}),
+      ...(cardInputs.maxRpm ? { maxRpm: cardInputs.maxRpm } : {}),
+      allowCodeExecution: cardInputs.allowCodeExecution,
+      todoList: cardInputs.todoList,
       onEvent: (e) => {
         const ev = e as any;
         collector.push(ev.type, ev.taskId ?? ev.tool ?? ev.type, serverTraceFields(ev));
@@ -637,6 +682,8 @@ export interface StartAnalysisRunOpts {
   systemPrompt?: string;
   prompt?: string;
   budget?: { maxSteps?: number };
+  /** The agent card to ride — absent = the built-in default agent. */
+  agentId?: string;
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;
@@ -648,13 +695,19 @@ export interface StartAnalysisRunOpts {
  * cron engine fires the exact same path).
  */
 export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string> {
+  // The agent card rides every run: request values beat the card, the card
+  // beats built-in defaults (resolution falls back to "default"). Resolved
+  // first so a card-shipped repo skill exists before plugin derivation.
+  const card = await resolveAgentCardForRun(o.userId, o.agentId);
+  const cardInputs = cardToRunInputs(card);
   // Skill-only callers (no pluginIds) — derive their plugins here so those
-  // runs keep loading the right skills.
-  const pluginIds = o.pluginIds?.length ? o.pluginIds : pluginsForSkills(o.skillIds ?? []);
-  const label = pluginLabel(pluginIds) || "Legacy";
+  // runs keep loading the right skills. Explicit selection beats the card's.
+  const requested = o.skillIds?.length ? o.skillIds : cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
+  const pluginIds = o.pluginIds?.length ? o.pluginIds : pluginsForSkills(requested ?? []);
+  const label = card.name;
   // The requested skills are the run's selection (filtered to the plugins);
-  // absent → every skill of the plugins.
-  const skillIds = selectRunSkills(pluginIds, o.skillIds);
+  // absent → the card's skills, else every skill of the plugins.
+  const skillIds = selectRunSkills(pluginIds, requested);
 
   const runId = randomUUID();
   const runRow = {
@@ -664,7 +717,8 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     symbol: o.symbol,
     share_name: o.shareName || o.symbol,
     agent_name: label,
-    model: o.model || null,
+    agent_id: card.id,
+    model: o.model || cardInputs.model || null,
     source: o.source,
     skill_ids: skillIds.length ? skillIds : (o.skillIds ?? null),
     plugin_ids: pluginIds,
@@ -682,7 +736,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget },
+    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);
@@ -709,6 +763,7 @@ export async function retryFailedRun(
   const pluginIds = row.plugin_ids?.length ? row.plugin_ids : pluginsForSkills(row.skill_ids ?? []);
   // The retry republishes this row, which overwrites `error` — keep the text.
   const priorError = row.error ? String(row.error) : "";
+  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""));
   await updateRunRow(runId, {
     status: "RUNNING",
     error: null,
@@ -727,6 +782,7 @@ export async function retryFailedRun(
       pluginIds,
       skillIds: row.skill_ids ?? undefined,
       mcpEnabled: row.mcp_enabled ?? undefined,
+      agentCard: card,
       ...(priorError ? { priorError } : {}),
     },
   ).then((result) => {

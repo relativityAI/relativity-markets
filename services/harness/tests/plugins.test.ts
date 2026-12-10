@@ -26,7 +26,8 @@ describe("plugins store", () => {
     expect(p.verified).toBe(1);
     expect(p.safety).toMatch(/Relativity scans every plugin/);
     expect(p.version).toMatch(/main@[0-9a-f]{7,}/);
-    expect(p.skill_count).toBe(23);
+    // Upstream grows its catalog over time — assert a floor, not a pin.
+    expect(p.skill_count).toBeGreaterThanOrEqual(23);
     // Ships without a country (all countries) and without a custom image.
     expect(p.country ?? "").toBe("");
     expect(p.avatar ?? "").toBe("");

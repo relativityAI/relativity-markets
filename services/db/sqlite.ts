@@ -123,6 +123,7 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   symbol                TEXT NOT NULL,
   share_name            TEXT NOT NULL,
   agent_name            TEXT NOT NULL,
+  agent_id              TEXT,
   model                 TEXT,
   source                TEXT,
   run_mode              TEXT DEFAULT 'agent',
@@ -149,6 +150,14 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_user_id ON analysis_runs(user_id);
+CREATE TABLE IF NOT EXISTS user_agents (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  card        TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS user_agents_user_idx ON user_agents (user_id);
 CREATE TABLE IF NOT EXISTS stock_pulls (
   id              TEXT PRIMARY KEY,
   user_id         TEXT NOT NULL,
@@ -229,7 +238,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -357,6 +366,21 @@ CREATE TABLE IF NOT EXISTS cron_runs (
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS cron_runs_job_idx ON cron_runs (job_id, started_at_ms DESC);`,
+  },
+  // v9: the modular agent system — user-defined agent cards (user_agents,
+  // whole card as JSON) and the run↔agent link (analysis_runs.agent_id;
+  // "default" = the built-in card in harness/agents/).
+  {
+    version: 9,
+    sql: `ALTER TABLE analysis_runs ADD COLUMN agent_id TEXT;
+CREATE TABLE IF NOT EXISTS user_agents (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  card        TEXT NOT NULL,
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS user_agents_user_idx ON user_agents (user_id);`,
   },
 ];
 

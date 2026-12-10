@@ -20,8 +20,10 @@ export interface RunStats {
   /** Output tokens (budget currency). */
   tokens: number;
   inputTokens: number;
-  /** Highest single-step input — the model's live context size. */
+  /** Highest single-step input — the model's largest payload this run. */
   peakInput: number;
+  /** The LATEST model call's input — the context meter's live fill. */
+  lastInput: number;
   toolCalls: number;
   userMessages: number;
 }
@@ -32,7 +34,7 @@ export class TraceMapper {
   private lastThoughtText = "";
   /** The LAST AIMessage had no text and no tool calls — a silent model death. */
   endedEmpty = false;
-  stats: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, toolCalls: 0, userMessages: 0 };
+  stats: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
 
   constructor(private readonly emit: (e: TraceEvent) => void) {}
 
@@ -83,6 +85,7 @@ export class TraceMapper {
       const outTok = Number(usage.output_tokens ?? 0);
       this.stats.inputTokens += inTok;
       this.stats.tokens += outTok;
+      this.stats.lastInput = inTok;
       if (inTok > this.stats.peakInput) this.stats.peakInput = inTok;
     }
     this.usageWatch();
@@ -155,6 +158,7 @@ export class TraceMapper {
         tokensOut: this.stats.tokens,
         totalIn: this.stats.inputTokens,
         peakInput: this.stats.peakInput,
+        lastInput: this.stats.lastInput,
         steps: this.stats.steps,
         toolCalls: this.stats.toolCalls,
         userMessages: this.stats.userMessages,

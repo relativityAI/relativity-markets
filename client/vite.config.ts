@@ -26,8 +26,14 @@ export default defineConfig({
             // apiOnly routes like /analysis know it's an API call, not a
             // browser navigation). Stripping here broke those in dev.
             "/api": {
-                target: process.env.VITE_RELATIVITY_API || "http://127.0.0.1:8501",
+                target: process.env.VITE_RELATIVITY_API || "http://127.0.0.1:7649",
                 changeOrigin: true
+            },
+            // Gateway event hub — same Express server, WebSocket upgrade.
+            "/gateway": {
+                target: process.env.VITE_RELATIVITY_API || "http://127.0.0.1:7649",
+                changeOrigin: true,
+                ws: true
             }
         }
     },

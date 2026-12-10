@@ -26,6 +26,8 @@ describe("sqlite migrations", () => {
     const runCols = (d.prepare("SELECT name FROM pragma_table_info('analysis_runs')").all() as { name: string }[]).map((c) => c.name);
     expect(runCols).toContain("plugin_ids");
     expect(runCols).toContain("mcp_enabled");
+    expect(runCols).toContain("agent_id");
+    expect(tableExists(d, "user_agents")).toBe(true);
     expect(version(d)).toBe(SCHEMA_VERSION);
     expect(d.prepare("SELECT value FROM app_meta WHERE key='first_run_at'").get()).toBeTruthy();
   });
@@ -111,7 +113,8 @@ describe("sqlite migrations", () => {
 
     migrateSqlite(d);
 
-    expect(version(d)).toBe(8);
+    // The chain runs through v9 now; this case pins v8's own behavior.
+    expect(version(d)).toBe(SCHEMA_VERSION);
     expect(tableExists(d, "alert_rules")).toBe(false);
     expect(tableExists(d, "alerts")).toBe(false);
     const jobCols = (d.prepare("SELECT name FROM pragma_table_info('cron_jobs')").all() as { name: string }[]).map((c) => c.name);
@@ -127,6 +130,25 @@ describe("sqlite migrations", () => {
     ]);
     // Fresh state: the due index exists and no jobs survived the cutover.
     expect(d.prepare("SELECT count(*) AS n FROM cron_jobs").get()).toEqual({ n: 0 });
+  });
+
+  it("v9 adds user_agents and analysis_runs.agent_id", () => {
+    const d = new DatabaseSync(":memory:");
+    d.exec("CREATE TABLE analysis_runs (id TEXT PRIMARY KEY, user_id TEXT NOT NULL, agent_name TEXT)");
+    d.exec("PRAGMA user_version = 8");
+
+    migrateSqlite(d);
+
+    expect(version(d)).toBe(SCHEMA_VERSION);
+    const runCols = (d.prepare("SELECT name FROM pragma_table_info('analysis_runs')").all() as { name: string }[]).map((c) => c.name);
+    expect(runCols).toContain("agent_id");
+    expect(tableExists(d, "user_agents")).toBe(true);
+    const cardCols = (d.prepare("SELECT name FROM pragma_table_info('user_agents')").all() as { name: string }[]).map((c) => c.name);
+    expect(cardCols).toEqual(["id", "user_id", "card", "created_at", "updated_at"]);
+    // Round-trip: a whole card rides one JSON column.
+    d.prepare("INSERT INTO user_agents (id, user_id, card) VALUES ('value-investor', 'u1', '{\"name\":\"VI\"}')").run();
+    const row = d.prepare("SELECT card FROM user_agents WHERE id = 'value-investor'").get() as { card: string };
+    expect(JSON.parse(row.card).name).toBe("VI");
   });
 
   it("pending migrations run once, in order", () => {

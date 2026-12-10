@@ -19,5 +19,12 @@
     "owner": "tradermonty",
     "repo": "claude-trading-skills",
     "pathPrefix": "skills/"
+  },
+  {
+    "id": "ayghri-i-have-adhd",
+    "label": "i-have-adhd",
+    "owner": "ayghri",
+    "repo": "i-have-adhd",
+    "pathPrefix": "skills/"
   }
 ]
