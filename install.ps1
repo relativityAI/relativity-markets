@@ -32,6 +32,7 @@ if ($Root -and (Test-Path (Join-Path $Root 'docker-compose.yml')) -and (Test-Pat
   Invoke-WebRequest -UseBasicParsing "$Base/docker-compose.yml" -OutFile (Join-Path $Dir 'docker-compose.yml')
   Invoke-WebRequest -UseBasicParsing "$Base/bin/relativity.cmd" -OutFile (Join-Path $Bin 'relativity.cmd')
   Invoke-WebRequest -UseBasicParsing "$Base/bin/relativity-run.ps1" -OutFile (Join-Path $Bin 'relativity-run.ps1')
+  Invoke-WebRequest -UseBasicParsing "$Base/bin/relativity-logon.cmd" -OutFile (Join-Path $Bin 'relativity-logon.cmd')
 }
 
 # --- Put `relativity` on the user PATH ------------------------------------
@@ -45,5 +46,5 @@ if (($UserPath -split ';') -notcontains $Bin) {
 
 Write-Host ''
 Write-Host 'Done. Open a NEW terminal and type:  relativity'
-Write-Host '  * opens your browser (http://127.0.0.1:8501); relativity stop stops it'
+Write-Host '  * opens your browser (http://127.0.0.1:7649); relativity stop stops it'
 Write-Host '  * first run downloads the Docker images — a few minutes'

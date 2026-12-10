@@ -1,4 +1,4 @@
-# One prebuilt image: web app + API on :8501. Web search (Tavily) and market
+# One prebuilt image: web app + API on :7649. Web search (Tavily) and market
 # data (yahoo-finance2) run in-process — no sidecar containers. Langfuse
 # (agent tracing) is opt-in:
 # `docker compose --profile langfuse up -d` (it brings its own Postgres).
@@ -15,12 +15,12 @@ services:
     # build: .
     ports:
       # Loopback only — the app has no sign-in and stores API keys.
-      - "127.0.0.1:8501:8501"
+      - "127.0.0.1:7649:7649"
     env_file:
       - path: ./services/.env
         required: false
     environment:
-      PORT: 8501
+      PORT: 7649
       # Local-first: state is the SAME SQLite file local dev uses
       # (services/data/relativity.db) — runs, agents, keys are shared.
       SQLITE_PATH: /app/data/relativity.db

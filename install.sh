@@ -272,10 +272,10 @@ case ":$PATH:" in
 esac
 
 if [ "$(uname -s)" = Linux ] && ! command_exists xdg-open; then
-  echo "NOTE: xdg-open not found — open http://127.0.0.1:8501 manually when Relativity starts."
+  echo "NOTE: xdg-open not found — open http://127.0.0.1:7649 manually when Relativity starts."
 fi
 
 echo ""
 echo "Done. Open a NEW terminal and type:  relativity"
-echo "  * opens your browser (http://127.0.0.1:8501); \`relativity stop\` stops it"
+echo "  * opens your browser (http://127.0.0.1:7649); \`relativity stop\` stops it"
 echo "  * first run downloads the Docker images — a few minutes"

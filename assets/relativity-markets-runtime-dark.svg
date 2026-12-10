@@ -429,7 +429,7 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <rect width="100%" height="100%" fill="url(#grid)"/>
 
         <!-- Boundaries (behind everything) -->
-        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="0" data-composition-frame-label="Local host trust zone — loopback :8501, single local user" x="285" y="150" width="805" height="294" rx="8" class="c-security-group" stroke-width="1"/>
+        <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="0" data-composition-frame-label="Local host trust zone — loopback :7649, single local user" x="285" y="150" width="805" height="294" rx="8" class="c-security-group" stroke-width="1"/>
 
         <rect data-graph-role="structural-frame" data-composition-frame-kind="security-group" data-composition-frame-id="1" data-composition-frame-label="Docker network — MCP servers, internal only" x="561.9806322612903" y="506" width="246.03873547741935" height="116" rx="8" class="c-security-group" stroke-width="1"/>
 
@@ -488,8 +488,8 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <text x="115" y="238" class="t-frontend" font-size="7" text-anchor="middle">dev :5173</text>
         </g>
 
-        <g id="node-api" data-node-id="api" data-node-label="API server" tabindex="0" role="button" aria-label="Focus API server, Express REST + SSE, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Express REST + SSE" data-node-tag=":8501 loopback" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>API server · Express REST + SSE · Local host trust zone — loopback :8501, single local user · :8501 loopback</title>
+        <g id="node-api" data-node-id="api" data-node-label="API server" tabindex="0" role="button" aria-label="Focus API server, Express REST + SSE, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="Express REST + SSE" data-node-tag=":7649 loopback" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>API server · Express REST + SSE · Local host trust zone — loopback :7649, single local user · :7649 loopback</title>
           <rect x="320" y="180" width="160" height="66" rx="6" class="c-mask"/>
           <rect x="320" y="180" width="160" height="66" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(326 186) scale(0.6875)">
@@ -497,11 +497,11 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
           </g>
           <text data-node-label="" x="400" y="211" class="t-primary" font-size="11" font-weight="600" text-anchor="middle">API server</text>
         <text x="400" y="227" class="t-muted" font-size="9" text-anchor="middle">Express REST + SSE</text>
-        <text x="400" y="238" class="t-backend" font-size="7" text-anchor="middle">:8501 loopback</text>
+        <text x="400" y="238" class="t-backend" font-size="7" text-anchor="middle">:7649 loopback</text>
         </g>
 
-        <g id="node-runs" data-node-id="runs" data-node-label="Run orchestrator" tabindex="0" role="button" aria-label="Focus Run orchestrator, fire-and-forget + retries, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="fire-and-forget + retries" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>Run orchestrator · fire-and-forget + retries · Local host trust zone — loopback :8501, single local user</title>
+        <g id="node-runs" data-node-id="runs" data-node-label="Run orchestrator" tabindex="0" role="button" aria-label="Focus Run orchestrator, fire-and-forget + retries, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="fire-and-forget + retries" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>Run orchestrator · fire-and-forget + retries · Local host trust zone — loopback :7649, single local user</title>
           <rect x="600" y="180" width="170" height="66" rx="6" class="c-mask"/>
           <rect x="600" y="180" width="170" height="66" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(606 186) scale(0.6875)">
@@ -511,8 +511,8 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <text x="685" y="227" class="t-muted" font-size="9" text-anchor="middle">fire-and-forget + retries</text>
         </g>
 
-        <g id="node-engine" data-node-id="engine" data-node-label="Agent engine" tabindex="0" role="button" aria-label="Focus Agent engine, deepagents + LangGraph, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="deepagents + LangGraph" data-node-tag="one loop per run" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>Agent engine · deepagents + LangGraph · Local host trust zone — loopback :8501, single local user · one loop per run</title>
+        <g id="node-engine" data-node-id="engine" data-node-label="Agent engine" tabindex="0" role="button" aria-label="Focus Agent engine, deepagents + LangGraph, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="deepagents + LangGraph" data-node-tag="one loop per run" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>Agent engine · deepagents + LangGraph · Local host trust zone — loopback :7649, single local user · one loop per run</title>
           <rect x="880" y="180" width="180" height="66" rx="6" class="c-mask"/>
           <rect x="880" y="180" width="180" height="66" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(886 186) scale(0.6875)">
@@ -536,8 +536,8 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <text x="1245" y="238" class="t-external" font-size="7" text-anchor="middle">user API keys</text>
         </g>
 
-        <g id="node-store" data-node-id="store" data-node-label="SQLite store" tabindex="0" role="button" aria-label="Focus SQLite store, relativity.db + checkpoints.db, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="database" data-node-sublabel="relativity.db + checkpoints.db" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>SQLite store · relativity.db + checkpoints.db · Local host trust zone — loopback :8501, single local user</title>
+        <g id="node-store" data-node-id="store" data-node-label="SQLite store" tabindex="0" role="button" aria-label="Focus SQLite store, relativity.db + checkpoints.db, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="database" data-node-sublabel="relativity.db + checkpoints.db" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>SQLite store · relativity.db + checkpoints.db · Local host trust zone — loopback :7649, single local user</title>
           <rect x="315" y="358" width="170" height="66" rx="6" class="c-mask"/>
           <rect x="315" y="358" width="170" height="66" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(321 364) scale(0.6875)">
@@ -548,8 +548,8 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <text x="400" y="405" class="t-muted" font-size="9" text-anchor="middle">relativity.db + checkpoints.db</text>
         </g>
 
-        <g id="node-tools" data-node-id="tools" data-node-label="Toolbox client" tabindex="0" role="button" aria-label="Focus Toolbox client, streamable HTTP MCP, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="streamable HTTP MCP" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>Toolbox client · streamable HTTP MCP · Local host trust zone — loopback :8501, single local user</title>
+        <g id="node-tools" data-node-id="tools" data-node-label="Toolbox client" tabindex="0" role="button" aria-label="Focus Toolbox client, streamable HTTP MCP, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="backend" data-node-sublabel="streamable HTTP MCP" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>Toolbox client · streamable HTTP MCP · Local host trust zone — loopback :7649, single local user</title>
           <rect x="605" y="358" width="160" height="66" rx="6" class="c-mask"/>
           <rect x="605" y="358" width="160" height="66" rx="6" class="c-backend" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="backend" class="semantic-sigil s-backend" transform="translate(611 364) scale(0.6875)">
@@ -559,8 +559,8 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         <text x="685" y="405" class="t-muted" font-size="9" text-anchor="middle">streamable HTTP MCP</text>
         </g>
 
-        <g id="node-workspace" data-node-id="workspace" data-node-label="Run workspace" tabindex="0" role="button" aria-label="Focus Run workspace, report + knowledge base, Local host trust zone — loopback :8501, single local user" aria-pressed="false" data-node-kind="database" data-node-sublabel="report + knowledge base" data-node-context="Local host trust zone — loopback :8501, single local user">
-          <title>Run workspace · report + knowledge base · Local host trust zone — loopback :8501, single local user</title>
+        <g id="node-workspace" data-node-id="workspace" data-node-label="Run workspace" tabindex="0" role="button" aria-label="Focus Run workspace, report + knowledge base, Local host trust zone — loopback :7649, single local user" aria-pressed="false" data-node-kind="database" data-node-sublabel="report + knowledge base" data-node-context="Local host trust zone — loopback :7649, single local user">
+          <title>Run workspace · report + knowledge base · Local host trust zone — loopback :7649, single local user</title>
           <rect x="885" y="358" width="170" height="66" rx="6" class="c-mask"/>
           <rect x="885" y="358" width="170" height="66" rx="6" class="c-database" stroke-width="1.5"/>
           <g aria-hidden="true" data-semantic-sigil="database" class="semantic-sigil s-database" transform="translate(891 364) scale(0.6875)">
@@ -626,9 +626,9 @@ svg[data-preset="editorial"][data-animation="trace"] [data-animate="node"] { ani
         </g>
 
         <!-- Boundary labels (foreground masks keep routes out of titles) -->
-        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="security-group" data-composition-frame-label="Local host trust zone — loopback :8501, single local user">
+        <g data-graph-role="structural-frame-label" data-composition-frame-id="0" data-composition-frame-kind="security-group" data-composition-frame-label="Local host trust zone — loopback :7649, single local user">
           <rect data-graph-role="structural-frame-label-mask" x="289" y="160" width="317.8" height="16" rx="3" class="c-mask"/>
-          <text data-boundary-label="" x="293" y="173" class="t-security" font-size="9" font-weight="600">Local host trust zone — loopback :8501, single local user</text>
+          <text data-boundary-label="" x="293" y="173" class="t-security" font-size="9" font-weight="600">Local host trust zone — loopback :7649, single local user</text>
         </g>
 
         <g data-graph-role="structural-frame-label" data-composition-frame-id="1" data-composition-frame-kind="security-group" data-composition-frame-label="Docker network — MCP servers, internal only">
