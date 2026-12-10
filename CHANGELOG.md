@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.2](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.1...relativity-markets-v0.17.2) (2026-12-10)
+
+
+### Bug Fixes
+
+* **cli:** colour codes printed as literal \033 text instead of colours ([3314075](https://github.com/relativityAI/relativity-markets/commit/33140756fc61a6928efb612e2904c50c55df5f70))
+
 ## [0.17.1](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.0...relativity-markets-v0.17.1) (2026-11-26)
 
 
