@@ -54,6 +54,10 @@ eggs/
 lib/
 !client/src/lib/
 !client/src/lib/*
+# …but vendored plugin packs ARE full copies — their lib/ dirs hold runtime
+# code (opencli plugins, the academy's grading.ts) the tests import.
+!services/harness/plugins/**/lib/
+!services/harness/plugins/**/lib/**
 lib64/
 parts/
 sdist/
