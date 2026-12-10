@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.4](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.3...relativity-markets-v0.17.4) (2026-12-10)
+
+
+### Bug Fixes
+
+* **installer:** use the correct wordmark art, skip it on narrow terminals ([ee0feb8](https://github.com/relativityAI/relativity-markets/commit/ee0feb8b69a222ff9cb19a13db6a72a8c23cf455))
+
 ## [0.17.3](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.2...relativity-markets-v0.17.3) (2026-12-10)
 
 
