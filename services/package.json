@@ -30,7 +30,7 @@
     "@langchain/langgraph-sdk": "^1.16.0",
     "@langchain/mcp-adapters": "^1.1.4",
     "@langchain/openai": "^1.8.5",
-    "@langfuse/langchain": "^6.1.1",
+    "@langfuse/langchain": "^6.2.0",
     "@resvg/resvg-js": "^2.6.2",
     "cockatiel": "^4.0.0",
     "cors": "^2.8.5",
