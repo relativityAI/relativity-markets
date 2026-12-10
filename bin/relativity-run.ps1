@@ -25,6 +25,61 @@ $Image = 'ghcr.io/relativityai/relativity-markets:latest'
 $Root = Split-Path -Parent $PSScriptRoot
 $ComposeFile = Join-Path $Root 'docker-compose.yml'
 
+# --- theme (the app's palette — client/src/index.css) ----------------------
+$script:UseColor = -not $env:NO_COLOR -and -not [Console]::IsOutputRedirected
+function C([string]$Text, [ConsoleColor]$Color) {
+  if ($script:UseColor) { Write-Host $Text -ForegroundColor $Color } else { Write-Host $Text }
+}
+function Ok-Line([string]$Text) { C "  + $Text" 'Green' }
+function Info-Line([string]$Text) { C "  . $Text" 'Cyan' }
+function Hint([string]$Text) { C "    -> $Text" 'DarkGray' }
+
+function Show-Help {
+  C 'Relativity — local investment-research platform' 'White'
+  C ''
+  C '  Start' 'Cyan'
+  Write-Host '    relativity                start the app and open the browser'
+  Write-Host '    relativity stop           stop the stack (and any local dev server)'
+  Write-Host '    relativity dashboard      open the browser (app already running)'
+  C ''
+  C '  Check on it' 'Cyan'
+  Write-Host '    relativity status         is it up? (+ uptime, cpu, memory)'
+  Write-Host '    relativity doctor         diagnose docker / image / port / data problems'
+  Write-Host '    relativity logs [args]    docker compose logs (e.g. -f --tail 100)'
+  Write-Host '    relativity version        app image version'
+  C ''
+  C '  Maintain' 'Cyan'
+  Write-Host '    relativity update         refresh the stack definition + pull all images'
+  Write-Host '    relativity backup         archive services\data to ~/relativity-backups'
+  Write-Host '    relativity restore <file> restore a backup archive'
+  Write-Host '    relativity uninstall      stop + remove the command (your data is kept)'
+  C ''
+  C '  Run at logon' 'Cyan'
+  Write-Host '    relativity service install|uninstall|status|start|stop'
+  C ''
+  C 'Docs: https://github.com/relativityAI/relativity-markets' 'DarkGray'
+}
+
+function Show-Health([string]$Body) {
+  $h = $null
+  try { $h = $Body | ConvertFrom-Json } catch { }
+  if (-not $h) { Write-Host $Body; return }
+  Ok-Line "Relativity is running  $Url"
+  $up = [int]$h.resources.uptime_s
+  if ($up -ge 3600) { $ups = '{0}h {1}m' -f [int]($up / 3600), [int](($up % 3600) / 60) }
+  elseif ($up -ge 60) { $ups = '{0}m {1}s' -f [int]($up / 60), ($up % 60) }
+  else { $ups = '{0}s' -f $up }
+  C "    uptime    $ups" 'Gray'
+  if ($null -ne $h.resources.cpu_pct) { C ('    cpu       {0}%' -f $h.resources.cpu_pct) 'Gray' }
+  if ($null -ne $h.resources.memory.rss_mb) {
+    C ('    memory    {0} MB rss (max {1} MB)  heap {2}/{3} MB' -f `
+        $h.resources.memory.rss_mb, $h.resources.max_rss_mb, `
+        $h.resources.memory.heap_used_mb, $h.resources.memory.heap_total_mb) 'Gray'
+  }
+  if ($h.db) { C '    database  ok' 'Gray' }
+  else { C '    database  not ok' 'Red' }
+}
+
 function Test-Healthy {
   try {
     Invoke-WebRequest -UseBasicParsing -TimeoutSec 2 "$Url/health" | Out-Null
@@ -174,25 +229,19 @@ switch ($Command) {
   }
 
   'status' {
-    if (Test-Healthy) {
-      Write-Host "Relativity is running at $Url"
-      (Invoke-WebRequest -UseBasicParsing "$Url/health").Content
-      Write-Host ''
-    } else {
-      Write-Host "Relativity is not running at $Url"
-      Write-Host 'Start it with:  relativity'
+    if (Test-Healthy) { Show-Health ((Invoke-WebRequest -UseBasicParsing "$Url/health").Content) }
+    else {
+      C "  x Relativity is not running at $Url" 'Red'
+      Hint 'Start it with:  relativity'
       exit 1
     }
   }
 
   'health' {
-    if (Test-Healthy) {
-      Write-Host "Relativity is running at $Url"
-      (Invoke-WebRequest -UseBasicParsing "$Url/health").Content
-      Write-Host ''
-    } else {
-      Write-Host "Relativity is not running at $Url"
-      Write-Host 'Start it with:  relativity'
+    if (Test-Healthy) { Show-Health ((Invoke-WebRequest -UseBasicParsing "$Url/health").Content) }
+    else {
+      C "  x Relativity is not running at $Url" 'Red'
+      Hint 'Start it with:  relativity'
       exit 1
     }
   }
@@ -214,10 +263,10 @@ switch ($Command) {
   'doctor' {
     $fail = $false
     function Step($Label, $Ok, $Fix) {
-      if ($Ok) { Write-Host ('  ok      ' + $Label) }
+      if ($Ok) { C "  + $Label" 'Green' }
       else {
-        Write-Host ('  FAILED  ' + $Label)
-        Write-Host ('          → ' + $Fix)
+        C "  x $Label" 'Red'
+        Hint $Fix
         $script:fail = $true
       }
     }
@@ -239,14 +288,18 @@ switch ($Command) {
     else {
       $conn = Get-NetTCPConnection -LocalPort 7649 -State Listen -ErrorAction SilentlyContinue
       if ($conn) { Step 'app on port 7649' $false 'another process owns :7649 — stop it, then: relativity' }
-      else { Write-Host '  note    app is not running — start it with: relativity' }
+      else { C '  . app is not running — start it with: relativity' 'DarkGray' }
     }
     if ($fail) {
-      Write-Host 'Fix the FAILED items above, then re-run: relativity doctor'
+      C '  x Fix the failed items above, then re-run: relativity doctor' 'Red'
       exit 1
     }
-    Write-Host 'All checks passed.'
+    C '  + All checks passed.' 'Green'
   }
+
+  'help' { Show-Help }
+  '--help' { Show-Help }
+  '-h' { Show-Help }
 
   'logs' {
     Require-Docker
@@ -326,7 +379,9 @@ switch ($Command) {
   }
 
   default {
-    Write-Error 'usage: relativity [up|stop|update|uninstall|status|doctor|logs|backup|restore|version|dashboard|service install|service uninstall|service status|service start|service stop]'
+    C "  x Unknown command: $Command" 'Red'
+    Write-Host ''
+    Show-Help
     exit 1
   }
 }
