@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.18.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.5...relativity-markets-v0.18.0) (2026-12-12)
+
+
+### Features
+
+* **web:** multi-provider web search, ported from OpenClaw ([#255](https://github.com/relativityAI/relativity-markets/issues/255)) ([60f9eb9](https://github.com/relativityAI/relativity-markets/commit/60f9eb91c942c8644c7934acd4b62532f2e94bd7))
+
 ## [0.17.5](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.4...relativity-markets-v0.17.5) (2026-12-10)
 
 
