@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Plus, Newspaper } from "lucide-react";
 import { ClockIcon } from "@/components/icons/clock";
 import { PlayIcon } from "@/components/icons/play";
+import { BotIcon } from "@/components/icons/bot";
 import { useIconHover } from "@/components/icons/useIconHover";
 import { AnalysisService, AgentService, API_BASE, PluginService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
 import sp500Logo from "@/assets/indices/s-and-p-500.svg";
@@ -470,9 +471,11 @@ export default function HomePage() {
     // widgets below it all read from this one switch.
     const [region, setRegion] = useState<"us" | "in">("us");
     // The CTAs' icons are the animated kind — hovering the pill plays the
-    // glyph (the clock winds, the play triangle nudges into its frame).
+    // glyph (the clock winds, the play triangle nudges into its frame, the
+    // bot nods).
     const scheduleHover = useIconHover();
     const runHover = useIconHover();
+    const exploreHover = useIconHover();
     const navigate = useNavigate();
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
@@ -512,14 +515,18 @@ export default function HomePage() {
                     the columns they introduce. */}
                 <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,28rem)] lg:gap-y-5">
                     {/* Run actions — left-aligned to the columns below, as
-                        in the reference. Hover via the arbitrary property:
-                        the global kill-switch strips every hover:bg utility. */}
+                        in the reference. Three hues at one weight: each
+                        pill carries the cards' own shadow and darkens its
+                        fill under the pointer, so the row reads as three
+                        objects rather than one loud one. Hover via the
+                        arbitrary property: the global kill-switch strips
+                        every hover:bg utility. */}
                     <div className="flex items-center justify-start gap-2.5 lg:col-span-2">
                         <Link
                             to="/workspace/agents?tab=schedule"
                             onMouseEnter={scheduleHover.onMouseEnter}
                             onMouseLeave={scheduleHover.onMouseLeave}
-                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            className="card-shadow flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--fill-positive)] px-4 font-app-body text-[13.5px] font-normal text-[var(--fill-positive-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--fill-positive)_88%,black)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                         >
                             <ClockIcon ref={scheduleHover.ref} size={15} className="shrink-0" aria-hidden="true" />
                             Schedule agent
@@ -528,7 +535,7 @@ export default function HomePage() {
                             to="/new-run"
                             onMouseEnter={runHover.onMouseEnter}
                             onMouseLeave={runHover.onMouseLeave}
-                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                            className="card-shadow flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                         >
                             <PlayIcon ref={runHover.ref} size={15} className="shrink-0" aria-hidden="true" />
                             Run agent
@@ -539,6 +546,17 @@ export default function HomePage() {
                             >
                                 N
                             </kbd>
+                        </Link>
+                        {/* The library's door — the one bright pill of the
+                            row, its bot nodding under the pointer. */}
+                        <Link
+                            to="/workspace/agents"
+                            onMouseEnter={exploreHover.onMouseEnter}
+                            onMouseLeave={exploreHover.onMouseLeave}
+                            className="card-shadow flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--fill-warning)] px-4 font-app-body text-[13.5px] font-medium text-[var(--fill-warning-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--fill-warning)_88%,black)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                        >
+                            <BotIcon ref={exploreHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            Explore agents
                         </Link>
                     </div>
 

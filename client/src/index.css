@@ -61,6 +61,16 @@
   --signal-up: #1F8A4C;
   --signal-down: #C0392B;
 
+  /* Home run-row CTA fills — Schedule, Run and Explore each wear a hue.
+     These are the signal inks at button strength: dark enough to carry
+     their ink at 13.5px in both themes, where the bright originals above
+     (meant for lines, chips and 14% tints) would fall short. The amber
+     keeps a near-black ink that never flips with the theme. */
+  --fill-positive: #2F6B4F;
+  --fill-positive-ink: #FFFFFF;
+  --fill-warning: #FFB300;
+  --fill-warning-ink: #191918;
+
   /* File-type accents. Spreadsheet green is Excel's own, so the icon and button
      read as "this is a workbook" rather than as decoration.
      The icon chip mixes it into a fixed pale tint rather than the theme
@@ -111,6 +121,10 @@ html.dark {
   --blob-opacity: 0.22;
 
   --signal-live: #22D3EE;
+
+  /* The Schedule CTA's fill lifts with the theme, the way the accent does,
+     so the row keeps one weight in the dark — white ink still clears 5:1. */
+  --fill-positive: #35785A;
 
   /* Signal text twins, dark values — 5.21–6.48:1 on canvas/panel/raised/own
      tint (caution already passed here, so it keeps the original). */

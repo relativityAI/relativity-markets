@@ -1,68 +1,204 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { BadgeCheck, List, Pencil, Plus, Search, Trash2, type LucideIcon } from "lucide-react";
-import { AgentService, type AgentCardSummary } from "@/db";
-import { ModelLogo } from "@/lib/modelLogos";
-import { useSkillIndex } from "@/lib/skillLinks";
-import { useDefaultModel } from "@/lib/useDefaultModel";
+import { BadgeCheck, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { AgentService, AnalysisService, type AgentCardSummary } from "@/db";
 import AgentIcon from "@/components/shared/AgentIcon";
 import { Button } from "@/components/ui/button";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import { toaster } from "@/compat/ui";
-import { cn } from "@/lib/utils";
 
 /**
- * Manage — one table of agent cards inside the workspace desk: heading line
- * with the count and the New action, a control strip (search + type filter),
- * then the table on the card's own rhythm — fixed columns, uniform cells,
- * badges instead of prose. Built-ins are read-only; custom cards edit and
- * delete.
+ * Manage — the agent library as a marketplace: two sections of cards under
+ * one search strip. **Featured** holds the shipped, read-only cards;
+ * **My Agents** holds what the user saved. Each card says the two things a
+ * reader asks before opening one — how many runs it has taken and how many
+ * stocks it has covered — read from the run list the page already loads,
+ * so there is no call per agent. The class marks live once, on the section
+ * heading, not on every card; a custom card keeps its edit and delete
+ * behind its own hover, so the grid stays a grid of agents.
  */
 
-const HEAD_CLS = "py-2.5 pr-3 align-bottom text-left font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]";
-const CELL_CLS = "py-3 pr-3 align-top font-app-body text-[14px] font-normal text-[var(--ink-primary)]";
-const ROW_CLS = "cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]";
 /** The search bar's chrome — the same raised pill every page wears. */
 const SEARCH_CLS =
     "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
 
-type TypeFilter = "all" | "builtin" | "custom";
-const FILTERS: { value: TypeFilter; label: string; Icon: LucideIcon }[] = [
-    { value: "all", label: "All", Icon: List },
-    { value: "builtin", label: "Built-in", Icon: BadgeCheck },
-    { value: "custom", label: "Custom", Icon: Pencil },
-];
+/** The card grid's rhythm at every width: two up on a phone, five on a
+ *  wide desk, one gutter throughout. */
+const GRID_CLS = "grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5";
 
-/** The mini-card badge language: a rounded chip on the card's shadow, a
- *  quiet tint in its own tone — the same shape StatusTag wears. */
-function TypeBadge({ builtIn }: { builtIn: boolean }) {
+/** The section's one mark as a quiet chip beside its heading — the
+ *  built-in badge the cards used to wear, said once for the whole row of
+ *  them. */
+function SectionNote({ children }: { children: ReactNode }) {
     return (
         <span
-            className="card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] leading-none whitespace-nowrap"
+            className="card-shadow inline-flex shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] leading-none"
             style={{
-                background: builtIn
-                    ? "color-mix(in srgb, var(--accent-primary) 12%, transparent)"
-                    : "var(--surface-recessed)",
-                color: builtIn ? "var(--accent-primary)" : "var(--ink-secondary)",
+                background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
+                color: "var(--accent-primary)",
             }}
         >
-            {builtIn && <BadgeCheck className="size-3" aria-hidden />}
-            {builtIn ? "Built-in" : "Custom"}
+            <BadgeCheck className="size-3" aria-hidden />
+            {children}
         </span>
+    );
+}
+
+/** One run row as the library reads it — enough to count an agent's runs
+ *  and the stocks it covered. */
+type RunRow = {
+    agent_id?: string | null;
+    symbol?: string | null;
+    source?: string | null;
+    status?: string | null;
+};
+
+type RunStat = { runs: number; stocks: number };
+
+/** Statuses a run counts as analysed — the same set the insights endpoint
+ *  groups by, so a card's number and the detail page's number agree. */
+const DONE = new Set(["complete", "completed", "success"]);
+
+/** Fold the run list into one count per agent: every run it took, and the
+ *  distinct source:symbol pairs among the runs that finished. */
+function statIndex(rows: RunRow[]): Map<string, RunStat> {
+    const tally = new Map<string, { runs: number; keys: Set<string> }>();
+    for (const r of rows) {
+        if (!r.agent_id) continue;
+        const id = String(r.agent_id);
+        const entry = tally.get(id) ?? { runs: 0, keys: new Set<string>() };
+        entry.runs += 1;
+        if (r.symbol && DONE.has(String(r.status || "").toLowerCase())) {
+            entry.keys.add(`${String(r.source || "").toUpperCase()}:${r.symbol}`);
+        }
+        tally.set(id, entry);
+    }
+    return new Map([...tally].map(([id, e]) => [id, { runs: e.runs, stocks: e.keys.size }]));
+}
+
+/** One marketplace card: the agent's mark at full size, its name, and the
+ *  two counts that say how much it has done — left-aligned on the reading
+ *  edge, the way a listing sets its metadata under a centered title. The
+ *  card carries no border: it is one step of the panel's own surface with
+ *  the product's shadow under it, and it lifts to the panel's white under
+ *  the pointer. The body opens the agent; a custom card's edit and delete
+ *  sit at its foot, where a listing keeps its actions. */
+function AgentCard({
+    agent,
+    stat,
+    onDelete,
+}: {
+    agent: AgentCardSummary;
+    /** null until the run list answers — the card shows em dashes, not a
+     *  zero it has not earned. */
+    stat: RunStat | null;
+    onDelete: (a: AgentCardSummary) => void;
+}) {
+    const href = `/workspace/agents/${encodeURIComponent(agent.id)}`;
+    return (
+        <li
+            data-testid={`agent-card-${agent.id}`}
+            className="card-shadow flex min-w-0 flex-col overflow-hidden rounded-[10px] bg-[var(--surface-recessed)] transition-[box-shadow,background-color] duration-150 hover:[background-color:var(--surface-floating)] focus-within:[background-color:var(--surface-floating)] dark:bg-[var(--surface-sunken)]"
+        >
+            <Link
+                to={href}
+                className="flex min-w-0 flex-1 flex-col px-4 pt-5 pb-4 text-center focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+            >
+                <span className="mb-3 flex justify-center">
+                    <AgentIcon name={agent.name || "Agent"} icon={agent.icon} size={64} />
+                </span>
+                <span className="mb-1.5 w-full truncate font-app-body text-[15px] leading-[1.3] font-medium text-[var(--ink-primary)]">
+                    {agent.name}
+                </span>
+                {/* The card's evidence: two quiet counts on the left,
+                    no plot — the numbers a reader weighs before opening
+                    it. */}
+                <span className="flex flex-col gap-1.5 text-left font-app-body text-[12.5px] leading-[1.3] tabular-nums text-[var(--ink-secondary)]">
+                    <span>
+                        {stat ? stat.stocks : "—"} stock{stat && stat.stocks === 1 ? "" : "s"} analyzed
+                    </span>
+                    <span>
+                        {stat ? stat.runs : "—"} run{stat && stat.runs === 1 ? "" : "s"}
+                    </span>
+                </span>
+            </Link>
+            {!agent.built_in && (
+                <span className="flex items-center justify-end gap-0.5 px-4 pb-1.5 pt-3">
+                    <Link
+                        to={`${href}/edit`}
+                        aria-label={`Edit ${agent.name}`}
+                        title={`Edit ${agent.name}`}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                    >
+                        <Pencil className="size-3.5" />
+                    </Link>
+                    <button
+                        type="button"
+                        aria-label={`Delete ${agent.name}`}
+                        title={`Delete ${agent.name}`}
+                        onClick={() => onDelete(agent)}
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--signal-negative)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                    >
+                        <Trash2 className="size-3.5" />
+                    </button>
+                </span>
+            )}
+        </li>
+    );
+}
+
+/** One section heading over its own grid: the name on the left, how many
+ *  of this kind the search left on the right. */
+function AgentSection({
+    title,
+    note,
+    agents,
+    statOf,
+    onDelete,
+}: {
+    title: string;
+    /** The section's one fact — said here once, not on every card. */
+    note?: ReactNode;
+    agents: AgentCardSummary[];
+    statOf: (a: AgentCardSummary) => RunStat | null;
+    onDelete: (a: AgentCardSummary) => void;
+}) {
+    return (
+        <section
+            aria-label={title}
+            data-testid={`agent-section-${title.toLowerCase().replace(/\s+/g, "-")}`}
+        >
+            <div className="flex items-center justify-between gap-3 px-1 pb-2.5">
+                <div className="flex min-w-0 items-center gap-2">
+                    <h3 className="min-w-0 truncate font-app-body text-[14px] font-medium text-[var(--ink-primary)]">
+                        {title}
+                    </h3>
+                    {note}
+                </div>
+                <span className="shrink-0 font-app-body text-[12px] tabular-nums text-[var(--ink-tertiary)]">
+                    {agents.length} agent{agents.length === 1 ? "" : "s"}
+                </span>
+            </div>
+            <ul className={GRID_CLS}>
+                {agents.map((a) => (
+                    <AgentCard key={a.id} agent={a} stat={statOf(a)} onDelete={onDelete} />
+                ))}
+            </ul>
+        </section>
     );
 }
 
 export default function AgentLibrary() {
     const navigate = useNavigate();
-    const skillIdx = useSkillIndex();
-    const defaultModel = useDefaultModel();
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
+    // null = the run list has not answered (or could not) — every card
+    // shows em dashes until it does, rather than a zero it has not earned.
+    const [runRows, setRunRows] = useState<RunRow[] | null>(null);
     const [loading, setLoading] = useState(true);
     const [fetchError, setFetchError] = useState(false);
     const [query, setQuery] = useState("");
-    const [filter, setFilter] = useState<TypeFilter>("all");
     const [deleting, setDeleting] = useState<AgentCardSummary | null>(null);
 
     const loadAgents = useCallback(() => {
@@ -79,19 +215,33 @@ export default function AgentLibrary() {
 
     useEffect(() => {
         loadAgents();
+        // The cards' numbers come from the run list — one call for every
+        // agent on the page, the same rows the Runs page reads.
+        AnalysisService.listAnalyses()
+            .then((rows) => setRunRows(Array.isArray(rows) ? rows : []))
+            .catch(() => setRunRows(null));
     }, [loadAgents]);
+
+    const stats = useMemo(() => (runRows ? statIndex(runRows) : null), [runRows]);
+    // An agent absent from the index simply has no runs — the run list has
+    // answered, so it earns a zero. Only a list that never arrived shows
+    // the em dashes.
+    const statOf = useCallback(
+        (a: AgentCardSummary): RunStat | null =>
+            stats ? (stats.get(a.id) ?? { runs: 0, stocks: 0 }) : null,
+        [stats],
+    );
 
     const lower = query.trim().toLowerCase();
     const rows = useMemo(
         () =>
             agents.filter(
-                (a) =>
-                    (filter === "all" || (filter === "builtin" ? a.built_in : !a.built_in)) &&
-                    (!lower ||
-                        `${a.name} ${a.id} ${a.description} ${a.category}`.toLowerCase().includes(lower)),
+                (a) => !lower || `${a.name} ${a.id} ${a.category}`.toLowerCase().includes(lower),
             ),
-        [agents, lower, filter],
+        [agents, lower],
     );
+    const featured = useMemo(() => rows.filter((a) => a.built_in), [rows]);
+    const mine = useMemo(() => rows.filter((a) => !a.built_in), [rows]);
 
     const removeAgent = async () => {
         if (!deleting) return;
@@ -113,17 +263,6 @@ export default function AgentLibrary() {
     return (
         <WorkspaceDesk section="agents">
             <DeskPanel
-                heading="My Agents"
-                actions={
-                    <Button
-                        size="sm"
-                        className="h-8 gap-1.5 px-3.5"
-                        data-testid="new-agent"
-                        onClick={() => navigate("/workspace/agents/new")}
-                    >
-                        <Plus className="size-4" /> New agent
-                    </Button>
-                }
                 strip={
                     <>
                         <div className="flex min-w-0 shrink-0 items-center gap-x-4">
@@ -148,43 +287,33 @@ export default function AgentLibrary() {
                                 </span>
                             )}
                         </div>
-                        <div
-                            role="group"
-                            aria-label="Filter by type"
-                            className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
+                        <Button
+                            size="sm"
+                            className="h-8 gap-1.5 px-3.5"
+                            data-testid="new-agent"
+                            onClick={() => navigate("/workspace/agents/new")}
                         >
-                            {FILTERS.map(({ value, label, Icon }) => {
-                                const on = filter === value;
-                                return (
-                                    <button
-                                        key={value}
-                                        type="button"
-                                        aria-pressed={on}
-                                        aria-label={label}
-                                        title={label}
-                                        onClick={() => setFilter(value)}
-                                        data-testid={`agent-filter-${value}`}
-                                        className={cn(
-                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
-                                            on
-                                                ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
-                                                : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
-                                        )}
-                                    >
-                                        <Icon className="size-4" aria-hidden />
-                                        <span className="sr-only">{label}</span>
-                                    </button>
-                                );
-                            })}
-                        </div>
+                            <Plus className="size-4" /> New agent
+                        </Button>
                     </>
                 }
             >
                 {loading ? (
-                    <div className="space-y-3 px-4 py-4" role="status" aria-label="Loading agents">
-                        {Array.from({ length: 4 }).map((_, i) => (
-                            <div key={i} className="h-9 animate-pulse rounded-[6px] bg-[var(--surface-recessed)]" />
-                        ))}
+                    <div
+                        className="px-4 py-4"
+                        role="status"
+                        aria-label="Loading agents"
+                    >
+                        {/* The cards' own geometry, so the grid lands
+                            without the panel moving. */}
+                        <div className={GRID_CLS}>
+                            {Array.from({ length: 6 }).map((_, i) => (
+                                <div
+                                    key={i}
+                                    className="card-shadow h-[176px] animate-pulse rounded-[10px] bg-[var(--surface-recessed)] dark:bg-[var(--surface-sunken)]"
+                                />
+                            ))}
+                        </div>
                     </div>
                 ) : fetchError ? (
                     <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
@@ -198,9 +327,9 @@ export default function AgentLibrary() {
                 ) : rows.length === 0 ? (
                     <div className="m-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
                         <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
-                            {lower || filter !== "all" ? "No agents match that search." : "No agents yet."}
+                            {lower ? "No agents match that search." : "No agents yet."}
                         </p>
-                        {!lower && filter === "all" && (
+                        {!lower && (
                             <>
                                 <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
                                     Create one: pick skills, a model and a prompt, then run it from the run form.
@@ -212,119 +341,49 @@ export default function AgentLibrary() {
                         )}
                     </div>
                 ) : (
-                    <div className="overflow-x-auto px-4 pt-1 pb-3">
-                        <table className="w-full min-w-[680px] table-fixed border-collapse text-[15px]">
-                            {/* Fixed rhythm: the name column takes the slack,
-                                every other column holds its width — rows line
-                                up no matter what each cell holds. */}
-                            <colgroup>
-                                <col className="w-[48px]" />
-                                <col />
-                                <col className="w-[180px]" />
-                                <col className="w-[88px]" />
-                                <col className="w-[72px]" />
-                                <col className="w-[68px]" />
-                            </colgroup>
-                            <thead>
-                                <tr className="border-b border-[var(--hairline)]">
-                                    <th scope="col" className={cn(HEAD_CLS, "pl-1")}>
-                                        <span className="sr-only">Agent</span>
-                                    </th>
-                                    <th scope="col" className={HEAD_CLS}>Name</th>
-                                    <th scope="col" className={HEAD_CLS}>Desc</th>
-                                    <th scope="col" className={HEAD_CLS}>Type</th>
-                                    <th scope="col" className={HEAD_CLS}>Skills</th>
-                                    <th scope="col" className={cn(HEAD_CLS, "pr-1 text-right")}>
-                                        <span className="sr-only">Actions</span>
-                                    </th>
-                                </tr>
-                            </thead>
-                            <tbody>
-                                {rows.map((a) => (
-                                    <tr
-                                        key={a.id}
-                                        className={ROW_CLS}
-                                        data-testid={`agent-row-${a.id}`}
-                                        onClick={(e) => {
-                                            // Row = open the agent; the row's own controls keep their clicks.
-                                            if ((e.target as HTMLElement).closest("button, a")) return;
-                                            navigate(`/workspace/agents/${a.id}`);
-                                        }}
-                                    >
-                                        <td className={cn(CELL_CLS, "pl-1")}>
-                                            <AgentIcon name={a.name} icon={a.icon} size={36} />
-                                        </td>
-                                        <td className={CELL_CLS}>
-                                            <div className="flex min-w-0 flex-col gap-0.5">
-                                                <Link
-                                                    to={`/workspace/agents/${encodeURIComponent(a.id)}`}
-                                                    title={a.id}
-                                                    className="truncate text-[15px] text-[var(--ink-primary)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
-                                                >
-                                                    {a.name}
-                                                </Link>
-                                                {/* The model the card rides — a run's second line,
-                                                    here where the Model column used to stand. */}
-                                                <span className="flex min-w-0 items-center gap-1.5 font-app-body text-[13px] text-[var(--ink-tertiary)]">
-                                                    <ModelLogo
-                                                        model={a.llm === "default_llm" ? defaultModel || "default" : a.llm}
-                                                        size={14}
-                                                    />
-                                                    <span className="truncate">
-                                                        {a.llm === "default_llm" ? defaultModel || "default" : a.llm}
-                                                    </span>
-                                                </span>
-                                            </div>
-                                        </td>
-                                        <td className="py-3 pr-3 align-top">
-                                            <span className="block truncate font-app-body text-[13px] whitespace-nowrap text-[var(--ink-tertiary)] [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
-                                                {a.description || "—"}
-                                            </span>
-                                        </td>
-                                        <td className={CELL_CLS}>
-                                            <TypeBadge builtIn={!!a.built_in} />
-                                        </td>
-                                        <td className={cn(CELL_CLS, "whitespace-nowrap")}>
-                                            {a.skills.length ? (
-                                                `${a.skills.length} skill${a.skills.length === 1 ? "" : "s"}`
-                                            ) : (
-                                                <span className="text-[var(--ink-tertiary)]">None</span>
-                                            )}
-                                            <span className="sr-only">
-                                                {a.skills.map((id) => skillIdx.get(id)?.name ?? id).join(", ")}
-                                            </span>
-                                        </td>
-                                        <td className={cn(CELL_CLS, "pr-1 text-right")}>
-                                            {a.built_in ? (
-                                                <span className="font-app-body text-[12px] text-[var(--ink-tertiary)]">
-                                                    View only
-                                                </span>
-                                            ) : (
-                                                <span className="flex items-center justify-end gap-1">
-                                                    <Link
-                                                        to={`/workspace/agents/${encodeURIComponent(a.id)}/edit`}
-                                                        aria-label={`Edit ${a.name}`}
-                                                        title={`Edit ${a.name}`}
-                                                        className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
-                                                    >
-                                                        <Pencil className="size-4" />
-                                                    </Link>
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Delete ${a.name}`}
-                                                        title={`Delete ${a.name}`}
-                                                        onClick={() => setDeleting(a)}
-                                                        className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
-                                                    >
-                                                        <Trash2 className="size-4" />
-                                                    </button>
-                                                </span>
-                                            )}
-                                        </td>
-                                    </tr>
-                                ))}
-                            </tbody>
-                        </table>
+                    <div className="space-y-6 px-4 py-4">
+                        {featured.length > 0 && (
+                            <AgentSection
+                                title="Featured"
+                                note={<SectionNote>Built-in</SectionNote>}
+                                agents={featured}
+                                statOf={statOf}
+                                onDelete={setDeleting}
+                            />
+                        )}
+
+                        {mine.length > 0 ? (
+                            <AgentSection
+                                title="My Agents"
+                                agents={mine}
+                                statOf={statOf}
+                                onDelete={setDeleting}
+                            />
+                        ) : (
+                            !lower && (
+                                <section aria-label="My Agents" data-testid="agent-section-my-agents">
+                                    <div className="flex items-baseline justify-between gap-3 px-1 pb-2.5">
+                                        <h3 className="font-app-body text-[14px] font-medium text-[var(--ink-primary)]">
+                                            My Agents
+                                        </h3>
+                                        <span className="shrink-0 font-app-body text-[12px] tabular-nums text-[var(--ink-tertiary)]">
+                                            0 agents
+                                        </span>
+                                    </div>
+                                    <div className="flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-10 text-center">
+                                        <p className="font-app-body text-[14px] text-[var(--ink-primary)]">
+                                            No agents of your own yet.
+                                        </p>
+                                        <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                            Create one: pick skills, a model and a prompt, then run it from the run form.
+                                        </p>
+                                        <Button className="mt-4" size="sm" onClick={() => navigate("/workspace/agents/new")}>
+                                            <Plus className="size-4" /> New agent
+                                        </Button>
+                                    </div>
+                                </section>
+                            )
+                        )}
                     </div>
                 )}
             </DeskPanel>
