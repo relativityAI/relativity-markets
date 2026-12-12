@@ -138,6 +138,43 @@ html.dark img[data-mono-dark] {
   box-shadow: var(--shadow-card);
 }
 
+/* ── Home run-action pills ──────────────────────────────────────────────────
+   The CTA pills wear the scheduled-agents time badge's treatment at button
+   size: a translucent wash of their own hue, the hue as ink, and the card's
+   elevation (card-shadow): the badge has no border of its own, just that
+   1px top highlight over a deep under-shadow. The tint and its hover step
+   live here rather than in a hover:bg utility — the global no-hover-fill
+   rule below strips every one of those, and its arbitrary-property twin
+   (class*="hover:bg" matches hover:[background-…]) would flip the pill to
+   transparent. */
+.cta-pill {
+  --cta-hue: var(--accent-primary);
+  --cta-ink: var(--accent-primary);
+  background-color: color-mix(in srgb, var(--cta-hue) 14%, transparent);
+  color: var(--cta-ink);
+  /* The badge's top highlight as a top edge at button size — one pixel,
+     the same weight the badge wears — laid over the card's own elevation
+     (card-shadow has to be restated here: .cta-pill comes after it and
+     wins on order). */
+  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--cta-hue) 32%, transparent),
+    var(--shadow-card);
+}
+.cta-pill:hover {
+  background-color: color-mix(in srgb, var(--cta-hue) 26%, transparent);
+}
+
+/* Home section switch — the raised track it always had, with one step
+   taken out of the dark theme: --surface-recessed there is #0F0F0F, a
+   shade *below* the canvas, so the track read as a black box. Dark lifts
+   it to --surface-sunken — still recessed, now a step above the canvas —
+   so the floating pill on top stays the raised object. */
+.section-toggle {
+  background: var(--surface-recessed);
+}
+html.dark .section-toggle {
+  background: var(--surface-sunken);
+}
+
 /* ── Run result dossier ─────────────────────────────────────────────────────
    Long-form reading: one regular face everywhere — no mono (feed chips, tool
    args, code spans included), no thin weight. !important is the point: the

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from "react";
+import { useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Plus, Newspaper } from "lucide-react";
 import { ClockIcon } from "@/components/icons/clock";
@@ -227,12 +227,12 @@ function SectionToggle() {
         <div
             role="group"
             aria-label="Home sections"
-            className="inline-flex w-fit items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
+            className="section-toggle inline-flex w-fit items-center gap-0.5 rounded-full p-0.5"
         >
             <button
                 type="button"
                 aria-pressed="true"
-                className="h-7 cursor-pointer rounded-full bg-[var(--surface-floating)] px-3.5 font-app-body text-[12.5px] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+                className="h-7 cursor-pointer rounded-full bg-[var(--surface-floating)] px-3.5 font-app-body text-[12.5px] font-medium text-[var(--ink-primary)]"
             >
                 Watchlist
             </button>
@@ -512,30 +512,36 @@ export default function HomePage() {
                     the columns they introduce. */}
                 <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,28rem)] lg:gap-y-5">
                     {/* Run actions — left-aligned to the columns below, as
-                        in the reference. Hover via the arbitrary property:
-                        the global kill-switch strips every hover:bg utility. */}
+                        in the reference. Each pill wears the scheduled
+                        agents' time badge's own treatment — a translucent
+                        wash of its hue, the hue as ink, the cards' shadow
+                        — so the row reads as objects rather than one loud
+                        one. Hover via .cta-pill: the global kill-switch
+                        strips every hover:bg utility. */}
                     <div className="flex items-center justify-start gap-2.5 lg:col-span-2">
                         <Link
                             to="/workspace/agents?tab=schedule"
                             onMouseEnter={scheduleHover.onMouseEnter}
                             onMouseLeave={scheduleHover.onMouseLeave}
-                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13.5px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
                         >
-                            <ClockIcon ref={scheduleHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            <ClockIcon ref={scheduleHover.ref} size={24} className="shrink-0" aria-hidden="true" />
                             Schedule agent
                         </Link>
                         <Link
                             to="/new-run"
                             onMouseEnter={runHover.onMouseEnter}
                             onMouseLeave={runHover.onMouseLeave}
-                            className="flex h-9 cursor-pointer items-center gap-2 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
                         >
-                            <PlayIcon ref={runHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            <PlayIcon ref={runHover.ref} size={24} className="shrink-0" aria-hidden="true" />
                             Run agent
                             <kbd
                                 aria-hidden="true"
                                 className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none md:block"
-                                style={{ background: "color-mix(in srgb, var(--accent-ink) 16%, transparent)" }}
+                                style={{ background: "color-mix(in srgb, var(--accent-primary) 22%, transparent)" }}
                             >
                                 N
                             </kbd>
