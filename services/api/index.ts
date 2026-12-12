@@ -35,6 +35,8 @@ import type { LlmKeys } from "../harness/model.js";
 import { classifyModelError } from "./modelcheck.js";
 import type { BuilderRequest, SkillDraftRequest } from "../harness/drafts.js";
 import { getToolCatalog, MCP_LABELS } from "../harness/tools/catalog.js";
+import { providerCatalogue } from "../harness/tools/web/providers.js";
+import { credentialFor, resolvePin, resolveSearchProviders, searchConfigured, type WebSearchConfig } from "../harness/tools/web/runtime.js";
 // Artifact files render workbooks per request — lazy so a bad workbook can't
 // take the whole server down.
 import type { WorkbookRecipe } from "../harness/artifacts/types.js";
@@ -331,6 +333,38 @@ app.delete("/user/settings/llm-key/:keyName", requireAuth, async (req, res) => {
 
     await upsertUserSettings(userId, { llm_keys_encrypted: updated });
     res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+// ---- web search provider platform config ----
+
+/**
+ * The web-search half of platform config: every provider the registry knows,
+ * whether this user (or the server env) has a credential for it, the current
+ * pin, and whether a search would actually run right now.
+ */
+app.get("/web/providers", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { llmKeys, prefs } = await fetchUserKeys(userId);
+    const cfg: WebSearchConfig = {
+      provider: resolvePin(prefs.web_search_provider),
+      keys: llmKeys,
+      env: process.env,
+    };
+    const providers = providerCatalogue().map((p) => ({
+      ...p,
+      // Key-free providers (and base-url providers with a URL set) are ready.
+      configured: p.requiresCredential ? Boolean(credentialFor(p, cfg)) : true,
+    }));
+    res.json({
+      provider: cfg.provider ?? "",
+      ready: searchConfigured(cfg),
+      autoDetect: resolveSearchProviders({ ...cfg, provider: undefined }).map((p) => p.id),
+      providers,
+    });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -811,11 +845,12 @@ app.post("/skills/draft", requireAuth, async (req, res) => {
     const { skillDraftTurn } = await import("../harness/drafts.js"); // lazy: LangChain
     const userId = (req as AuthedRequest).user.id;
     const body = req.body || {};
-    const { llmKeys } = await fetchUserKeys(userId);
+    const { llmKeys, prefs } = await fetchUserKeys(userId);
     const draftReq: SkillDraftRequest = {
       user_id: userId,
       model_id: String(body.model_id || keyPool.getDefaultModel(llmKeys)),
       llm_keys: llmKeys,
+      web_provider: prefs.web_search_provider || undefined,
       messages: Array.isArray(body.messages) ? body.messages : [],
       requirements: typeof body.requirements === "string" ? body.requirements : "",
       current_draft: typeof body.current_draft === "string" ? body.current_draft : "",
@@ -1628,7 +1663,7 @@ app.post("/builder/draft", requireAuth, async (req, res) => {
       import("../harness/trace.js"),
     ]);
     const userId = (req as AuthedRequest).user.id;
-    const { llmKeys } = await fetchUserKeys(userId);
+    const { llmKeys, prefs } = await fetchUserKeys(userId);
 
     const body = req.body || {};
     requestedModel = body.model_id || keyPool.getDefaultModel(llmKeys);
@@ -1638,6 +1673,7 @@ app.post("/builder/draft", requireAuth, async (req, res) => {
       user_id: userId,
       model_id: requestedModel,
       llm_keys: llmKeys as LlmKeys,
+      web_provider: prefs.web_search_provider || undefined,
       messages: Array.isArray(body.messages) ? body.messages : [],
       agent_draft: body.agent_draft || {},
       metrics: Array.isArray(body.metrics) ? body.metrics : [],

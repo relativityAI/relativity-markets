@@ -749,6 +749,30 @@ export const VoyagerService = {
     }
 };
 
+/** One web-search backend as GET /web/providers reports it — no secrets. */
+export interface WebSearchProviderInfo {
+    id: string;
+    label: string;
+    hint: string;
+    keyName: string;
+    requiresCredential: boolean;
+    autoDetectOrder: number;
+    signupUrl?: string;
+    envVars: string[];
+    /** Has a usable credential (user store or server env). Always true for key-free providers. */
+    configured: boolean;
+}
+
+export interface WebSearchProviders {
+    /** Explicit pin; "" = auto-detect. */
+    provider: string;
+    /** Would a web_search call actually run? False ⇒ the tool is omitted from runs. */
+    ready: boolean;
+    /** Credentialed providers in auto-detect order. */
+    autoDetect: string[];
+    providers: WebSearchProviderInfo[];
+}
+
 export const SettingsService = {
     async getSettings() {
         const response = await axios.get(`${API_BASE}/user/settings`);
@@ -762,6 +786,15 @@ export const SettingsService = {
 
     async deleteLLMKey(keyName: string) {
         const response = await axios.delete(`${API_BASE}/user/settings/llm-key/${encodeURIComponent(keyName)}`);
+        return response.data;
+    },
+
+    /** The web-search provider registry: every backend it knows, which have a
+     *  credential, and whether a search would actually run right now. Read by
+     *  the Settings → Web Search drawer and the navbar's source row. Goes
+     *  through axios so the auth interceptor attaches the token. */
+    async getWebProviders(): Promise<WebSearchProviders> {
+        const response = await axios.get(`${API_BASE}/web/providers`);
         return response.data;
     },
 

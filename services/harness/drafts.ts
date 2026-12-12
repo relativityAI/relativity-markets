@@ -23,13 +23,16 @@ import type { TraceEvent } from "./types.js";
 import { TraceMapper } from "./trace.js";
 
 /** Web-search toolbox for one-shot turns — same MCP composition as runs. */
-async function webSearchToolset(): Promise<{ tools: StructuredTool[]; close: () => Promise<void> }> {
+async function webSearchToolset(
+  webKeys?: Record<string, string>,
+  webProvider?: string,
+): Promise<{ tools: StructuredTool[]; close: () => Promise<void> }> {
   try {
     const { loadRunFileConfig } = await import("./run-config.js");
     const { tools, close } = await buildRunTools(
       loadRunFileConfig().config.tools as Parameters<typeof buildRunTools>[0],
       process.env,
-      { symbol: "", source: "" },
+      { symbol: "", source: "", webKeys, webProvider },
     );
     return { tools, close };
   } catch (e) {
@@ -209,6 +212,8 @@ export interface BuilderRequest {
   user_id?: string;
   model_id: string;
   llm_keys: LlmKeys;
+  /** Pinned web-search provider (absent = auto-detect). */
+  web_provider?: string;
   messages: BuilderMessage[];
   agent_draft: Record<string, unknown>;
   metrics: MetricDef[];
@@ -295,7 +300,7 @@ export async function processBuilderTurn(
     userMessage +
     "\n\nRespond with JSON only.";
 
-  const searchTools = await webSearchToolset();
+  const searchTools = await webSearchToolset(req.llm_keys as Record<string, string>, req.web_provider);
   const tools = searchTools.tools;
   const trace: TraceEvent[] = [];
   const onEvent = (ev: TraceEvent) => {
@@ -509,6 +514,8 @@ export interface SkillDraftRequest {
   user_id?: string;
   model_id: string;
   llm_keys: LlmKeys;
+  /** Pinned web-search provider (absent = auto-detect). */
+  web_provider?: string;
   messages: SkillDraftMessage[];
   requirements: string;
   current_draft: string;
@@ -592,7 +599,7 @@ export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraft
   promptParts.push("\nRespond now.");
 
   const searchRequested = req.web_search !== false;
-  const searchTools = await webSearchToolset();
+  const searchTools = await webSearchToolset(req.llm_keys as Record<string, string>, req.web_provider);
   const tools = searchRequested ? searchTools.tools : [];
 
   const searchResults: { query: string; title: string; url: string }[] = [];

@@ -367,10 +367,11 @@ export async function runHarnessSymbol(
       const { tools, close, skipped } = await buildRunTools(toolsCfg, process.env, {
         symbol,
         source,
-        // Per-server credentials for keyFrom entries (custom MCP keys) and
-        // the user's Tavily key (absent → DuckDuckGo search / Jina Reader).
+        // Per-server credentials for keyFrom entries (custom MCP keys) and the
+        // web-search provider's key + pin (absent pin → auto-detect).
         ...mcpKeyContext(mcpEntries, llmKeys),
-        tavilyKey: llmKeys["tavily"] || undefined,
+        webProvider: prefs.web_search_provider || undefined,
+        webKeys: llmKeys,
         mcpEnabled,
       });
       toolsSkipped = skipped;
@@ -582,7 +583,8 @@ async function resumeRun(
     symbol,
     source,
     ...mcpKeyContext(mcpEntries, llmKeys),
-    tavilyKey: llmKeys["tavily"] || undefined,
+    webProvider: prefs.web_search_provider || undefined,
+    webKeys: llmKeys,
     mcpEnabled: row.mcp_enabled ?? defaultMcpEnabled(mcpEntries, prefs),
   });
   if (skipped.length) {

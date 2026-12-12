@@ -7,10 +7,22 @@ export function formatSeconds(s: number): string {
     return `${Math.floor(h / 24)}d ${h % 24}h`;
 }
 
+/** Web-search provider key names — must match `keyName` on every entry in
+ *  services/harness/tools/web/providers.ts (the server is the source of
+ *  truth; GET /web/providers returns the live list for the navbar). A search
+ *  key is not a model key: storing one must not silence the "add an LLM key"
+ *  setup nag. `mcpkey_*` is the same story for custom MCP credentials. */
+const SEARCH_KEY_NAMES = new Set([
+    "brave", "minimax", "gemini", "grok", "kimi", "perplexity", "firecrawl",
+    "exa", "tavily", "parallel", "deepseek", "duckduckgo", "parallel-free",
+    "firecrawl-free", "ollama", "searxng",
+]);
+
 export function hasRequiredKeys(settings: { llm_keys?: Record<string, string> }): { hasLlm: boolean } {
     const keys = settings.llm_keys || {};
-    // Any stored value counts — the server never surfaces legacy orphans.
-    const hasLlm = Object.values(keys).some(Boolean);
+    const hasLlm = Object.entries(keys).some(
+        ([name, value]) => Boolean(value) && !SEARCH_KEY_NAMES.has(name) && !name.startsWith("mcpkey_"),
+    );
     return { hasLlm };
 }
 

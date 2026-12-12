@@ -308,7 +308,10 @@ const SEARCHY = /search|news|web/i;
  * carries the tool's own explanation in `emptyMessage`; the caller renders it
  * as a ToolError instead of a bare "no sources found".
  */
-function webSearchData(args: unknown, result: unknown): { query: string; results: WebSearchResult[]; emptyMessage?: string } | null {
+function webSearchData(
+    args: unknown,
+    result: unknown,
+): { query: string; results: WebSearchResult[]; emptyMessage?: string; provider?: string } | null {
     const o = (args ?? {}) as Record<string, unknown>;
     // The feed carries results as capped JSON strings — parse before sniffing.
     let res: unknown = result;
@@ -350,7 +353,13 @@ function webSearchData(args: unknown, result: unknown): { query: string; results
         if (title || domain) results.push({ title: title || domain, domain: domain || "—" });
         if (results.length >= 5) break;
     }
-    return { query, results, ...(results.length === 0 && emptyMessage ? { emptyMessage } : {}) };
+    return {
+        query,
+        results,
+        // The lane tag — which backend served this search (OpenClaw's `provider`).
+        ...(typeof rs.provider === "string" && rs.provider.trim() ? { provider: rs.provider.trim() } : {}),
+        ...(results.length === 0 && emptyMessage ? { emptyMessage } : {}),
+    };
 }
 
 /** One-line statement per row for the plain feed. Tool dumps are skipped. */
@@ -486,6 +495,7 @@ function Row({
                             visibleResults={5}
                             searching={row.status === "running"}
                             cycle={index}
+                            provider={ws.provider}
                             className="max-w-none"
                         />
                     </Box>

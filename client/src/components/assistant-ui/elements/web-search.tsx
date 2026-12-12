@@ -17,6 +17,7 @@ export function WebSearch({
   visibleResults,
   searching,
   cycle,
+  provider,
   className,
   ...props
 }: Omit<
@@ -28,6 +29,8 @@ export function WebSearch({
   visibleResults: number;
   searching: boolean;
   cycle: number;
+  /** Which search backend served this — the lane tag (brave, tavily, …). */
+  provider?: string;
 }) {
   return (
     <div
@@ -55,6 +58,14 @@ export function WebSearch({
             {results.length === 0
               ? "No sources found"
               : `Read ${results.length} ${results.length === 1 ? "source" : "sources"}`}
+            {provider && (
+              <span
+                title={`Served by ${provider}`}
+                className={cn(mono, "bg-foreground/[0.06] ml-1.5 rounded-full px-1.5 py-0.5 text-[10px]")}
+              >
+                {provider}
+              </span>
+            )}
           </span>
         )}
       </div>

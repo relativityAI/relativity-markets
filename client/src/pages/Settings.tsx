@@ -5,7 +5,7 @@ import {
     Search,
     ChevronsUpDown, ArrowUp, ArrowDown,
     ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight,
-    KeyRound, Link2, Newspaper,
+    KeyRound, Link2, Newspaper, Globe,
 } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
@@ -13,8 +13,10 @@ import { Input as UIInput } from "@/components/ui/input";
 import { toaster } from "@/components/ui/toaster";
 import { SettingsService } from "@/db";
 import { McpPanel } from "./McpPanel";
+import { WebSearchSettings } from "./sections/WebSearchSettings";
 import { ModelLogo } from "@/lib/modelLogos";
 import { PageDesk, DeskPanel, type DeskTab } from "@/components/shared/PageDesk";
+import { StatusBadge } from "@/components/shared/StatusBadge";
 
 // One card per provider. Every provider the backend can actually route a model
 // to is listed here — model_id -> provider is a fixed map server-side, so a
@@ -510,7 +512,7 @@ function SortTh({
         <th
             scope="col"
             aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-            className={`px-4 py-2.5 text-left align-bottom ${className || ""}`}
+            className={`px-4 py-3 text-left align-bottom ${className || ""}`}
         >
             <button
                 type="button"
@@ -683,7 +685,7 @@ function ModelProvidersPanel({
                                     onClick={() => openEditor(r)}
                                     className="cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]"
                                 >
-                                    <td className="px-4 py-3">
+                                    <td className="px-4 py-4">
                                         <div className="flex items-center gap-2.5">
                                             <ModelLogo model={r.value} size={30} className="transition-transform hover:-translate-y-0.5" />
                                             <div className="min-w-0">
@@ -714,22 +716,10 @@ function ModelProvidersPanel({
                                         </div>
                                     </td>
 
-                                    <td className="px-4 py-3">
-                                        {r.connected ? (
-                                            <span
-                                                className="inline-flex items-center rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
-                                                style={{
-                                                    background: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
-                                                    color: "var(--signal-positive-text)",
-                                                }}
-                                            >
-                                                Connected
-                                            </span>
-                                        ) : (
-                                            <span className="text-[13.5px] text-[var(--ink-primary)]">
-                                                Not configured yet
-                                            </span>
-                                        )}
+                                    <td className="px-4 py-4">
+                                        <StatusBadge tone={r.connected ? "positive" : "quiet"}>
+                                            {r.connected ? "Connected" : "Not configured yet"}
+                                        </StatusBadge>
                                     </td>
 
                                     <td className="px-2 py-3 text-right">
@@ -822,11 +812,12 @@ function ModelProvidersPanel({
  *  later: it stays on the rail, greyed, with its own note. */
 const SETTINGS_TABS: DeskTab[] = [
     { key: "providers", label: "Model Providers", icon: KeyRound, testid: "settings-tab-providers" },
+    { key: "websearch", label: "Web Search", icon: Globe, testid: "settings-tab-websearch" },
     { key: "tools", label: "Tools & Integrations", icon: Link2, testid: "settings-tab-tools" },
     { key: "channels", label: "Channels", icon: Newspaper, disabled: true, note: "Soon", testid: "settings-tab-channels" },
 ];
 
-type SettingsTab = "providers" | "tools" | "channels";
+type SettingsTab = "providers" | "websearch" | "tools" | "channels";
 
 export default function Settings() {
     const [savedKeys, setSavedKeys] = useState<Record<string, string>>({});
@@ -839,7 +830,8 @@ export default function Settings() {
     // same one; the rail is the only thing that changes it.
     const [searchParams, setSearchParams] = useSearchParams();
     const rawTab = searchParams.get("tab");
-    const tab: SettingsTab = rawTab === "tools" || rawTab === "channels" ? rawTab : "providers";
+    const tab: SettingsTab =
+        rawTab === "tools" || rawTab === "channels" || rawTab === "websearch" ? rawTab : "providers";
     const selectTab = (key: string) => {
         const next = new URLSearchParams(searchParams);
         if (key === "providers") next.delete("tab");
@@ -1011,6 +1003,8 @@ export default function Settings() {
                             onDeleteCustom={handleDeleteCustom}
                         />
                     )}
+
+                    {tab === "websearch" && <WebSearchSettings prefs={prefs} savePrefs={savePrefs} />}
 
                     {tab === "tools" && <McpPanel prefs={prefs} savePrefs={savePrefs} />}
 

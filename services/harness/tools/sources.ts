@@ -20,7 +20,7 @@ import { MultiServerMCPClient, type StreamableHTTPConnection } from "@langchain/
 import type { StructuredTool } from "langchain";
 import { log } from "../../api/logger.js";
 import { yahooFinanceTools } from "./yahoo.js";
-import { webSearchTool, webReadTool } from "./search.js";
+import { webSearchTool, webReadTool, searchConfigured, resolvePin, type WebSearchConfig } from "./search.js";
 import { resolveGroupTool } from "./taxonomy.js";
 
 export const McpSourceSchema = z
@@ -54,6 +54,10 @@ export interface RunToolContext {
   /** Per-run MCP allowlist (server names). Absent = every configured source
    *  connects (CLI/back-compat); a list = only those names are considered. */
   mcpEnabled?: string[];
+  /** Pinned web-search provider ("" / absent = credential auto-detect). */
+  webProvider?: string;
+  /** llm_keys — search/fetch provider credentials. */
+  webKeys?: Record<string, string>;
   /** keyFrom credentials are spread in as extra fields (e.g. mcpkey_notes). */
   [key: string]: unknown;
 }
@@ -147,17 +151,28 @@ export async function buildRunTools(
   }
 
   // Built-in tools — in-process, no container: market data (yahoo-finance2's
-  // own MCP server bridged in memory) and web tools (free = DuckDuckGo search
-  // + Jina Reader; a Tavily key switches both to Tavily). Neither is gated by
+  // own MCP server bridged in memory) and the web tools. Neither is gated by
   // mcpEnabled: there is no process to save by switching them off.
+  //
+  // web_read needs no configuration (direct fetch). web_search is omitted
+  // entirely when no provider is configured — OpenClaw's contract: the model
+  // gets no dead tool, and the navbar's "setup needed" tag points at
+  // Settings → Web Search instead.
   try {
     for (const t of await yahooFinanceTools()) push("yahoo", t);
   } catch (e: any) {
     log.warn("tools", `yahoo tools unavailable — ${e?.message || e}`);
   }
-  const tavilyKey = (ctx.tavilyKey as string | undefined) || env.TAVILY_API_KEY || undefined;
-  push("local", webSearchTool(tavilyKey));
-  push("local", webReadTool(tavilyKey));
+  const webCfg: WebSearchConfig = {
+    // The saved choice → what runs use: "auto" stays auto, nothing saved
+    // means DuckDuckGo (works out of the box), anything else is that pin.
+    provider: resolvePin(ctx.webProvider),
+    keys: ctx.webKeys ?? {},
+    env,
+  };
+  if (searchConfigured(webCfg)) push("local", webSearchTool(webCfg));
+  else log.warn("tools", "web_search omitted — no search provider configured (Settings → Web Search)");
+  push("local", webReadTool(webCfg));
 
   // Sector/industry runs: resolve the run's group key to constituents.
   push("local", resolveGroupTool());
