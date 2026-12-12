@@ -9,9 +9,10 @@
  */
 
 export const TOOL_CATALOG: { name: string; description: string }[] = [
-  // Web search (DuckDuckGo free, Tavily with key — no container).
-  { name: "web_search", description: "Search the open web (topic=news for recent news). Returns url, title, content, score." },
-  { name: "web_read", description: "Read one URL's content as plain text (Jina Reader; no PDFs)." },
+  // Web search (provider chosen in Settings → Web Search; `provider` names the
+  // backend that served a result) and page reading (direct fetch + readability).
+  { name: "web_search", description: "Search the open web. Returns JSON {kind, provider, results:[{title,url,content,published,siteName}]} — `provider` is the search backend that served it. freshness/date_after/date_before for recency." },
+  { name: "web_read", description: "Read one URL's content as plain text (direct fetch + readability; a configured extract provider rescues JS-heavy or blocked pages)." },
 
   // Market data (yahoo-finance2, in-process — no yfmcp container).
   { name: "search", description: "Search Yahoo Finance instruments, companies, and related news by symbol, name, or keyword." },

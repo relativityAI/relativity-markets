@@ -18,8 +18,9 @@ export default function ApiKeySetupDialog({ user }: { user: any }) {
   useEffect(() => {
     if (!user || dismissed) return;
 
-    // Check if keys are set — the LLM key is the only hard requirement;
-    // web search runs on DuckDuckGo for free and needs no key.
+    // Check if keys are set — the LLM key is the only hard requirement here;
+    // the search provider is its own setup step (Settings → Web Search) and is
+    // nagged separately by the navbar's "Setup needed" tag.
     SettingsService.getSettings()
       .then((settings) => {
         const missing = !hasRequiredKeys(settings).hasLlm;
@@ -58,7 +59,7 @@ export default function ApiKeySetupDialog({ user }: { user: any }) {
         </DialogTitle>
 
         <DialogDescription className="font-app-body text-[13px] leading-relaxed font-light text-console-ink-2">
-          Runs execute on this machine. Adding your own LLM key lets you use a preferred model and unlocks provider-specific models. Web search works for free on DuckDuckGo — no key needed.
+          Runs execute on this machine. Adding your own LLM key lets you use a preferred model and unlocks provider-specific models. Web search is configured separately in Settings → Web Search — DuckDuckGo, Parallel (Free) and Firecrawl (Keyless) need no key.
         </DialogDescription>
 
         <div className="flex items-center justify-end gap-2 pt-2">

@@ -33,7 +33,12 @@ vi.mock("@/db", () => ({
     deleteAnalysis: vi.fn(async () => {}),
     cancelAnalysis: vi.fn(async () => {}),
   },
-  SettingsService: { getSettings: vi.fn(async () => ({ llm_keys: { openai: "sk-test" }, prefs: {} })) },
+  SettingsService: {
+    getSettings: vi.fn(async () => ({ llm_keys: { openai: "sk-test" }, prefs: {} })),
+    getWebProviders: vi.fn(async () => ({
+      provider: "", ready: true, autoDetect: ["tavily"], providers: [],
+    })),
+  },
   PluginService: { list: vi.fn(async () => []) },
   SkillService: { listSkills: vi.fn(async () => []) },
   TaxonomyService: {

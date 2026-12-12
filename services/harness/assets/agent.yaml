@@ -10,8 +10,9 @@
 #   run        run flags: saveWorkspace = materialize the full in-memory
 #              filesystem next to the run dump (runs/<id>/workspace/) at run end
 #
-# Web search needs no config: DuckDuckGo + Jina Reader by default; a Tavily
-# key in Settings upgrades both. Nothing else to point at.
+# Web search: pick a provider in Settings → Web Search (pin or auto-detect;
+# DuckDuckGo / Parallel Free / Firecrawl keyless need no key). web_read needs
+# nothing at all. Nothing else to point at.
 prompts:
   agents: ../agents/AGENTS.md
   brief: prompts/BRIEF.md

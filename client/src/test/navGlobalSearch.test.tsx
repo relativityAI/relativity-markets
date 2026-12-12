@@ -31,7 +31,12 @@ vi.mock("@/db", () => ({
   AnalysisService: {
     listAnalyses: vi.fn(async () => [{ id: "r1", symbol: "NVDA", share_name: "NVIDIA Corporation", status: "completed" }]),
   },
-  SettingsService: { getSettings: vi.fn(async () => ({ llm_keys: { openai: "sk-test" }, prefs: {} })) },
+  SettingsService: {
+    getSettings: vi.fn(async () => ({ llm_keys: { openai: "sk-test" }, prefs: {} })),
+    getWebProviders: vi.fn(async () => ({
+      provider: "", ready: true, autoDetect: ["tavily"], providers: [],
+    })),
+  },
 }));
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => ({ user: null, signOut: vi.fn() }) }));
 vi.mock("@/auth/AuthContext", () => ({ LOCAL_AUTH: true }));

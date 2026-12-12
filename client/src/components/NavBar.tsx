@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { TriangleAlert, ArrowUpRight } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { MoonIcon } from "@/components/icons/moon";
 import { SunIcon } from "@/components/icons/sun";
 import { SettingsIcon as SettingsAnimated } from "@/components/icons/settings";
@@ -19,22 +19,23 @@ import { cn } from "@/lib/utils";
 // server, cached a minute; key-gated sources are skipped there).
 type SourceStatus = { ok?: boolean; href?: string; label?: string };
 
-// The built-in tools run in-process (Tavily or free DuckDuckGo web search,
-// yfinance market data) — there is no server to probe, so they carry a
-// permanent status here and are merged with the fetched ones below.
+// The built-in tools run in-process (Yahoo Finance market data) — there is
+// no server to probe, so they carry a permanent status here and are merged
+// with the fetched ones below. The active web-search provider is added at
+// runtime from GET /web/providers, so this list never claims a provider is
+// connected when none is configured.
 const BUILTIN_SOURCES: Record<string, SourceStatus> = {
-  tavily: { ok: true, href: "https://www.tavily.com", label: "Tavily" },
-  duckduckgo: { ok: true, href: "https://duckduckgo.com", label: "DuckDuckGo" },
   yfinance: { ok: true, href: "https://pypi.org/project/yfinance/", label: "Yahoo Finance" },
 };
 
 // Logos are chrome, keyed by server name (shared with the Settings cards);
 // unknown servers get an initial.
-// Stable row order regardless of fetch/merge order.
-const CHIP_ORDER = ["tavily", "duckduckgo", "yfinance"];
+// Stable row order regardless of fetch/merge order: active search first,
+// then the built-ins, then probed servers.
+const CHIP_ORDER = ["yfinance"];
 const chipRank = (id: string) => {
   const i = CHIP_ORDER.indexOf(id);
-  return i === -1 ? 99 : i;
+  return i === -1 ? 99 : i + 1;
 };
 
 // One name per concept, used by nav, page h1s and the document title.
@@ -52,6 +53,10 @@ export default function NavBar() {
   const { colorMode, toggleColorMode } = useColorMode();
   const navigate = useNavigate();
   const [sources, setSources] = useState<Record<string, SourceStatus>>({});
+  /** The provider that will actually serve web_search — shown as a source row
+   *  in About data when one exists. A failed check stays silent, same as the
+   *  probed MCP rows. */
+  const [searchSource, setSearchSource] = useState<Record<string, SourceStatus>>({});
 
   // The navbar's icons are the animated kind — hovering the control plays
   // the glyph's motion (the globe rocks, the moon darkens, the gear turns).
@@ -62,16 +67,16 @@ export default function NavBar() {
 
   // Built-ins first (they never change), then whatever the probe returned.
   const allSources = useMemo<Record<string, SourceStatus>>(
-    () => ({ ...BUILTIN_SOURCES, ...sources }),
-    [sources],
+    () => ({ ...BUILTIN_SOURCES, ...searchSource, ...sources }),
+    [searchSource, sources],
   );
 
   const dataSources = useMemo<{ id: string; name: string; img?: string }[]>(
     () =>
       Object.entries(allSources)
-        .sort(([a], [b]) => chipRank(a) - chipRank(b))
+        .sort(([a], [b]) => (searchSource[a] ? 0 : chipRank(a)) - (searchSource[b] ? 0 : chipRank(b)))
         .map(([id, s]) => ({ id, name: s.label ?? id, img: MCP_LOGOS[id] })),
-    [allSources],
+    [allSources, searchSource],
   );
 
   useEffect(() => {
@@ -89,16 +94,14 @@ export default function NavBar() {
 
   // Setup nag: a missing LLM key (no model provider configured) shows as a
   // small amber dot on the settings icon; hovering names what's missing. A
-  // failed check (logged out, API down) stays silent — same as the source
-  // rows in the About-data popover. Tavily is deliberately not nagged: free
-  // search runs on DuckDuckGo, so a Tavily key is optional.
-  const [setupWarn, setSetupWarn] = useState<string | null>(null);
   useEffect(() => {
     let alive = true;
-    SettingsService.getSettings()
-      .then(({ llm_keys }) => {
-        const hasLlm = Object.entries(llm_keys || {}).some(([k, v]) => k !== "tavily" && v);
-        if (alive) setSetupWarn(hasLlm ? null : "Setup incomplete — missing: LLM key");
+    SettingsService.getWebProviders()
+      .then((web) => {
+        if (!alive || !web?.ready) return;
+        const id = web.provider || web.autoDetect[0];
+        const meta = web.providers?.find((p) => p.id === id);
+        if (id) setSearchSource({ [id]: { ok: true, href: meta?.signupUrl, label: meta?.label ?? id } });
       })
       .catch(() => {});
     return () => {
@@ -347,27 +350,17 @@ export default function NavBar() {
             )}
           </button>
 
-          {/* Settings — one icon, one destination. The amber dot marks
-              incomplete setup (missing LLM key). */}
+          {/* Settings — one icon, one destination. */}
           <button
             type="button"
-            aria-label={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
-            title={setupWarn ? `Settings — ${setupWarn}` : "Settings"}
+            aria-label="Settings"
+            title="Settings"
             onClick={() => navigate("/settings")}
             onMouseEnter={settingsHover.onMouseEnter}
             onMouseLeave={settingsHover.onMouseLeave}
-            className="relative flex size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+            className="flex size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
           >
             <SettingsAnimated ref={settingsHover.ref} size={17} aria-hidden="true" />
-            {setupWarn && (
-              <span
-                aria-hidden="true"
-                className="absolute -top-0.5 -right-0.5 flex size-3.5 items-center justify-center rounded-full"
-                style={{ background: "var(--signal-warning)", boxShadow: "0 0 0 2px var(--surface-floating)" }}
-              >
-                <TriangleAlert size={9} strokeWidth={2.5} className="fill-[var(--surface-floating)] text-[var(--surface-floating)]" />
-              </span>
-            )}
           </button>
         </div>
       </div>

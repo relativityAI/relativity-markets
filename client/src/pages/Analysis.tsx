@@ -11,7 +11,6 @@ import AgentActivity from "@/components/shared/AgentActivity";
 import { motion, AnimatePresence } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 import { TickerLogo } from "@/lib/sourceLogos";
-import { MCP_LOGOS } from "@/lib/mcp";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
 import { Play, Asterisk, Info, SquareArrowOutUpRight } from "lucide-react";
@@ -901,11 +900,11 @@ export function NewRunPanel() {
                         </FormRow>
                     </FormSection>
 
-                    {/* Built-in web search: free lanes are DuckDuckGo (search)
-                        + Jina Reader (page reading); a Tavily key in Settings
-                        upgrades both. The MCP toggles live in Settings now.
-                        Header is two-sided: title + the Settings shortcut on
-                        the left, the search lanes + Add Tavily on the right. */}
+                    {/* Built-in web search: the provider is chosen in Settings
+                        → Web Search (16 backends, pin or auto-detect); the MCP
+                        toggles live in Settings too. Header is two-sided:
+                        title + the Settings shortcut on the left, the search
+                        shortcut on the right. */}
                     <FormSection>
                         <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
                             <div>
@@ -924,26 +923,15 @@ export function NewRunPanel() {
                             <div className="flex flex-col items-start sm:items-end">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                     <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
-                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">default web search uses</span>
-                                    <img
-                                        src={MCP_LOGOS.duckduckgo}
-                                        alt="DuckDuckGo"
-                                        title="DuckDuckGo"
-                                        className="h-6 w-auto shrink-0 object-contain"
-                                    />
-                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">&amp;</span>
-                                    <img
-                                        src={MCP_LOGOS.jina}
-                                        alt="Jina AI"
-                                        title="Jina AI"
-                                        className="h-6 w-auto shrink-0 object-contain"
-                                    />
+                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">
+                                        web search provider is chosen in Settings
+                                    </span>
                                 </div>
                                 <Link
-                                    to="/settings"
+                                    to="/settings?tab=websearch"
                                     className="mt-1 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
                                 >
-                                    Add Tavily
+                                    Configure web search
                                     <SquareArrowOutUpRight className="size-3" aria-hidden />
                                 </Link>
                             </div>

@@ -3,15 +3,43 @@ import tavilyLogo from "@/assets/tavily-color.svg";
 import yahooLogo from "@/assets/yahoo_finance.png";
 import duckduckgoLogo from "@/assets/duckduckgo.png";
 import jinaLogo from "@/assets/jina.png";
+import searxngLogo from "@/assets/searxng.svg";
+import deepseekLogo from "@/assets/llm_deepseek.svg";
+import grokLogo from "@/assets/llm_grok.svg";
+import braveLogo from "@/assets/web_brave.svg";
+import minimaxLogo from "@/assets/web_minimax.svg";
+import geminiLogo from "@/assets/web_gemini.svg";
+import kimiLogo from "@/assets/web_kimi.svg";
+import perplexityLogo from "@/assets/web_perplexity.svg";
+import ollamaLogo from "@/assets/web_ollama.svg";
+import firecrawlLogo from "@/assets/web_firecrawl.png";
+import exaLogo from "@/assets/web_exa.svg";
+import parallelLogo from "@/assets/web_parallel.svg";
 
-/** Server-name → logo (navbar chips and Settings cards share one map).
- *  `tavily` / `yfinance` / `duckduckgo` are the built-in tools, not MCP
- *  servers — the navbar shows them alongside the probed ones. `jina` is the
- *  free web-read lane (settings row + new-run form render it directly). */
+/** Server-name → logo (navbar chips, MCP rows and the Web Search drawer share
+ *  one map). `yfinance` is the built-in market-data tool, not an MCP server —
+ *  the navbar shows it alongside the probed ones. Every web-search provider
+ *  id is keyed too, so the provider table renders the same mark everywhere. */
 export const MCP_LOGOS: Record<string, string> = {
+    // Web-search providers (services/harness/tools/web/providers.ts ids).
+    brave: braveLogo,
+    minimax: minimaxLogo,
+    gemini: geminiLogo,
+    grok: grokLogo,
+    kimi: kimiLogo,
+    perplexity: perplexityLogo,
+    firecrawl: firecrawlLogo,
+    "firecrawl-free": firecrawlLogo,
+    exa: exaLogo,
     tavily: tavilyLogo,
-    yfinance: yahooLogo,
+    parallel: parallelLogo,
+    "parallel-free": parallelLogo,
+    deepseek: deepseekLogo,
     duckduckgo: duckduckgoLogo,
+    ollama: ollamaLogo,
+    searxng: searxngLogo,
+    // Built-ins / legacy source ids.
+    yfinance: yahooLogo,
     jina: jinaLogo,
 };
 

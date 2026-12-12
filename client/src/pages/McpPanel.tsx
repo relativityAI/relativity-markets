@@ -6,6 +6,7 @@ import { toaster } from "@/components/ui/toaster";
 import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
 import { DeskPanel } from "@/components/shared/PageDesk";
+import { StatusBadge } from "@/components/shared/StatusBadge";
 
 /** One entry of prefs.mcp_servers: a preconfigured server's on/off state,
  *  or a user-added remote server (custom + url + optional key name). */
@@ -267,7 +268,6 @@ function ToolKeyDialog({
     const [busy, setBusy] = useState(false);
 
     if (!source) return null;
-    const isTavily = source.name === "tavily";
 
     const save = async () => {
         const k = key.trim();
@@ -277,7 +277,7 @@ function ToolKeyDialog({
             if (await onSave(source.keyName, k)) {
                 setKey("");
                 onOpenChange(false);
-                toaster.create({ title: isTavily ? "Tavily key saved" : "Key saved", type: "success" });
+                toaster.create({ title: "Key saved", type: "success" });
             }
         } finally {
             setBusy(false);
@@ -290,7 +290,7 @@ function ToolKeyDialog({
         try {
             if (await onRemove(source.keyName)) {
                 onOpenChange(false);
-                toaster.create({ title: isTavily ? "Tavily key removed" : "Key removed", type: "success" });
+                toaster.create({ title: "Key removed", type: "success" });
             }
         } finally {
             setBusy(false);
@@ -306,7 +306,7 @@ function ToolKeyDialog({
                     ) : (
                         <KeyRound size={16} className="shrink-0 text-[var(--ink-tertiary)]" />
                     )}
-                    <span className="truncate">{isTavily ? "Web search" : source.name}</span>
+                    <span className="truncate">{source.name}</span>
                     <span className="ml-auto shrink-0 text-[11px] font-normal text-[var(--ink-primary)]">
                         {source.hasKey ? "Key saved" : "No key"}
                     </span>
@@ -325,7 +325,7 @@ function ToolKeyDialog({
                                 value={key}
                                 onChange={(e) => setKey(e.target.value)}
                                 onKeyDown={(e) => { if (e.key === "Enter") save(); }}
-                                placeholder={source.hasKey ? "••••••••" : isTavily ? "tvly-…" : "Bearer token, if the server needs one"}
+                                placeholder={source.hasKey ? "••••••••" : "Bearer token, if the server needs one"}
                                 autoComplete="off"
                                 className={`${field} pr-9`}
                             />
@@ -379,16 +379,8 @@ export function McpPanel({ prefs, savePrefs }: {
     const [failed, setFailed] = useState(false);
     const [query, setQuery] = useState("");
     const [dlg, setDlg] = useState<{ open: boolean; initial: McpSource | null }>({ open: false, initial: null });
-    /** Built-in web search: whether the user has a Tavily key (null = unknown). */
-    const [searchHasKey, setSearchHasKey] = useState<boolean | null>(null);
     /** The key-entry popup: which tool's key is being edited. */
     const [keyDlg, setKeyDlg] = useState<{ open: boolean; source: McpSource | null }>({ open: false, source: null });
-
-    useEffect(() => {
-        SettingsService.getSettings()
-            .then((s) => setSearchHasKey(!!s.llm_keys?.tavily))
-            .catch(() => setSearchHasKey(null));
-    }, []);
 
     const load = useCallback((refresh = false) => {
         PluginService.mcpSources(refresh)
@@ -422,7 +414,6 @@ export function McpPanel({ prefs, savePrefs }: {
         try {
             if (key) await SettingsService.updateSettings({ llm_keys: { [keyName]: key } });
             else await SettingsService.deleteLLMKey(keyName);
-            if (keyName === "tavily") setSearchHasKey(!!key);
             load(true);
             return true;
         } catch {
@@ -446,38 +437,10 @@ export function McpPanel({ prefs, savePrefs }: {
         await write(parseMcpPrefs(prefs).filter((e) => e.name !== name));
     };
 
-    /** The two built-in web-search rows — free DuckDuckGo (always on) and the
-     *  Tavily-keyed upgrade — in the same table as the MCP servers. */
-    const builtins: McpSource[] = [
-        {
-            name: "websearch-free",
-            label: "Web search",
-            required: false,
-            url: "",
-            urlEnv: "",
-            enabled: true,
-            custom: false,
-            status: "up",
-            tools: ["web_search", "web_read"],
-            keyName: null,
-        },
-        {
-            name: "tavily",
-            label: "Web search (Tavily)",
-            required: false,
-            url: "",
-            urlEnv: "",
-            enabled: true,
-            custom: false,
-            status: "up",
-            tools: ["web_search", "web_read"],
-            keyName: "tavily",
-            hasKey: searchHasKey ?? false,
-        },
-    ];
-
     const q = query.trim().toLowerCase();
-    const visible = (servers === null ? [] : [...builtins, ...servers]).filter(
+    // Web search is no longer a row here — it has its own Settings drawer
+    // (Web Search), where the provider pin and every provider key live.
+    const visible = (servers ?? []).filter(
         (s) =>
             !q ||
             s.name.toLowerCase().includes(q) ||
@@ -550,10 +513,10 @@ export function McpPanel({ prefs, savePrefs }: {
                 <table className="w-full border-collapse text-[14px]">
                     <thead>
                         <tr>
-                            <th scope="col" className="px-4 py-2.5 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                            <th scope="col" className="px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
                                 Name
                             </th>
-                            <th scope="col" className="w-[180px] px-4 py-2.5 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                            <th scope="col" className="w-[180px] px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
                                 Status
                             </th>
                             <th scope="col" className="w-[52px] px-2" />
@@ -562,8 +525,7 @@ export function McpPanel({ prefs, savePrefs }: {
                     <tbody>
                         {visible.map((s) => {
                             const state = mcpServerState(s);
-                            const connected =
-                                s.name === "websearch-free" ? true : s.name === "tavily" ? !!s.hasKey : state === "active";
+                            const connected = state === "active";
                             const canConfigure = s.custom || !!s.keyName;
                             const configure = () => {
                                 if (s.custom) setDlg({ open: true, initial: s });
@@ -575,14 +537,9 @@ export function McpPanel({ prefs, savePrefs }: {
                                     onClick={canConfigure ? configure : undefined}
                                     className={canConfigure ? "cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]" : ""}
                                 >
-                                    <td className="px-4 py-3">
+                                    <td className="px-4 py-4">
                                         <div className="flex items-center gap-3">
-                                            {s.name === "websearch-free" ? (
-                                                <span className="flex shrink-0 items-center gap-1 transition-transform hover:-translate-y-0.5" title="DuckDuckGo · Jina AI">
-                                                    <img src={MCP_LOGOS.duckduckgo} alt="" aria-hidden="true" className="size-9 object-contain" />
-                                                    <img src={MCP_LOGOS.jina} alt="" aria-hidden="true" className="h-9 w-auto object-contain" />
-                                                </span>
-                                            ) : MCP_LOGOS[s.name] ? (
+                                            {MCP_LOGOS[s.name] ? (
                                                 <img
                                                     src={MCP_LOGOS[s.name]}
                                                     alt=""
@@ -600,16 +557,8 @@ export function McpPanel({ prefs, savePrefs }: {
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-2">
                                                     <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
-                                                        {s.name === "websearch-free" ? "Web search" : s.name === "tavily" ? "Web search (Tavily)" : s.name}
+                                                        {s.name}
                                                     </span>
-                                                    {s.name === "websearch-free" && (
-                                                        <span
-                                                            className="shrink-0 rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
-                                                            style={{ background: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }}
-                                                        >
-                                                            Built-in
-                                                        </span>
-                                                    )}
                                                 </div>
                                                 {s.tools.length > 0 && (
                                                     <span className="group relative w-fit">
@@ -630,23 +579,13 @@ export function McpPanel({ prefs, savePrefs }: {
                                         </div>
                                     </td>
 
-                                    <td className="px-4 py-3">
-                                        {connected ? (
-                                            <span
-                                                className="inline-flex items-center rounded-full px-2.5 py-0.5 font-app-body text-[12.5px] font-normal"
-                                                style={{
-                                                    background: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
-                                                    color: "var(--signal-positive-text)",
-                                                }}
-                                            >
-                                                Connected
-                                            </span>
-                                        ) : (
-                                            <span className="text-[13.5px] text-[var(--ink-primary)]">Not connected yet</span>
-                                        )}
+                                    <td className="px-4 py-4">
+                                        <StatusBadge tone={connected ? "positive" : "quiet"}>
+                                            {connected ? "Connected" : "Not connected yet"}
+                                        </StatusBadge>
                                     </td>
 
-                                    <td className="px-2 py-3 text-right">
+                                    <td className="px-2 py-4 text-right">
                                         {canConfigure && (
                                             <button
                                                 type="button"
