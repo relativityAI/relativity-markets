@@ -155,7 +155,7 @@ export function insufficientCoverage(coverage?: number | null, min: number = MIN
    harness five-band mapping and the score fallback live here beside the
    other band tables. */
 
-/** Harness quality verdict (report.verdict) → the 3-signal palette. */
+/** Harness stock verdict (report.verdict) → the 3-signal palette. */
 export const QUALITY_SIGNAL: Record<string, "positive" | "caution" | "negative"> = {
   "Very Poor": "negative",
   Poor: "negative",
@@ -181,7 +181,7 @@ export function verdictTone(label: string | null | undefined): VerdictTone {
   return "neutral";
 }
 
-/** 1 (worst) … 5 (best) quality band for the agent-insights timeline; null
+/** 1 (worst) … 5 (best) band for the agent-insights timeline; null
  *  when the word is not a verdict this project knows. */
 export function verdictBandIndex(label: string | null | undefined): number | null {
   const v = (label || "").trim().toLowerCase();

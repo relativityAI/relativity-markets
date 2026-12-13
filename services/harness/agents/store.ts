@@ -1,9 +1,11 @@
 /**
- * Agent cards — the default card ships in the codebase (default-agent.json,
+ * Agent cards — recommended cards ship in the codebase (builtin/*.json,
  * read-only via the API), user cards live in the `user_agents` table (the
  * whole card as one JSON column). resolveAgentCardForRun() always answers
- * with a usable card: unknown or corrupt ids fall back to the default, so
- * agent config can never kill a run.
+ * with a usable card: unknown or corrupt ids fall back to the first builtin
+ * card, so agent config can never kill a run. default-agent.json is no
+ * longer a listed agent — it only feeds the schema's field defaults (and
+ * serves legacy runs still pinned to the removed "default" id).
  */
 
 import { readFileSync, readdirSync } from "node:fs";
@@ -31,26 +33,23 @@ const REPO_SKILLS: Record<string, { repoId: string; path: string }> = {
 const DEFAULT_CARD_FILE = fileURLToPath(new URL("./default-agent.json", import.meta.url));
 const BUILTIN_DIR = join(dirname(DEFAULT_CARD_FILE), "builtin");
 
-let cachedBuiltins: AgentCard[] | null = null;
-
 /** Repo-shipped recommended agents (builtin/*.json) — read-only, like the
- *  default card. Adding one is dropping a JSON file in that folder. */
+ *  default card. Adding one is dropping a JSON file in that folder; the
+ *  disk is read on every call so a card appears without a server restart. */
 export function builtinAgentCards(): AgentCard[] {
-  if (!cachedBuiltins) {
-    cachedBuiltins = [];
-    try {
-      for (const f of readdirSync(BUILTIN_DIR).filter((f) => f.endsWith(".json")).sort()) {
-        try {
-          cachedBuiltins.push(AgentCardSchema.parse(JSON.parse(readFileSync(join(BUILTIN_DIR, f), "utf8"))));
-        } catch (e: any) {
-          console.warn(`[agents] builtin card "${f}" is unreadable — skipped (${e?.message || e})`);
-        }
+  const cards: AgentCard[] = [];
+  try {
+    for (const f of readdirSync(BUILTIN_DIR).filter((f) => f.endsWith(".json")).sort()) {
+      try {
+        cards.push(AgentCardSchema.parse(JSON.parse(readFileSync(join(BUILTIN_DIR, f), "utf8"))));
+      } catch (e: any) {
+        console.warn(`[agents] builtin card "${f}" is unreadable — skipped (${e?.message || e})`);
       }
-    } catch {
-      // No builtin folder (or unreadable) = only the default card ships.
     }
+  } catch {
+    // No builtin folder (or unreadable) = only the default card ships.
   }
-  return cachedBuiltins;
+  return cards;
 }
 
 /** True for the default card and every builtin/*.json card — all read-only. */
@@ -81,6 +80,11 @@ function parseCard(raw: unknown): AgentCard | null {
       return null;
     }
   }
+  // Pre-rename cards stored their free text as `system_prompt` — keep it.
+  if (value && typeof value === "object" && !("instructions" in value) && "system_prompt" in value) {
+    const { system_prompt, ...rest } = value as Record<string, unknown>;
+    value = { ...rest, instructions: system_prompt };
+  }
   const parsed = AgentCardSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
@@ -109,11 +113,14 @@ async function ensureAgentSkills(userId: string, card: AgentCard): Promise<void>
   }
 }
 
-/** The card a run rides: the given id, else the built-in default. Async only
+/** The card a run rides: the given id, else the first builtin card. Runs
+ *  still pinned to the removed "default" id keep their old card. Async only
  *  because a missing repo skill may need one import on first use. */
 export async function resolveAgentCardForRun(userId: string, id?: string | null): Promise<AgentCard> {
   let card: AgentCard | null = null;
-  if (id && id !== DEFAULT_AGENT_ID) {
+  if (id === DEFAULT_AGENT_ID) {
+    card = defaultAgentCard(); // legacy runs only — the card is no longer listed
+  } else if (id) {
     const builtin = builtinAgentCards().find((c) => c.id === id);
     if (builtin) {
       card = builtin;
@@ -121,13 +128,13 @@ export async function resolveAgentCardForRun(userId: string, id?: string | null)
       try {
         const row = await getAgentCardRow(userId, id);
         card = row ? parseCard(row.card) : null;
-        if (!card) console.warn(`[agents] card "${id}" missing or unreadable — falling back to the default agent`);
+        if (!card) console.warn(`[agents] card "${id}" missing or unreadable — falling back to the first builtin agent`);
       } catch (e: any) {
-        console.warn(`[agents] card "${id}" unreadable (${e?.message || e}) — falling back to the default agent`);
+        console.warn(`[agents] card "${id}" unreadable (${e?.message || e}) — falling back to the first builtin agent`);
       }
     }
   }
-  const resolved = card ?? defaultAgentCard();
+  const resolved = card ?? builtinAgentCards()[0] ?? defaultAgentCard();
   await ensureAgentSkills(userId, resolved);
   return resolved;
 }
@@ -136,10 +143,10 @@ export interface AgentCardView extends AgentCard {
   built_in: boolean;
 }
 
-/** The built-in default first, then the other built-ins (recommended), then
- *  the user's saved cards. */
+/** The shipped recommended cards (builtin/*.json), then the user's saved
+ *  cards. The removed "default" agent is never listed. */
 export async function listAgentCards(userId: string): Promise<AgentCardView[]> {
-  const out: AgentCardView[] = [{ ...defaultAgentCard(), built_in: true }];
+  const out: AgentCardView[] = [];
   for (const b of builtinAgentCards()) {
     if (b.id !== DEFAULT_AGENT_ID) out.push({ ...b, built_in: true });
   }
@@ -200,11 +207,10 @@ export function cardToRunInputs(card: AgentCard) {
   return {
     skillIds: card.skills,
     model: card.llm !== DEFAULT_LLM ? card.llm : undefined,
-    systemPrompt: card.system_prompt || undefined,
+    instructions: card.instructions || undefined,
     tools: card.tools,
     permissions: card.permissions,
     subagents: card.subagents,
-    memory: card.memory,
     allowCodeExecution: card.allow_code_execution,
     todoList: card.todo_list,
     maxRpm: card.max_rpm ?? undefined,

@@ -50,6 +50,9 @@ COPY --from=api /src/services/config ./config
 COPY --from=api /src/services/assets ./assets
 COPY --from=api /src/services/harness/assets ./harness/assets
 COPY --from=api /src/services/harness/agent-defaults ./harness/agent-defaults
+# Vendored skill packs — listPlugins() scans harness/plugins at runtime; without
+# this the container serves an empty library (verified: image had no plugins dir).
+COPY --from=api /src/services/harness/plugins ./harness/plugins
 COPY package.json package-lock.json .npmrc ./
 COPY client/package.json client/
 COPY services/package.json services/

@@ -12,13 +12,17 @@ const hairline = "var(--hairline)";
 const positive = "var(--signal-positive)";
 const canvas = "var(--surface-canvas)";
 
-export function MenuDropdown({ value, placeholder, search, logo, disabled, children }: {
+export function MenuDropdown({ value, placeholder, search, logo, chips, disabled, children }: {
     value: string | null;
     placeholder: string;
     /** In-place search: the trigger itself is the text input — no header block in the panel. */
     search?: { value: string; onChange: (v: string) => void; placeholder?: string };
     /** Optional icon shown before the trigger's value. */
     logo?: ReactNode;
+    /** Multi-select picks, rendered on their own line INSIDE the trigger, so
+     *  they stay visible while the panel is open over them. Passing chips
+     *  grows the trigger; passing none keeps the fixed one-line pill. */
+    chips?: ReactNode;
     disabled?: boolean;
     children: (close: () => void) => ReactNode;
 }) {
@@ -143,7 +147,7 @@ export function MenuDropdown({ value, placeholder, search, logo, disabled, child
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
                 whileTap={{ scale: 0.997 }}
-                className={`flex h-8 items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
+                className={`flex gap-x-1.5 gap-y-2 ${chips ? "min-h-8 flex-wrap rounded-[16px] py-1" : "h-8 rounded-full"} items-center bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
                 style={{
                     outline: "none",
                 }}
@@ -203,6 +207,7 @@ export function MenuDropdown({ value, placeholder, search, logo, disabled, child
                         <path d="m6 9 6 6 6-6" />
                     </svg>
                 </motion.span>
+                {chips && <span className="flex w-full flex-wrap items-center gap-1.5">{chips}</span>}
             </motion.div>
             <AnimatePresence>
                 {open && (
@@ -240,7 +245,7 @@ export function MenuDropdown({ value, placeholder, search, logo, disabled, child
     );
 }
 
-export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, active }: {
+export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, active, quiet }: {
     label: string;
     sub?: ReactNode;
     /** Right-aligned trailing chip — rendered in the lighter ink (e.g. market name). */
@@ -251,33 +256,35 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
     /** Combobox wiring: element id + keyboard-cursor tint (no checkmark). */
     id?: string;
     active?: boolean;
+    /** Long lists drop the spring for a plain button: a keystroke that
+     *  re-filters 200+ rows must not re-animate every one of them. */
+    quiet?: boolean;
 }) {
-    return (
-        <motion.button
-            type="button"
-            role="option"
-            id={id}
-            aria-selected={selected ?? active}
-            tabIndex={-1}
-            whileTap={{ scale: 0.99 }}
-            transition={{ type: "spring", bounce: 0, duration: 0.12 }}
-            onClick={onClick}
-            style={{
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-                width: "100%",
-                textAlign: "left",
-                padding: "8px 10px",
-                border: "none",
-                borderRadius: "12px",
-                background: active ? "var(--surface-recessed)" : "transparent",
-                cursor: "pointer",
-            }}
-            /* No outline: "none" — the global :focus-visible ring shows; inset
-               offset so the ring isn't clipped by the panel's scroll box. */
-            className="focus-visible:[outline-offset:-2px]"
-        >
+    const style: React.CSSProperties = {
+        display: "flex",
+        alignItems: "center",
+        gap: "8px",
+        width: "100%",
+        textAlign: "left",
+        padding: "8px 10px",
+        border: "none",
+        borderRadius: "12px",
+        background: active ? "var(--surface-recessed)" : "transparent",
+        cursor: "pointer",
+    };
+    /* No outline: "none" — the global :focus-visible ring shows; inset
+       offset so the ring isn't clipped by the panel's scroll box. */
+    const a11y = {
+        role: "option" as const,
+        id,
+        "aria-selected": selected ?? active,
+        tabIndex: -1,
+        onClick,
+        style,
+        className: "focus-visible:[outline-offset:-2px]",
+    };
+    const body = (
+        <>
             {logo && <span style={{ display: "inline-flex", flexShrink: 0 }}>{logo}</span>}
             <span style={{ flex: 1, minWidth: 0 }}>
                 <span
@@ -335,6 +342,17 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
                     <MdCheck size={13} color={positive} />
                 </motion.span>
             )}
+        </>
+    );
+    if (quiet) return <button type="button" {...a11y}>{body}</button>;
+    return (
+        <motion.button
+            type="button"
+            {...a11y}
+            whileTap={{ scale: 0.99 }}
+            transition={{ type: "spring", bounce: 0, duration: 0.12 }}
+        >
+            {body}
         </motion.button>
     );
 }

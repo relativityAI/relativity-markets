@@ -1,0 +1,15 @@
+{
+  "name": "stop-slop",
+  "displayName": "Stop Slop",
+  "description": "A skill file for removing AI tells from prose",
+  "version": "main@8da1f03",
+  "versionDate": "2026-03-17",
+  "license": "MIT",
+  "sources": [
+    {
+      "label": "github.com/hardikpandya/stop-slop",
+      "url": "https://github.com/hardikpandya/stop-slop"
+    }
+  ],
+  "sourceBranch": "main"
+}

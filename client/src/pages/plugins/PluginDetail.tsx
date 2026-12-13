@@ -180,9 +180,11 @@ export default function PluginDetail() {
     const originLine =
         plugin.origin === "relativity"
             ? `Relativity knowledge · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
-            : plugin.install_source?.startsWith("http")
-                ? `${plugin.install_source.replace(/^https?:\/\//, "")} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
-                : `${plugin.install_source === "upload" ? "Uploaded" : "Custom"} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`;
+            : plugin.origin === "hub"
+                ? `relativity-hub · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
+                : plugin.install_source?.startsWith("http")
+                    ? `${plugin.install_source.replace(/^https?:\/\//, "")} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`
+                    : `${plugin.install_source === "upload" ? "Uploaded" : "Custom"} · ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"}`;
 
     return (
         <WorkspaceDesk section="knowledge">

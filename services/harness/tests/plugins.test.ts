@@ -46,6 +46,28 @@ describe("plugins store", () => {
     expect(pluginsForSkills(["no-such-skill"])).toEqual([]);
   });
 
+  it("serves canonical skills/<id>/SKILL.md keys for non-canonical upstream layouts", () => {
+    // The UI (SkillInPlace, PluginDetail's Files focus) addresses every skill
+    // at skills/<skillId>/SKILL.md — the mirror's normalized form. Vendored
+    // ai-berkshire ships loose skills/<id>.md + codex-skills/<id>/ only, so
+    // readPluginFiles must overlay the mirror's canonical keys (raw wins when
+    // it already has them, keeping custom editors on disk truth).
+    const { files } = readPluginFiles("ai-berkshire");
+    expect(files["skills/bottleneck-hunter/SKILL.md"]).toContain("name: bottleneck-hunter");
+    // The raw loose form survives alongside — nothing is hidden or rewritten.
+    expect(files["skills/bottleneck-hunter.md"]).toBeDefined();
+    expect(files["codex-skills/bottleneck-hunter/SKILL.md"]).toBeDefined();
+
+    // A canonical-layout plugin (skills/<id>/SKILL.md on disk) is untouched:
+    // raw wins, so the overlay adds no duplicate or divergent copy.
+    const trading = readPluginFiles("claude-trading-skills");
+    const canonicalKeys = Object.keys(trading.files).filter((k) => /^skills\/[^/]+\/SKILL\.md$/.test(k));
+    expect(canonicalKeys.length).toBeGreaterThan(0);
+    for (const key of canonicalKeys) {
+      expect(trading.files[key]).toContain("name:");
+    }
+  });
+
   it("links each skill to its upstream file", () => {
     // manifest skillSources holds the real path — dyp-ask ships as skills/dyp-ask.md.
     expect(skillSourceUrl("ai-berkshire", "dyp-ask")).toBe(

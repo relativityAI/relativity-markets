@@ -69,6 +69,7 @@ vi.mock("@/db", () => {
   return {
     PluginService: {
       listSkills: vi.fn(async () => [builtIn, custom]),
+      hub: vi.fn(async () => ({ generatedAt: null, syncedAt: null, skills: 0, error: null })),
       importUrl: vi.fn(async () => ({ id: "x", display_name: "X" })),
       importZip: vi.fn(async () => ({ id: "x", display_name: "X" })),
     },

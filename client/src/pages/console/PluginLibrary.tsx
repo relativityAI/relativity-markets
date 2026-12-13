@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { BadgeCheck, ChevronRight, Globe, Link2, List, PenLine, Plus, Search, Upload, type LucideIcon } from "lucide-react";
-import { PluginService, type PluginSkillRow } from "@/db";
+import { PluginService, type HubState, type PluginSkillRow } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { MarketFlags } from "@/lib/sourceLogos";
 import { Button } from "@/components/ui/button";
@@ -32,10 +32,11 @@ const ROW_CLS = "transition-colors hover:bg-[var(--surface-recessed)]";
 const SEARCH_CLS =
     "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
 
-type Filter = "all" | "relativity" | "custom";
+type Filter = "all" | "relativity" | "hub" | "custom";
 const FILTERS: { value: Filter; label: string; Icon: LucideIcon }[] = [
     { value: "all", label: "All", Icon: List },
     { value: "relativity", label: "Built-in", Icon: BadgeCheck },
+    { value: "hub", label: "Hub", Icon: Globe },
     { value: "custom", label: "Custom", Icon: PenLine },
 ];
 
@@ -105,6 +106,7 @@ export default function PluginLibrary() {
     const [urlOpen, setUrlOpen] = useState(false);
     const [importUrl, setImportUrl] = useState("");
     const [importing, setImporting] = useState(false);
+    const [hub, setHub] = useState<HubState | null>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
 
     const loadSkills = useCallback(() => {
@@ -117,6 +119,8 @@ export default function PluginLibrary() {
                 setFetchError(true);
             })
             .finally(() => setLoading(false));
+        // Staleness badge only — skills always serve from the local hub cache.
+        PluginService.hub().then(setHub).catch(() => setHub(null));
     }, []);
 
     useEffect(() => {
@@ -240,6 +244,14 @@ export default function PluginLibrary() {
                             {!loading && (
                                 <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
                                     {rows.length} skill{rows.length === 1 ? "" : "s"}
+                                </span>
+                            )}
+                            {!loading && hub?.error && (
+                                <span
+                                    title={`Last successful sync: ${hub.syncedAt ?? "never"} — ${hub.error}`}
+                                    className="shrink-0 rounded-[6px] bg-[color-mix(in_srgb,var(--warning,#d97706)_14%,transparent)] px-1.5 py-0.5 font-app-body text-[11px] leading-none text-[var(--warning,#d97706)]"
+                                >
+                                    Hub cache · sync failed
                                 </span>
                             )}
                         </div>
@@ -419,7 +431,8 @@ export default function PluginLibrary() {
                                                 }}
                                             >
                                                 {s.plugin.origin === "relativity" && <BadgeCheck className="size-3" aria-hidden />}
-                                                {s.plugin.origin === "relativity" ? "Built-in" : "Custom"}
+                                                {s.plugin.origin === "hub" && <Globe className="size-3" aria-hidden />}
+                                                {s.plugin.origin === "relativity" ? "Built-in" : s.plugin.origin === "hub" ? "Hub" : "Custom"}
                                             </span>
                                         </td>
                                         <td className={cn(CELL_CLS, "whitespace-nowrap font-app-body text-[13px] text-[var(--ink-secondary)]")}>

@@ -1,12 +1,11 @@
 {
   "id": "default",
   "name": "Default",
-  "description": "Relativity's default analyst — evidence-first research reports",
   "category": "equity",
   "icon": "",
   "skills": ["i-have-adhd", "uptrend-analyzer"],
   "llm": "default_llm",
-  "system_prompt": "",
+  "instructions": "",
   "tools": [
     "web_search",
     "web_read",
@@ -23,10 +22,9 @@
     "fundamentalsTimeSeries",
     "resolve_group"
   ],
-  "max_rpm": null,
-  "max_retry_limit": null,
+  "max_rpm": 60,
+  "max_retry_limit": 3,
   "subagents": [],
-  "memory": [],
   "allow_code_execution": true,
   "permissions": [],
   "todo_list": false

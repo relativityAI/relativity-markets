@@ -23,6 +23,7 @@ import type { StructuredTool } from "@langchain/core/tools";
 import { HumanMessage, ToolMessage } from "@langchain/core/messages";
 import { promptDoc, shouldSaveWorkspace } from "./config.js";
 import { datedPrompt, type SystemPrompt } from "./prompts.js";
+import { promptFile } from "./agents/promptFiles.js";
 import { modelLimits } from "./model-limits.js";
 import { pluginDir, pluginSkillsDir, stagePluginTools } from "./plugins.js";
 import { wrapUntrusted, getToolCatalog } from "./tools/index.js";
@@ -81,7 +82,9 @@ export interface RunOptions {
   /** Agent-card knobs (deepagents passthrough) — absent = deepagents defaults. */
   permissions?: unknown[];
   subagents?: unknown[];
-  memory?: string[];
+  /** The card's free-text instructions — rides as its own section; AGENTS.md
+   *  stays the base doc (it ships with every agent). */
+  instructions?: string;
   /** false = plain filesystem backend (no shell `execute`); absent = shell on. */
   allowCodeExecution?: boolean;
   /** false = no todo-list middleware/write_todos; absent = on. */
@@ -122,10 +125,7 @@ export interface RunResult {
 export const REPORT_FILE = "report.md";
 
 /** User-initiated continue: no forced mode, just "carry on, finish the report". */
-const CONTINUE_NUDGE =
-  "Continue your run. If research is still needed, do it — then write/finish the " +
-  "report at report.md in your workspace with your file tools, following the report " +
-  "format in your instructions.";
+const continueNudge = () => promptFile("continue-nudge").trim();
 
 export function runWorkspaceDir(runId: string): string {
   return join(process.cwd(), "data", "runs", runId, "workspace");
@@ -220,20 +220,6 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
  * agent's numbers — a lost result forces it to redo the work (the re-derive
  * loop that made one run 13 identical calculations).
  */
-const SUMMARY_PROMPT = `Summarize the conversation history below into a compact brief the agent can continue from.
-
-Preserve VERBATIM, as a list:
-- Every numeric result with its inputs and assumptions (each calculated figure, its formula inputs and constants).
-- Every source URL, file path and dataset name it read.
-- Every decision made and the reason.
-
-Never drop a number — a lost result forces the agent to redo the work.
-
-<messages>
-Messages to summarize:
-{messages}
-</messages>`;
-
 function createSummarizationMiddleware(model: BaseChatModel, modelId?: string) {
   const id = modelId || (model as { modelName?: string; model?: string }).modelName || (model as { model?: string }).model || "";
   const limit = modelLimits(id)?.contextLimit ?? 200_000;
@@ -241,7 +227,7 @@ function createSummarizationMiddleware(model: BaseChatModel, modelId?: string) {
     model,
     trigger: { tokens: Math.round(limit * 0.4) },
     keep: { messages: 16 },
-    summaryPrompt: SUMMARY_PROMPT,
+    summaryPrompt: promptFile("summary"),
   });
 }
 
@@ -405,16 +391,19 @@ export function buildSystemPrompt(o: {
   template: SystemPrompt | null;
   systemPromptName?: string;
   skills: HarnessSkill[];
-  budget: Budget;
   /** The run's assignment — lives in the SYSTEM message so the summarizer
    *  can never compress it away (a run that forgets its task drifts). */
   task?: string;
   /** false = the card disabled the todo list; the prompt must not mention it. */
   todoList?: boolean;
+  /** The card's free-text instructions — a section after AGENTS.md, never a
+   *  replacement for it. */
+  instructions?: string;
 }): string {
   const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
   const parts: string[] = [];
   if (agentsDoc) parts.push(agentsDoc);
+  if (o.instructions) parts.push("## Instructions\n" + o.instructions);
   if (o.task) parts.push("## Task\n" + o.task);
   if (o.skills.length) {
     parts.push(
@@ -425,14 +414,12 @@ export function buildSystemPrompt(o: {
         "them — nothing is pre-loaded.",
     );
   }
-  parts.push(
-    "## Run budget\n" +
-      `This run has no forced phases and no time pressure from the harness — you decide when to ` +
-      `research and when to write. The hard limit is exactly ${o.budget.maxSteps} model rounds` +
-      `${o.budget.maxMs ? ` and ${Math.round(o.budget.maxMs / 60_000)} minutes` : ""}; if you hit it, ` +
-      "whatever is in report.md ships as the report." +
-      (o.todoList !== false ? " Keep the plan current with write_todos as you go." : ""),
-  );
+  // The round/wall-clock budget is enforced by the loop, never narrated to the
+  // model: "no time pressure, 500 rounds" reads as permission to burn turns,
+  // which is the waste we're avoiding.
+  if (o.todoList !== false) {
+    parts.push("## Plan\nKeep the plan current with write_todos as you go.");
+  }
   return parts.join("\n\n");
 }
 
@@ -449,7 +436,7 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
   ];
   const agent = createDeepAgent({
     model: o.model,
-    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, budget: o.budget, task: o.task, todoList: o.todoList }),
+    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, task: o.task, todoList: o.todoList, instructions: o.instructions }),
     tools: o.tools,
     backend,
     ...(skills.length ? { skills } : {}),
@@ -460,7 +447,6 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
     // Agent-card passthrough — deepagents' own params, verbatim.
     ...(o.permissions?.length ? { permissions: o.permissions as never } : {}),
     ...(o.subagents?.length ? { subagents: o.subagents as never } : {}),
-    ...(o.memory?.length ? { memory: o.memory } : {}),
   });
   return agent;
 }
@@ -692,7 +678,7 @@ export interface ResumeOptions {
   /** Agent-card knobs (deepagents passthrough) — absent = deepagents defaults. */
   permissions?: unknown[];
   subagents?: unknown[];
-  memory?: string[];
+  instructions?: string;
   allowCodeExecution?: boolean;
   /** false = no todo-list middleware/write_todos; absent = on. */
   todoList?: boolean;
@@ -754,7 +740,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     budget: o.budget,
     ...(o.permissions?.length ? { permissions: o.permissions } : {}),
     ...(o.subagents?.length ? { subagents: o.subagents } : {}),
-    ...(o.memory?.length ? { memory: o.memory } : {}),
+    ...(o.instructions ? { instructions: o.instructions } : {}),
     ...(o.allowCodeExecution !== undefined ? { allowCodeExecution: o.allowCodeExecution } : {}),
     ...(o.todoList !== undefined ? { todoList: o.todoList } : {}),
     ...(o.maxRpm ? { maxRpm: o.maxRpm } : {}),
@@ -773,7 +759,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
   });
   const mapperResume = new TraceMapper(emit);
   const resumeInput: unknown = continued
-    ? { messages: [new HumanMessage(CONTINUE_NUDGE)] }
+    ? { messages: [new HumanMessage(continueNudge())] }
     : new Command({ resume: { decisions } });
   const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
   let lastReport = "";

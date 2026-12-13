@@ -516,7 +516,15 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                     const runId = real.find((a) => nameOf(a) === name)?.runId;
                     const href = runId ? `/runs/${encodeURIComponent(runId)}` : undefined;
                     const key = `${clipId}${name.replace(/[^A-Za-z0-9]/g, "")}`;
-                    const short = name.length > 13 ? `${name.slice(0, 12)}…` : name;
+                    // The name is drawn whole; when it runs past the canvas
+                    // its right end dissolves, so the start always reads.
+                    const absX = chartWidth / 2 + x;
+                    const boxL = Math.max(4 - absX, -110);
+                    const boxR = Math.min(chartWidth - 4 - absX, 110);
+                    // Rough width of the 14px label — enough to keep the
+                    // head clear of the left edge.
+                    const w = name.length * 8;
+                    const shift = Math.max(0, boxL + w / 2);
                     return (
                         <g
                             data-axis={name}
@@ -527,36 +535,42 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                             onClick={href ? () => navigate(href) : undefined}
                         >
                             <defs>
-                                {/* The name fades at both ends rather than
-                                    being sliced by the column's edge. */}
-                                <linearGradient id={`f${key}`} x1="0" y1="0" x2="1" y2="0">
-                                    <stop offset="0" stopColor="#000" />
-                                    <stop offset="0.18" stopColor="#fff" />
-                                    <stop offset="0.82" stopColor="#fff" />
+                                {/* The box is opaque everywhere except its
+                                    last 22px, where a long name dissolves:
+                                    only the right end ever fades. */}
+                                <linearGradient
+                                    id={`f${key}`}
+                                    gradientUnits="userSpaceOnUse"
+                                    x1={boxR - 22}
+                                    y1="0"
+                                    x2={boxR}
+                                    y2="0"
+                                >
+                                    <stop offset="0" stopColor="#fff" />
                                     <stop offset="1" stopColor="#000" />
                                 </linearGradient>
                                 <mask
                                     id={`m${key}`}
                                     maskUnits="userSpaceOnUse"
-                                    x={-42}
-                                    y={11}
-                                    width={84}
-                                    height={15}
+                                    x={boxL}
+                                    y={18}
+                                    width={Math.max(1, boxR - boxL)}
+                                    height={18}
                                 >
-                                    <rect x={-42} y={11} width={84} height={15} fill={`url(#f${key})`} />
+                                    <rect x={boxL} y={18} width={Math.max(1, boxR - boxL)} height={18} fill={`url(#f${key})`} />
                                 </mask>
                                 <clipPath id={`c${key}`}>
-                                    <circle r={11} />
+                                    <circle r={15} />
                                 </clipPath>
                             </defs>
-                            <circle r={12} fill="var(--surface-raised)" />
+                            <circle r={16} fill="var(--surface-raised)" />
                             {icon ? (
                                 <image
                                     href={icon}
-                                    x={-11}
-                                    y={-11}
-                                    width={22}
-                                    height={22}
+                                    x={-15}
+                                    y={-15}
+                                    width={30}
+                                    height={30}
                                     clipPath={`url(#c${key})`}
                                     preserveAspectRatio="xMidYMid slice"
                                 />
@@ -564,7 +578,7 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                                 <text
                                     textAnchor="middle"
                                     dy="0.35em"
-                                    fontSize={13}
+                                    fontSize={17}
                                     fontWeight={500}
                                     fill="var(--ink-primary)"
                                 >
@@ -572,13 +586,15 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                                 </text>
                             )}
                             <text
-                                y={22}
+                                y={31}
+                                x={shift}
                                 textAnchor="middle"
-                                fontSize={11}
+                                style={{ fontSize: 14 }}
+                                fontSize={14}
                                 fill="var(--ink-tertiary)"
                                 mask={`url(#m${key})`}
                             >
-                                {short}
+                                {name}
                             </text>
                         </g>
                     );

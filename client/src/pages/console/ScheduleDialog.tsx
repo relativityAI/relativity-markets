@@ -34,7 +34,7 @@ export function ScheduleDialog({
     preset?: Partial<Entity>;
 }) {
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
-    const [agentId, setAgentId] = useState("default");
+    const [agentId, setAgentId] = useState("");
     const [agentQuery, setAgentQuery] = useState("");
     const [models, setModels] = useState<string[]>([]);
     const [model, setModel] = useState("");
@@ -64,14 +64,13 @@ export function ScheduleDialog({
         return agents.filter(
             (a) =>
                 a.name.toLowerCase().includes(q) ||
-                a.description.toLowerCase().includes(q) ||
                 a.category.toLowerCase().includes(q),
         );
     }, [agents, agentQuery]);
     // A list that lands after mount must not leave the picker on a card that
-    // never existed — fall back to the built-in default.
+    // never existed — fall back to the first built-in card.
     useEffect(() => {
-        if (agents.length && !agents.some((a) => a.id === agentId)) setAgentId("default");
+        if (agents.length && !agents.some((a) => a.id === agentId)) setAgentId(agents[0].id);
     }, [agents, agentId]);
 
     const pickEntity = (pick: EntityPick) => {
@@ -193,7 +192,7 @@ export function ScheduleDialog({
                                                 <DropdownItem
                                                     key={a.id}
                                                     label={a.name}
-                                                    sub={a.description || undefined}
+                                                    sub={a.category || undefined}
                                                     tag={a.built_in ? "Built-in" : undefined}
                                                     logo={<AgentIcon name={a.name} icon={a.icon} size={16} />}
                                                     selected={a.id === agentId}

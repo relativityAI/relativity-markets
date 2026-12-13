@@ -66,3 +66,17 @@ export function pluginAvatarSvg(seed: string, animated = true): string {
     if (svgCache.size < 512) svgCache.set(cacheKey, svg);
     return svg;
 }
+
+const uriCache = new Map<string, string>();
+
+/** The static mark as a data-URI `<img>` source: one DOM node per row
+ *  instead of the inline SVG's ~40, so a 240-row picker stays cheap to
+ *  re-filter. Same picture as `pluginAvatarSvg(seed, false)`. */
+export function pluginAvatarUri(seed: string): string {
+    const key = `uri:${seed}`;
+    const hit = uriCache.get(key);
+    if (hit) return hit;
+    const uri = `data:image/svg+xml,${encodeURIComponent(pluginAvatarSvg(seed, false))}`;
+    if (uriCache.size < 512) uriCache.set(key, uri);
+    return uri;
+}

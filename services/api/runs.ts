@@ -271,12 +271,11 @@ export async function runHarnessSymbol(
   // the prompt reads naturally and the agent gets pointed at resolve_group.
   const group = GROUP_KEY.test(symbol) ? getGroup(symbol) : null;
 
-  // A card's free-text instructions beat the named-prompt fallback; an
-  // explicitly requested named prompt still wins over the card.
+  // The named prompt (explicit request) picks the base doc; the card's
+  // free-text instructions always ride as their own section — AGENTS.md
+  // ships with every agent either way.
   const systemPrompt = requestedSystemPrompt || undefined;
-  const template: SystemPrompt | null = cardInputs?.systemPrompt && !systemPrompt
-    ? { id: "agent-card", name: o.agentCard!.name, description: "", body: cardInputs.systemPrompt }
-    : getSystemPrompt(systemPrompt || "");
+  const template: SystemPrompt | null = getSystemPrompt(systemPrompt || "");
   const compiled = compileAgent(userId, profile, {
     template,
     vars: {
@@ -299,9 +298,11 @@ export async function runHarnessSymbol(
   // compileProfile's budget IS the built-ins (clampBudget({})), so it goes first
   // and must not shadow the config file — that field was silently dead before.
   const budget: Budget = clampBudget({ ...compiled.budget, ...resolved.budget, ...o.budgetOverride });
-  // Wall-clock backstop: maxMs defaults to 12 minutes (DEFAULT_BUDGET), which
-  // also arms the run's half/final time-pressure reminders. Runs end on the
-  // wall clock, the step/token budget, or the workspace kill switch (abortRun).
+  // Wall-clock backstop: maxMs is off by default (DEFAULT_BUDGET.maxMs is
+  // undefined) — a run ends on the wall clock only when one is configured.
+  // Otherwise it ends on the step budget or the workspace kill switch
+  // (abortRun). Runs end silently: the model is never told a round or time
+  // budget exists, because narrating one invites it to burn turns.
   // Settings → MCP: the user's own servers join the toolbox, the ones they
   // switched off drop out of the default allowlist.
   const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
@@ -358,7 +359,7 @@ export async function runHarnessSymbol(
       let initialWorkspace: Record<string, string> | undefined;
       if (o.existingRunId) {
         try {
-          const row = await getRunRow(userId, o.existingRunId);
+          const row = await getRunRow(userId, o.existingRunId, { workspace: true });
           initialWorkspace = (row?.workspace as Record<string, string> | null) ?? undefined;
         } catch {
           // row unreadable — run fresh
@@ -368,7 +369,8 @@ export async function runHarnessSymbol(
         symbol,
         source,
         // Per-server credentials for keyFrom entries (custom MCP keys) and the
-        // web-search provider's key + pin (absent pin → auto-detect).
+        // web-search provider's key + pin (absent pin → auto-detect; no key at
+        // all → web_search is omitted and the navbar flags setup).
         ...mcpKeyContext(mcpEntries, llmKeys),
         webProvider: prefs.web_search_provider || undefined,
         webKeys: llmKeys,
@@ -388,6 +390,7 @@ export async function runHarnessSymbol(
         tools,
         template: compiled.template,
         systemPromptName: systemPrompt,
+        instructions: cardInputs?.instructions,
         symbol,
         source,
         prompt:
@@ -401,7 +404,6 @@ export async function runHarnessSymbol(
         // Agent-card knobs — absent fields keep deepagents' own defaults.
         ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
         ...(cardInputs?.subagents.length ? { subagents: cardInputs.subagents } : {}),
-        ...(cardInputs?.memory.length ? { memory: cardInputs.memory } : {}),
         ...(cardInputs?.maxRpm ? { maxRpm: cardInputs.maxRpm } : {}),
         allowCodeExecution: cardInputs?.allowCodeExecution ?? true,
         todoList: cardInputs?.todoList ?? true,
@@ -569,9 +571,7 @@ async function resumeRun(
   const { llmKeys, prefs } = await fetchUserKeys(userId);
   const modelId = (row.model as string) || keyPool.getDefaultModel(llmKeys);
   const { apiKey } = keyPool.pickKey(modelId, llmKeys);
-  const template: SystemPrompt | null = cardInputs.systemPrompt && !systemPrompt
-    ? { id: "agent-card", name: card.name, description: "", body: cardInputs.systemPrompt }
-    : getSystemPrompt(systemPrompt || "");
+  const template: SystemPrompt | null = getSystemPrompt(systemPrompt || "");
   const compiled = compileAgent(userId, profile, { template });
   const { config: cliCfg } = loadRunFileConfig();
   const resolved = resolveRunConfig(process.env, cliCfg);
@@ -624,13 +624,13 @@ async function resumeRun(
       ...(cardInputs.tools.length ? { allowedTools: cardInputs.tools } : {}),
       template: compiled.template,
       systemPromptName: systemPrompt ?? undefined,
+      instructions: cardInputs.instructions,
       symbol,
       source,
       budget,
       // Agent-card knobs — absent fields keep deepagents' own defaults.
       ...(cardInputs.permissions.length ? { permissions: cardInputs.permissions } : {}),
       ...(cardInputs.subagents.length ? { subagents: cardInputs.subagents } : {}),
-      ...(cardInputs.memory.length ? { memory: cardInputs.memory } : {}),
       ...(cardInputs.maxRpm ? { maxRpm: cardInputs.maxRpm } : {}),
       allowCodeExecution: cardInputs.allowCodeExecution,
       todoList: cardInputs.todoList,
@@ -794,6 +794,37 @@ export async function retryFailedRun(
     await updateRunRow(runId, { status: "ERROR", error: e?.message || "run failed" }).catch(() => {});
   });
   return "started";
+}
+
+/** Start a NEW run from an existing run's saved settings — the result page's
+ *  Rerun. Same symbol, source, agent, model, skills, system prompt and MCP
+ *  allowlist; a fresh row and workspace (unlike Retry, which republishes the
+ *  failed row). A live run is refused so a double-click can't fork it. */
+export async function rerunRun(
+  userId: string,
+  runId: string,
+  opts: { onDone?: (err: Error | null, runId?: string) => void } = {},
+): Promise<{ id: string } | "missing" | "running"> {
+  const row = await getRunRow(userId, runId);
+  if (!row) return "missing";
+  const status = String(row.status ?? "").toLowerCase();
+  if (["pending", "running", "processing"].includes(status)) return "running";
+
+  const pluginIds = row.plugin_ids?.length ? row.plugin_ids : pluginsForSkills(row.skill_ids ?? []);
+  const id = await startAnalysisRun({
+    userId,
+    symbol: String(row.symbol ?? ""),
+    shareName: row.share_name ? String(row.share_name) : undefined,
+    source: String(row.source ?? "SEC"),
+    pluginIds: pluginIds.length ? pluginIds : undefined,
+    skillIds: row.skill_ids ?? undefined,
+    mcpEnabled: row.mcp_enabled ?? undefined,
+    model: (row.model as string) || undefined,
+    systemPrompt: (row.system_prompt as string | null) ?? undefined,
+    agentId: row.agent_id ? String(row.agent_id) : undefined,
+    onDone: opts.onDone,
+  });
+  return { id };
 }
 
 

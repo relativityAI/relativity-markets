@@ -1,0 +1,36 @@
+{
+  "id": "minervini-agent",
+  "name": "Minervini Agent",
+  "category": "equity",
+  "icon": "https://cdn.prod.website-files.com/685b82c3380282133dbbe345/695bc4292d0a2b5160efa90b_mark_career.jpg",
+  "skills": [
+    "minervini-vcp",
+    "sepa-strategy",
+    "vcp-screener",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

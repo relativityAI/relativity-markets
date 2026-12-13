@@ -35,25 +35,23 @@ const GROUP = {
   constituents: [],
 };
 
-/** The shipped default card — same values services/harness/agents/default-agent.json carries. */
+/** The first shipped card — same field values builtin/buffett-agent.json carries; first in the list, so it is what the form's fallback picks. */
 const DEFAULT_CARD = {
-  id: "default",
-  name: "Default",
-  description: "Relativity's default analyst — evidence-first research reports",
+  id: "buffett-agent",
+  name: "Buffett Agent",
   category: "equity",
   icon: "",
-  skills: ["i-have-adhd", "uptrend-analyzer"],
+  skills: ["buffett", "investment-checklist", "stop-slop"],
   llm: "default_llm",
-  system_prompt: "",
+  instructions: "",
   tools: [
     "web_search", "web_read", "search", "quote", "quoteSummary", "chart", "historical",
     "options", "screener", "trendingSymbols", "recommendationsBySymbol", "insights",
     "fundamentalsTimeSeries", "resolve_group",
   ],
-  max_rpm: null,
-  max_retry_limit: null,
+  max_rpm: 60,
+  max_retry_limit: 3,
   subagents: [],
-  memory: [],
   allow_code_execution: true,
   permissions: [],
   todo_list: false,
@@ -64,7 +62,6 @@ const USER_CARD = {
   ...DEFAULT_CARD,
   id: "value-investor",
   name: "Value Investor",
-  description: "deep value",
   skills: [],
   llm: "opencode/deepseek-v4.1-flash",
   tools: ["web_search"],
@@ -131,9 +128,10 @@ describe("new run form", () => {
     // The config panel is gone: the card's details live on the agents page.
     expect(screen.queryByTestId("agent-config")).not.toBeInTheDocument();
 
-    // The closed bar shows the picked card's name.
+    // The closed bar shows the picked card's name — the pick lands with the
+    // agent list (the form falls back to the first card once it arrives).
     const input = await screen.findByPlaceholderText("Search agents…");
-    expect(input).toHaveValue("Default");
+    await vi.waitFor(() => expect(input).toHaveValue("Buffett Agent"));
 
     // More agents opens the agents page in a new tab.
     const more = screen.getByTestId("more-agents-link");
@@ -149,12 +147,12 @@ describe("new run form", () => {
     await user.click(input);
     // In place: the bar becomes the search box, both cards are listed.
     expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Default/ })).toBeInTheDocument();
+    expect(screen.getByRole("option", { name: /Buffett/ })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: /Value Investor/ })).toBeInTheDocument();
 
     // Typing filters the list; picking swaps the bar to that card.
     await user.type(input, "value");
-    expect(screen.queryByRole("option", { name: /Default/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("option", { name: /Buffett/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("option", { name: /Value Investor/ }));
     await vi.waitFor(
       () => {
@@ -189,7 +187,7 @@ describe("new run form", () => {
     expect(payload.symbol).toBe("IN:SECTOR:IN08");
     expect(payload.share_name).toBe("Information Technology");
     expect(payload.source).toBe("NSE");
-    expect(payload.agent_id).toBe("default");
+    expect(payload.agent_id).toBe("buffett-agent");
     // The card owns the skills/tools — the form no longer sends them.
     expect(payload.skills).toBeUndefined();
     expect(payload.plugin_ids).toBeUndefined();
