@@ -33,7 +33,9 @@ describe("engine — file-report run", () => {
     expect(existsSync(join(ws, "local", "stage-test", "scripts", "run.sh"))).toBe(true);
     rmSync(ws, { recursive: true, force: true });
     rmSync(localDir, { recursive: true, force: true });
-  });
+    // Staging two skill packs onto the runner's disk runs past the 5s
+    // default on a loaded CI box — the same bump toolSources.test.ts uses.
+  }, 20_000);
 
   it("serves an exact-repeat data-tool call from cache instead of executing it", async () => {
     const mw = toolDupGuard(new Map()) as { wrapToolCall: (r: never, h: never) => Promise<unknown> };

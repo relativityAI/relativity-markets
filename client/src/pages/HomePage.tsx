@@ -3,6 +3,7 @@ import { Link, useNavigate } from "react-router-dom";
 import { Plus, Newspaper } from "lucide-react";
 import { ClockIcon } from "@/components/icons/clock";
 import { PlayIcon } from "@/components/icons/play";
+import { BotIcon } from "@/components/icons/bot";
 import { useIconHover } from "@/components/icons/useIconHover";
 import { AnalysisService, AgentService, API_BASE, PluginService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
 import sp500Logo from "@/assets/indices/s-and-p-500.svg";
@@ -470,9 +471,11 @@ export default function HomePage() {
     // widgets below it all read from this one switch.
     const [region, setRegion] = useState<"us" | "in">("us");
     // The CTAs' icons are the animated kind — hovering the pill plays the
-    // glyph (the clock winds, the play triangle nudges into its frame).
+    // glyph (the clock winds, the play triangle nudges into its frame, the
+    // bot nods).
     const scheduleHover = useIconHover();
     const runHover = useIconHover();
+    const exploreHover = useIconHover();
     const navigate = useNavigate();
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
@@ -545,6 +548,18 @@ export default function HomePage() {
                             >
                                 N
                             </kbd>
+                        </Link>
+                        {/* The library's door — the one bright pill of the
+                            row, its bot nodding under the pointer. */}
+                        <Link
+                            to="/workspace/agents"
+                            onMouseEnter={exploreHover.onMouseEnter}
+                            onMouseLeave={exploreHover.onMouseLeave}
+                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            style={{ "--cta-hue": "var(--signal-warning)", "--cta-ink": "var(--signal-caution-text)" } as CSSProperties}
+                        >
+                            <BotIcon ref={exploreHover.ref} size={15} className="shrink-0" aria-hidden="true" />
+                            Explore agents
                         </Link>
                     </div>
 
