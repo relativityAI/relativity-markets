@@ -93,9 +93,9 @@ export function CountryFlag({ country, size = 14, title }: { country?: string | 
     );
 }
 
-export function FlagLogo({ source, size = 14 }: { source?: string | null; size?: number }) {
+export function FlagLogo({ source, size = 14, title }: { source?: string | null; size?: number; title?: string }) {
     const key = String(source || "").toUpperCase() === "NSE" ? "IN" : "US";
-    return <CountryFlag country={key} size={size} title={key === "IN" ? "India" : "United States"} />;
+    return <CountryFlag country={key} size={size} title={title ?? (key === "IN" ? "India" : "United States")} />;
 }
 
 /**

@@ -20,7 +20,7 @@ import Analysis from "./pages/Analysis";
 import AnalysisResult from "./pages/AnalysisResult";
 import Stock from "./pages/Stock";
 import Group from "./pages/Group";
-import Explore from "./pages/Explore";
+import Opportunities from "./pages/Opportunities";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 import Privacy from "./pages/Privacy";
@@ -148,7 +148,7 @@ function AppRoutes() {
       if (path === "/new-run" || path === "/new-analysis" || path === "/analysis") return "New Run";
       if (path === "/runs" || path === "/analysis-list") return "Runs";
       if (path === "/watchlists") return "Watchlist";
-      if (path === "/explore" || path === "/sectors") return "Explore";
+      if (path === "/opportunities" || path === "/explore" || path === "/sectors") return "Opportunities";
       if (path.startsWith("/runs/") || path.startsWith("/analysis-result/")) return "Run Result";
       if (path.startsWith("/plugins/")) return "Knowledge";
       if (path.startsWith("/stock/")) return "Stock";
@@ -177,7 +177,7 @@ function AppRoutes() {
     locationPath.startsWith("/agent/");
   const showNav = !isLogin;
   // Remove footer from analysis result page (and analysis-related pages as requested)
-  const showFooter = showNav && !isPublicPage && !isConsole && !isAnalysisPage && locationPath !== "/settings" && !locationPath.startsWith("/stock") && !locationPath.startsWith("/group") && locationPath !== "/explore" && locationPath !== "/sectors";
+  const showFooter = showNav && !isPublicPage && !isConsole && !isAnalysisPage && locationPath !== "/settings" && !locationPath.startsWith("/stock") && !locationPath.startsWith("/group") && locationPath !== "/opportunities" && locationPath !== "/explore" && locationPath !== "/sectors";
 
   return (
     <Flex direction="column" h="100dvh" overflow="hidden">
@@ -261,9 +261,10 @@ function AppRoutes() {
                     />
                     <Route path="/stock/:symbol" element={<Stock />} />
                     <Route path="/group/:key" element={<Group />} />
-                    <Route path="/explore" element={<Explore />} />
-                    {/* Old group-browsing URLs fold into Explore. */}
-                    <Route path="/sectors" element={<Navigate to="/explore" replace />} />
+                    <Route path="/opportunities" element={<Opportunities />} />
+                    {/* The old feed URLs fold into Opportunities. */}
+                    <Route path="/explore" element={<Navigate to="/opportunities" replace />} />
+                    <Route path="/sectors" element={<Navigate to="/opportunities" replace />} />
                     <Route
                       path="/settings"
                       element={

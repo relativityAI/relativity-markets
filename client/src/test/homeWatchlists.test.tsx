@@ -15,8 +15,17 @@ beforeAll(() => {
     });
   }
   if (!globalThis.ResizeObserver) {
+    // nivo's ResponsiveRadar measures its box; jsdom reports 0×0, so hand
+    // it a box the chart can actually lay out in.
     (globalThis as unknown as { ResizeObserver: unknown }).ResizeObserver = class {
-      observe() {}
+      private cb: any;
+      constructor(cb: any) { this.cb = cb; }
+      observe(el: any) {
+        const box = el?.getBoundingClientRect?.();
+        const width = box?.width || 800;
+        const height = box?.height || 300;
+        this.cb([{ target: el, contentRect: { width, height, top: 0, left: 0, right: width, bottom: height, x: 0, y: 0 } }], this);
+      }
       unobserve() {}
       disconnect() {}
     };
@@ -106,21 +115,24 @@ const openSwitcher = async () => {
   press(await screen.findByRole("button", { name: /switch watchlist/i }));
   return await screen.findByRole("menu");
 };
+/** Radar is the default view; the table tests pick it first. The toggle
+ *  only renders once a list has rows to show. */
+const toTable = async () => {
+  fireEvent.click(await screen.findByRole("button", { name: /^table$/i }));
+};
 
 describe("home watchlists", () => {
-  it("lays the home out as inbox + opportunities + the watchlist column", async () => {
+  it("lays the home out as the inbox, the opportunities bar and the watchlist", async () => {
     render(wrap(<HomePage />));
-    // The three surfaces of the new home: the scheduled-agents inbox,
-    // the opportunities coming-soon card, and the watchlist region.
+    // The surfaces of the new home: the scheduled-agents inbox, the
+    // opportunities bar riding with the run actions, and the watchlist.
     expect(screen.getByRole("region", { name: "Scheduled agents" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Opportunities" })).toBeTruthy();
+    expect(screen.getByTestId("opportunities")).toBeTruthy();
     expect(screen.getByText("Coming soon")).toBeTruthy();
     expect(screen.getByRole("region", { name: "Watchlist" })).toBeTruthy();
 
-    // Portfolios has no feature behind it — the toggle renders it disabled.
-    const portfolios = screen.getByRole("button", { name: "Portfolios" });
-    expect(portfolios.hasAttribute("disabled")).toBe(true);
-    expect(screen.getByRole("button", { name: "Watchlist" }).getAttribute("aria-pressed")).toBe("true");
+    // The watchlist/portfolio switch is gone — one section, no dead toggle.
+    expect(screen.queryByRole("button", { name: "Portfolios" })).toBeNull();
   });
 
   beforeEach(() => {
@@ -177,6 +189,7 @@ describe("home watchlists", () => {
     fireEvent.change(screen.getByLabelText("Search stocks to add"), { target: { value: "app" } });
     fireEvent.click(await screen.findByRole("option", { name: /AAPL/i }));
 
+    await toTable();
     expect(await panel().findByRole("rowheader", { name: /AAPL/ })).toBeTruthy();
     const menu = await openSwitcher();
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /my watchlist/i })).toHaveTextContent("1");
@@ -212,6 +225,7 @@ describe("home watchlists", () => {
     expect(screen.getByRole("option", { name: /Apple/i }).getAttribute("aria-selected")).toBe("true");
 
     fireEvent.keyDown(input, { key: "Enter" });
+    await toTable();
     expect(await panel().findByRole("rowheader", { name: /AAPL/ })).toBeTruthy();
     // Enter added it without a single click; the picker closed behind it.
     expect(screen.queryByLabelText("Search stocks to add")).toBeNull();
@@ -228,6 +242,7 @@ describe("home watchlists", () => {
     fireEvent.change(screen.getByLabelText("Search stocks to add"), { target: { value: "app" } });
     fireEvent.click(await screen.findByRole("option", { name: /AAPL/i }));
 
+    await toTable();
     await screen.findByRole("rowheader", { name: /AAPL/ });
     expect(screen.queryByText("add stocks to watchlist")).toBeNull();
   });
@@ -319,22 +334,22 @@ describe("home watchlists", () => {
     vi.mocked(AnalysisService.listAnalyses).mockResolvedValueOnce(fixture);
     render(wrap(<HomePage />));
 
+    await toTable();
     await waitFor(() => expect(document.querySelectorAll("table").length).toBeGreaterThan(0), { timeout: 15000 });
       const table = panel().getByRole("table");
     // The table fits the column — no horizontal scroll.
     expect(table.parentElement!.className).not.toContain("overflow-x-auto");
-    for (const col of ["Symbol", "Last", "Chg%", "Verdict"]) {
-      expect(panel().getByRole("columnheader", { name: col })).toBeTruthy();
-    }
-    // Exactly those on the home card — the chart column is the full page's.
-    expect(panel().getAllByRole("columnheader")).toHaveLength(4);
+    // Symbol carries the quote; every agent that ran gets its own column.
+    expect(panel().getByRole("columnheader", { name: "Symbol" })).toBeTruthy();
+    expect(panel().getByRole("columnheader", { name: "Chartist Analyst" })).toBeTruthy();
+    expect(panel().getByRole("columnheader", { name: "Risk Agent" })).toBeTruthy();
+    expect(panel().getAllByRole("columnheader")).toHaveLength(3);
 
-    // AAPL carries both agents' verdicts stacked; MSFT only its own (Risk = dash).
+    // AAPL carries both agents' verdicts, each in its own column; MSFT only
+    // its own (Risk = dash).
     const appleRow = panel().getByRole("rowheader", { name: /AAPL/ }).closest("tr")!;
     expect(appleRow.textContent).toContain("Strong");
     expect(appleRow.textContent).toContain("Fair");
-    expect(appleRow.textContent).toContain("Chartist Analyst");
-    expect(appleRow.textContent).toContain("Risk Agent");
     expect(appleRow.querySelector('[aria-label="Remove AAPL from watchlist"]')).toBeTruthy();
 
     const msftRow = panel().getByRole("rowheader", { name: /MSFT/ }).closest("tr")!;
@@ -427,11 +442,14 @@ describe("home watchlists", () => {
     vi.mocked(PluginService.list).mockResolvedValue([{ id: "p1", display_name: "Chartist Analyst" }] as never[]);
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
     render(wrap(<HomePage />));
+    await toTable();
 
-    // The chip reads the agent's name, not the time — the when lives in the
-    // sr-only text and the tooltip.
+    // The chip reads the verdict alone — the agent's name moved to its own
+    // column header — and the when lives in the sr-only text and tooltip.
     const badge = await screen.findByRole("link", { name: /Strong/ });
-    expect(badge.textContent).toContain("Chartist Analyst");
+    expect(badge.textContent).toContain("Strong");
+    expect(badge.textContent).not.toContain("Chartist Analyst");
+    expect(panel().getByRole("columnheader", { name: "Chartist Analyst" })).toBeTruthy();
     expect(badge.textContent).not.toContain(badgeAge(createdAt));
     expect(badge.querySelector(".sr-only")?.textContent).toContain("last run");
 
@@ -475,5 +493,75 @@ describe("home watchlists", () => {
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /export csv/i })).toBeTruthy();
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /rename/i })).toBeTruthy();
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /delete/i })).toBeTruthy();
+  });
+
+  it("switches the list to the radar view — one axis per agent, verdicts setting the level", async () => {
+    state.lists = [{
+      id: "w1", user_id: "u1", name: "My Watchlist",
+      items: [{ symbol: "AAPL", source: "SEC" }],
+      created_at: "2026-01-01", updated_at: "2026-01-01",
+    }];
+    vi.mocked(AnalysisService.listAnalyses).mockResolvedValue([
+      { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", created_at: "2026-01-01T10:00:00Z" },
+      { id: "r2", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Risk Agent", verdict: "Fair", created_at: "2026-01-01T09:00:00Z" },
+    ] as never[]);
+    render(wrap(<HomePage />));
+    // Radar is what a reader sees first — the toggle only shows once the
+    // list has rows to draw.
+    const radarBtn = await screen.findByRole("button", { name: /^radar$/i });
+    expect(radarBtn.getAttribute("aria-pressed")).toBe("true");
+
+    // The verdict columns become one chart per stock: every agent is an
+    // axis, named on the chart so the shape reads back to its verdicts.
+    expect(screen.getByTestId("watchlist-radar")).toBeTruthy();
+    await waitFor(() => {
+      expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeTruthy();
+    });
+    const chart = document.querySelector('svg[aria-label^="Radar of agent"]') as SVGElement;
+    // nivo's svg is the accessible chart: role and label, not a bare shape.
+    expect(chart.getAttribute("role")).toBe("img");
+    expect(chart.getAttribute("aria-label")).toContain("Chartist Analyst: Strong");
+    expect(chart.getAttribute("aria-label")).toContain("Risk Agent: Fair");
+    // Two agents, two variables — no padded axes inventing a shape.
+    expect(chart.getAttribute("aria-label")!.split(" — ")[1].split(" · ")).toHaveLength(2);
+    expect(chart.querySelectorAll("[data-axis]")).toHaveLength(2);
+    // Each axis carries its agent's mark and name.
+    expect(chart.querySelector('[data-axis="Chartist Analyst"]')).toBeTruthy();
+    expect(chart.querySelector('[data-axis="Risk Agent"]')).toBeTruthy();
+
+    // …and the table comes back when it's picked again.
+    fireEvent.click(await screen.findByRole("button", { name: /^table$/i }));
+    expect(panel().getByRole("columnheader", { name: "Chartist Analyst" })).toBeTruthy();
+  });
+
+  it("draws one variable when only one agent has run — never a padded triangle", async () => {
+    state.lists = [{
+      id: "w1", user_id: "u1", name: "My Watchlist",
+      items: [{ symbol: "AAPL", source: "SEC" }],
+      created_at: "2026-01-01", updated_at: "2026-01-01",
+    }];
+    vi.mocked(AnalysisService.listAnalyses).mockResolvedValue([
+      { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", created_at: "2026-01-01T10:00:00Z" },
+    ] as never[]);
+    render(wrap(<HomePage />));
+    // Radar is what a reader sees first — the toggle only shows once the
+    // list has rows to draw.
+    const radarBtn = await screen.findByRole("button", { name: /^radar$/i });
+    expect(radarBtn.getAttribute("aria-pressed")).toBe("true");
+
+    await waitFor(() => {
+      expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeTruthy();
+    });
+    const chart = document.querySelector('svg[aria-label^="Radar of agent"]') as SVGElement;
+    // nivo's svg is the accessible chart: role and label, not a bare shape.
+    expect(chart.getAttribute("role")).toBe("img");
+    expect(chart.getAttribute("aria-label")!.split(" — ")[1].split(" · ")).toHaveLength(1);
+    // One agent, one axis — and its name is the only one on the plot.
+    expect(chart.querySelectorAll("[data-axis]")).toHaveLength(1);
+    expect(chart.querySelector('[data-axis="Chartist Analyst"]')).toBeTruthy();
+    const cell = chart.closest('[data-testid="watchlist-radar"]')!;
+    // The name sits under the mark, faded and ellipsised when it runs long.
+    expect(cell.textContent).toContain("Chartist Ana…");
+    expect(cell.textContent).not.toContain("Risk Agent");
   });
 });

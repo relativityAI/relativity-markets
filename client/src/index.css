@@ -61,6 +61,16 @@
   --signal-up: #1F8A4C;
   --signal-down: #C0392B;
 
+  /* Home run-row CTA fills — Schedule, Run and Explore each wear a hue.
+     These are the signal inks at button strength: dark enough to carry
+     their ink at 13.5px in both themes, where the bright originals above
+     (meant for lines, chips and 14% tints) would fall short. The amber
+     keeps a near-black ink that never flips with the theme. */
+  --fill-positive: #2F6B4F;
+  --fill-positive-ink: #FFFFFF;
+  --fill-warning: #FFB300;
+  --fill-warning-ink: #191918;
+
   /* File-type accents. Spreadsheet green is Excel's own, so the icon and button
      read as "this is a workbook" rather than as decoration.
      The icon chip mixes it into a fixed pale tint rather than the theme
@@ -112,6 +122,10 @@ html.dark {
 
   --signal-live: #22D3EE;
 
+  /* The Schedule CTA's fill lifts with the theme, the way the accent does,
+     so the row keeps one weight in the dark — white ink still clears 5:1. */
+  --fill-positive: #35785A;
+
   /* Signal text twins, dark values — 5.21–6.48:1 on canvas/panel/raised/own
      tint (caution already passed here, so it keeps the original). */
   --signal-positive-text: #63A882;
@@ -139,14 +153,14 @@ html.dark img[data-mono-dark] {
 }
 
 /* ── Home run-action pills ──────────────────────────────────────────────────
-   The CTA pills wear the scheduled-agents time badge's treatment at button
-   size: a translucent wash of their own hue, the hue as ink, and the card's
-   elevation (card-shadow): the badge has no border of its own, just that
-   1px top highlight over a deep under-shadow. The tint and its hover step
-   live here rather than in a hover:bg utility — the global no-hover-fill
-   rule below strips every one of those, and its arbitrary-property twin
-   (class*="hover:bg" matches hover:[background-…]) would flip the pill to
-   transparent. */
+   The three CTA pills wear the scheduled-agents time badge's treatment at
+   button size: a translucent wash of their own hue, the hue as ink, the
+   card's elevation (card-shadow): the badge has no border of its own, just
+   that 1px top highlight over a deep under-shadow. The tint
+   and its hover step live here rather than in a hover:bg utility — the
+   global no-hover-fill rule below strips every one of those, and its
+   arbitrary-property twin (class*="hover:bg" matches hover:[background-…])
+   would flip the pill to transparent. */
 .cta-pill {
   --cta-hue: var(--accent-primary);
   --cta-ink: var(--accent-primary);

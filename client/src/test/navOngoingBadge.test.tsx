@@ -100,8 +100,11 @@ describe("navbar ongoing badge", () => {
         <Routes><Route path="*" element={<><NavBar /><PathProbe /></>} /></Routes>
       </MemoryRouter>,
     );
-    const badge = await screen.findByRole("button", { name: /1 analysis ongoing/i });
+    const badge = await screen.findByRole("button", { name: /1 analysis ongoing — open runs/i });
     expect(badge.querySelector(".animate-spin")).toBeTruthy();
+    // Below sm the pill has no room in the bar, so the burger carries the
+    // count in its own accessible name instead.
+    expect(screen.getByRole("button", { name: /Menu — 1 analysis ongoing/i })).toBeTruthy();
 
     fireEvent.click(badge);
     expect(screen.getByTestId("path").textContent).toBe("/runs?ongoing=1");

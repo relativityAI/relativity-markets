@@ -181,6 +181,18 @@ export function verdictTone(label: string | null | undefined): VerdictTone {
   return "neutral";
 }
 
+/** 1 (worst) … 5 (best) quality band for the agent-insights timeline; null
+ *  when the word is not a verdict this project knows. */
+export function verdictBandIndex(label: string | null | undefined): number | null {
+  const v = (label || "").trim().toLowerCase();
+  if (v === "very poor" || v === "subpar") return 1;
+  if (v === "poor" || v === "underwhelming") return 2;
+  if (v === "fair" || v === "hold" || v === "watch" || v === "neutral") return 3;
+  if (v === "good" || v === "strong" || v === "buy" || v === "shortlist") return 4;
+  if (v === "excellent" || v === "outstanding") return 5;
+  return null;
+}
+
 /** Watchlist badge glyphs — thumbs tell the story: double up = great
  *  (better than good), double down = very bad, neutral face = average/fair
  *  (and anything unclassified). Colour comes from badgeFill. */
