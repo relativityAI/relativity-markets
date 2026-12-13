@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.19.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.18.0...relativity-markets-v0.19.0) (2026-12-13)
+
+
+### Features
+
+* **agents:** marketplace card grid for the agent library, explore CTA on home ([#254](https://github.com/relativityAI/relativity-markets/issues/254)) ([de47433](https://github.com/relativityAI/relativity-markets/commit/de47433de9f1025444b4ecd10bbaeab6023de195))
+
 ## [0.18.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.17.5...relativity-markets-v0.18.0) (2026-12-12)
 
 
