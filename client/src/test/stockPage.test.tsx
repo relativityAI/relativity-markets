@@ -33,6 +33,7 @@ const state = vi.hoisted(() => ({
 vi.mock("@/db", () => ({
   API_BASE: "/api",
   AnalysisService: { listAnalyses: vi.fn(async () => state.runs) },
+  AgentService: { list: vi.fn(async () => []) },
   TaxonomyService: {
     groupsFor: vi.fn(async () => state.groups),
     group: vi.fn(async (key: string) => state.members[key]),
@@ -133,8 +134,10 @@ describe("stock page", () => {
     expect(screen.getByRole("link", { name: /open group/i }).getAttribute("href"))
       .toBe("/group/IN%3AINDUSTRY%3AIN0401");
     // One cell per constituent of the level in view, each a link into this
-    // app's own stock page — no third-party embeds in the grid.
-    expect(screen.getByTestId("peer-HDFCBANK").getAttribute("href"))
+    // app's own stock page — no third-party embeds in the grid. The cells
+    // land with the group's own fetch, so wait for them rather than the
+    // level bar that renders first.
+    expect((await screen.findByTestId("peer-HDFCBANK")).getAttribute("href"))
       .toBe("/stock/HDFCBANK?source=NSE");
     expect(screen.getByTestId("peer-ICICIBANK")).toBeInTheDocument();
 
@@ -143,7 +146,7 @@ describe("stock page", () => {
     // The sector's own members, not the industry's.
     expect(screen.getByRole("link", { name: /open group/i }).getAttribute("href"))
       .toBe("/group/IN%3ASECTOR%3AIN04");
-    expect(screen.getByTestId("peer-SBIN")).toBeInTheDocument();
+    expect(await screen.findByTestId("peer-SBIN")).toBeInTheDocument();
     expect(screen.queryByTestId("peer-ICICIBANK")).toBeNull();
   });
 });

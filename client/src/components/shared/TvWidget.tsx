@@ -7,7 +7,18 @@ import { useColorMode } from "@/components/ui/color-mode";
  * guard: the embed crashes if detached before it runs, and the previous
  * script must finish before the next one swaps in.
  */
-export default function TvWidget({ src, config, className }: { src: string; config: Record<string, unknown>; className?: string }) {
+export default function TvWidget({
+    src,
+    config,
+    className,
+    /** Sit on the surface behind it (a ticker tape inside the navbar)  *  instead of the page canvas — the embed's own background is off  *  via `isTransparent`. */
+    transparent,
+}: {
+    src: string;
+    config: Record<string, unknown>;
+    className?: string;
+    transparent?: boolean;
+}) {
     const boxRef = useRef<HTMLDivElement>(null);
     const pendingRef = useRef<HTMLScriptElement | null>(null);
     const { colorMode } = useColorMode();
@@ -51,9 +62,20 @@ export default function TvWidget({ src, config, className }: { src: string; conf
         return () => { dead = true; };
     }, [src, cfg, colorMode]);
 
+    // Rounded unless the caller brings its own radius (a card shell, say).
+    const radius = className?.includes("rounded") ? "" : "rounded-[10px]";
     return (
-        <div className={`overflow-hidden bg-[var(--surface-canvas)] ${className ?? ""}`}>
-            <div ref={boxRef} className="tradingview-widget-container h-full w-full" />
+        <div
+            className={`overflow-hidden ${radius} ${transparent ? "bg-transparent" : "bg-[var(--surface-canvas)]"} ${className ?? ""}`}
+        >
+            {/* TV writes `width/height:100%` inline onto its own node, so any
+                sizing we put there is overwritten — the overscan lives on a
+                wrapper instead: 4px past the clip on every side drops TV's
+                1px frame outside the box where it can never show, and the
+                clip's radius rounds the embed's corners. */}
+            <div style={{ width: "calc(100% + 4px)", height: "calc(100% + 4px)", margin: "-2px" }}>
+                <div ref={boxRef} className="tradingview-widget-container h-full w-full" />
+            </div>
         </div>
     );
 }

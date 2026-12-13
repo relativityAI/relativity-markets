@@ -23,9 +23,9 @@
 ## App screenshots
 
 <p align="center">
-  <img src="assets/homepage-v2.png" alt="Relativity home — market heatmap, watchlist and this week's scheduled runs" width="100%">
+  <img src="assets/homepage-v3.png" alt="Relativity home — scheduled agents, the watchlist radar and the market widgets" width="100%">
 </p>
-<p align="center"><sub>Home — market heatmap, watchlist and this week's scheduled runs</sub></p>
+<p align="center"><sub>Home — scheduled agents, the watchlist radar and the market widgets</sub></p>
 
 ## Install
 

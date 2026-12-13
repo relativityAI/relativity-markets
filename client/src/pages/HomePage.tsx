@@ -1,27 +1,22 @@
 import { useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, Newspaper } from "lucide-react";
+import { ChevronRight, Newspaper } from "lucide-react";
 import { ClockIcon } from "@/components/icons/clock";
 import { PlayIcon } from "@/components/icons/play";
-import { BotIcon } from "@/components/icons/bot";
 import { useIconHover } from "@/components/icons/useIconHover";
-import { AnalysisService, AgentService, API_BASE, PluginService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
-import sp500Logo from "@/assets/indices/s-and-p-500.svg";
-import nasdaq100Logo from "@/assets/indices/nasdaq-100.svg";
-import sensexLogo from "@/assets/indices/bse-sensex.svg";
+import { AnalysisService, AgentService, PluginService, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
+import { useMarketRegion } from "@/lib/marketRegion";
 import WatchlistPanel from "@/components/WatchlistPanel";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
+import { TickerTape } from "@/components/NavBar";
 import AgentIcon from "@/components/shared/AgentIcon";
-import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
+import { TickerLogo } from "@/lib/sourceLogos";
+import { badgeAge, verdictTone } from "@/lib/analysisFormat";
 
-/** Shared card shell: the inbox, opportunities, the market overview and
- *  every watchlist on home. */
+/** Shared card shell: the inbox, the opportunities bar, the market
+ *  overview and every watchlist on home. */
 const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
-
-/** Skeleton bar ink — a translucent step of the page ink, so the same
- *  value reads as a quiet fill on the white card and the dark one alike. */
-const FILL_CLS = "bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)]";
 
 /** Big borderless pill shown under an empty section. */
 function BigGhost({ to, icon: Icon, children }: { to: string; icon: ComponentType<{ size?: number }>; children: ReactNode }) {
@@ -37,10 +32,13 @@ function BigGhost({ to, icon: Icon, children }: { to: string; icon: ComponentTyp
 }
 
 /** Compact label for a wall-clock ms: "in 2h" when it points forward,
- *  "2h ago" back, "now"/"just now" inside the first minute. */
+ *  "2h ago" back, "now"/"just now" inside the first minute. A next-run
+ *  whose moment has already passed says "now" — counting it up as if it
+ *  were still ahead is how a due job reads as hours away. */
 function fmtWhen(ms: number, future: boolean): string {
-    const diff = Math.abs(ms - Date.now());
-    const mins = Math.floor(diff / 60_000);
+    const delta = ms - Date.now();
+    if (future && delta <= 0) return "now";
+    const mins = Math.floor(Math.abs(delta) / 60_000);
     if (mins < 1) return future ? "now" : "just now";
     let out: string;
     if (mins < 60) out = `${mins}m`;
@@ -49,22 +47,35 @@ function fmtWhen(ms: number, future: boolean): string {
     return future ? `in ${out}` : `${out} ago`;
 }
 
-const PASSED = ["success", "complete", "completed", "ok"];
-const FAILED = ["error", "failed", "timeout", "canceled", "cancelled"];
+/** Verdict band → the badge's own wash and ink, the same tinted-chip theme
+ *  the rest of the app uses, so "Good" reads green and "Poor" red here too. */
+const VERDICT_CHIP: Record<string, { bg: string; color: string }> = {
+    good: { bg: "color-mix(in srgb, var(--signal-positive) 14%, transparent)", color: "var(--signal-positive-text)" },
+    caution: { bg: "color-mix(in srgb, var(--signal-caution) 16%, transparent)", color: "var(--signal-caution-text)" },
+    bad: { bg: "color-mix(in srgb, var(--signal-negative) 14%, transparent)", color: "var(--signal-negative-text)" },
+    neutral: { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" },
+};
 
-/** The agent a scheduled run rides: the payload's agent card, falling back
- *  to the built-in Default, then to the raw id spelled out. */
-function agentFor(job: CronJobRow, agents: AgentCardSummary[]): AgentCardSummary | undefined {
-    if (job.payload.kind !== "agentTurn") return undefined;
-    const id = job.payload.agent_id;
-    return agents.find((a) => a.id === id) ?? agents.find((a) => a.id === "default");
+/** A run's age as plain words — "3d ago", "just now". Never a badge: the
+ *  verdict beside it already carries the colour. */
+function agoLabel(iso?: string | null): string {
+    const age = badgeAge(iso);
+    if (!age) return "";
+    return age === "now" ? "just now" : `${age} ago`;
 }
 
-/** Scheduled agents as an inbox — one row per recurring run, read like a
- *  status from a coworker: the agent's mark, its name, a one-line status
- *  (cadence · last outcome) and the time on the right. Rows sort live
- *  runs first, then by next run, paused last. */
-function ScheduledAgentsCard({ jobs, agents }: { jobs: CronJobRow[]; agents: AgentCardSummary[] }) {
+/** Scheduled agents — the inbox: a title with a count under it and one
+ *  "Details" door, then one row per recurring run. A row reads left to
+ *  right: the agent's mark over the stock's mark, the agent's name over
+ *  its next-run badge, then the last run's verdict badge with its age in
+ *  plain words. The agent's three marks open the agent; the stock's mark,
+ *  the verdict and the age open the run. Rows sort live runs first, then
+ *  by next run, paused last. */
+function ScheduledAgentsCard({ jobs, agents, runs }: {
+    jobs: CronJobRow[];
+    agents: AgentCardSummary[];
+    runs: any[];
+}) {
     const sorted = [...jobs].sort((a, b) => {
         const rank = (j: CronJobRow) => (j.state?.runningAtMs != null ? 0 : j.enabled ? 1 : 2);
         const next = (j: CronJobRow) => j.state?.nextRunAtMs ?? Number.MAX_SAFE_INTEGER;
@@ -72,34 +83,65 @@ function ScheduledAgentsCard({ jobs, agents }: { jobs: CronJobRow[]; agents: Age
     });
 
     return (
-        <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} h-full p-3`}>
-            <div className="flex items-center justify-between px-1">
-                <h2 className="font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">Scheduled agents</h2>
+        <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} p-3`}>
+            {/* The title keeps a floor so it wraps on word boundaries and
+                the Details door drops to its own line instead of shearing
+                the heading apart in a narrow column. */}
+            <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 px-1">
+                <div className="min-w-[7.5rem] flex-1">
+                    <h2 className="font-app-body text-[15px] leading-tight font-medium text-[var(--ink-primary)]">
+                        Scheduled agents
+                    </h2>
+                    <p className="mt-0.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                        {sorted.length ? `${sorted.length} scheduled` : "Nothing scheduled yet"}
+                    </p>
+                </div>
                 <Link
                     to="/workspace/agents?tab=schedule"
-                    className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none"
+                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[6px] bg-[var(--surface-raised)] px-2.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                 >
-                    <Plus size={13} aria-hidden="true" />
-                    Schedule
+                    Details
+                    <ChevronRight size={13} aria-hidden="true" />
                 </Link>
             </div>
 
             {sorted.length > 0 ? (
-                <ul className="mt-1.5">
+                <ul className="mt-2">
                     {sorted.map((job) => {
-                        const agent = agentFor(job, agents);
                         const running = job.state?.runningAtMs != null;
                         const symbol = job.payload.kind === "agentTurn" ? job.payload.symbol : null;
-                        const status = String(job.state?.lastStatus || "").toLowerCase();
-                        const outcome = running
-                            ? "Running now"
-                            : !status
-                                ? "Waiting for the first run"
-                                : PASSED.includes(status)
-                                    ? "Last run passed"
-                                    : FAILED.includes(status)
-                                        ? "Last run failed"
-                                        : `Last run ${job.state.lastStatus}`;
+                        const payloadId = job.payload.kind === "agentTurn" ? job.payload.agent_id : null;
+                        const runId = job.state?.lastRunId || null;
+                        const run = runId ? runs.find((r) => (r.id || r.analysis_id) === runId) : undefined;
+
+                        // A job's payload can still name an agent id that has
+                        // since been renamed away, so the run's own agent wins:
+                        // a card that exists, then the run's id, then the raw
+                        // payload id — never a made-up "Relativity agent".
+                        const agentId =
+                            (payloadId && agents.find((a) => a.id === payloadId)?.id) ||
+                            (run?.agent_id && agents.find((a) => a.id === run.agent_id)?.id) ||
+                            run?.agent_id ||
+                            payloadId ||
+                            null;
+                        const card = agentId ? agents.find((a) => a.id === agentId) : undefined;
+                        const agentName =
+                            run?.agent_name ||
+                            (card && card.name !== "Default" ? card.name : "") ||
+                            agentId ||
+                            "Scheduled agent";
+                        const agentHref = agentId
+                            ? `/workspace/agents/${encodeURIComponent(agentId)}`
+                            : "/workspace/agents?tab=schedule";
+
+                        const runHref = runId ? `/runs/${encodeURIComponent(runId)}` : agentHref;
+                        const verdictWord = run?.verdict || (running ? "Running" : "");
+                        const chip = VERDICT_CHIP[verdictTone(verdictWord)] ?? VERDICT_CHIP.neutral;
+                        const ago = agoLabel(
+                            run?.created_at ||
+                                (job.state?.lastRunAtMs ? new Date(job.state.lastRunAtMs).toISOString() : null),
+                        );
+
                         const when = running
                             ? "now"
                             : !job.enabled
@@ -109,67 +151,77 @@ function ScheduledAgentsCard({ jobs, agents }: { jobs: CronJobRow[]; agents: Age
                                     : job.state?.lastRunAtMs != null
                                         ? fmtWhen(job.state.lastRunAtMs, false)
                                         : "—";
-                        const href = job.state?.lastRunId
-                            ? `/runs/${encodeURIComponent(job.state.lastRunId)}`
-                            : agent
-                                ? `/workspace/agents/${encodeURIComponent(agent.id)}`
-                                : "/workspace/agents?tab=schedule";
-                        const preview = `${outcome} · ${scheduleLabel(job.schedule)}`;
-                        // The time tag reads as a mini card: paused sits quiet
-                        // and recessed, an armed schedule wears the accent,
-                        // a live run the live signal.
                         const whenTone = !job.enabled
                             ? { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" }
                             : running
                                 ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }
                                 : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+                        const rowCls =
+                            "relative flex items-center gap-2.5 rounded-[8px] px-1.5 py-2 transition-colors hover:[background-color:var(--surface-raised-hover)]";
+                        const focusCls =
+                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40";
 
                         return (
-                            <li
-                                key={job.id}
-                                className="relative flex items-center gap-3 rounded-[8px] px-2 py-2.5 transition-colors hover:[background-color:var(--surface-raised-hover)]"
-                            >
-                                <Link
-                                    to={href}
-                                    aria-label={`${!agent?.name || agent.name === "Default" ? "Relativity agent" : agent.name} — ${outcome}`}
-                                    title={job.state?.lastError || preview}
-                                    className="absolute inset-0 rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
-                                />
-                                <AgentIcon name={agent?.name || "Default"} icon={agent?.icon} size={36} />
+                            <li key={job.id} className={rowCls} title={job.state?.lastError || undefined}>
+                                {/* The agent's mark — the manage page. */}
+                                <Link to={agentHref} aria-label={`${agentName} — manage`} className={`shrink-0 rounded-full ${focusCls}`}>
+                                    <AgentIcon name={agentName} icon={card?.icon} size={30} />
+                                </Link>
+                                {/* The stock it runs on — the run. */}
+                                {symbol && (
+                                    <Link
+                                        to={runHref}
+                                        aria-label={`${symbol} — open run`}
+                                        className={`shrink-0 rounded-full ${focusCls}`}
+                                    >
+                                        <TickerLogo symbol={symbol} size={22} />
+                                    </Link>
+                                )}
+
                                 <span className="flex min-w-0 flex-1 flex-col gap-1">
-                                    <span className="flex min-w-0 items-baseline gap-2">
-                                        <span className="truncate font-app-body text-[13.5px] font-normal text-[var(--ink-primary)]">
-                                            {!agent?.name || agent.name === "Default" ? "Relativity agent" : agent.name}
-                                        </span>
-                                        {symbol && (
-                                            <span className="shrink-0 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
-                                                {symbol}
-                                            </span>
-                                        )}
-                                    </span>
-                                    <span className="flex min-w-0 items-center gap-1.5">
-                                        {running && (
-                                            <span
-                                                aria-hidden="true"
-                                                className="size-[6px] shrink-0 animate-pulse rounded-full"
-                                                style={{ background: "var(--signal-live)" }}
-                                            />
-                                        )}
-                                        <span className="truncate font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
-                                            {outcome}
-                                            {/* The cadence is the line's live
-                                                part — it wears the accent. */}
-                                            <span className="text-[var(--accent-primary)]">
-                                                {" · "}{scheduleLabel(job.schedule)}
-                                            </span>
-                                        </span>
-                                    </span>
+                                    <Link
+                                        to={agentHref}
+                                        className={`truncate font-app-body text-[13px] font-normal text-[var(--ink-primary)] hover:opacity-80 ${focusCls}`}
+                                    >
+                                        {agentName}
+                                    </Link>
+                                    {/* Next run, as its own badge under the name. */}
+                                    <Link
+                                        to={agentHref}
+                                        className={`w-fit max-w-full shrink-0 truncate rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal tabular-nums ${focusCls}`}
+                                        style={{ background: whenTone.bg, color: whenTone.color }}
+                                    >
+                                        {when}
+                                    </Link>
                                 </span>
-                                <span
-                                    className="card-shadow shrink-0 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal tabular-nums"
-                                    style={{ background: whenTone.bg, color: whenTone.color }}
-                                >
-                                    {when}
+
+                                {/* Last run: the verdict badge, then its age
+                                    in plain words — the age never wears a
+                                    badge, or the two would compete. */}
+                                <span className="flex shrink-0 flex-col items-end gap-1">
+                                    <span className="flex items-center gap-1.5">
+                                        {verdictWord ? (
+                                            <Link
+                                                to={runHref}
+                                                className={`max-w-[8.5rem] truncate rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal ${focusCls}`}
+                                                style={{ background: chip.bg, color: chip.color }}
+                                            >
+                                                {verdictWord}
+                                            </Link>
+                                        ) : (
+                                            <span className="rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                                —
+                                            </span>
+                                        )}
+                                        {ago && (
+                                            <Link
+                                                to={runHref}
+                                                className={`whitespace-nowrap font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] ${focusCls}`}
+                                            >
+                                                {ago}
+                                            </Link>
+                                        )}
+                                    </span>
                                 </span>
                             </li>
                         );
@@ -184,206 +236,77 @@ function ScheduledAgentsCard({ jobs, agents }: { jobs: CronJobRow[]; agents: Age
     );
 }
 
-/** Opportunities — a news carousel that hasn't launched. The header carries
- *  the "Coming soon" mark; the body sketches the cards that will live here
- *  (thumbnail + two lines, widths varied so it reads as headlines), so the
- *  shape of the feature is visible without faking content. */
-function OpportunitiesCard() {
-    const rows = [
-        { w: "72%", s: "42%" },
-        { w: "58%", s: "34%" },
-        { w: "66%", s: "50%" },
-    ];
+/** Opportunities — the news feed that hasn't launched, flattened to a bar
+ *  that sits inline with the run actions. Same card shell, one line of
+ *  copy and the app's one "Coming soon" mark. */
+function OpportunitiesBar() {
     return (
-        <section aria-label="Opportunities" data-testid="opportunities" className={`${CARD_CLS} h-full p-3`}>
-            <div className="flex items-center justify-between px-1">
-                <h2 className="flex items-center gap-1.5 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
-                    <Newspaper size={14} aria-hidden="true" />
-                    Opportunities
-                </h2>
-                <ComingSoonBadge />
-            </div>
-            <div className="mt-3 flex flex-col gap-3.5 px-1 pb-2">
-                {rows.map((r, i) => (
-                    <div key={i} className="flex items-center gap-3" aria-hidden="true">
-                        <span className={`size-9 shrink-0 rounded-[6px] ${FILL_CLS}`} />
-                        <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-                            <span className={`h-2 rounded-full ${FILL_CLS}`} style={{ width: r.w }} />
-                            <span className={`h-2 rounded-full ${FILL_CLS}`} style={{ width: r.s }} />
-                        </span>
-                    </div>
-                ))}
-            </div>
-            <p className="mt-1 px-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+        <Link
+            to="/opportunities"
+            data-testid="opportunities"
+            aria-label="Opportunities — coming soon"
+            className={`${CARD_CLS} flex h-9 min-w-0 flex-1 items-center gap-2 px-3.5 transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40`}
+        >
+            <Newspaper size={14} className="shrink-0 text-[var(--ink-tertiary)]" aria-hidden="true" />
+            <span className="shrink-0 font-app-body text-[13px] font-normal text-[var(--ink-secondary)]">
+                Opportunities
+            </span>
+            <span className="min-w-0 flex-1 truncate font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
                 Market opportunities, surfaced daily by your agents.
-            </p>
-        </section>
+            </span>
+            <span className="ml-auto shrink-0">
+                <ComingSoonBadge />
+            </span>
+        </Link>
     );
 }
 
-/** The home section switch, above the watchlist. Portfolios has no feature
- *  behind it yet, so it renders disabled: visible, honest, inert. */
-function SectionToggle() {
-    return (
-        <div
-            role="group"
-            aria-label="Home sections"
-            className="section-toggle inline-flex w-fit items-center gap-0.5 rounded-full p-0.5"
-        >
-            <button
-                type="button"
-                aria-pressed="true"
-                className="h-7 cursor-pointer rounded-full bg-[var(--surface-floating)] px-3.5 font-app-body text-[12.5px] font-medium text-[var(--ink-primary)]"
-            >
-                Watchlist
-            </button>
-            <button
-                type="button"
-                disabled
-                aria-disabled="true"
-                title="Portfolios — coming soon"
-                className="h-7 cursor-not-allowed rounded-full px-3.5 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)] opacity-60"
-            >
-                Portfolios
-            </button>
-        </div>
-    );
-}
+/** Indices per region — the same two markets the run sources cover, in
+ *  TradingView's own symbols: one mini-chart embed per index, stacked.
+ *  The market itself is the navbar's switch — there is no second one. */
+const REGIONS: Record<"us" | "in", { indices: { symbol: string; name: string }[] }> = {
+    us: {
+        indices: [
+            { symbol: "FOREXCOM:SPXUSD", name: "S&P 500" },
+            { symbol: "FOREXCOM:NSXUSD", name: "Nasdaq 100" },
+            { symbol: "FOREXCOM:DJI", name: "Dow Jones" },
+        ],
+    },
+    in: {
+        indices: [{ symbol: "BSE:SENSEX", name: "Sensex" }],
+    },
+};
 
-/** The market overview's region switch — the same two markets the rest of
- *  the app covers, each with its flag. The track is the recessed ink so the
- *  selected side reads against the card it sits on. */
-function RegionToggle({ region, onRegion }: { region: "us" | "in"; onRegion: (r: "us" | "in") => void }) {
+/** The market overview — the index mini-charts straight on the page, with
+ *  no card, no heading and no switch of their own. Each embed paints its
+ *  own surface from `colorTheme`, so it reads light or dark with the app;
+ *  `TvWidget` re-injects on theme change. */
+function MarketOverview({ region }: { region: "us" | "in" }) {
     return (
-        <div
-            role="group"
-            aria-label="Market region"
-            className="inline-flex items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
-        >
-            {(["us", "in"] as const).map((r) => (
-                <button
-                    key={r}
-                    type="button"
-                    aria-pressed={region === r}
-                    onClick={() => onRegion(r)}
-                    className={`flex h-6 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-[11px] transition-colors ${
-                        region === r
-                            ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
-                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
-                    }`}
-                >
-                    <FlagLogo source={r === "in" ? "NSE" : "SEC"} size={13} />
-                    {REGIONS[r].label}
-                </button>
+        <div data-testid="market-overview" className="flex flex-col gap-2.5">
+            {REGIONS[region].indices.map((idx) => (
+                <div key={idx.symbol} role="img" aria-label={idx.name} className="h-[132px]">
+                    <TvWidget
+                        src={EMBED("mini-symbol-overview")}
+                        config={{
+                            symbol: idx.symbol,
+                            largeChartUrl: "",
+                            chartOnly: false,
+                            noTimeScale: true,
+                        }}
+                        className="h-full w-full rounded-[8px]"
+                    />
+                </div>
             ))}
         </div>
     );
 }
 
-/** Indices per region — the same two markets the run sources cover. */
-const REGIONS: Record<"us" | "in", { label: string; indices: { symbol: string; name: string; logo?: string }[] }> = {
-    us: {
-        label: "US",
-        indices: [
-            { symbol: "^GSPC", name: "S&P 500", logo: sp500Logo },
-            { symbol: "^NDX", name: "Nasdaq 100", logo: nasdaq100Logo },
-            { symbol: "^DJI", name: "Dow Jones" },
-        ],
-    },
-    in: {
-        label: "India",
-        indices: [
-            { symbol: "^BSESN", name: "Sensex", logo: sensexLogo },
-            { symbol: "^NSEI", name: "Nifty 50" },
-        ],
-    },
-};
-
-type IndexQuote = { last: number | null; pct: number | null };
-
-/** One intraday fetch per index (server caches 60s) — the tile's Last and
- *  day change read the same closes, so they never drift. */
-function useIndexQuotes(region: "us" | "in"): Record<string, IndexQuote> {
-    const [map, setMap] = useState<Record<string, IndexQuote>>({});
-    const symbols = REGIONS[region].indices.map((i) => i.symbol).join(",");
-
-    useEffect(() => {
-        let alive = true;
-        Promise.all(
-            symbols.split(",").map((symbol) =>
-                fetch(`${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m`, { cache: "no-store" })
-                    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-                    .then((d: { closes?: number[]; previous_close?: number | null }) => {
-                        const closes: number[] = d.closes || [];
-                        if (closes.length < 2) return [symbol, null] as const;
-                        const last = closes[closes.length - 1];
-                        const prev = typeof d.previous_close === "number" ? d.previous_close : null;
-                        const pct = prev ? ((last - prev) / prev) * 100 : null;
-                        return [symbol, { last, pct }] as const;
-                    })
-                    .catch(() => [symbol, null] as const),
-            ),
-        ).then((entries) => {
-            if (!alive) return;
-            const out: Record<string, IndexQuote> = {};
-            for (const [symbol, q] of entries) if (q) out[symbol] = q;
-            setMap(out);
-        });
-        return () => { alive = false; };
-    }, [symbols]);
-
-    return map;
-}
-
-/** Market overview — the image's card: a region switch and one tile per
- *  index (logo, name, last, day change). The region is owned by the page
- *  so the TradingView widgets below follow it. */
-function MarketOverviewCard({ region, onRegion }: { region: "us" | "in"; onRegion: (r: "us" | "in") => void }) {
-    const quotes = useIndexQuotes(region);
-    const indices = REGIONS[region].indices;
-
-    return (
-        <section aria-label="Market overview" data-testid="market-overview" className={`${CARD_CLS} p-3`}>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <h2 className="font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">Market overview</h2>
-                <RegionToggle region={region} onRegion={onRegion} />
-            </div>
-            <div className={`mt-2.5 grid gap-2.5 ${region === "in" ? "sm:grid-cols-[repeat(2,minmax(0,1fr))]" : "sm:grid-cols-[repeat(3,minmax(0,1fr))]"}`}>
-                {indices.map((idx) => {
-                    const q = quotes[idx.symbol];
-                    const pct = q?.pct;
-                    return (
-                        <div key={idx.symbol} className="flex min-w-0 items-center gap-2 rounded-[8px] bg-[var(--surface-recessed)] p-2.5">
-                            {idx.logo ? (
-                                <img src={idx.logo} alt="" aria-hidden="true" className="size-6 shrink-0 rounded-full object-contain" />
-                            ) : (
-                                <TickerLogo symbol={idx.symbol} size={24} />
-                            )}
-                            <div className="flex min-w-0 flex-1 flex-col gap-0.5 leading-tight">
-                                <span className="truncate font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">{idx.name}</span>
-                                <span className="truncate whitespace-nowrap font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
-                                    {/* Five-figure indices drop the decimals so the value never truncates */}
-                                    {q?.last != null ? q.last.toLocaleString(undefined, { maximumFractionDigits: q.last >= 10000 ? 0 : 2 }) : "—"}
-                                </span>
-                            </div>
-                            <span
-                                className="w-12 shrink-0 text-right font-app-body text-[11.5px] font-normal tabular-nums"
-                                style={{ color: pct == null ? "var(--ink-tertiary)" : pct >= 0 ? "var(--signal-up)" : "var(--signal-down)" }}
-                            >
-                                {pct != null ? `${pct >= 0 ? "+" : "−"}${Math.abs(pct).toFixed(2)}%` : "—"}
-                            </span>
-                        </div>
-                    );
-                })}
-            </div>
-        </section>
-    );
-}
-
-/** One TradingView embed in a card shell: the heatmap, the market overview
- *  and the stock screener, side by side. The script re-injects on theme
- *  change (TvWidget handles that); the height lives on the wrapper because
- *  the embed overwrites its own container with height:100%. */
+/** One TradingView embed in a card shell — the heatmap. Same shell as the
+ *  mini-charts above: no border, the card's own radius, and the embed paints
+ *  its surface from `colorTheme` so it follows the app's theme. The height
+ *  lives on the wrapper because the embed overwrites its own container with
+ *  height:100%. */
 function WidgetCard({ name, config, testId }: { name: string; config: Record<string, unknown>; testId: string }) {
     return (
         <div className={`${CARD_CLS} h-[360px] overflow-hidden p-1.5`} data-testid={testId}>
@@ -410,72 +333,18 @@ const HEATMAP_CONFIG = {
     isMonoSize: false,
 };
 
-const OVERVIEW_TABS = [
-    {
-        title: "Indices",
-        symbols: [
-            { s: "FOREXCOM:SPXUSD", d: "S&P 500" },
-            { s: "FOREXCOM:NSXUSD", d: "Nasdaq 100" },
-            { s: "BSE:SENSEX", d: "Sensex" },
-            { s: "FTSE:UKX", d: "FTSE 100" },
-            { s: "FOREXCOM:NI225", d: "Nikkei 225" },
-        ],
-    },
-    {
-        title: "Stocks",
-        symbols: [
-            { s: "NASDAQ:AAPL", d: "Apple" },
-            { s: "NASDAQ:NVDA", d: "NVIDIA" },
-            { s: "NASDAQ:MSFT", d: "Microsoft" },
-            { s: "NASDAQ:AMZN", d: "Amazon" },
-            { s: "NASDAQ:TSLA", d: "Tesla" },
-        ],
-    },
-];
-
-const SCREENER_CONFIG = {
-    defaultColumn: "overview",
-    defaultScreen: "most_capitalized",
-    showToolbar: false,
-};
-
-/** India's tabs for the market-overview embed — the same shape as the US
- *  ones (the region switch swaps the whole config, and the embed re-injects). */
-const OVERVIEW_TABS_IN = [
-    {
-        title: "Indices",
-        symbols: [
-            { s: "BSE:SENSEX", d: "Sensex" },
-            { s: "NSE:NIFTY", d: "Nifty 50" },
-            { s: "NSE:BANKNIFTY", d: "Bank Nifty" },
-        ],
-    },
-    {
-        title: "Stocks",
-        symbols: [
-            { s: "NSE:RELIANCE", d: "Reliance" },
-            { s: "NSE:TCS", d: "TCS" },
-            { s: "NSE:HDFCBANK", d: "HDFC Bank" },
-            { s: "NSE:INFY", d: "Infosys" },
-            { s: "NSE:SBIN", d: "SBI" },
-        ],
-    },
-];
-
 export default function HomePage() {
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
     const [runs, setRuns] = useState<any[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
-    // Market region — the overview's tiles AND the three TradingView
-    // widgets below it all read from this one switch.
-    const [region, setRegion] = useState<"us" | "in">("us");
+    // One market switch for the whole app, read from the navbar's toggle:
+    // the tape, the index mini-charts and the heatmap all follow it.
+    const [region] = useMarketRegion();
     // The CTAs' icons are the animated kind — hovering the pill plays the
-    // glyph (the clock winds, the play triangle nudges into its frame, the
-    // bot nods).
+    // glyph (the clock winds, the play triangle nudges into its frame).
     const scheduleHover = useIconHover();
     const runHover = useIconHover();
-    const exploreHover = useIconHover();
     const navigate = useNavigate();
 
     // The CTA's "N" hint has to be true: press N anywhere outside a field.
@@ -509,19 +378,20 @@ export default function HomePage() {
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
             <div className="pb-12 pt-2">
-                {/* The image's grid: two content columns over the market row,
-                    the watchlist column beside all of it. Row 1 carries the
-                    run actions and the section toggle, each left-aligned to
-                    the columns they introduce. */}
-                <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(0,28rem)] lg:gap-y-5">
-                    {/* Run actions — left-aligned to the columns below, as
-                        in the reference. Each pill wears the scheduled
-                        agents' time badge's own treatment — a translucent
-                        wash of its hue, the hue as ink, the cards' shadow
-                        — so the row reads as objects rather than one loud
-                        one. Hover via .cta-pill: the global kill-switch
-                        strips every hover:bg utility. */}
-                    <div className="flex items-center justify-start gap-2.5 lg:col-span-2">
+                {/* Three columns over one row: the scheduled-agents inbox on
+                    the left, the watchlist in the middle at 60% (1 : 3 : 1),
+                    the market's own column on the right — tape, index
+                    mini-charts, heatmap. `items-start` keeps each column at
+                    its own height instead of stretching the short ones to the
+                    tallest. */}
+                <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)] lg:items-start lg:gap-y-5">
+                    {/* Run actions and the opportunities bar share one line.
+                        Each pill wears the scheduled agents' time badge's own
+                        treatment — a translucent wash of its hue, the hue as
+                        ink, the cards' shadow — so the row reads as objects
+                        rather than one loud one. Hover via .cta-pill: the
+                        global kill-switch strips every hover:bg utility. */}
+                    <div className="flex flex-wrap items-center gap-2.5 lg:col-span-3">
                         <Link
                             to="/workspace/agents?tab=schedule"
                             onMouseEnter={scheduleHover.onMouseEnter}
@@ -549,74 +419,30 @@ export default function HomePage() {
                                 N
                             </kbd>
                         </Link>
-                        {/* The library's door — the one bright pill of the
-                            row, its bot nodding under the pointer. */}
-                        <Link
-                            to="/workspace/agents"
-                            onMouseEnter={exploreHover.onMouseEnter}
-                            onMouseLeave={exploreHover.onMouseLeave}
-                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
-                            style={{ "--cta-hue": "var(--signal-warning)", "--cta-ink": "var(--signal-caution-text)" } as CSSProperties}
-                        >
-                            <BotIcon ref={exploreHover.ref} size={15} className="shrink-0" aria-hidden="true" />
-                            Explore agents
-                        </Link>
+                        <OpportunitiesBar />
                     </div>
 
-                    {/* Section toggle — left-aligned over the watchlist column */}
-                    <div className="flex justify-start">
-                        <SectionToggle />
-                    </div>
-
-                    {/* Scheduled agents — the inbox */}
+                    {/* Scheduled agents — the inbox, left of the watchlist */}
                     <div className="min-w-0 lg:col-start-1 lg:row-start-2">
-                        <ScheduledAgentsCard jobs={jobs} agents={agents} />
+                        <ScheduledAgentsCard jobs={jobs} agents={agents} runs={runs} />
                     </div>
 
-                    {/* Opportunities — beside the inbox */}
+                    {/* Watchlist — the centre column,60% of the row */}
                     <div className="min-w-0 lg:col-start-2 lg:row-start-2">
-                        <OpportunitiesCard />
-                    </div>
-
-                    {/* Watchlist — one list at a time (the switcher by the
-                        name picks which), beside everything, spanning down. */}
-                    <div className="flex min-w-0 flex-col lg:col-start-3 lg:row-span-3 lg:row-start-2">
-                        <div className={`${CARD_CLS} flex-1 p-3 [&>section]:pb-0`}>
+                        <div className={`${CARD_CLS} p-3 [&>section]:pb-0`}>
                             <WatchlistPanel runs={runs} plugins={plugins} />
                         </div>
                     </div>
 
-                    {/* Market overview — under the two boxes */}
-                    <div className="min-w-0 lg:col-span-2 lg:col-start-1 lg:row-start-3">
-                        <MarketOverviewCard region={region} onRegion={setRegion} />
-                    </div>
-
-                    {/* The three TradingView widgets — heatmap, market
-                        overview, stock screener — re-embed for the region.
-                        Three-across only when there's room for them (xl):
-                        below that each gets the full row. */}
-                    <div className="grid min-w-0 gap-5 xl:grid-cols-3 lg:col-span-2 lg:col-start-1 lg:row-start-4">
+                    {/* The market's column — the tape on top of the index
+                        mini-charts, the heatmap under them. */}
+                    <div className="flex min-w-0 flex-col gap-4 lg:col-start-3 lg:row-start-2">
+                        <TickerTape className="flex" />
+                        <MarketOverview region={region} />
                         <WidgetCard
                             name="stock-heatmap"
                             testId="widget-heatmap"
                             config={{ ...HEATMAP_CONFIG, dataSource: region === "in" ? "SENSEX" : "SPX500" }}
-                        />
-                        <WidgetCard
-                            name="market-overview"
-                            testId="widget-overview"
-                            config={{
-                                showChart: true,
-                                dateRange: "12M",
-                                showSymbolLogo: true,
-                                showFloatingTooltip: false,
-                                largeChartUrl: "",
-                                tabs: region === "in" ? OVERVIEW_TABS_IN : OVERVIEW_TABS,
-                            }}
-                        />
-                        <WidgetCard
-                            name="screener"
-                            testId="widget-screener"
-                            config={{ ...SCREENER_CONFIG, market: region === "in" ? "india" : "america" }}
                         />
                     </div>
                 </div>

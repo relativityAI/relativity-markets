@@ -1,14 +1,16 @@
-import { useEffect, useMemo, useRef, useState, type DragEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { motion } from "motion/react";
+import { Radar, type GridLabelProps } from "@nivo/radar";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
 import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Plus, RotateCw, Search, X } from "lucide-react";
-import { AnalysisService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
+import { AnalysisService, AgentService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { verdictInk, verdictTone } from "@/lib/analysisFormat";
+import { currencyForSource, verdictBandIndex, verdictInk, verdictTone } from "@/lib/analysisFormat";
+import AgentIcon from "@/components/shared/AgentIcon";
 import { DropdownItem } from "@/pages/shared/AnalysisControls";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -169,7 +171,7 @@ function SparkSvg({ pts, color }: { pts: string; color: string }) {
  *  text-safe ink, and the agent that ran it — no pill, no glyph, no time
  *  (the tooltip carries when it ran). The badge itself is the link to that
  *  run. `data-tone` carries the band so styling and tests can key off it. */
-function VerdictBadge({ agent }: { agent: Agent }) {
+function VerdictBadge({ agent, showAgent = true }: { agent: Agent; showAgent?: boolean }) {
     const tone = verdictTone(agent.verdict);
     const dot =
         tone === "good"
@@ -198,12 +200,14 @@ function VerdictBadge({ agent }: { agent: Agent }) {
                     data-tone={tone}
                 >
                     <span aria-hidden="true" className="size-[6px] shrink-0 rounded-full" style={{ background: dot }} />
-                    <span className="shrink-0 whitespace-nowrap text-[12.5px] leading-none font-normal" style={{ color: ink }}>
+                    <span className="shrink-0 whitespace-nowrap text-[13.5px] leading-none font-normal" style={{ color: ink }}>
                         {agent.verdict || "Run"}
                     </span>
-                    <span className="min-w-0 truncate text-[11.5px] leading-none font-normal text-[var(--ink-tertiary)]">
-                        {agent.agent || "Knowledge"}
-                    </span>
+                    {showAgent && (
+                        <span className="min-w-0 truncate text-[12.5px] leading-none font-normal text-[var(--ink-tertiary)]">
+                            {agent.agent || "Knowledge"}
+                        </span>
+                    )}
                     {/* Screen readers get the hover-only info as text. */}
                     <span className="sr-only"> — last run {agent.when}{agent.dur ? ` · ${agent.dur}` : ""}</span>
                 </Link>
@@ -367,6 +371,250 @@ const fmtPct = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
 const changeColor = (n: number | null) =>
     n == null || n === 0 ? "var(--ink-primary)" : n > 0 ? "var(--signal-up)" : "var(--signal-down)";
 
+/** The width of the element the radar draws in — nivo's own responsive
+ *  wrapper measures with AutoSizer, which never resolves in a DOM without
+ *  layout, so the chart would simply not render there. Read once before
+ *  paint, then follow resizes; a floor covers a DOM with no layout. */
+function useBoxWidth<T extends HTMLElement>() {
+    const ref = useRef<T>(null);
+    const [width, setWidth] = useState(0);
+    // Re-read after every render: the card re-flows when the list changes
+    // without any window resize to catch it.
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (el && el.clientWidth > 0) setWidth(el.clientWidth);
+    });
+    // …and follow the resizes no render tells us about.
+    useEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const read = () => setWidth(el.clientWidth);
+        if (typeof ResizeObserver === "undefined") {
+            window.addEventListener("resize", read);
+            return () => window.removeEventListener("resize", read);
+        }
+        const ro = new ResizeObserver(read);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    return [ref, width > 0 ? width : 320] as const;
+}
+
+/** The radar view's plot — nivo's radar, one axis per agent that ran on
+ *  this symbol and never a padded one, so a single agent is a single
+ *  variable. The verdict's band (1 worst … 5 best) sets that axis's level
+ *  and the area is tinted by the row's average band. Every axis wears its
+ *  agent's mark and name; hovering a slice names the verdict, which is the
+ *  whole reason to hover. */
+function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record<string, string> }) {
+    const real = agents.slice(0, 8);
+    const clipId = useId().replace(/[^A-Za-z0-9]/g, "");
+    const navigate = useNavigate();
+    const [boxRef, chartWidth] = useBoxWidth<HTMLSpanElement>();
+    if (!real.length) {
+        // No runs yet: the scaffold still draws, so the card reads as a
+        // radar with nothing on it rather than a hole in the layout.
+        const S = 240;
+        const C = S / 2;
+        const R = S / 2 - 6;
+        return (
+            <span ref={boxRef} className="flex h-[320px] w-full min-w-0 flex-col items-center justify-center gap-4">
+                <svg
+                    viewBox={`0 0 ${S} ${S}`}
+                    className="h-[190px] w-[190px]"
+                    role="img"
+                    aria-label="Radar of agent verdicts — no runs yet"
+                >
+                    <g fill="none" style={{ stroke: "var(--hairline)" }}>
+                        {[1, 0.66, 0.33].map((t) => (
+                            <circle key={t} cx={C} cy={C} r={R * t} />
+                        ))}
+                    </g>
+                    <g style={{ stroke: "var(--hairline)" }}>
+                        {[0, 1, 2].map((i) => {
+                            const a = (Math.PI * 2 * i) / 3 - Math.PI / 2;
+                            return (
+                                <line
+                                    key={i}
+                                    x1={C}
+                                    y1={C}
+                                    x2={C + Math.cos(a) * R}
+                                    y2={C + Math.sin(a) * R}
+                                />
+                            );
+                        })}
+                    </g>
+                </svg>
+                <span className="font-app-body text-[13.5px] font-normal text-[var(--ink-tertiary)]">
+                    No agent runs yet
+                </span>
+            </span>
+        );
+    }
+
+    const level = (a: Agent) => ((verdictBandIndex(a.verdict) ?? 3) - 1) / 4;
+    const nameOf = (a: Agent) => a.agent || "Knowledge";
+    const data = real.map((a) => ({ agent: nameOf(a), level: level(a) }));
+    const verdictOf = (name: string) => real.find((a) => nameOf(a) === name)?.verdict || "no verdict";
+    const mean = data.reduce((s, d) => s + d.level, 0) / data.length;
+    const hue =
+        mean >= 0.625 ? "var(--signal-positive)" : mean >= 0.375 ? "var(--signal-caution)" : "var(--signal-negative)";
+    const label = data.map((d) => `${d.agent}: ${verdictOf(d.agent)}`).join(" · ");
+
+    const SliceTooltip = ({ index, data: pts }: {
+        index: string | number;
+        data: readonly { color: string; id: string; value: number; formattedValue: string }[];
+    }) => (
+        <div
+            style={{
+                background: "var(--surface-inverse)",
+                color: "var(--ink-inverse-primary)",
+                padding: "6px 9px",
+                borderRadius: 6,
+                fontSize: 12,
+                lineHeight: 1.35,
+                maxWidth: 240,
+            }}
+        >
+            {String(index)} — {verdictOf(String(index))}
+            <span style={{ opacity: 0.6, marginLeft: 6 }}>{pts[0]?.formattedValue}</span>
+        </div>
+    );
+
+    return (
+        <span ref={boxRef} className="block h-[320px] w-full min-w-0">
+            <Radar
+                width={chartWidth}
+                height={320}
+                data={data}
+                keys={["level"]}
+                indexBy="agent"
+                maxValue={1}
+                margin={{ top: 40, right: 48, bottom: 40, left: 48 }}
+                gridLevels={4}
+                gridShape="circular"
+                gridLabelOffset={16}
+                enableDots
+                dotSize={6}
+                dotBorderColor="var(--surface-floating)"
+                fillOpacity={0.28}
+                borderWidth={2}
+                colors={[hue]}
+                isInteractive
+                animate={false}
+                theme={{ grid: { line: { stroke: "var(--hairline)" } } }}
+                sliceTooltip={SliceTooltip}
+                role="img"
+                ariaLabel={`Radar of agent verdicts — ${label}`}
+                /* The agent, at the head of its own axis: its mark in a
+                   disc, its name under it. */
+                gridLabel={({ id, x, y }: GridLabelProps) => {
+                    const name = String(id);
+                    const icon = agentIcons[name];
+                    // Clicking the axis opens the run this verdict came
+                    // from, for this stock.
+                    const runId = real.find((a) => nameOf(a) === name)?.runId;
+                    const href = runId ? `/runs/${encodeURIComponent(runId)}` : undefined;
+                    const key = `${clipId}${name.replace(/[^A-Za-z0-9]/g, "")}`;
+                    const short = name.length > 13 ? `${name.slice(0, 12)}…` : name;
+                    return (
+                        <g
+                            data-axis={name}
+                            transform={`translate(${x},${y})`}
+                            role={href ? "link" : undefined}
+                            aria-label={href ? `${name} — open run` : undefined}
+                            style={{ cursor: href ? "pointer" : undefined }}
+                            onClick={href ? () => navigate(href) : undefined}
+                        >
+                            <defs>
+                                {/* The name fades at both ends rather than
+                                    being sliced by the column's edge. */}
+                                <linearGradient id={`f${key}`} x1="0" y1="0" x2="1" y2="0">
+                                    <stop offset="0" stopColor="#000" />
+                                    <stop offset="0.18" stopColor="#fff" />
+                                    <stop offset="0.82" stopColor="#fff" />
+                                    <stop offset="1" stopColor="#000" />
+                                </linearGradient>
+                                <mask
+                                    id={`m${key}`}
+                                    maskUnits="userSpaceOnUse"
+                                    x={-42}
+                                    y={11}
+                                    width={84}
+                                    height={15}
+                                >
+                                    <rect x={-42} y={11} width={84} height={15} fill={`url(#f${key})`} />
+                                </mask>
+                                <clipPath id={`c${key}`}>
+                                    <circle r={11} />
+                                </clipPath>
+                            </defs>
+                            <circle r={12} fill="var(--surface-raised)" />
+                            {icon ? (
+                                <image
+                                    href={icon}
+                                    x={-11}
+                                    y={-11}
+                                    width={22}
+                                    height={22}
+                                    clipPath={`url(#c${key})`}
+                                    preserveAspectRatio="xMidYMid slice"
+                                />
+                            ) : (
+                                <text
+                                    textAnchor="middle"
+                                    dy="0.35em"
+                                    fontSize={13}
+                                    fontWeight={500}
+                                    fill="var(--ink-primary)"
+                                >
+                                    {name.charAt(0).toUpperCase() || "?"}
+                                </text>
+                            )}
+                            <text
+                                y={22}
+                                textAnchor="middle"
+                                fontSize={11}
+                                fill="var(--ink-tertiary)"
+                                mask={`url(#m${key})`}
+                            >
+                                {short}
+                            </text>
+                        </g>
+                    );
+                }}
+            />
+        </span>
+    );
+}
+
+/** Table or radar — the one control that picks the watchlist's format. */
+function ViewToggle({ view, onView }: { view: "table" | "radar"; onView: (v: "table" | "radar") => void }) {
+    return (
+        <div
+            role="group"
+            aria-label="Watchlist view"
+            className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
+        >
+            {(["table", "radar"] as const).map((v) => (
+                <button
+                    key={v}
+                    type="button"
+                    aria-pressed={view === v}
+                    onClick={() => onView(v)}
+                    className={`h-7 cursor-pointer rounded-full px-3 font-app-body text-[12.5px] capitalize transition-colors ${
+                        view === v
+                            ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
+                    }`}
+                >
+                    {v}
+                </button>
+            ))}
+        </div>
+    );
+}
+
 /** Stock-search result row (shared with the navbar's picker shape). */
 type StockRow = { ticker?: string; SYMBOL?: string; name?: string; NAME?: string; source?: string };
 
@@ -386,6 +634,9 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     const [nameDraft, setNameDraft] = useState("");
     const [confirmDelete, setConfirmDelete] = useState(false);
     const [adding, setAdding] = useState(false);
+    /** Table or radar — the format the list below renders in. Radar is
+     *  what a reader sees first: one chart per stock, not a grid of cells. */
+    const [view, setView] = useState<"table" | "radar">("radar");
     const [query, setQuery] = useState("");
     const [results, setResults] = useState<StockRow[]>([]);
     const [searching, setSearching] = useState(false);
@@ -406,6 +657,19 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     useEffect(() => {
         AnalysisService.listCronJobs()
             .then((r) => { if (Array.isArray(r)) setJobs(r); })
+            .catch(() => {});
+    }, []);
+
+    /** Agent name → its card icon, so the radar's axes wear the same mark
+     *  the library shows. Labels that match no card fall back to it. */
+    const [agentIcons, setAgentIcons] = useState<Record<string, string>>({});
+    useEffect(() => {
+        AgentService.list()
+            .then((list) => {
+                const map: Record<string, string> = {};
+                for (const a of list) map[a.name] = a.icon || "";
+                setAgentIcons(map);
+            })
             .catch(() => {});
     }, []);
 
@@ -596,7 +860,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         const seen = new Set<string>();
         for (const r of rs) {
             const ids = Array.isArray(r.skill_ids) ? r.skill_ids.map(String) : [];
-            const a = skillLabel(ids, skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || r.agent_name || r.agent || "Knowledge");
+            // The run's own agent leads: a column and a radar axis are one
+            // agent, not the list of skills it happened to run with.
+            const a = r.agent_name
+                || r.agent
+                || skillLabel(ids, skillIdx, runPluginLabel(r.plugin_ids, plugins, null) || "Knowledge");
             if (seen.has(a)) continue;
             seen.add(a);
             agents.push({
@@ -626,6 +894,10 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     // the whole plugin library.
     const agentColumns = Array.from(new Set(rows.flatMap((r) => r.agents.map((a) => a.agent || "Knowledge"))))
         .sort((a, b) => a.localeCompare(b));
+    /** Radar view drops the per-agent columns for the one chart; table
+     *  view gives every agent that ran on this list a column of its own. */
+    const isRadar = view === "radar";
+    const agentCols = isRadar ? [] : agentColumns;
     const quotes = useQuotes(rows.map((r) => ({ symbol: r.symbol, source: r.source })));
     const quoteOf = (row: RowData) => quotes[`${row.symbol}:${row.source || ""}`];
 
@@ -748,7 +1020,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                     <span className="truncate text-[15px] leading-tight font-normal text-[var(--ink-primary)]">
                                         {active?.name || "Watchlist"}
                                     </span>
-                                    <span className="text-[11.5px] leading-tight font-normal text-[var(--ink-tertiary)]">
+                                    <span className="text-[12.5px] leading-tight font-normal text-[var(--ink-tertiary)]">
                                         {active?.items.length ?? 0} stocks
                                     </span>
                                 </span>
@@ -781,6 +1053,9 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 )}
 
                 <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-1 gap-y-2">
+                    {/* The format switch sits with the actions — it changes
+                        what the rows below render, so it lives on the list. */}
+                    {active && rows.length > 0 && <ViewToggle view={view} onView={setView} />}
                     {/* Empty-list nudge — the arrow's head sits right
                         against the + it is pointing at. */}
                     {showFirstHint && (
@@ -910,37 +1185,112 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
 
             {active && rows.length > 0 ? (
                 <div className="mt-2 w-full">
+                    {/* Radar view is a grid of cards, two across: the quote
+                        block over that stock's chart, one card per row. */}
+                    {isRadar ? (
+                        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="watchlist-radar">
+                            {rows.map((row, i) => {
+                                const q = quoteOf(row);
+                                return (
+                                    <div
+                                        key={`${row.symbol}-${row.source || ""}`}
+                                        {...dragProps(i)}
+                                        className="group rounded-[8px] bg-[var(--surface-recessed)] p-3"
+                                    >
+                                        <div className="flex items-center gap-3">
+                                            <Link
+                                                to={row.href} target="_blank" rel="noreferrer"
+                                                title={row.name}
+                                                aria-label={`Open ${row.symbol} stock page`}
+                                                className="block shrink-0 rounded-full transition-opacity hover:opacity-80"
+                                            >
+                                                <TickerLogo symbol={row.symbol} size={44} />
+                                            </Link>
+                                            <div className="flex min-w-0 flex-col gap-0.5">
+                                                <Link
+                                                    to={row.href} target="_blank" rel="noreferrer"
+                                                    title={row.name}
+                                                    className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                >
+                                                    {row.symbol}
+                                                </Link>
+                                                <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-[14px] tabular-nums">
+                                                    <span className="text-[var(--ink-primary)]">
+                                                        {q?.last != null
+                                                            ? `${currencyForSource(row.source) === "INR" ? "₹" : "$"}${fmtLast(q.last)}`
+                                                            : "—"}
+                                                    </span>
+                                                    {q?.pct != null && (
+                                                        <span style={{ color: changeColor(q.pct) }}>{fmtPct(q.pct)}</span>
+                                                    )}
+                                                </span>
+                                            </div>
+                                            <button
+                                                type="button"
+                                                aria-label={`Remove ${row.symbol} from watchlist`}
+                                                title="Remove from watchlist"
+                                                onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
+                                                className="ml-auto shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+                                            >
+                                                <X size={16} />
+                                            </button>
+                                        </div>
+                                        <div className="mt-1">
+                                            <RadarCell agents={row.agents} agentIcons={agentIcons} />
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    ) : (
                     <Tooltip.Provider delayDuration={0}>
                     {/* Fixed layout: the table can never exceed the card, so
-                        nothing pokes past the border and no column squeezes
-                        its neighbour — every track truncates inside itself. */}
+                        nothing pokes past the edge and no column squeezes its
+                        neighbour — every track truncates inside itself. No
+                        rules between rows: the rows are read by their own
+                        spacing, not by lines. */}
                     <table className="w-full table-fixed border-collapse text-left">
                         <colgroup>
-                            <col className={page ? "w-[32%]" : "w-[38%]"} />
-                            <col className={page ? "w-[15%]" : "w-[16%]"} />
-                            <col className={page ? "w-[12%]" : "w-[12%]"} />
-                            {page && <col className="w-[12%]" />}
-                            <col className={page ? "w-[29%]" : "w-[34%]"} />
+                            <col className={page ? "w-[30%]" : "w-[42%]"} />
+                            {page && <col className="w-[14%]" />}
+                            {agentCols.map((a) => <col key={a} />)}
                         </colgroup>
                         <thead>
                             <tr className="border-b border-[var(--hairline)]">
-                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Symbol</th>
-                                <th scope="col" className="py-2 px-2 text-right font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Last</th>
-                                <th scope="col" className="py-2 px-2 text-right font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Chg%</th>
+                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">Symbol</th>
                                 {page && (
-                                    <th scope="col" className="py-2 px-2 text-center font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">Chart</th>
+                                    <th scope="col" className="py-2 px-2 text-center font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">Chart</th>
                                 )}
-                                <th scope="col" className={`py-2 px-2 text-left font-app-body text-[11px] font-normal text-[var(--ink-tertiary)] ${page ? "" : "min-w-0"}`}>Verdict</th>
+                                {agentCols.map((a) => (
+                                    <th
+                                        key={a}
+                                        scope="col"
+                                        title={a}
+                                        className="py-2 px-2 text-left font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]"
+                                    >
+                                        {/* The agent, by its mark and its
+                                            name — one agent, one column. */}
+                                        <span className="flex items-center gap-2">
+                                            <AgentIcon name={a} icon={agentIcons[a]} size={20} />
+                                            <span className="min-w-0 truncate text-[15px] font-medium text-[var(--ink-primary)]">
+                                                {a}
+                                            </span>
+                                        </span>
+                                    </th>
+                                ))}
                             </tr>
                         </thead>
                         <tbody>
                             {rows.map((row, i) => {
                                 const q = quoteOf(row);
                                 return (
-                                    <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group border-b border-[var(--hairline)] transition-colors hover:bg-[var(--surface-recessed)]">
-                                        {/* Symbol cell: the logo, then ticker over
-                                            the company name — one quiet block. */}
-                                        <th scope="row" className="overflow-hidden py-2.5 px-2 text-left align-middle font-normal">
+                                    <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group transition-colors hover:bg-[var(--surface-recessed)]">
+                                        {/* Symbol cell — the whole quote block:
+                                            a logo tall enough to sit against
+                                            both lines, the ticker over the
+                                            price and the day's change in the
+                                            instrument's own currency. */}
+                                        <th scope="row" className="py-3 px-2 text-left align-middle font-normal">
                                             <div className="flex items-center gap-2.5">
                                                 {/* The logo is a link too — same
                                                     target as the ticker, so any
@@ -952,18 +1302,25 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                     aria-label={`Open ${row.symbol} stock page`}
                                                     className="block shrink-0 rounded-full transition-opacity hover:opacity-80"
                                                 >
-                                                    <TickerLogo symbol={row.symbol} size={32} />
+                                                    <TickerLogo symbol={row.symbol} size={40} />
                                                 </Link>
-                                                <div className="flex min-w-0 flex-col gap-0.5 leading-tight">
+                                                <div className="flex min-w-0 flex-col gap-0.5">
                                                     <Link
                                                         to={row.href} target="_blank" rel="noreferrer" data-solid=""
                                                         title={row.name}
-                                                        className="block truncate font-app-body text-[13px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                        className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
                                                     >
                                                         {row.symbol}
                                                     </Link>
-                                                    <span className="max-w-[110px] truncate text-[10.5px] leading-tight text-[var(--ink-tertiary)]">
-                                                        {row.name}
+                                                    <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-[14px] tabular-nums">
+                                                        <span className="text-[var(--ink-primary)]">
+                                                            {q?.last != null
+                                                                ? `${currencyForSource(row.source) === "INR" ? "₹" : "$"}${fmtLast(q.last)}`
+                                                                : "—"}
+                                                        </span>
+                                                        {q?.pct != null && (
+                                                            <span style={{ color: changeColor(q.pct) }}>{fmtPct(q.pct)}</span>
+                                                        )}
                                                     </span>
                                                 </div>
                                                 <button
@@ -977,42 +1334,40 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                 </button>
                                             </div>
                                         </th>
-                                        <td className="overflow-hidden py-2.5 px-2 text-right align-middle font-app-body text-[12.5px] tabular-nums whitespace-nowrap text-[var(--ink-primary)]">
-                                            {q?.last != null ? fmtLast(q.last) : "—"}
-                                        </td>
-                                        <td
-                                            className="overflow-hidden py-2.5 px-2 text-right align-middle font-app-body text-[12px] tabular-nums whitespace-nowrap"
-                                            style={{ color: changeColor(q?.pct ?? null) }}
-                                        >
-                                            {q?.pct != null ? fmtPct(q.pct) : "—"}
-                                        </td>
                                         {page && (
-                                            <td className="py-2.5 px-2 align-middle">
+                                            <td className="py-3 px-2 align-middle">
                                                 <div className="flex justify-center">
                                                     {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-6 w-14" aria-hidden="true" />}
                                                 </div>
                                             </td>
                                         )}
-                                        {/* One verdict column: every agent that ran
-                                            on this symbol, latest first, stacked
-                                            (three, then a quiet "+N" that opens
-                                            the stock page). Each chip keeps its
-                                            own hover actions (run again /
-                                            schedule) floating beside it — the
-                                            column is the last one, so they
-                                            never cover a neighbour. */}
-                                        <td className="overflow-hidden py-2.5 px-2 align-middle">
-                                            <div className="flex flex-col items-start gap-0.5">
-                                                {row.agents.slice(0, 3).map((hit) => {
-                                                    const job = jobs.find((j) =>
-                                                        j.enabled
-                                                        && j.payload.kind === "agentTurn"
-                                                        && j.payload.symbol === row.symbol
-                                                        && (j.payload.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
-                                                    const canFire = !!hit.pluginIds?.length || !!hit.skills?.length;
+                                        {/* One column per agent: that agent's
+                                            verdict on this symbol, or a dash
+                                            where it has never run. Its hover
+                                            actions (run again / schedule)
+                                            float at the cell's own edge. */}
+                                        {agentCols.map((name) => {
+                                                const hit = row.agents.find((a) => (a.agent || "Knowledge") === name);
+                                                if (!hit) {
                                                     return (
-                                                        <div key={hit.agent || "knowledge"} className="group/vb relative flex max-w-full items-center">
-                                                            <VerdictBadge agent={hit} />
+                                                        <td
+                                                            key={name}
+                                                            className="py-3 px-2 align-middle font-app-body text-[13.5px] font-normal text-[var(--ink-tertiary)]"
+                                                        >
+                                                            —
+                                                        </td>
+                                                    );
+                                                }
+                                                const job = jobs.find((j) =>
+                                                    j.enabled
+                                                    && j.payload.kind === "agentTurn"
+                                                    && j.payload.symbol === row.symbol
+                                                    && (j.payload.plugin_ids || []).some((p) => hit.pluginIds?.includes(p)));
+                                                const canFire = !!hit.pluginIds?.length || !!hit.skills?.length;
+                                                return (
+                                                    <td key={name} className="group/vb py-2.5 px-2 align-middle">
+                                                        <div className="relative flex max-w-full items-center">
+                                                            <VerdictBadge agent={hit} showAgent={false} />
                                                             {canFire && (
                                                                 <span className="absolute left-full top-1/2 z-10 ml-1 flex -translate-y-1/2 items-center gap-0.5 opacity-0 transition-opacity focus-within:opacity-100 group-hover/vb:opacity-100">
                                                                     <AgentActions
@@ -1024,28 +1379,16 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                                 </span>
                                                             )}
                                                         </div>
-                                                    );
-                                                })}
-                                                {row.agents.length > 3 && (
-                                                    <Link
-                                                        to={row.href} target="_blank" rel="noreferrer"
-                                                        title={row.agents.slice(3).map((a) => `${a.agent || "Knowledge"} — ${a.verdict || "run"}`).join("\n")}
-                                                        className="rounded-[6px] px-2 py-0.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)]"
-                                                    >
-                                                        +{row.agents.length - 3} more
-                                                    </Link>
-                                                )}
-                                                {!row.agents.length && (
-                                                    <span className="font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">—</span>
-                                                )}
-                                            </div>
-                                        </td>
+                                                    </td>
+                                                );
+                                            })}
                                     </tr>
                                 );
                             })}
                         </tbody>
                     </table>
                     </Tooltip.Provider>
+                    )}
                 </div>
             ) : null}
 
