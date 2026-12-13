@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.21.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.20.0...relativity-markets-v0.21.0) (2026-12-13)
+
+
+### Features
+
+* **run:** rerun with same settings, stock-led metadata, externalized prompts ([#262](https://github.com/relativityAI/relativity-markets/issues/262)) ([e8faa35](https://github.com/relativityAI/relativity-markets/commit/e8faa3558a8f05aca935a26e24464f095940db1d))
+
 ## [0.20.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.19.0...relativity-markets-v0.20.0) (2026-12-13)
 
 
