@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.20.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.19.0...relativity-markets-v0.20.0) (2026-12-13)
+
+
+### Features
+
+* **web:** home rework — radar watchlist, scheduled agents, market widgets ([#260](https://github.com/relativityAI/relativity-markets/issues/260)) ([5e19602](https://github.com/relativityAI/relativity-markets/commit/5e196024e73c775aae510c14821f0c4d1ee988dc))
+
 ## [0.19.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.18.0...relativity-markets-v0.19.0) (2026-12-13)
 
 
