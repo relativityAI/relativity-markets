@@ -560,8 +560,14 @@ describe("home watchlists", () => {
     expect(chart.querySelectorAll("[data-axis]")).toHaveLength(1);
     expect(chart.querySelector('[data-axis="Chartist Analyst"]')).toBeTruthy();
     const cell = chart.closest('[data-testid="watchlist-radar"]')!;
-    // The name sits under the mark, faded and ellipsised when it runs long.
-    expect(cell.textContent).toContain("Chartist Ana…");
+    // The whole name reads; only its right end dissolves when it runs long.
+    expect(cell.textContent).toContain("Chartist Analyst");
     expect(cell.textContent).not.toContain("Risk Agent");
+    const texts = chart.querySelectorAll('[data-axis="Chartist Analyst"] text');
+    const label = texts[texts.length - 1];
+    expect(label.getAttribute("text-anchor")).toBe("middle");
+    const stops = chart.querySelectorAll("stop");
+    expect(stops).toHaveLength(2);
+    expect(stops[0].getAttribute("stop-color")).toBe("#fff");
   });
 });

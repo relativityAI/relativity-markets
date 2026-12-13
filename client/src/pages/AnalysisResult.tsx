@@ -1,4 +1,4 @@
-import { useParams, Link } from "react-router-dom";
+import { useParams, useNavigate, Link } from "react-router-dom";
 import { useEffect, useState, useRef, useCallback, useMemo, type ReactNode } from "react";
 import {
     Box,
@@ -219,6 +219,10 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
         rows.push({ label, value: value ?? "—" });
     };
 
+    // The stock leads the record — the subject of the run, with its logo in
+    // the render — then the run's state, then the mechanics.
+    push("Stock", run?.symbol);
+
     // The run's state leads the record — the same badge the past-runs table
     // shows, so a run reads the same everywhere it appears.
     rows.push({ label: "Status", value: <StatusTag status={run?.status} /> });
@@ -238,7 +242,6 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
             ? <SkillLinks ids={skillIds} fallback={run?.agent_name} />
             : run?.agent_name,
     );
-    push("Stock", run?.symbol);
 
     return { rows };
 }
@@ -405,6 +408,7 @@ function AgentStatusPill({ analysis, onRetry }: { analysis: any; onRetry?: () =>
 
 export default function AnalysisResult() {
     const { id } = useParams();
+    const navigate = useNavigate();
     const reducedMotion = useReducedMotion();
     const [analysis, setAnalysis] = useState<any>(null);
     const [loading, setLoading] = useState(true);
@@ -502,6 +506,18 @@ export default function AnalysisResult() {
             reload();
         } catch (e: any) {
             toaster.create({ title: "Couldn't resume the run", description: e?.message, type: "error" });
+        }
+    };
+
+    /** Rerun with the same settings: the server starts a new run and returns
+     *  its id; jump to it so the new result replaces this one. */
+    const rerunRun = async () => {
+        try {
+            const res = await AnalysisService.rerunAnalysis(id!);
+            if (!res?.id) throw new Error("No run id returned");
+            navigate(`/runs/${encodeURIComponent(res.id)}`);
+        } catch (e: any) {
+            toaster.create({ title: "Couldn't rerun the analysis", description: e?.message, type: "error" });
         }
     };
 
@@ -639,7 +655,7 @@ export default function AnalysisResult() {
     // (a string, or {markdown, verdict}); legacy skill-era rows fall through.
     const fileReport = typeof analysis.report === "string" || typeof analysis.report?.markdown === "string";
     if (isRunning || analysis.report_document || fileReport || statusKey === "canceled" || statusKey === "cancelled") {
-        return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} />;
+        return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} onRerun={rerunRun} />;
     }
 
     const s = (analysis.status || "").toLowerCase();
@@ -1189,7 +1205,7 @@ function ResumeButton({ onResume }: { onResume: () => void | Promise<void> }) {
     );
 }
 
-function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void> }) {
+function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void>; onRerun?: () => void | Promise<void> }) {
     // The report is the agent's file: a markdown string, or {markdown, verdict}
     // once grading lands. Old typed-document rows no longer render.
     const reportMarkdown =
@@ -1284,10 +1300,21 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
     // well, above the feed.
     const plan = useMemo(() => planFromTrace((run.trace || []) as any[]), [run.trace]);
 
-    // Reasoning — collapsed until asked for. The header's spinner is the
-    // live hint while the run works; nothing expands itself.
-    const [reasoningOpen, setReasoningOpen] = useState(false);
+    // Reasoning — auto-open while the run works (the feed takes the report's
+    // place until the report exists), collapsed once it finishes.
+    const [reasoningOpen, setReasoningOpen] = useState(drafting);
+    useEffect(() => {
+        setReasoningOpen(drafting);
+    }, [drafting]);
     const brainHover = useIconHover();
+    // Rerun starts a new run with this run's settings; the parent navigates
+    // to it, so the busy state only needs to survive until that call returns.
+    const [rerunning, setRerunning] = useState(false);
+    const rerun = () => {
+        if (!onRerun || rerunning) return;
+        setRerunning(true);
+        void Promise.resolve(onRerun()).finally(() => setRerunning(false));
+    };
 
     // Run metadata — the run's record, one row each. Skill/Knowledge are
     // skipped: the identity chips above already name them.
@@ -1395,11 +1422,39 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                             figures and tables center within it. */}
                         <main className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">
                             {drafting ? (
-                                <Flex justify="center" align="center" minH="60vh">
-                                    <Text fontSize="13px" color="var(--ink-tertiary)">
-                                        The report shows here once the run completes.
-                                    </Text>
-                                </Flex>
+                                <Box className="min-w-0">
+                                    <Flex align="center" gap={2} mb={4} flexWrap="wrap">
+                                        <BrainIcon size={16} aria-hidden="true" />
+                                        <Text as="h2" fontFamily="var(--font-display)" fontSize="20px" fontWeight={400} color="var(--ink-primary)">
+                                            Reasoning
+                                        </Text>
+                                        <Spinner size="xs" color="var(--ink-tertiary)" aria-label="Run in progress" />
+                                        <Text fontSize="12px" color="var(--ink-tertiary)" ml="auto">
+                                            The report opens here once the run completes.
+                                        </Text>
+                                    </Flex>
+                                    {plan && plan.steps.length > 0 && (
+                                        <Box mb={4}>
+                                            <AgentPlan title="Plan" steps={plan.steps} activeIndex={plan.activeIndex} />
+                                        </Box>
+                                    )}
+                                    {hasTrace ? (
+                                        <AgentActivity
+                                            showIdentity={false}
+                                            events={run.trace || []}
+                                            model={run.model}
+                                            startedAt={run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined}
+                                            active={drafting}
+                                            maxHeight={640}
+                                        />
+                                    ) : (
+                                        <Flex justify="center" align="center" minH="40vh">
+                                            <Text fontSize="13px" color="var(--ink-tertiary)">
+                                                Waiting for the agent to start…
+                                            </Text>
+                                        </Flex>
+                                    )}
+                                </Box>
                             ) : (
                                 <div className="w-full pb-10">
                                     {(failed || canceled) && (
@@ -1457,14 +1512,14 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                             long feed). */}
                         <aside
                             data-testid="run-sidebar"
-                            className="min-w-0 pb-10 lg:min-h-0 lg:w-[340px] lg:flex-none lg:overflow-y-auto"
+                            className={`min-w-0 pb-10 lg:min-h-0 lg:flex-none lg:overflow-y-auto ${reasoningOpen ? "lg:w-[460px]" : "lg:w-[340px]"}`}
                         >
                             {/* Identity — the agent and its skills. The run's
                                 status leads the metadata card below. */}
                             <Flex align="center" gap={3} minW={0}>
                                 <AgentIcon name={agentName} icon={agentCard?.icon} size={72} />
                                 <Flex direction="column" minW={0} gap={1}>
-                                    <Text fontFamily="var(--font-display)" fontSize="18px" fontWeight={400} lineHeight="1.25" color="var(--ink-primary)" truncate>
+                                    <Text className="font-app-body" fontSize="18px" fontWeight={400} lineHeight="1.25" color="var(--ink-primary)" truncate>
                                         {agentName}
                                     </Text>
                                     {skillIds.length > 0 && <SkillChips ids={skillIds} />}
@@ -1476,9 +1531,23 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                 what it cost. The skill chips above already
                                 name the knowledge. */}
                             <Box mt={5} className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-4">
-                                <Text as="h2" fontSize="12px" letterSpacing="0.04em" color="var(--ink-tertiary)" mb={3}>
-                                    Run metadata
-                                </Text>
+                                <Flex align="center" justify="space-between" gap={2} mb={3}>
+                                    <Text as="h2" fontSize="12px" letterSpacing="0.04em" color="var(--ink-tertiary)">
+                                        Run metadata
+                                    </Text>
+                                    {onRerun && (
+                                        <button
+                                            type="button"
+                                            onClick={rerun}
+                                            disabled={rerunning || drafting}
+                                            title={drafting ? "Wait for this run to finish" : "Start a new run with the same settings"}
+                                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                                        >
+                                            <RotateCw size={12} aria-hidden="true" className={rerunning ? "animate-spin" : undefined} />
+                                            {rerunning ? "Rerunning…" : "Rerun"}
+                                        </button>
+                                    )}
+                                </Flex>
                                 {infoRows.length > 0 && (
                                     <Flex direction="column" gap={2}>
                                         {infoRows.map((r) => (
@@ -1493,16 +1562,19 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                                             {r.value}
                                                         </Flex>
                                                     ) : r.label === "Stock" && typeof r.value === "string" && r.value !== "—" ? (
-                                                        // The stock page affordance — the ticker links out.
-                                                        <Link
-                                                            to={stockHref}
-                                                            target="_blank"
-                                                            rel="noopener noreferrer"
-                                                            style={{ color: "var(--accent-primary)" }}
-                                                            className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                                                        >
-                                                            {r.value}
-                                                        </Link>
+                                                        // The stock page affordance — the logo leads, the ticker links out.
+                                                        <Flex align="center" gap={1.5} minW={0}>
+                                                            <TickerLogo symbol={r.value} size={14} />
+                                                            <Link
+                                                                to={stockHref}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                style={{ color: "var(--accent-primary)" }}
+                                                                className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                            >
+                                                                {r.value}
+                                                            </Link>
+                                                        </Flex>
                                                     ) : (
                                                         r.value
                                                     )}
@@ -1525,10 +1597,10 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                 )}
                             </Box>
 
-                            {/* Reasoning — the long-information well: the same
-                                card treatment, one shade darker, collapsed
-                                until asked for. The spinner is the live hint
-                                while the run works. */}
+                            {/* Reasoning — finished runs only; while the run is
+                                live the feed already owns the report column,
+                                so the sidebar stays out of the way. */}
+                            {!drafting && (
                             <Box mt={4} className="card-shadow rounded-[10px] bg-[var(--surface-sunken)] p-4">
                                 <Flex align="center" gap={1.5} minW={0}>
                                     <button
@@ -1584,6 +1656,7 @@ function HarnessRunView({ run, onRetry, onResume }: { run: any; tags?: string[];
                                     </Box>
                                 )}
                             </Box>
+                            )}
                         </aside>
 
                     </div>

@@ -21,16 +21,15 @@ describe("agent cards", () => {
     const card = AgentCardSchema.parse({ id: "x", name: "X" });
     expect(card.category).toBe("equity");
     expect(card.llm).toBe(DEFAULT_LLM);
-    expect(card.system_prompt).toBe("");
+    expect(card.instructions).toBe("");
     expect(card.skills).toEqual(["i-have-adhd", "uptrend-analyzer"]); // the default agent's skills
     // The default card names every tool the catalog knows.
     expect(card.tools).toContain("web_search");
     expect(card.tools).toContain("resolve_group");
-    expect(card.max_rpm).toBeNull();
-    expect(card.max_retry_limit).toBeNull();
+    expect(card.max_rpm).toBe(60); // default rate limit
+    expect(card.max_retry_limit).toBe(3); // default retries
     expect(card.allow_code_execution).toBe(true); // the default agent's value
     expect(card.permissions).toEqual([]);
-    expect(card.description).toBe(""); // identity input — not inherited
   });
 
   it("rejects an unknown category and a nameless card", () => {
@@ -38,7 +37,7 @@ describe("agent cards", () => {
     expect(AgentCardSchema.safeParse({ id: "x", name: "" }).success).toBe(false);
   });
 
-  it("the built-in default card is real and run-ready", () => {
+  it("the built-in default card is real and run-ready (legacy runs only)", () => {
     const card = defaultAgentCard();
     expect(card.id).toBe(DEFAULT_AGENT_ID);
     expect(card.name).toBe("Default");
@@ -49,7 +48,7 @@ describe("agent cards", () => {
     const inputs = cardToRunInputs(card);
     expect(inputs.model).toBeUndefined(); // "default_llm" → the run's key chain
     expect(inputs.skillIds).toEqual(["i-have-adhd", "uptrend-analyzer"]);
-    expect(inputs.maxRpm).toBeUndefined();
+    expect(inputs.maxRpm).toBe(60); // the default card's rate limit
   });
 
   it("a card's skills may be machine-local or from our list", () => {
@@ -79,23 +78,74 @@ describe("agent cards", () => {
     expect(inputs.tools).toEqual(["web_search"]);
   });
 
-  it("builtin recommended cards load read-only; Warren Buffett ships ready", () => {
-    const warren = builtinAgentCards().find((c) => c.id === "warren-buffett");
-    expect(warren).toBeDefined();
-    expect(warren!.name).toBe("Warren Buffett");
-    expect(warren!.skills).toEqual(["investment-team", "simple-english"]);
-    expect(warren!.icon).toBe("/agents/warren-buffett.jpg");
-    expect(warren!.llm).toBe(DEFAULT_LLM);
-    // Warren uses the shared AGENTS.md — no own system prompt by design.
-    expect(warren!.system_prompt ?? "").toBe("");
-    // Both skills resolve to shipped config plugins.
-    expect(pluginsForSkills(["investment-team", "simple-english"])).toEqual(
-      expect.arrayContaining(["ai-berkshire", "simple-english"]),
+  it("the ten investor built-in cards ship ready, equity by default", () => {
+    const expected: Record<string, { name: string; skills: string[] }> = {
+      "buffett-agent": {
+        name: "Buffett Agent",
+        skills: ["buffett", "investment-checklist", "stop-slop"],
+      },
+      "burry-agent": {
+        name: "Burry Agent",
+        skills: ["burry-asymmetric-contrarian", "stop-slop"],
+      },
+      "dalio-agent": {
+        name: "Dalio Agent",
+        skills: ["dalio-principles-allweather", "stop-slop"],
+      },
+      "druckenmiller-agent": {
+        name: "Druckenmiller Agent",
+        skills: ["druckenmiller", "stanley-druckenmiller-investment", "stop-slop"],
+      },
+      "graham-agent": {
+        name: "Graham Agent",
+        skills: ["graham-net-net", "stop-slop"],
+      },
+      "klarman-agent": {
+        name: "Klarman Agent",
+        skills: ["klarman-deep-value", "stop-slop"],
+      },
+      "lynch-agent": {
+        name: "Lynch Agent",
+        skills: ["lynch-growth", "us-undervalued-growth-screener", "stop-slop"],
+      },
+      "minervini-agent": {
+        name: "Minervini Agent",
+        skills: ["minervini-vcp", "sepa-strategy", "vcp-screener", "stop-slop"],
+      },
+      "munger-agent": {
+        name: "Munger Agent",
+        skills: ["munger", "stop-slop"],
+      },
+      "soros-agent": {
+        name: "Soros Agent",
+        skills: ["soros-reflexivity", "stop-slop"],
+      },
+    };
+    const cards = builtinAgentCards();
+    expect(cards.map((c) => c.id)).toEqual(Object.keys(expected));
+    for (const [id, want] of Object.entries(expected)) {
+      const card = cards.find((c) => c.id === id)!;
+      expect(card.name).toBe(want.name);
+      expect(card.category).toBe("equity"); // the default for every card
+      expect(card.skills).toEqual(want.skills);
+      expect(card.skills).toContain("stop-slop"); // every card writes clean prose
+      expect(card.icon).toMatch(/^https:\/\//); // face photo URL, not a monogram
+      expect(card.llm).toBe(DEFAULT_LLM);
+      expect(card.instructions ?? "").toBe(""); // AGENTS.md stays the base
+      expect(card.max_rpm).toBe(60);
+      expect(card.max_retry_limit).toBe(3);
+      expect(isBuiltinAgentId(id)).toBe(true);
+    }
+    // The old built-ins and the removed "default" card are not shipped.
+    expect(cards.some((c) => ["warren-buffett", "canslim-screener", "default"].includes(c.id))).toBe(false);
+  });
+
+  it("built-in skills that live in the repo resolve to their plugins", () => {
+    // The investorskills cards' own lenses come from the hub; the repo-shipped
+    // companions below must still resolve without a network sync.
+    expect(pluginsForSkills(["investment-checklist", "us-undervalued-growth-screener", "stanley-druckenmiller-investment", "vcp-screener", "sepa-strategy", "stop-slop"])).toEqual(
+      expect.arrayContaining(["ai-berkshire", "claude-trading-skills", "finance-skills", "stop-slop"]),
     );
-    // Read-only guards cover built-ins, not just the default.
-    expect(isBuiltinAgentId(DEFAULT_AGENT_ID)).toBe(true);
-    expect(isBuiltinAgentId("warren-buffett")).toBe(true);
-    expect(isBuiltinAgentId("made-up")).toBe(false);
   });
 
   it("categories are equity + macro", () => {

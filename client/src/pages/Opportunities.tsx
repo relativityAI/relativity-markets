@@ -73,7 +73,7 @@ const FEED: Opportunity[] = [
 
 /** One card: the image block, the words, then who said it and when. */
 function OpportunityCard({ item, agent }: { item: Opportunity; agent?: AgentCardSummary }) {
-    const agentName = agent?.name && agent.name !== "Default" ? agent.name : "Relativity agent";
+    const agentName = agent?.name || "Agent";
     return (
         <Link
             to={`/runs/${encodeURIComponent(item.id)}`}
@@ -128,7 +128,7 @@ export default function Opportunities() {
         return () => { alive = false; };
     }, []);
 
-    const writers = agents.filter((a) => a.name && a.name !== "Default");
+    const writers = agents.filter((a) => a.name);
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] pb-16 text-[var(--ink-primary)]">

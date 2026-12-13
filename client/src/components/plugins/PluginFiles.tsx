@@ -13,9 +13,10 @@ import { cn } from "@/lib/utils";
  *
  * Left: the plugin directory (plugin.json, skills dirs, scripts…) with
  * add/delete. Right: the selected file, rendered as markdown when it is one,
- * raw otherwise. Edits live in one in-memory map; Save merge-writes only the
- * changed paths (and `deleted`) — the API keeps the rest untouched.
- * Relativity plugins open read-only.
+ * raw otherwise. The tree loads as paths and each file's contents only when
+ * it's opened — a plugin can hold thousands of files. Edits live in one
+ * in-memory map; Save merge-writes only the changed paths (and `deleted`) —
+ * the API keeps the rest untouched. Relativity plugins open read-only.
  */
 export interface PluginFilesProps {
     pluginId: string;
@@ -35,8 +36,15 @@ function cleanPath(raw: string): string | null {
 }
 
 export default function PluginFiles({ pluginId, editable, initialPath }: PluginFilesProps) {
-    const [files, setFiles] = useState<SkillFiles | null>(null);
-    const [saved, setSaved] = useState("{}");
+    // The tree is paths; contents arrive one file at a time (a plugin can be
+    // thousands of files / tens of MB — never all of them at once).
+    const [paths, setPaths] = useState<string[] | null>(null);
+    /** Paths the server already holds — anything missing from `paths` is a delete. */
+    const [savedPaths, setSavedPaths] = useState<string[]>([]);
+    /** Loaded (and edited) contents, keyed by path. */
+    const [contents, setContents] = useState<SkillFiles>({});
+    /** Last persisted copy of each loaded path — the diff Save sends. */
+    const [saved, setSaved] = useState<SkillFiles>({});
     const [active, setActive] = useState("");
     const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
     const [saving, setSaving] = useState(false);
@@ -47,21 +55,21 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
     const [confirmDel, setConfirmDel] = useState<string | null>(null);
     const [issues, setIssues] = useState<Issue[]>([]);
 
+    // 1) the tree — paths only, no contents
     useEffect(() => {
         let cancelled = false;
-        PluginService.readFiles(pluginId)
-            .then(({ files: map }) => {
+        PluginService.readTree(pluginId)
+            .then(({ paths: list }) => {
                 if (cancelled) return;
-                const next = { ...map };
-                setFiles(next);
-                setSaved(JSON.stringify(next));
+                setPaths(list);
+                setSavedPaths(list);
                 // Requested file first (skill drill-in), else the manifest.
                 setActive(
-                    initialPath && next[initialPath] !== undefined
+                    initialPath && list.includes(initialPath)
                         ? initialPath
-                        : next["plugin.json"] !== undefined
+                        : list.includes("plugin.json")
                             ? "plugin.json"
-                            : Object.keys(next)[0] || "",
+                            : list[0] || "",
                 );
                 setLoadError(false);
             })
@@ -70,11 +78,39 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pluginId, initialPath]);
 
-    const tree = useMemo(() => buildTree(files || {}), [files]);
-    const content = files?.[active] ?? "";
+    // 2) the open file's contents, fetched when it's opened
+    useEffect(() => {
+        if (!active || active.endsWith("/") || !paths) return;
+        if (!paths.includes(active) || contents[active] !== undefined) return;
+        let cancelled = false;
+        PluginService.readFile(pluginId, active)
+            .then((text) => {
+                if (cancelled || text == null) return;
+                // A keystroke can land before this resolves; never clobber it.
+                setContents((prev) => (prev[active] !== undefined ? prev : { ...prev, [active]: text }));
+                setSaved((prev) => (prev[active] !== undefined ? prev : { ...prev, [active]: text }));
+            })
+            .catch(() => { /* the viewer falls back to an empty file */ });
+        return () => { cancelled = true; };
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [pluginId, active, paths]);
+
+    const tree = useMemo(
+        () => buildTree(Object.fromEntries((paths ?? []).map((p) => [p, ""]))),
+        [paths],
+    );
+    const content = contents[active] ?? "";
     const isFolder = active.endsWith("/");
     const canPreview = !isFolder && active.endsWith(".md");
-    const dirty = files !== null && JSON.stringify(files) !== saved;
+    const changed = useMemo(
+        () => Object.entries(contents).filter(([path, text]) => saved[path] !== text),
+        [contents, saved],
+    );
+    const removed = useMemo(
+        () => savedPaths.filter((path) => !(paths ?? []).includes(path)),
+        [savedPaths, paths],
+    );
+    const dirty = paths !== null && (changed.length > 0 || removed.length > 0);
 
     const toggleDir = (path: string) =>
         setCollapsed((prev) => {
@@ -100,53 +136,54 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
     };
 
     const commitAdd = () => {
-        if (!files) return;
+        if (!paths) return;
         const path = cleanPath(newPath);
         if (!path) {
             toaster.create({ title: "Invalid file path", description: "Use a relative path — no leading / or ..", type: "error" });
             return;
         }
-        if (files[path] !== undefined) {
+        if (paths.includes(path)) {
             toaster.create({ title: "Already exists", description: path, type: "error" });
             return;
         }
-        setFiles({ ...files, [path]: "" });
+        setPaths([...paths, path]);
+        setContents((prev) => ({ ...prev, [path]: "" }));
         setActive(path);
         setAdding(null);
         setNewPath("");
     };
 
     const remove = (node: TreeNode) => {
-        if (!files) return;
-        setFiles(deletePath(files, node.path));
+        if (!paths) return;
         const prefix = node.path.endsWith("/") ? node.path : node.path + "/";
+        const next = paths.filter((p) => p !== node.path && !p.startsWith(prefix));
+        setPaths(next);
+        setContents((prev) => deletePath(prev, node.path));
         if (active === node.path || active.startsWith(prefix)) {
-            setActive(files["plugin.json"] !== undefined ? "plugin.json" : "");
+            setActive(next.includes("plugin.json") ? "plugin.json" : next[0] || "");
         }
         setConfirmDel(null);
     };
 
     const save = async () => {
-        if (!files || saving) return;
+        if (!paths || saving) return;
         setSaving(true);
         setIssues([]);
         try {
-            // Only what actually changed — merge-write on the server.
-            const prev: SkillFiles = JSON.parse(saved);
-            const changed: SkillFiles = {};
-            for (const [path, content] of Object.entries(files)) {
-                if (prev[path] !== content) changed[path] = content;
-            }
-            const deleted = Object.keys(prev).filter((path) => files[path] === undefined);
-            if (!Object.keys(changed).length && !deleted.length) {
+            // Only what actually changed — merge-write on the server, which
+            // answers with just the paths it wrote.
+            const payload = Object.fromEntries(changed);
+            const deleted = removed;
+            if (!Object.keys(payload).length && !deleted.length) {
                 setSaving(false);
                 return;
             }
-            const res = await PluginService.writeFiles(pluginId, changed, deleted);
-            const next = { ...res.files };
-            setFiles(next);
-            setSaved(JSON.stringify(next));
-            if (next[active] === undefined) setActive("plugin.json");
+            const res = await PluginService.writeFiles(pluginId, payload, deleted);
+            const written = res.files;
+            setContents((prev) => ({ ...prev, ...written }));
+            setSaved((prev) => ({ ...prev, ...written }));
+            setSavedPaths(paths);
+            if (!paths.includes(active)) setActive(paths.includes("plugin.json") ? "plugin.json" : paths[0] || "");
         } catch (e: any) {
             const data = typeof e === "object" && e !== null && "response" in e
                 ? (e as { response?: { data?: { error?: string; issues?: Issue[] } } }).response?.data
@@ -239,7 +276,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
     if (loadError) {
         return <p className="py-8 text-[13px] text-console-negative">Couldn&apos;t load this plugin&apos;s files.</p>;
     }
-    if (files === null) {
+    if (paths === null) {
         return <p className="py-8 text-[13px] text-console-ink-3" role="status">Loading…</p>;
     }
 
@@ -350,7 +387,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                     ) : editable ? (
                         <textarea
                             value={content}
-                            onChange={(e) => setFiles((prev) => (prev ? { ...prev, [active]: e.target.value } : prev))}
+                            onChange={(e) => setContents((prev) => ({ ...prev, [active]: e.target.value }))}
                             spellCheck={false}
                             aria-label={`Editing ${active}`}
                             className="min-h-[420px] w-full resize-none bg-transparent px-4 py-3 font-app-mono text-[12.5px] leading-relaxed text-console-ink-2 focus:outline-none"

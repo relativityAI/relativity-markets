@@ -1,0 +1,34 @@
+{
+  "id": "graham-agent",
+  "name": "Graham Agent",
+  "category": "equity",
+  "icon": "https://upload.wikimedia.org/wikipedia/commons/2/2a/Benjamin_Graham_%281894-1976%29_portrait_on_23_March_1950.jpg",
+  "skills": [
+    "graham-net-net",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

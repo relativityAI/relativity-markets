@@ -23,12 +23,13 @@
  * normalized before it reaches data/plugins, and reads reject traversal.
  */
 
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, cpSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, readSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import {
+  HUB_PLUGINS_DIR,
   MY_SKILLS_PLUGIN_ID,
   PLUGIN_MIRROR_ROOT,
   RELATIVITY_PLUGINS_DIR,
@@ -47,6 +48,7 @@ import {
   listRunsMissingPlugins,
   setRunPluginIds,
   upsertPluginRow,
+  type PluginOrigin,
   type PluginRow,
 } from "../db/repo.js";
 import { listAgents } from "./store.js";
@@ -72,12 +74,17 @@ export function pluginDir(id: string): string | null {
   if (isDir(custom)) return custom;
   const relativity = join(RELATIVITY_PLUGINS_DIR, id);
   if (isDir(relativity)) return relativity;
+  // Hub last: pre-cutover the vendored clone wins an id collision, the hub
+  // still supplies the four sources that have no vendored copy.
+  const hub = join(HUB_PLUGINS_DIR, id);
+  if (isDir(hub)) return hub;
   return null;
 }
 
-export function pluginOrigin(id: string): "relativity" | "custom" | null {
+export function pluginOrigin(id: string): PluginOrigin | null {
   if (isDir(join(customPluginsDir(), id))) return "custom";
   if (isDir(join(RELATIVITY_PLUGINS_DIR, id))) return "relativity";
+  if (isDir(join(HUB_PLUGINS_DIR, id))) return "hub";
   return null;
 }
 
@@ -148,7 +155,7 @@ function humanize(id: string): string {
 function metaFromDisk(
   id: string,
   dir: string,
-  origin: "relativity" | "custom",
+  origin: PluginOrigin,
 ): Partial<PluginRow> & { agent_category?: string | null } {
   const m = readManifest(dir) ?? {};
   const base: Partial<PluginRow> & { agent_category?: string | null } = {
@@ -181,7 +188,7 @@ export interface PluginRecord extends PluginRow {
   agent_category?: string | null;
 }
 
-function recordFor(id: string, dir: string, origin: "relativity" | "custom", row: PluginRow | null, skillCount: number): PluginRecord {
+function recordFor(id: string, dir: string, origin: PluginOrigin, row: PluginRow | null, skillCount: number): PluginRecord {
   const disk = metaFromDisk(id, dir, origin);
   const merged: PluginRow = {
     id,
@@ -210,7 +217,7 @@ function recordFor(id: string, dir: string, origin: "relativity" | "custom", row
   return { ...merged, dir, skill_count: skillCount, agent_category: disk.agent_category };
 }
 
-function scanRoot(root: string, origin: "relativity" | "custom"): { id: string; dir: string }[] {
+function scanRoot(root: string, origin: PluginOrigin): { id: string; dir: string }[] {
   let entries: string[];
   try {
     entries = readdirSync(root).sort();
@@ -232,11 +239,17 @@ export function listPlugins(): PluginRecord[] {
   const rows = new Map<string, PluginRow>();
   for (const r of listPluginRowsSync()) rows.set(r.id, r);
   const out: PluginRecord[] = [];
+  const seen = new Set<string>();
   for (const [root, origin] of [
     [RELATIVITY_PLUGINS_DIR, "relativity"],
     [customPluginsDir(), "custom"],
+    [HUB_PLUGINS_DIR, "hub"],
   ] as const) {
     for (const d of scanRoot(root, origin)) {
+      // Id collision across roots (hub mirrors three vendored source ids
+      // pre-cutover): first root wins, matching pluginDir's resolution order.
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
       // Skill count from the mirror — the clone's own layout varies upstream.
       out.push(recordFor(d.id, d.dir, origin, rows.get(d.id) ?? null, pluginSkillIds(d.id).length));
     }
@@ -253,7 +266,8 @@ export function pluginSkills(id: string): HarnessSkill[] {
   const dir = pluginSkillsDir(id);
   if (!dir) return [];
   const origin = pluginOrigin(id) ?? "custom";
-  const source = origin === "relativity" ? "builtin" : "custom";
+  // Hub skills are curated + read-only like built-ins; only user imports are "custom".
+  const source = origin === "custom" ? "custom" : "builtin";
   const out: HarnessSkill[] = [];
   for (const slug of skillSubdirs(dir)) {
     try {
@@ -325,9 +339,9 @@ export function selectRunSkills(pluginIds: string[], requested?: string[] | null
 }
 
 /**
- * Copy the selected plugin's tools/ into a run workspace — skills shell out to
- * `python3 tools/*.py` relative to the workspace cwd. Skips when the workspace
- * already has one (hydrated content wins).
+ * Copy the selected plugin's runtime files into a run workspace — skills shell
+ * out to `python3 tools/*.py` (and read fixtures/trees) relative to the
+ * workspace cwd. Skips a path the workspace already has (hydrated content wins).
  * ponytail: first plugin wins a `tools/` name clash; namespace per plugin if
  * a second shipped plugin ever ships its own tools/.
  */
@@ -336,11 +350,35 @@ export function stagePluginTools(workspaceDir: string, pluginIds: string[]): voi
   for (const id of pluginIds) {
     const dir = pluginDir(id);
     if (!dir) continue;
+    if (pluginOrigin(id) === "hub") {
+      // Hub plugin dirs hold only skills/ + declared closures — stage every
+      // closure at its upstream-relative path (tools/, tests/fixtures/…,
+      // opencli-plugins/…) so the skill's own relative references resolve.
+      stageHubClosures(dir, workspaceDir);
+      continue;
+    }
     const tools = join(dir, "tools");
     if (isDir(tools)) {
       cpSync(tools, join(workspaceDir, "tools"), { recursive: true });
       return;
     }
+  }
+}
+
+/** Stage a hub plugin's non-skill top-level entries beside the workspace root. */
+function stageHubClosures(dir: string, workspaceDir: string): void {
+  let entries: string[];
+  try {
+    entries = readdirSync(dir);
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry === "skills" || entry === "plugin.json") continue;
+    const src = join(dir, entry);
+    const dest = join(workspaceDir, entry);
+    if (existsSync(dest) || !isDir(src)) continue;
+    cpSync(src, dest, { recursive: true });
   }
 }
 
@@ -427,8 +465,64 @@ export function deletePlugin(id: string): boolean {
 const SKIP_DIRS = new Set(["node_modules", ".git", "__pycache__", ".venv"]);
 const MAX_READ_BYTES = 512 * 1024;
 
-/** Whole plugin as a flat path → content map (text files only, traversal-safe). */
-export function readPluginFiles(id: string): { files: Record<string, string>; skipped: string[] } {
+/** First `n` bytes of a file, or null when it can't be opened. */
+function readHead(p: string, n: number): Buffer | null {
+  let fd: number | null = null;
+  try {
+    fd = openSync(p, "r");
+    const buf = Buffer.alloc(Math.min(n, statSync(p).size));
+    const read = readSync(fd, buf, 0, buf.length, 0);
+    return buf.subarray(0, read);
+  } catch {
+    return null;
+  } finally {
+    if (fd != null) try { closeSync(fd); } catch { /* already closed */ }
+  }
+}
+
+/** One plugin file by path — the cheap door: no directory walk, no mirror
+ *  scan. Same rules as the full map (traversal-safe, size- and binary-capped)
+ *  and the same canonical overlay, so `skills/<id>/SKILL.md` resolves to the
+ *  mirror when the upstream layout nests it elsewhere. */
+export function readPluginFile(id: string, relPath: string): string | null {
+  const dir = pluginDir(id);
+  if (!dir || !relPath || relPath.startsWith("/") || relPath.includes("\\")) return null;
+  const segments = relPath.split("/");
+  if (segments.some((s) => !s || s === "." || s === "..")) return null;
+  const read = (p: string): string | null => {
+    try {
+      const st = statSync(p);
+      if (!st.isFile() || st.size > MAX_READ_BYTES) return null;
+      const buf = readFileSync(p);
+      if (buf.subarray(0, 1024).includes(0)) return null; // binary
+      return buf.toString("utf8");
+    } catch {
+      return null;
+    }
+  };
+  const direct = read(join(dir, relPath));
+  if (direct !== null) return direct;
+  const canonical = /^skills\/([^/]+)\/SKILL\.md$/.exec(relPath);
+  if (canonical) {
+    try {
+      const mirror = pluginSkillsDir(id);
+      if (mirror) return read(join(mirror, canonical[1], "SKILL.md"));
+    } catch {
+      /* no mirror — fall through */
+    }
+  }
+  return null;
+}
+
+export interface ReadPluginFilesOptions {
+  /** Walk for paths only: each file's head is checked for the binary marker,
+   *  but contents are never read. The tree view needs keys, not megabytes. */
+  pathsOnly?: boolean;
+}
+
+/** Whole plugin as a flat path → content map (text files only, traversal-safe).
+ *  `pathsOnly` returns the same keys with empty strings — ~10x less I/O. */
+export function readPluginFiles(id: string, opts: ReadPluginFilesOptions = {}): { files: Record<string, string>; skipped: string[] } {
   const dir = pluginDir(id);
   const files: Record<string, string> = {};
   const skipped: string[] = [];
@@ -448,7 +542,12 @@ export function readPluginFiles(id: string): { files: Record<string, string>; sk
         const st = statSync(p);
         if (st.isDirectory()) walk(p, relPath);
         else if (st.size > MAX_READ_BYTES) skipped.push(relPath);
-        else {
+        else if (opts.pathsOnly) {
+          // Head only: a null byte in the first kilobyte marks it binary.
+          const head = readHead(p, 1024);
+          if (head && head.includes(0)) skipped.push(relPath);
+          else if (head) files[relPath] = "";
+        } else {
           const buf = readFileSync(p);
           // Null byte in the head → binary; show it as skipped, not garbage.
           if (buf.subarray(0, 1024).includes(0)) skipped.push(relPath);
@@ -460,6 +559,52 @@ export function readPluginFiles(id: string): { files: Record<string, string>; sk
     }
   };
   walk(dir, "");
+  // Canonical skill keys — the UI addresses skills/<skillId>/SKILL.md (the
+  // mirror's normalized form), but upstream layouts vary: ai-berkshire ships
+  // loose skills/<id>.md + codex-skills/<id>/, finance-skills nests under
+  // plugins/<cat>/skills/. Overlay the mirror's tree when the raw walk lacks
+  // the canonical key; raw always wins so custom editors see disk truth.
+  try {
+    const mirrorSkills = pluginSkillsDir(id); // builds on first access
+    if (mirrorSkills) {
+      for (const slug of skillSubdirs(mirrorSkills)) {
+        if (files[`skills/${slug}/SKILL.md`] != null) continue; // raw already canonical
+        const walkMirror = (m: string, rel: string): void => {
+          let entries: string[];
+          try {
+            entries = readdirSync(m).sort();
+          } catch {
+            return;
+          }
+          for (const entry of entries) {
+            if (SKIP_DIRS.has(entry)) continue;
+            const p = join(m, entry);
+            const relPath = `${rel}/${entry}`;
+            if (files[relPath] != null) continue;
+            try {
+              const st = statSync(p);
+              if (st.isDirectory()) walkMirror(p, relPath);
+              else if (st.size > MAX_READ_BYTES) skipped.push(relPath);
+              else if (opts.pathsOnly) {
+                const head = readHead(p, 1024);
+                if (head && head.includes(0)) skipped.push(relPath);
+                else if (head) files[relPath] = "";
+              } else {
+                const buf = readFileSync(p);
+                if (buf.subarray(0, 1024).includes(0)) skipped.push(relPath);
+                else files[relPath] = buf.toString("utf8");
+              }
+            } catch {
+              skipped.push(relPath);
+            }
+          }
+        };
+        walkMirror(join(mirrorSkills, slug), `skills/${slug}`);
+      }
+    }
+  } catch {
+    // no mirror — the raw tree is all there is
+  }
   return { files, skipped };
 }
 

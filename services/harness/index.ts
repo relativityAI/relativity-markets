@@ -83,13 +83,18 @@ export {
   slugifySkillName,
   SPEC_NAME_RE,
   RELATIVITY_PLUGINS_DIR,
+  HUB_PLUGINS_DIR,
   MY_SKILLS_PLUGIN_ID,
   customPluginsDir,
+  invalidateBuiltinCache,
   type HarnessSkill,
   type CustomSkillRecord,
   type SkillFiles,
 } from "./skills.js";
 export { listRepoSkills, fetchSkillMarkdown, listSkillRepos, resolveSkillPath } from "./skill-repos.js";
+
+// ── Hub (relativity-hub boot sync — cache-first, see harness/hub.ts) ─────────
+export { syncHub, readHubState, type HubState } from "./hub.js";
 
 // ── Plugins (directories on disk + metadata rows) ───────────────────────────
 export {
@@ -108,6 +113,7 @@ export {
   updatePluginMeta,
   deletePlugin,
   readPluginFiles,
+  readPluginFile,
   writePluginFiles,
   normalizePluginFiles,
   importPluginFromDir,

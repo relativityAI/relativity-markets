@@ -108,6 +108,14 @@ db.sqlite3-journal
 # the directory ships (with .gitkeep) so docker bind-mounts are user-owned.
 services/data/*
 !services/data/.gitkeep
+# A stray *.db at the repo root is always a mistake (an unquoted shell glob
+# once created a literal 0-byte file named `*.db`); the real databases live
+# under services/data/ and are covered above.
+*.db
+*.db-wal
+*.db-shm
+# Scratch pages dropped in public/ would ship as static assets.
+client/public/__probe.html
 
 # Flask stuff:
 instance/

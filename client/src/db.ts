@@ -184,7 +184,7 @@ export interface PluginSummary {
     name: string;
     display_name: string;
     description: string;
-    origin: "relativity" | "custom";
+    origin: "relativity" | "custom" | "hub";
     verified: 0 | 1;
     listed_date: string | null;
     version: string | null;
@@ -211,6 +211,14 @@ export interface PluginDetail extends PluginSummary {
 }
 
 /** The library table: one row per skill with its owning plugin denormalized. */
+/** Hub sync status (GET /hub) — cache age + last failure for the badge. */
+export interface HubState {
+    generatedAt: string | null;
+    syncedAt: string | null;
+    skills: number;
+    error: string | null;
+}
+
 export interface PluginSkillRow {
     id: string;
     name: string;
@@ -266,6 +274,12 @@ export const PluginService = {
         return response.data;
     },
 
+    /** Hub sync status — staleness badge only; skills always serve from cache. */
+    async hub(): Promise<HubState> {
+        const response = await axios.get(`${API_BASE}/hub`);
+        return response.data;
+    },
+
     async read(id: string): Promise<PluginDetail> {
         const response = await axios.get(`${API_BASE}/plugins/${encodeURIComponent(id)}`);
         return response.data;
@@ -282,12 +296,28 @@ export const PluginService = {
         return response.data;
     },
 
-    async readFiles(id: string): Promise<{ files: Record<string, string>; skipped: string[] }> {
-        const response = await axios.get(`${API_BASE}/plugins/${encodeURIComponent(id)}/files`);
+    /** Paths only — the file tree. Contents load one at a time via readFile:
+     *  a big plugin is thousands of files, and shipping them all made the
+     *  knowledge page wait on tens of megabytes before drawing anything. */
+    async readTree(id: string): Promise<{ paths: string[]; skipped: string[] }> {
+        const response = await axios.get(`${API_BASE}/plugins/${encodeURIComponent(id)}/files`, { params: { tree: 1 } });
         return response.data;
     },
 
-    /** Merge-write files into a custom plugin; `deleted` removes paths. */
+    /** One file's content; null when the path no longer exists. */
+    async readFile(id: string, path: string): Promise<string | null> {
+        try {
+            const response = await axios.get(`${API_BASE}/plugins/${encodeURIComponent(id)}/files`, { params: { path } });
+            const files = response.data?.files as Record<string, string> | undefined;
+            return files?.[path] ?? null;
+        } catch (e) {
+            if (axios.isAxiosError(e) && e.response?.status === 404) return null;
+            throw e;
+        }
+    },
+
+    /** Merge-write files into a custom plugin; `deleted` removes paths.
+     *  Resolves with just the paths that were written. */
     async writeFiles(id: string, files: Record<string, string>, deleted: string[] = []): Promise<{ files: Record<string, string>; skipped: string[] }> {
         const response = await axios.put(`${API_BASE}/plugins/${encodeURIComponent(id)}/files`, { files, deleted });
         return response.data;
@@ -444,27 +474,62 @@ function notifyCronJobsChanged() {
 export interface AgentCardSummary {
     id: string;
     name: string;
-    description: string;
     category: string;
     icon: string;
     skills: string[];
     llm: string;
-    system_prompt: string;
+    instructions: string;
     tools: string[];
     max_rpm: number | null;
     max_retry_limit: number | null;
     subagents: Record<string, unknown>[];
-    memory: string[];
     allow_code_execution: boolean;
     permissions: Record<string, unknown>[];
     todo_list: boolean;
     built_in: boolean;
 }
 
+/** One verdict point on an agent's per-stock timeline. */
+export interface AgentInsightPoint {
+    date: string;
+    verdict: string;
+}
+
+/** Price move from the close at the latest verdict to the latest close. */
+export interface AgentInsightPrice {
+    at: number;
+    current: number;
+    change_pct: number;
+    from_date: string;
+    to_date: string;
+}
+
+/** One stock's insight row: latest verdict + the history behind its plot. */
+export interface AgentInsightStock {
+    symbol: string;
+    share_name: string;
+    source: string | null;
+    last_verdict: string | null;
+    last_verdict_date: string | null;
+    history: AgentInsightPoint[];
+    price: AgentInsightPrice | null;
+}
+
+export interface AgentInsights {
+    stocks_analyzed: number;
+    stocks: AgentInsightStock[];
+}
+
 export const AgentService = {
     /** Built-ins first (default, then recommended), then the user's saved agents. */
     async list(): Promise<AgentCardSummary[]> {
         const response = await axios.get(`${API_BASE}/agents`);
+        return response.data;
+    },
+
+    /** Per-stock verdict history + price move since the latest verdict. */
+    async insights(id: string): Promise<AgentInsights> {
+        const response = await axios.get(`${API_BASE}/agents/${encodeURIComponent(id)}/insights`);
         return response.data;
     },
 
@@ -506,6 +571,13 @@ export const AnalysisService = {
      *  "write the report now" round; evidence already gathered is kept. */
     async resumeAnalysis(id: string): Promise<{ ok: boolean }> {
         const response = await axios.post(`${API_BASE}/analysis/${encodeURIComponent(id)}/resume`);
+        return response.data;
+    },
+
+    /** Start a fresh run with the same settings — the result page's Rerun.
+     *  Resolves with the new run's id so the caller can navigate to it. */
+    async rerunAnalysis(id: string): Promise<{ id: string; status: string }> {
+        const response = await axios.post(`${API_BASE}/analysis/${encodeURIComponent(id)}/rerun`);
         return response.data;
     },
 
@@ -791,7 +863,7 @@ export const SettingsService = {
 
     /** The web-search provider registry: every backend it knows, which have a
      *  credential, and whether a search would actually run right now. Read by
-     *  the Settings → Web Search drawer and the navbar's source row. Goes
+     *  the Settings → Web Search drawer and the navbar's setup tag. Goes
      *  through axios so the auth interceptor attaches the token. */
     async getWebProviders(): Promise<WebSearchProviders> {
         const response = await axios.get(`${API_BASE}/web/providers`);

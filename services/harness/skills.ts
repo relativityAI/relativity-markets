@@ -78,6 +78,12 @@ export interface SkillParseResult {
 export const RELATIVITY_PLUGINS_DIR = join(process.cwd(), "harness", "plugins");
 export const MY_SKILLS_PLUGIN_ID = "my-skills";
 
+/** Hub cache root — the relativity-hub tarball extracted here by harness/hub.ts
+ *  at boot (data/hub-cache/<sourceId>/skills/<skillId>/, one dir per upstream
+ *  source, closures like tools/ beside skills/ so run staging finds them).
+ *  Read-only: hub content is overwritten by each sync, never edited in place. */
+export const HUB_PLUGINS_DIR = join(process.cwd(), "data", "hub-cache");
+
 /** Custom plugin root — resolved at call time so cwd-isolated tests stay isolated. */
 export function customPluginsDir(): string {
   return join(process.cwd(), "data", "plugins");
@@ -460,6 +466,11 @@ export function loadBuiltinSkills(): HarnessSkill[] {
   }
   builtinCache = out;
   return out;
+}
+
+/** Drop the built-in skill cache — hub sync rebuilds mirrors after a swap. */
+export function invalidateBuiltinCache(): void {
+  builtinCache = null;
 }
 
 export function getBuiltinSkill(id: string): HarnessSkill | null {

@@ -107,7 +107,7 @@ export default function ScheduledAgents() {
         if (job.payload.kind !== "agentTurn") return undefined;
         // Bound outside the callbacks: the union only narrows here.
         const id = job.payload.agent_id;
-        return agents.find((a) => a.id === id) ?? agents.find((a) => a.id === "default");
+        return agents.find((a) => a.id === id) ?? agents[0];
     };
 
     const sorted = useMemo(() => {
@@ -303,12 +303,12 @@ export default function ScheduledAgents() {
                                         title={job.state?.lastError || `${outcome} · ${scheduleLabel(job.schedule)}`}
                                         className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                                     />
-                                    <AgentIcon name={agent?.name || name || "Default"} icon={agent?.icon} size={40} />
+                                    <AgentIcon name={agent?.name || name || "Agent"} icon={agent?.icon} size={40} />
 
                                     <span className="flex min-w-0 flex-1 flex-col gap-1">
                                         <span className="flex min-w-0 items-baseline gap-2">
                                             <span className="truncate font-app-body text-[14.5px] text-[var(--ink-primary)]">
-                                                {agent?.name || name || "Relativity agent"}
+                                                {agent?.name || name || "Agent"}
                                             </span>
                                             {symbol && (
                                                 <span className="shrink-0 font-app-body text-[12px] text-[var(--ink-tertiary)]">

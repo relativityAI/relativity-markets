@@ -2,20 +2,22 @@
  * Stock — /stock/:symbol — the ticker's page.
  *
  * Two columns: the agent runs for this stock on the left (one card per
- * skill, the rail the reference calls Agent's Consensus), the TradingView
- * block on the right (symbol overview over fundamental data). Under both,
- * the Peers card — the group this stock sits in, toggled across taxonomy
- * levels, every constituent one single-ticker tile.
+ * agent — its icon, name and verdict, the rail the reference calls Agent's
+ * Consensus), the TradingView block on the right (symbol overview over
+ * fundamental data). Under both, the Peers card — the group this stock sits
+ * in, toggled across taxonomy levels, every constituent one single-ticker
+ * tile.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, CalendarClock, Loader2, Play, RotateCw } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { AnalysisService } from "@/db";
+import { AnalysisService, AgentService, type AgentCardSummary } from "@/db";
 import { toaster } from "@/compat/ui";
 import { useColorMode } from "@/components/ui/color-mode";
 import { verdictInk, badgeIcons } from "@/lib/analysisFormat";
-import { SkillLinks, skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
+import { skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
+import AgentIcon from "@/components/shared/AgentIcon";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 import PeersCard from "@/components/PeersCard";
@@ -73,6 +75,17 @@ export default function Stock() {
     const [runs, setRuns] = useState<{ key: string; rows: any[] } | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
 
+    // Agent cards — the row's icon + name ride on these; a run with no card
+    // keeps its plugin chip and skill label instead.
+    const [agentCards, setAgentCards] = useState<AgentCardSummary[]>([]);
+    useEffect(() => {
+        let alive = true;
+        AgentService.list()
+            .then((all) => { if (alive) setAgentCards(Array.isArray(all) ? all : []); })
+            .catch(() => { /* rows fall back to plugin/skill identity */ });
+        return () => { alive = false; };
+    }, []);
+
     // Only saved runs in the analysis DB are shown here — nothing is seeded.
     useEffect(() => {
         let alive = true;
@@ -85,15 +98,26 @@ export default function Stock() {
 
     // Latest real run per agent for this ticker, newest first.
     const skillIdx = useSkillIndex();
+    /** The card a run rides: agent_id first, then the stored agent name. */
+    const cardFor = (r: any): AgentCardSummary | undefined =>
+        (r?.agent_id && agentCards.find((a) => a.id === r.agent_id)) ||
+        (r?.agent_name && agentCards.find((a) => a.name === r.agent_name)) ||
+        undefined;
+    /** What the row calls it: the agent card's name, else the skills, else the
+     *  legacy agent label — one identity per row, whatever the run carries. */
+    const nameFor = (r: any): string => {
+        const ids = runSkillIds(r);
+        return cardFor(r)?.name
+            || skillLabel(ids, skillIdx, r.agent_name || r.agent || "Knowledge");
+    };
     const agentRuns = (runs?.key === `${symbol}|${source}` ? runs.rows : [])
         .filter((r) => r.symbol === symbol
             && (!source || !r.source || String(r.source).toUpperCase() === source.toUpperCase()))
         .sort((a, b) => +new Date(b.created_at) - +new Date(a.created_at));
     const seenAgents = new Set<string>();
     const visibleRuns = agentRuns.filter((r) => {
-        // One card per skill (fallback: the legacy agent label).
-        const ids = runSkillIds(r);
-        const name = skillLabel(ids, skillIdx, r.agent_name || r.agent || "Knowledge");
+        // One card per agent (fallback: the legacy agent label).
+        const name = nameFor(r);
         if (seenAgents.has(name)) return false;
         seenAgents.add(name);
         return true;
@@ -134,10 +158,9 @@ export default function Stock() {
     // "only available on TradingView" ghost) — BSE mirrors the same companies.
     // Ceiling: NSE-only listings get no chart; flip to NSE if TV opens rights.
     const chartSym = src === "NSE" ? `BSE:${symbol}` : detailSym;
-    // The chart paints its own card bg (a navy that shows against the dark
-    // canvas); point it at our canvas token so it matches in both themes —
-    // same trick the widget docs use (their dark default is #0f0f0f, their
-    // page's own color). Re-read on a theme flip: the widget re-injects with
+    // Both embeds paint their own panel; point it at our canvas token so it
+    // matches in both themes (docs trick: their dark default is #0f0f0f, our
+    // page's own color). Re-read on a theme flip — the widget re-injects with
     // this config, so a stale value would leave the panel on the old ground.
     const { colorMode } = useColorMode();
     const canvas = useMemo(
@@ -170,10 +193,8 @@ export default function Stock() {
                                 // default in this widget.
                                 valuesTracking: "1",
                                 // Widget panel = our canvas color in both
-                                // themes (docs trick: their dark default is
-                                // #0f0f0f, their page's own color). NOT
-                                // isTransparent — that flag makes this widget
-                                // render light-on-dark broken.
+                                // themes; TvWidget covers TV's own 1px frame
+                                // with the same color, so no card edge shows.
                                 backgroundColor: canvas || undefined,
                                 // Range buttons: 1D 1W 1M 3M 6M 1Y 5Y All.
                                 // Daily pipes so EOD-only symbols (BSE) get
@@ -184,10 +205,11 @@ export default function Stock() {
                             className="h-[400px]"
                         />
                         {/* Fundamentals: TV's Financials panel — valuation,
-                            price history, the numbers behind the chart. */}
+                            price history, the numbers behind the chart. Panel
+                            color matches the chart's (canvas token). */}
                         <TvWidget
                             src={EMBED("financials")}
-                            config={{ symbol: detailSym, isTransparent: false, colorTheme: colorMode === "dark" ? "dark" : "light" }}
+                            config={{ symbol: detailSym, backgroundColor: canvas || undefined }}
                             className="h-[480px]"
                         />
                     </div>
@@ -248,7 +270,8 @@ export default function Stock() {
                                 </p>
                             ) : visibleRuns.map((r) => {
                                 const ids = runSkillIds(r);
-                                const agent = skillLabel(ids, skillIdx, r.agent_name || r.agent || "Knowledge");
+                                const card = cardFor(r);
+                                const agent = nameFor(r);
                                 const verdict = r.verdict || r.status || "Run";
                                 const runId = r.id || r.analysis_id;
                                 const glyphs = badgeIcons(verdict);
@@ -264,34 +287,38 @@ export default function Stock() {
                                         key={runId || agent}
                                         to={runId ? `/runs/${runId}` : "/runs"}
                                         data-solid=""
-                                        className={`flex items-center gap-3 rounded-[8px] px-2 py-2 transition-colors ${HOVER_FILL} focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]`}
+                                        className={`group flex items-center gap-3 rounded-[8px] px-2 py-2 transition-colors ${HOVER_FILL} focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]`}
                                     >
-                                        <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={40} />
+                                        {/* The agent's own mark — the card's
+                                            icon, or the plugin chip when the
+                                            run predates agent cards. */}
+                                        {card ? (
+                                            <AgentIcon name={card.name} icon={card.icon} size={38} className="shrink-0" />
+                                        ) : (
+                                            <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={38} />
+                                        )}
                                         <span className="min-w-0 flex-1">
-                                            <span className="block truncate font-[family-name:var(--font-display)] text-[19px] leading-tight font-normal text-[var(--ink-primary)]">
-                                                <SkillLinks ids={ids} fallback={agent} />
+                                            <span className="block truncate font-[family-name:var(--font-body)] text-[15px] leading-snug font-normal text-[var(--ink-primary)]">
+                                                {agent}
                                             </span>
-                                            {/* Meta line: when it ran, then the
-                                                verdict as a tinted word with
-                                                the badge's glyphs — the runs
-                                                table's treatment, one line. */}
-                                            <span className="mt-1 flex min-w-0 items-center gap-1.5 font-[family-name:var(--font-body)] text-[12px] font-normal">
-                                                <span className="shrink-0 text-[var(--ink-tertiary)]">{timeAgo(r.created_at)}</span>
-                                                <span aria-hidden="true" className="text-[var(--ink-tertiary)]">·</span>
-                                                <span
-                                                    role="img"
-                                                    aria-label={`Verdict: ${verdict}`}
-                                                    className="flex min-w-0 items-center gap-1"
-                                                    style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
-                                                >
-                                                    {glyphs.map((Glyph, i) => <Glyph key={i} size={12} aria-hidden className="shrink-0" />)}
-                                                    <span className="truncate">{verdict}</span>
-                                                </span>
+                                            <span className="mt-0.5 block truncate font-[family-name:var(--font-body)] text-[12px] font-normal text-[var(--ink-tertiary)]">
+                                                {timeAgo(r.created_at)}
                                             </span>
                                         </span>
+                                        {/* Verdict — the row's read, set larger
+                                            and pushed to the right edge. */}
+                                        <span
+                                            role="img"
+                                            aria-label={`Verdict: ${verdict}`}
+                                            className="flex max-w-[40%] shrink-0 items-center gap-1.5 text-[16px] font-medium"
+                                            style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
+                                        >
+                                            {glyphs.map((Glyph, i) => <Glyph key={i} size={16} aria-hidden className="shrink-0" />)}
+                                            <span className="truncate">{verdict}</span>
+                                        </span>
                                         {/* Nested button: the card is the link
-                                            (cancel its navigation), same trick
-                                            SkillLinks uses for its anchors. */}
+                                            (cancel its navigation) — same trick
+                                            the skill links use for anchors. */}
                                         {pluginIds.length > 0 && (
                                             <IconTip
                                                 label="Run again"
@@ -307,9 +334,15 @@ export default function Stock() {
                                                         }}
                                                         className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
                                                     >
-                                                        {busy
-                                                            ? <Loader2 size={15} className="animate-spin" aria-hidden />
-                                                            : <RotateCw size={15} aria-hidden />}
+                                                        {busy ? (
+                                                            <Loader2 size={16} className="animate-spin" aria-hidden />
+                                                        ) : (
+                                                            <RotateCw
+                                                                size={16}
+                                                                aria-hidden
+                                                                className="transition-transform duration-500 ease-out group-hover:rotate-180"
+                                                            />
+                                                        )}
                                                     </button>
                                                 }
                                             />

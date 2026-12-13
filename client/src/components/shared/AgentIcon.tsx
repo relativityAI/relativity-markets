@@ -14,15 +14,19 @@ export default function AgentIcon({ name, icon, size = 32, className }: {
     className?: string;
 }) {
     const [failed, setFailed] = useState(false);
-    // Root-relative public assets ("/agents/warren-buffett.jpg") count as images.
+    // Root-relative public assets ("/agents/icon.jpg") count as images.
     const isImg = !!icon && /^(https?:|data:|\/)/.test(icon) && !failed;
     return isImg ? (
         <img
             src={icon}
             alt=""
-            width={size}
-            height={size}
             onError={() => setFailed(true)}
+            /* Inline size, not the width/height attributes: the global
+               `img { height: auto }` outranks those and would stretch a
+               non-square source into an ellipse instead of a circle.
+               `max-width: none` likewise — a clamp on the width alone
+               would turn the circle into an oval too. */
+            style={{ width: size, height: size, maxWidth: "none" }}
             className={cn("shrink-0 rounded-full object-cover", className)}
         />
     ) : (
@@ -31,15 +35,14 @@ export default function AgentIcon({ name, icon, size = 32, className }: {
             style={{
                 width: size,
                 height: size,
-                fontSize: Math.round(size * (name === "Default" ? 0.45 : 0.42)),
-                ...(name === "Default" ? { fontFamily: "var(--font-display)", fontWeight: 400 } : {}),
+                fontSize: Math.round(size * 0.42),
             }}
             className={cn(
                 "flex shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body font-normal text-console-ink",
                 className,
             )}
         >
-            {name === "Default" ? "R." : name.charAt(0).toUpperCase() || "?"}
+            {name.charAt(0).toUpperCase() || "?"}
         </span>
     );
 }

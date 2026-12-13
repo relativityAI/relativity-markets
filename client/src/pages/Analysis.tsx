@@ -222,7 +222,7 @@ type NewRunDraft = {
     // old session silently ran runs at 15 rounds while the user believed the
     // 50 default applied (the 06:33 runs). Budget knobs start at the shipped
     // defaults every time; change them per run if you care.
-    /** The agent card id this run rides ("default" = the built-in one). */
+    /** The agent card id this run rides ("" = the first built-in card). */
     agent: string;
     /** null = never chosen (fall back to the Settings → MCP defaults);
      *  [] = the user turned every server off. */
@@ -291,11 +291,11 @@ export function NewRunPanel() {
     const [availableModels, setAvailableModels] = useState<string[]>([]);
     const [modelError, setModelError] = useState<string | null>(null);
     const [maxSteps, setMaxSteps] = useState("500");
-    // The agent card this run rides — GET /agents (built-in default first).
+    // The agent card this run rides — GET /agents (built-ins first).
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [agentsLoading, setAgentsLoading] = useState(true);
     const [agentsError, setAgentsError] = useState(false);
-    const [agentId, setAgentId] = useState<string>(draft?.agent ?? "default");
+    const [agentId, setAgentId] = useState<string>(draft?.agent ?? "");
     // Search text for the agent dropdown: typing filters the card list.
     const [agentQuery, setAgentQuery] = useState("");
     // The picked entity — a stock (config.share = ticker) or a group
@@ -336,7 +336,7 @@ export function NewRunPanel() {
 
     // The card behind the picker: its mark and name show in the closed trigger.
     const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
-    // The dropdown filters the card list on the search text (name, description,
+    // The dropdown filters the card list on the search text (name,
     // category); an empty query shows every card.
     const filteredAgents = useMemo(() => {
         const q = agentQuery.trim().toLowerCase();
@@ -344,14 +344,13 @@ export function NewRunPanel() {
         return agents.filter(
             (a) =>
                 a.name.toLowerCase().includes(q) ||
-                a.description.toLowerCase().includes(q) ||
                 a.category.toLowerCase().includes(q),
         );
     }, [agents, agentQuery]);
     // A draft may name an agent that no longer exists: fall back to the
-    // built-in default instead of leaving the form with nothing to run.
+    // first built-in card instead of leaving the form with nothing to run.
     useEffect(() => {
-        if (!agentsLoading && agents.length && !agent) setAgentId("default");
+        if (!agentsLoading && agents.length && !agent) setAgentId(agents[0].id);
     }, [agents, agentsLoading, agent]);
 
     /** The picked entity — a stock (config.share = ticker) or a group
@@ -804,7 +803,7 @@ export function NewRunPanel() {
                                                         <DropdownItem
                                                             key={a.id}
                                                             label={a.name}
-                                                            sub={a.description || undefined}
+                                                            sub={a.category || undefined}
                                                             tag={a.built_in ? "Built-in" : undefined}
                                                             logo={<AgentLogo agent={a} size={16} />}
                                                             selected={a.id === agentId}

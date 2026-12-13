@@ -1,6 +1,7 @@
 import express from "express";
 import cors from "cors";
 import { randomUUID } from "node:crypto";
+import { gzipSync } from "node:zlib";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import { config } from "./config.js";
@@ -48,6 +49,7 @@ import {
   type SkillFiles,
 } from "../harness/skills.js";
 import { fetchSkillMarkdown, listRepoSkills, listSkillRepos, resolveSkillPath } from "../harness/skill-repos.js";
+import { discoverLocalSkills } from "../harness/agents/skill-paths.js";
 
 // Light harness modules imported directly — NOT via the harness barrel, which
 // pulls langgraph + deepagents + every provider SDK. The heavy graph loads
@@ -56,6 +58,7 @@ import { fetchSkillMarkdown, listRepoSkills, listSkillRepos, resolveSkillPath } 
 // of re-importing LangChain on every save.
 import { listAgents as listHarnessAgents } from "../harness/store.js"; // legacy read only: resolves old UUID agent_name in PDF exports
 import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
+import { verdictForRun, priceChangeSince } from "../harness/agents/insights.js";
 import { loadSystemPrompts } from "../harness/prompts.js";
 import {
   listPlugins,
@@ -65,12 +68,14 @@ import {
   updatePluginMeta,
   deletePlugin,
   readPluginFiles,
+  readPluginFile,
   writePluginFiles,
   normalizePluginFiles,
   importPluginFromUrl,
   importPluginFromZip,
   initPlugins,
 } from "../harness/plugins.js";
+import { syncHub, readHubState } from "../harness/hub.js";
 import { renderFigures } from "../harness/report/builder.js"; // re-render stored figures on read — old runs pick up figure-kit style changes
 import type { PluginRecord, ReportDocument, Verdict } from "../harness/index.js";
 import { stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "../gateway/scheduler.js";
@@ -90,6 +95,23 @@ await bootTracing();
 // Plugins: move legacy custom skills, seed metadata rows, backfill run/rule
 // plugin references. Idempotent; cheap after the first run.
 await initPlugins();
+// Local-skill scan: ~1s of frontmatter parsing across ~770 SKILL.md files on a
+// loaded machine. Warm it on a later tick — after the port is bound — so the
+// first /api/skills of a fresh process isn't the one that pays for it. The
+// mtime cache keeps every rescan after that at ~30ms.
+setTimeout(() => {
+  try {
+    discoverLocalSkills();
+  } catch (e: any) {
+    console.warn(`[skills] local warm-up failed: ${e?.message || e}`);
+  }
+}, 0).unref();
+// Hub: background refresh of data/hub-cache from relativity-hub — cache-first,
+// so the library serves the previous tree instantly and a GitHub outage never
+// empties it. Gated: no network in unit suites, HUB_SYNC=0 opts out.
+if (!process.env.VITEST && process.env.HUB_SYNC !== "0") {
+  void syncHub().catch((e) => console.warn(`[hub] boot sync failed: ${e?.message || e}`));
+}
 
 const METHOD_COLORS: Record<string, string> = {
   GET: "1;32",
@@ -149,6 +171,32 @@ app.use((req, res, next) => {
     (res as any)._jsonBody = body;
     return json(body);
   };
+  next();
+});
+
+// ---- gzip: JSON bodies only. SSE, PDFs, artifacts and small replies pass
+// through untouched; big payloads (run traces, skill lists) shrink ~6x. ----
+const GZIP_MIN_BYTES = 8 * 1024;
+const GZIP_MAX_BYTES = 8 * 1024 * 1024; // above this, blocking the loop costs more than the bytes saved
+app.use((req, res, next) => {
+  if (!/\bgzip\b/.test(String(req.headers["accept-encoding"] || ""))) return next();
+  const send = res.send.bind(res);
+  res.send = ((body: unknown) => {
+    const type = String(res.getHeader("Content-Type") || "");
+    const size = typeof body === "string" ? Buffer.byteLength(body) : Buffer.isBuffer(body) ? body.length : 0;
+    const compressible =
+      !res.headersSent &&
+      !res.getHeader("Content-Encoding") &&
+      type.includes("json") &&
+      size >= GZIP_MIN_BYTES &&
+      size <= GZIP_MAX_BYTES;
+    if (!compressible) return send(body);
+    const gz = gzipSync(body as string | Buffer);
+    res.setHeader("Content-Encoding", "gzip");
+    res.setHeader("Vary", "Accept-Encoding");
+    res.setHeader("Content-Length", String(gz.length));
+    return send(gz);
+  }) as typeof res.send;
   next();
 });
 
@@ -343,7 +391,8 @@ app.delete("/user/settings/llm-key/:keyName", requireAuth, async (req, res) => {
 /**
  * The web-search half of platform config: every provider the registry knows,
  * whether this user (or the server env) has a credential for it, the current
- * pin, and whether a search would actually run right now.
+ * pin, and whether a search would actually run right now. The navbar's
+ * "setup needed" tag and Settings → Web Search both read this.
  */
 app.get("/web/providers", requireAuth, async (req, res) => {
   try {
@@ -364,8 +413,7 @@ app.get("/web/providers", requireAuth, async (req, res) => {
       ready: searchConfigured(cfg),
       autoDetect: resolveSearchProviders({ ...cfg, provider: undefined }).map((p) => p.id),
       providers,
-    });
-  } catch (e: any) {
+    });  } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
 });
@@ -386,6 +434,50 @@ app.get("/categories", (_req, res) => {
 app.get("/agents", requireAuth, async (req, res) => {
   try {
     res.json(await listAgentCards((req as AuthedRequest).user.id));
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+/** Per-agent insights — the agent's completed runs grouped by stock, each
+ *  with its verdict history and the price move since the latest verdict.
+ *  Read-only: no new table, no seeded data, prices from the live history. */
+app.get("/agents/:id/insights", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const agentId = String(req.params.id);
+    const done = new Set(["complete", "completed", "success"]);
+    const rows = (await listRunSummaries(userId)).filter(
+      (r) => r.agent_id === agentId && done.has(String(r.status || "").toLowerCase()),
+    );
+    const groups = new Map<string, typeof rows>();
+    for (const r of rows) {
+      const key = `${String(r.source || "").toUpperCase()}:${r.symbol}`;
+      const list = groups.get(key) ?? [];
+      list.push(r);
+      groups.set(key, list);
+    }
+    const stocks = await Promise.all(
+      [...groups.values()].map(async (runs) => {
+        runs.sort((a, b) => +new Date(a.created_at || 0) - +new Date(b.created_at || 0));
+        const last = runs[runs.length - 1];
+        const history = runs
+          .map((r) => ({ date: r.created_at || "", verdict: verdictForRun(r) }))
+          .filter((p): p is { date: string; verdict: string } => !!p.date && !!p.verdict);
+        const prices = await getPriceHistory(String(last.symbol), "2y", last.source || undefined).catch(() => null);
+        return {
+          symbol: String(last.symbol || ""),
+          share_name: String(last.share_name || last.symbol || ""),
+          source: last.source || null,
+          last_verdict: verdictForRun(last),
+          last_verdict_date: last.created_at || null,
+          history,
+          price: prices ? priceChangeSince(prices.candles, last.created_at) : null,
+        };
+      }),
+    );
+    stocks.sort((a, b) => +new Date(b.last_verdict_date || 0) - +new Date(a.last_verdict_date || 0));
+    res.json({ stocks_analyzed: stocks.length, stocks });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -446,6 +538,16 @@ const pluginView = (p: PluginRecord) => {
 app.get("/plugins", apiOnly, (_req, res) => {
   try {
     res.json(listPlugins().map(pluginView));
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+/** Hub sync status — feeds the library's staleness badge (cache-first: the
+ *  skills below always come from data/hub-cache, this only says how old). */
+app.get("/hub", apiOnly, requireAuth, (_req, res) => {
+  try {
+    res.json(readHubState());
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -527,7 +629,7 @@ app.put("/plugins/:id", requireAuth, async (req, res) => {
     const id = String(req.params.id);
     const plugin = getPlugin(id);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
-    if (plugin.origin === "relativity") return res.status(403).json({ error: "Relativity plugins are read-only" });
+    if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins are read-only" });
     const updated = await updatePluginMeta(id, (req.body?.meta ?? req.body) ?? {});
     if (!updated) return res.status(400).json({ error: "No valid metadata fields to update" });
     res.json(pluginView(updated));
@@ -541,7 +643,7 @@ app.delete("/plugins/:id", requireAuth, async (req, res) => {
     const id = String(req.params.id);
     const plugin = getPlugin(id);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
-    if (plugin.origin === "relativity") return res.status(403).json({ error: "Relativity plugins cannot be deleted" });
+    if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins cannot be deleted" });
     deletePlugin(id);
     res.json({ deleted: true });
   } catch (e: any) {
@@ -554,6 +656,19 @@ app.get("/plugins/:id/files", requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id);
     if (!getPlugin(id)) return res.status(404).json({ error: "Plugin not found" });
+    // ?tree=1 → paths only (the navigator draws its tree from keys);
+    // ?path=<p> → one file (the viewer never needs the other 3,500).
+    // No param keeps the full map for anything that still wants it.
+    const one = req.query.path != null ? String(req.query.path) : "";
+    if (one) {
+      const content = readPluginFile(id, one);
+      if (content == null) return res.status(404).json({ error: "File not found" });
+      return res.json({ files: { [one]: content }, skipped: [] });
+    }
+    if (req.query.tree != null) {
+      const { files, skipped } = readPluginFiles(id, { pathsOnly: true });
+      return res.json({ paths: Object.keys(files), skipped });
+    }
     res.json(readPluginFiles(id));
   } catch (e: any) {
     res.status(503).json({ error: e.message });
@@ -566,14 +681,36 @@ app.put("/plugins/:id/files", requireAuth, async (req, res) => {
     const id = String(req.params.id);
     const plugin = getPlugin(id);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
-    if (plugin.origin === "relativity") return res.status(403).json({ error: "Relativity plugins are read-only" });
-    const files = normalizePluginFiles(req.body?.files);
-    if (!files) {
+    if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins are read-only" });
+    const rawFiles = req.body?.files;
+    const files = normalizePluginFiles(rawFiles);
+    const deleted = Array.isArray(req.body?.deleted) ? req.body.deleted.map(String) : [];
+    // An empty (or absent) map means "nothing to write" — normalizePluginFiles
+    // rejects it, which is right for a bare write and wrong for a delete-only
+    // save, where there is no content to write by definition. Without this,
+    // deleting a file always came back 400.
+    const nothingToWrite =
+      files === null &&
+      (rawFiles == null || (typeof rawFiles === "object" && !Array.isArray(rawFiles) && Object.keys(rawFiles as object).length === 0));
+    if (!files && !nothingToWrite) {
       return res.status(400).json({ error: "Invalid files: values must be strings, no absolute paths, no \"..\", folders end with \"/\" and hold no content." });
     }
-    const deleted = Array.isArray(req.body?.deleted) ? req.body.deleted.map(String) : [];
-    if (!writePluginFiles(id, files, deleted)) return res.status(400).json({ error: "Could not write those files" });
-    res.json(readPluginFiles(id));
+    if (nothingToWrite && !deleted.length) {
+      return res.status(400).json({ error: "Nothing to write" });
+    }
+    const toWrite = files ?? {};
+    if (!writePluginFiles(id, toWrite, deleted)) return res.status(400).json({ error: "Could not write those files" });
+    // Answer with only the paths that were written: the navigator merges them
+    // into what it already holds. Echoing the whole tree back made every save
+    // ship the plugin's full size a second time.
+    const written: Record<string, string> = {};
+    const skipped: string[] = [];
+    for (const p of Object.keys(toWrite)) {
+      const content = readPluginFile(id, p);
+      if (content == null) skipped.push(p);
+      else written[p] = content;
+    }
+    res.json({ files: written, skipped });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -680,7 +817,20 @@ app.get("/skills", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
     const skills = await listAllSkillsForUser(userId);
-    res.json(skills.map((s) => ({ ...s, markdown: undefined })));
+    // The list is the picker's index — name, description, tags, category.
+    // `body`/`markdown` are the SKILL.md itself and `references` every
+    // reference file's full text (together ~20MB across 1,000 skills);
+    // `dir` is a server-side path. GET /skills/:id serves all of them.
+    res.json(
+      skills.map((s) => {
+        const summary: Record<string, unknown> = { ...s };
+        delete summary.body;
+        delete summary.markdown;
+        delete summary.references;
+        delete summary.dir;
+        return summary;
+      }),
+    );
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -999,6 +1149,56 @@ app.post("/analysis/:id/retry", requireAuth, async (req, res) => {
   }
 });
 
+// Rerun an existing run with the same settings: a NEW row and workspace, so
+// the original result stays intact. The result page's Rerun button uses this.
+// Same main-lane admission as POST /analysis, so reruns cannot starve manual runs.
+app.post("/analysis/:id/rerun", requireAuth, async (req, res) => {
+  try {
+    const { rerunRun } = await import("./runs.js"); // lazy: heavy harness graph
+    const userId = (req as AuthedRequest).user.id;
+    const slot = randomUUID();
+    if (!laneAcquire("main", slot)) {
+      return res.status(429).json({ error: "Too many runs in flight — wait for one to finish." });
+    }
+    let released = false;
+    const release = () => {
+      if (!released) {
+        released = true;
+        laneRelease("main", slot);
+      }
+    };
+    let outcome: Awaited<ReturnType<typeof rerunRun>>;
+    try {
+      outcome = await rerunRun(userId, String(req.params.id), {
+        onDone: (err, id) => {
+          release();
+          publish("agent", userId, {
+            event: err ? "failed" : "done",
+            run_id: id ?? null,
+            error: err?.message ?? null,
+          });
+        },
+      });
+    } catch (e) {
+      release();
+      throw e;
+    }
+    if (outcome === "missing") {
+      release();
+      return res.status(404).json({ error: "Run not found" });
+    }
+    if (outcome === "running") {
+      release();
+      return res.status(409).json({ error: "The run is still in progress — stop it before rerunning" });
+    }
+    publish("agent", userId, { event: "started", run_id: outcome.id });
+    res.json({ id: outcome.id, status: "RUNNING" });
+  } catch (e: any) {
+    console.error("POST /analysis/:id/rerun ERROR:", e);
+    res.status(503).json({ error: e?.message || "Rerun failed" });
+  }
+});
+
 // ── Cron jobs ───────────────────────────────────────────────────────────────
 // The engine in cron.ts owns execution (due-collection, reservation, backoff,
 // recovery); these routes are the job control surface — create, list, inspect
@@ -1202,6 +1402,17 @@ app.post("/analysis/:id/cancel", requireAuth, async (req, res) => {
  * specs (pure string build, nothing persisted) so every run shows the
  * current figure style.
  */
+/**
+ * A run row's `workspace` is the agent's whole working directory — plan.json,
+ * the knowledge base, every source file (4–19MB on a real run). No client reads
+ * it; resume pulls it straight from the row. It never leaves the server.
+ */
+function withoutWorkspace<T extends Record<string, any>>(row: T): T {
+  if (!("workspace" in row)) return row;
+  const { workspace: _workspace, ...rest } = row;
+  return rest as T;
+}
+
 function refreshReportFigures(row: Record<string, any>): void {
   const doc = row?.report;
   if (doc?.schema !== "relativity/report.v1" && doc?.schema !== "relativity/report.v2") return;
@@ -1221,7 +1432,7 @@ app.get("/analysis/:id", apiOnly, requireAuth, async (req, res) => {
     // Harness runs store their typed ReportDocument in `report`; the result
     // view reads `report_document`, so surface it under that name.
     if ((data as any).report?.schema === "relativity/report.v1" || (data as any).report?.schema === "relativity/report.v2") (data as any).report_document = (data as any).report;
-    res.json(data);
+    res.json(withoutWorkspace(data));
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1638,7 +1849,7 @@ app.get("/harness/runs/:id", requireAuth, async (req, res) => {
     const data = await getRunRow((req as AuthedRequest).user.id, String(req.params.id));
     if (!data) return res.status(404).json({ error: "Run not found" });
     refreshReportFigures(data as Record<string, any>);
-    res.json({ ...data, report_document: data.report });
+    res.json({ ...withoutWorkspace(data), report_document: data.report });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1823,6 +2034,11 @@ const server = app.listen(config.port, host, () => {
   // process open at shutdown).
   sweepStaleRuns("Server restarted while this run was in progress.", 0);
   setInterval(() => sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
+  // Hub freshness: re-probe index.json daily for long-lived containers (boot
+  // already syncs once). Unref — never holds the process open at shutdown.
+  if (!process.env.VITEST && process.env.HUB_SYNC !== "0") {
+    setInterval(() => void syncHub().catch(() => {}), 24 * 60 * 60 * 1000).unref?.();
+  }
   // The gateway kernel: WS event hub + scheduler wake, on this same server.
   createGateway(server, resolveUserFromToken);
 });

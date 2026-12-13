@@ -52,6 +52,34 @@ function projectRoot(): string {
   return process.cwd();
 }
 
+/** Parsed skills keyed by SKILL.md path, re-read only when the file's mtime
+ *  moves. A re-scan then costs one stat per skill instead of a read plus a
+ *  frontmatter parse — the difference between ~1s and ~10ms on a full rescan. */
+const parsedCache = new Map<string, { mtimeMs: number; skill: HarnessSkill | null }>();
+
+function skillInDir(dir: string): HarnessSkill | null {
+  const file = join(dir, "SKILL.md");
+  let mtimeMs: number;
+  try {
+    const st = statSync(file);
+    if (!st.isFile()) return null;
+    mtimeMs = st.mtimeMs;
+  } catch {
+    parsedCache.delete(file); // gone — never serve it from cache
+    return null;
+  }
+  const hit = parsedCache.get(file);
+  if (hit && hit.mtimeMs === mtimeMs) return hit.skill;
+  let skill: HarnessSkill | null = null;
+  try {
+    skill = parseSkillMarkdown(readFileSync(file, "utf8"), "local", undefined, dir).skill;
+  } catch {
+    skill = null;
+  }
+  parsedCache.set(file, { mtimeMs, skill });
+  return skill;
+}
+
 function scanDir(base: string, out: Map<string, HarnessSkill>): void {
   let entries: string[];
   try {
@@ -60,23 +88,17 @@ function scanDir(base: string, out: Map<string, HarnessSkill>): void {
     return; // not present on this machine — fine
   }
   for (const entry of entries) {
-    const dir = join(base, entry);
-    try {
-      if (!statSync(dir).isDirectory()) continue;
-      const file = join(dir, "SKILL.md");
-      if (!existsSync(file)) continue;
-      const { skill } = parseSkillMarkdown(readFileSync(file, "utf8"), "local", undefined, dir);
-      if (skill && !out.has(skill.id)) out.set(skill.id, skill);
-    } catch {
-      // unreadable or invalid — skip
-    }
+    // No directory probe: a non-directory (or a dir without SKILL.md) simply
+    // fails the stat inside skillInDir and is skipped.
+    const skill = skillInDir(join(base, entry));
+    if (skill && !out.has(skill.id)) out.set(skill.id, skill);
   }
 }
 
 /** Every SKILL.md in the standard locations, deduped by skill id.
- *  ponytail: full re-scan + parse per call (~760 skills on a loaded machine)
- *  — a 30s memo keeps run starts and tests off the disk; drop it if skills
- *  must appear the instant they land. */
+ *  ponytail: a re-scan still walks every directory, but each SKILL.md is only
+ *  re-read when its mtime moves (see parsedCache), so the 30s memo buys ~0
+ *  rather than ~1s — drop it if skills must appear the instant they land. */
 let scanCache: { at: number; skills: HarnessSkill[] } | null = null;
 const SCAN_TTL_MS = 30_000;
 

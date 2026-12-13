@@ -22,13 +22,26 @@ export default function SkillInPlace() {
     useEffect(() => {
         let alive = true;
         setError(null);
-        PluginService.read(decodeURIComponent(pluginId))
+        const id = decodeURIComponent(pluginId);
+        PluginService.read(id)
             .then((p) => { if (alive) setPlugin(p); })
             .catch(() => { if (alive) setError("This knowledge could not be loaded."); });
-        PluginService.readFiles(decodeURIComponent(pluginId))
-            .then(({ files }) => {
+        // One SKILL.md, not the plugin's whole tree — that payload used to be
+        // tens of megabytes for a single page.
+        const readSkillFile = async (): Promise<string | null> => {
+            const first = await PluginService.readFile(id, `skills/${skillId}/SKILL.md`);
+            if (first != null) return first;
+            let alt = skillId;
+            try {
+                alt = decodeURIComponent(skillId);
+            } catch {
+                return null;
+            }
+            return alt === skillId ? null : PluginService.readFile(id, `skills/${alt}/SKILL.md`);
+        };
+        readSkillFile()
+            .then((md) => {
                 if (!alive) return;
-                const md = files[`skills/${skillId}/SKILL.md`] ?? files[`skills/${decodeURIComponent(skillId)}/SKILL.md`];
                 if (md != null) setMarkdown(md);
                 else setError("That skill file is not in this knowledge anymore.");
             })

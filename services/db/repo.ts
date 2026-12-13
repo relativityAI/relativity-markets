@@ -202,12 +202,16 @@ export async function deleteSkillRow(userId: string, skillId: string): Promise<v
 
 // ── Plugins (metadata rows; the files live on disk) ─────────────────────────
 
+/** Where a plugin's files live: vendored Relativity pack, user import, or the
+ *  relativity-hub cache (synced read-only at boot — never edited in place). */
+export type PluginOrigin = "relativity" | "custom" | "hub";
+
 export interface PluginRow {
   id: string;
   name: string;
   display_name: string;
   description: string;
-  origin: "relativity" | "custom";
+  origin: PluginOrigin;
   verified: number;
   listed_date: string | null;
   version: string | null;
@@ -366,9 +370,27 @@ export async function updateRunRowForUser(userId: string, id: string, patch: Rec
     .run(...cols.map((c) => sqlVal(r[c])), id, userId);
 }
 
-export async function getRunRow(userId: string, id: string): Promise<RunRow | null> {
-  const r = getSqlite().prepare("SELECT * FROM analysis_runs WHERE id = ? AND user_id = ?").get(id, userId) as any;
+/**
+ * One run row.
+ *
+ * `workspace: true` also brings back the agent's working directory — every
+ * plan, source and knowledge-base file it wrote (up to ~20MB), which costs
+ * ~350ms of blob read + JSON.parse before a byte reaches the client. Only a
+ * resume restores it, so every other read leaves the column out of the SELECT.
+ */
+export async function getRunRow(userId: string, id: string, opts: { workspace?: boolean } = {}): Promise<RunRow | null> {
+  const cols = opts.workspace ? "*" : runReadColumns();
+  const r = getSqlite().prepare(`SELECT ${cols} FROM analysis_runs WHERE id = ? AND user_id = ?`).get(id, userId) as any;
   return r ? runRowOut(r) : null;
+}
+
+/** Every analysis_runs column but `workspace`. Read from the live schema on
+ *  each call, so a migration that adds a column can never leave this behind. */
+function runReadColumns(): string {
+  return (getSqlite().prepare("PRAGMA table_info(analysis_runs)").all() as Array<{ name: string }>)
+    .map((c) => c.name)
+    .filter((name) => name !== "workspace")
+    .join(", ");
 }
 
 export async function listRunRows(userId: string): Promise<RunRow[]> {
@@ -380,7 +402,7 @@ export async function listRunRows(userId: string): Promise<RunRow[]> {
 export async function listRunSummaries(userId: string): Promise<RunRow[]> {
   const rows = getSqlite()
     .prepare(
-      `SELECT id, user_id, symbol, share_name, agent_name, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt,
+      `SELECT id, user_id, symbol, share_name, agent_name, agent_id, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt,
               status, total_score, quantitative_score, qualitative_score, coverage, fit_low, fit_high,
               duration, model, source, error, started_at, created_at, updated_at,
               json_extract(report, '$.verdict') AS verdict
@@ -700,4 +722,10 @@ export function insertBuilderSessionTurn(sessionId: string, userId: string, turn
 export function getMeta(key: string): string | null {
   const r = getSqlite().prepare("SELECT value FROM app_meta WHERE key = ?").get(key) as any;
   return r?.value ?? null;
+}
+
+export function setMeta(key: string, value: string): void {
+  getSqlite()
+    .prepare("INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
+    .run(key, value);
 }
