@@ -10,7 +10,6 @@ import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
 import { FlagLogo } from "@/lib/sourceLogos";
-import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 import { useMarketRegion, type MarketRegion } from "@/lib/marketRegion";
 import { AnalysisService, API_BASE, SettingsService } from "@/db";
 import { MCP_LOGOS } from "@/lib/mcp";
@@ -63,64 +62,6 @@ const NAV_LINKS = [
   { to: "/watchlists", label: "Watchlists" },
 ] as const;
 
-// The tape's symbols for each market — the names the rest of the app
-// already uses for them (home tiles, the TradingView widgets below).
-const TAPE_SYMBOLS: Record<MarketRegion, { symbol: string; title: string }[]> = {
-  us: [
-    { symbol: "FOREXCOM:SPXUSD", title: "S&P 500" },
-    { symbol: "FOREXCOM:NSXUSD", title: "Nasdaq 100" },
-    { symbol: "FOREXCOM:DJI", title: "Dow 30" },
-    { symbol: "NASDAQ:AAPL", title: "Apple" },
-    { symbol: "NASDAQ:NVDA", title: "NVIDIA" },
-    { symbol: "TVC:GOLD", title: "Gold" },
-  ],
-  in: [
-    { symbol: "BSE:SENSEX", title: "Sensex" },
-    { symbol: "NSE:NIFTY", title: "Nifty 50" },
-    { symbol: "NSE:BANKNIFTY", title: "Bank Nifty" },
-    { symbol: "NSE:RELIANCE", title: "Reliance" },
-    { symbol: "NSE:TCS", title: "TCS" },
-    { symbol: "TVC:GOLD", title: "Gold" },
-  ],
-};
-
-/** The ticker tape — the market's indices and majors running left (the
- *  marquee), re-quoted when the region switch moves. It sits in the bar's
- *  centre column at the search's width, from xl up: below that the two
- *  would squeeze each other (the field is the one that has to stay
- *  usable), so the tape steps aside and the search keeps the column.
- *  6px of air above and below, its own well and a shadow, so it floats
- *  instead of sitting flush — and the bar keeps its own height: the well
- *  is the search field's h-9 and fully round, so the two read as one
- *  pill-shaped row, and it wears `card-shadow` — the very class on the
- *  search field — so both floating controls in the bar lift off the card
- *  with the same elevation instead of one sitting flat.
- *  The embed is a fixed 60px row whose tape sits at 1–45px with its ink
- *  (logo + quotes) at 9–35, so a centred 36px well would show iframe
- *  y 12–48 — every quote hugging the top edge. `top-[7.5px]` drops the
- *  embed by the 7.5px that puts that ink back on the well's centre line
- *  (measured against the live widget: logo 4.5px above, 5.5px below).
- *  The embed paints its OWN background from `colorTheme`, so the tape
- *  reads correctly in light and dark without us guessing its colours;
- *  `transparent` only keeps our well showing through while it loads.
- *  `regular` holds the row at this height — `adaptive` would go compact
- *  (84px) at this width. */
-/** Exported for the home page, where the tape now sits above the market
- *  overview instead of the bar. `className` only swaps the layout classes —
- *  the well and the embed stay exactly as they are. */
-export function TickerTape({ className = "hidden xl:flex max-w-[384px]" }: { className?: string }) {
-  const [region] = useMarketRegion();
-  const config = {
-    symbols: TAPE_SYMBOLS[region].map(({ symbol, title }) => ({ symbol, proName: symbol, title })),
-    showSymbolLogo: true,
-    displayMode: "regular",
-  };
-  return (
-    <div className={`card-shadow my-1.5 h-9 w-full shrink items-center overflow-hidden rounded-full bg-[var(--surface-recessed)] ${className}`}>
-      <TvWidget src={EMBED("ticker-tape")} config={config} transparent className="relative top-[7.5px] h-[60px] w-full" />
-    </div>
-  );
-}
 
 export default function NavBar() {
   const { colorMode, toggleColorMode } = useColorMode();

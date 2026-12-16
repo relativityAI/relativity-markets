@@ -25,7 +25,7 @@ import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
-import { getAgentCategories } from "./categories.js";
+import { getAgentTypes } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
@@ -418,11 +418,11 @@ app.get("/web/providers", requireAuth, async (req, res) => {
   }
 });
 
-// ---- categories (run form company-class list) ----
+// ---- agent types (card picker, with one-line descriptions) ----
 
-/** Agent class/category list (harness/agents/schema.ts) — static, no auth. */
-app.get("/categories", (_req, res) => {
-  res.json(getAgentCategories());
+/** Agent type list (harness/agents/schema.ts) — static, no auth. */
+app.get("/agent-types", (_req, res) => {
+  res.json(getAgentTypes());
 });
 
 // ---- agents (saved configuration cards) ----

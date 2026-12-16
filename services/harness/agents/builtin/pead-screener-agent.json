@@ -1,0 +1,35 @@
+{
+  "id": "pead-screener-agent",
+  "name": "PEAD Screener",
+  "type": "screener",
+  "description": "Post-earnings gap-up stocks for PEAD drift patterns",
+  "icon": "https://www.google.com/s2/favicons?domain=investors.com&sz=128",
+  "skills": [
+    "pead-screener",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

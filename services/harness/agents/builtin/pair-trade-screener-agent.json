@@ -1,0 +1,35 @@
+{
+  "id": "pair-trade-screener-agent",
+  "name": "Pair Trade Screener",
+  "type": "screener",
+  "description": "Cointegrated stock pairs for stat-arb / market-neutral",
+  "icon": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7f/Jim_Simons_at_MSRI.jpg/500px-Jim_Simons_at_MSRI.jpg",
+  "skills": [
+    "pair-trade-screener",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

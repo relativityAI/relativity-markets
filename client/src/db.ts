@@ -352,9 +352,18 @@ export const PluginService = {
     },
 };
 
-/** Company class list for the run form (services/config/categories.yaml). */
-export async function listCategories(): Promise<string[]> {
-    const response = await axios.get(`${API_BASE}/categories`);
+/** Agent types + one-line descriptions for the card picker (GET /agent-types). */
+export interface AgentTypeMeta {
+    id: string;
+    description: string;
+}
+/** Client-side mirror of the server's type ids — the picker's options exist
+ *  even before /agent-types answers. */
+export const AGENT_TYPE_IDS = ["screener", "equity-analyst", "macro-analyst", "sector-analyst", "portfolio-manager", "investor-clone"] as const;
+export type AgentTypeId = (typeof AGENT_TYPE_IDS)[number];
+export const agentTypeLabel = (id: string) => id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" ");
+export async function listAgentTypes(): Promise<AgentTypeMeta[]> {
+    const response = await axios.get(`${API_BASE}/agent-types`);
     return response.data;
 }
 
@@ -474,7 +483,9 @@ function notifyCronJobsChanged() {
 export interface AgentCardSummary {
     id: string;
     name: string;
-    category: string;
+    type: string;
+    /** One-line "what it does" summary shown on the library card. */
+    description?: string;
     icon: string;
     skills: string[];
     llm: string;

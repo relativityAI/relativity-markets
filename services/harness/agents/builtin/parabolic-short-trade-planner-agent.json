@@ -1,0 +1,35 @@
+{
+  "id": "parabolic-short-trade-planner-agent",
+  "name": "Parabolic Short Trade Planner",
+  "type": "screener",
+  "description": "US equities for parabolic exhaustion patterns (5-factor pre-market scorer)",
+  "icon": "https://qullamaggie.com/wp-content/uploads/2021/04/qullamaggie.jpg",
+  "skills": [
+    "parabolic-short-trade-planner",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

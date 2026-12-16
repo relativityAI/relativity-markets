@@ -1,7 +1,7 @@
 {
   "id": "dalio-agent",
   "name": "Dalio Agent",
-  "category": "equity",
+  "type": "investor-clone",
   "icon": "https://imageio.forbes.com/specials-images/imageserve/5ac959f74bbe6f2310f1e05c/0x0.jpg?format=jpg&crop=2549,2547,x657,y80,safe&height=416&width=416&fit=bounds",
   "skills": [
     "dalio-principles-allweather",

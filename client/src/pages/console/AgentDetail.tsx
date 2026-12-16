@@ -1,17 +1,24 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, BadgeCheck, ChevronDown, Pencil } from "lucide-react";
+import { ArrowLeft, BadgeCheck, ChevronDown, Pencil, Plus, Play, Pause, Trash2 } from "lucide-react";
 import {
     AgentService,
+    AnalysisService,
+    scheduleLabel,
     type AgentCardSummary,
     type AgentInsights,
     type AgentInsightPoint,
+    type CronJobRow,
 } from "@/db";
+import { timeUntil } from "@/lib/relativeTime";
 import { SkillChips } from "@/lib/skillLinks";
 import { useDefaultModel } from "@/lib/useDefaultModel";
 import { verdictBandIndex, verdictInk } from "@/lib/analysisFormat";
 import AgentIcon from "@/components/shared/AgentIcon";
 import { Button } from "@/components/ui/button";
+import { toaster } from "@/compat/ui";
+import ConfirmDialog from "@/components/ConfirmDialog";
+import ScheduleDialog from "./ScheduleDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 
@@ -97,77 +104,25 @@ function VerdictChip({ label }: { label: string | null }) {
     );
 }
 
-/** A stock's verdict history as one quiet line: time on x, quality band on y,
- *  each dot in its verdict's ink. Hover/focus a dot for its date and word. */
+/** Recent verdicts as colored marks (no custom SVG plot). */
 function VerdictTimeline({ points }: { points: AgentInsightPoint[] }) {
-    const [hover, setHover] = useState<number | null>(null);
     const plotted = points
         .map((p) => ({ ...p, band: verdictBandIndex(p.verdict) }))
-        .filter((p): p is AgentInsightPoint & { band: number } => p.band != null);
-
+        .filter((p): p is AgentInsightPoint & { band: number } => p.band != null)
+        .slice(-5);
     if (!plotted.length) {
-        return <span className="w-[108px] shrink-0 text-right font-app-body text-[12px] text-[var(--ink-tertiary)]">—</span>;
+        return <span className="w-[108px] shrink-0 text-right font-app-body text-[12px] text-[var(--ink-secondary)]">No history</span>;
     }
-
-    const W = 108;
-    const H = 32;
-    const PX = 6;
-    const PY = 4;
-    const x = (i: number) => (plotted.length === 1 ? W / 2 : PX + (i / (plotted.length - 1)) * (W - 2 * PX));
-    const y = (band: number) => PY + ((5 - band) / 4) * (H - 2 * PY);
-    const line = plotted.map((p, i) => `${i ? "L" : "M"}${x(i)},${y(p.band)}`).join(" ");
-    const active = hover != null ? plotted[hover] : null;
-
     return (
-        <span className="relative w-[108px] shrink-0">
-            <svg
-                viewBox={`0 0 ${W} ${H}`}
-                className="block h-8 w-full overflow-visible"
-                role="img"
-                aria-label={`Verdict history: ${plotted.map((p) => `${shortDay(p.date)} ${p.verdict}`).join(", ")}`}
-            >
-                {[1, 3, 5].map((band) => (
-                    <line
-                        key={band}
-                        x1={PX}
-                        x2={W - PX}
-                        y1={y(band)}
-                        y2={y(band)}
-                        stroke="var(--hairline)"
-                        strokeWidth="1"
-                    />
-                ))}
-                <path d={line} fill="none" stroke="var(--hairline)" strokeWidth="1.5" />
-                {plotted.map((p, i) => (
-                    <g
-                        key={`${p.date}-${i}`}
-                        tabIndex={0}
-                        role="img"
-                        aria-label={`${shortDay(p.date)}: ${p.verdict}`}
-                        onMouseEnter={() => setHover(i)}
-                        onMouseLeave={() => setHover(null)}
-                        onFocus={() => setHover(i)}
-                        onBlur={() => setHover(null)}
-                        className="cursor-pointer outline-none"
-                    >
-                        <circle
-                            cx={x(i)}
-                            cy={y(p.band)}
-                            r={hover === i ? 4 : 2.75}
-                            fill={verdictInk(p.verdict) ?? "var(--ink-tertiary)"}
-                            stroke="var(--surface-floating)"
-                            strokeWidth={hover === i ? 2 : 1}
-                        />
-                        <circle cx={x(i)} cy={y(p.band)} r={9} fill="transparent" />
-                        <title>{`${shortDay(p.date)} · ${p.verdict}`}</title>
-                    </g>
-                ))}
-            </svg>
-            {active && (
-                <span className="pointer-events-none absolute -top-0.5 left-1/2 z-10 -translate-x-1/2 -translate-y-full rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-[10.5px] whitespace-nowrap text-[var(--ink-secondary)] shadow-sm">
-                    {shortDay(active.date)} · {active.verdict}
-                </span>
-            )}
+        <span className="flex w-[108px] shrink-0 items-center justify-end gap-1">
+            {plotted.map((p, i) => (
+                <span
+                    key={`${p.date}-${i}`}
+                    title={`${shortDay(p.date)} · ${p.verdict}`}
+                    className="size-2.5 rounded-full"
+                    style={{ background: verdictInk(p.verdict) ?? "var(--ink-tertiary)" }}
+                />
+            ))}
         </span>
     );
 }
@@ -235,9 +190,9 @@ function InsightsSection({
             {data.stocks.length === 0 ? (
                 <p className="mt-4 font-app-body text-[13px] text-[var(--ink-tertiary)]">No runs yet.</p>
             ) : (
-                <ul className="mt-2 divide-y divide-[var(--hairline)]">
+                <ul className="mt-3 flex flex-col gap-3">
                     {shown.map((s) => (
-                        <li key={`${s.source || ""}:${s.symbol}`} className="flex items-center gap-3 py-2.5">
+                        <li key={`${s.source || ""}:${s.symbol}`} className="flex items-center gap-3 rounded-[8px] bg-[var(--surface-raised)] px-3 py-2.5">
                             <span className="min-w-0 flex-1">
                                 <span className="flex min-w-0 items-center gap-2">
                                     <span className="truncate font-app-body text-[14px] text-[var(--ink-primary)]">
@@ -245,7 +200,7 @@ function InsightsSection({
                                     </span>
                                     <VerdictChip label={s.last_verdict} />
                                 </span>
-                                <span className="mt-0.5 block truncate font-app-body text-[12px] text-[var(--ink-tertiary)]">
+                                <span className="mt-0.5 block truncate font-app-body text-[12px] text-[var(--ink-secondary)]">
                                     {s.share_name}
                                     {s.last_verdict_date ? ` · ${shortDay(s.last_verdict_date)}` : ""}
                                 </span>
@@ -258,12 +213,12 @@ function InsightsSection({
                                             ? s.price.change_pct >= 0
                                                 ? "var(--signal-positive-text)"
                                                 : "var(--signal-negative-text)"
-                                            : "var(--ink-tertiary)",
+                                            : "var(--ink-secondary)",
                                     }}
                                 >
                                     {s.price ? pctText(s.price.change_pct) : "—"}
                                 </span>
-                                <span className="mt-0.5 block font-app-body text-[10.5px] text-[var(--ink-tertiary)]">
+                                <span className="mt-0.5 block font-app-body text-[10.5px] text-[var(--ink-secondary)]">
                                     since verdict
                                 </span>
                             </span>
@@ -287,6 +242,14 @@ export default function AgentDetail() {
     // undefined = loading, null = failed; the card still renders without it.
     const [insights, setInsights] = useState<AgentInsights | null | undefined>(undefined);
 
+    // Schedules for this agent
+    const [jobs, setJobs] = useState<CronJobRow[]>([]);
+    const [jobsLoading, setJobsLoading] = useState(true);
+    const [scheduleOpen, setScheduleOpen] = useState(false);
+    const [deletingJob, setDeletingJob] = useState<CronJobRow | null>(null);
+    const [busyJobId, setBusyJobId] = useState<string | null>(null);
+    const [now, setNow] = useState(() => Date.now());
+
     useEffect(() => {
         let alive = true;
         AgentService.list()
@@ -305,6 +268,54 @@ export default function AgentDetail() {
     useEffect(() => {
         loadInsights();
     }, [loadInsights]);
+
+    const loadJobs = useCallback(() => {
+        setJobsLoading(true);
+        AnalysisService.listCronJobs()
+            .then((r) => {
+                const all = Array.isArray(r) ? r : [];
+                // filter to this agent
+                setJobs(all.filter((j) => j.payload.kind === "agentTurn" && j.payload.agent_id === id));
+            })
+            .catch(() => setJobs([]))
+            .finally(() => setJobsLoading(false));
+    }, [id]);
+
+    useEffect(() => {
+        loadJobs();
+        window.addEventListener("cron-jobs-changed", loadJobs);
+        return () => window.removeEventListener("cron-jobs-changed", loadJobs);
+    }, [loadJobs]);
+
+    useEffect(() => {
+        const t = setInterval(() => setNow(Date.now()), 30_000);
+        return () => clearInterval(t);
+    }, []);
+
+    const toggleJob = async (job: CronJobRow) => {
+        setBusyJobId(job.id);
+        try {
+            await AnalysisService.setCronJobEnabled(job.id, !job.enabled);
+        } catch {
+            toaster.create({ title: "Couldn't update the schedule", type: "error" });
+        } finally {
+            setBusyJobId(null);
+        }
+    };
+
+    const confirmDeleteJob = async () => {
+        if (!deletingJob) return;
+        setBusyJobId(deletingJob.id);
+        try {
+            await AnalysisService.deleteCronJob(deletingJob.id);
+            toaster.create({ title: "Schedule deleted", type: "success" });
+            setDeletingJob(null);
+        } catch {
+            toaster.create({ title: "Couldn't delete the schedule", type: "error" });
+        } finally {
+            setBusyJobId(null);
+        }
+    };
 
     if (card === undefined) {
         return (
@@ -334,7 +345,7 @@ export default function AgentDetail() {
         );
     }
 
-    const category = card.category === "macro" ? "Macro" : "Equity";
+    const typeLabel = humanize(card.type);
 
     return (
         <WorkspaceDesk section="agents">
@@ -355,125 +366,203 @@ export default function AgentDetail() {
                     </span>
                 }
             >
-                <div className="px-4 pb-8 pt-4">
-                    {/* Identity — the one object at full size. The portrait
-                        carries the page, the Built-in mark answers "why can't
-                        I edit this?" before the user has to ask, and the line
-                        under the name says what kind of agent this is. */}
-                    <div className="flex items-center gap-4">
-                        <AgentIcon name={card.name} icon={card.icon} size={80} className="shrink-0" />
-                        <div className="flex min-w-0 flex-col gap-2">
-                            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                                <span className="min-w-0 truncate font-app-body text-[24px] font-medium leading-tight text-[var(--ink-primary)]">
-                                    {card.name}
-                                </span>
-                                {card.built_in && (
+                <div className="px-4 pb-8 pt-4 flex flex-col gap-6">
+                    {/* Card 1: Identity (hero) */}
+                    <div className="rounded-[14px] bg-[var(--surface-raised)] p-5 md:p-6">
+                        <div className="flex items-center gap-5">
+                            <AgentIcon name={card.name} icon={card.icon} size={120} className="shrink-0" />
+                            <div className="flex min-w-0 flex-col gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                                    <span className="min-w-0 truncate font-app-body text-[28px] md:text-[32px] font-medium leading-tight text-[var(--ink-primary)]">
+                                        {card.name}
+                                    </span>
+                                    {card.built_in && (
+                                        <span
+                                            className="inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 font-app-body text-[13px] font-medium leading-none"
+                                            style={{
+                                                background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
+                                                color: "var(--accent-primary)",
+                                            }}
+                                        >
+                                            <BadgeCheck className="size-4" aria-hidden /> Built-in
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
                                     <span
-                                        className="card-shadow inline-flex shrink-0 items-center gap-1.5 rounded-[8px] px-2.5 py-1.5 font-app-body text-[13px] font-medium leading-none"
+                                        className="shrink-0 rounded-[6px] px-2 py-0.5 font-app-body text-[12px] font-normal"
                                         style={{
                                             background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
                                             color: "var(--accent-primary)",
                                         }}
                                     >
-                                        <BadgeCheck className="size-4" aria-hidden /> Built-in
+                                        {typeLabel}
                                     </span>
+                                    <span className="font-app-body text-[13px] font-normal text-[var(--ink-secondary)]">
+                                        {card.built_in ? "Ships with Relativity" : "Your agent"}
+                                    </span>
+                                </div>
+                                {card.description && (
+                                    <p className="font-app-body text-[13px] leading-[1.45] text-[var(--ink-secondary)]">
+                                        {card.description}
+                                    </p>
                                 )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span
-                                    className="card-shadow shrink-0 rounded-[6px] px-2 py-0.5 font-app-body text-[12px] font-normal"
-                                    style={{
-                                        background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
-                                        color: "var(--accent-primary)",
-                                    }}
-                                >
-                                    {category}
-                                </span>
-                                <span className="font-app-body text-[13px] font-normal text-[var(--ink-secondary)]">
-                                    {card.built_in
-                                        ? "Ships with Relativity · read-only"
-                                        : "Your agent · editable"}
-                                </span>
                             </div>
                         </div>
                     </div>
 
-                    {/* Insights — the agent's real runs, read back: how many
-                        stocks, each stock's latest verdict, the trend behind
-                        it and the price move that followed. Nothing seeded. */}
-                    <div className="mt-6 border-t border-[var(--hairline)] pt-5">
+                    {/* Card 2: Insights */}
+                    <div className="rounded-[14px] bg-[var(--surface-raised)] p-5 md:p-6">
                         <InsightsSection data={insights} onRetry={loadInsights} />
                     </div>
 
-                    {/* Details — how it runs and what it can use. */}
-                    <div className="mt-6 flex flex-col gap-6 border-t border-[var(--hairline)] pt-5">
-                        <h3 className="font-app-body text-[13px] font-medium text-[var(--ink-secondary)]">Details</h3>
-                        <Section title="Skills">
-                            {card.skills.length ? (
-                                <SkillChips ids={card.skills} />
-                            ) : (
-                                <p className={VALUE_CLS}>None</p>
-                            )}
-                        </Section>
-
-                        <div className="grid gap-x-8 gap-y-6 lg:grid-cols-2">
-                            <Section title="How it runs">
-                                <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2">
-                                    <Field label="Model">
-                                        <p className={VALUE_CLS}>
-                                            {card.llm === "default_llm" ? defaultModel || "default" : card.llm}
-                                        </p>
-                                    </Field>
-                                    <Field label="Rate limit">
-                                        <p className={VALUE_CLS}>
-                                            {card.max_rpm != null ? `${card.max_rpm} calls/min` : "None"}
-                                        </p>
-                                    </Field>
-                                    <Field label="Retries">
-                                        <p className={VALUE_CLS}>{card.max_retry_limit ?? "None"}</p>
-                                    </Field>
-                                    <Field label="Code execution">
-                                        <p className={VALUE_CLS}>{card.allow_code_execution ? "Allowed" : "Off"}</p>
-                                    </Field>
-                                    <Field label="Todo list">
-                                        <p className={VALUE_CLS}>{card.todo_list ? "On" : "Off"}</p>
-                                    </Field>
-                                    <Field label="Subagents">
-                                        <p className={VALUE_CLS}>
-                                            {card.subagents.length
-                                                ? `${card.subagents.length} configured`
-                                                : "None"}
-                                        </p>
-                                    </Field>
-                                    <Field label="Permissions">
-                                        <p className={VALUE_CLS}>
-                                            {card.permissions.length
-                                                ? `${card.permissions.length} rules`
-                                                : "Default"}
-                                        </p>
-                                    </Field>
-                                </div>
-                            </Section>
-
-                            <Section title="Tools">
-                                <Chips values={card.tools} empty="Every configured tool" />
-                            </Section>
+                    {/* Card 3: Schedules */}
+                    <div className="rounded-[14px] bg-[var(--surface-raised)] p-5 md:p-6">
+                        <div className="flex items-start justify-between gap-4">
+                            <div>
+                                <h3 className="font-app-body text-[18px] font-medium text-[var(--ink-primary)]">Schedules</h3>
+                                <p className="mt-1 font-app-body text-[13px] text-[var(--ink-secondary)]">Runs set for this agent</p>
+                            </div>
+                            <Button size="sm" className="h-8 gap-1.5 px-3.5 shrink-0" onClick={() => setScheduleOpen(true)}>
+                                <Plus className="size-4" /> New schedule
+                            </Button>
                         </div>
+                        <div className="mt-4">
+                            {jobsLoading ? (
+                                <div className="py-6 font-app-body text-[13px] text-[var(--ink-secondary)]">Loading schedules</div>
+                            ) : jobs.length === 0 ? (
+                                <div className="py-6">
+                                    <p className="font-app-body text-[14px] text-[var(--ink-primary)]">No schedules yet</p>
+                                    <p className="mt-1 font-app-body text-[13px] text-[var(--ink-secondary)]">Set this agent to run on a schedule.</p>
+                                </div>
+                            ) : (
+                                <ul className="flex flex-col gap-2">
+                                    {jobs.map((job) => {
+                                        const isAgent = job.payload.kind === "agentTurn";
+                                        const name = isAgent ? (job.payload.share_name || job.payload.symbol) : job.payload.command;
+                                        const symbol = isAgent ? job.payload.symbol : null;
+                                        const running = job.state?.runningAtMs != null;
+                                        const paused = !job.enabled;
+                                        const when = running ? "Now" : paused ? "Paused" : job.state?.nextRunAtMs != null ? timeUntil(job.state.nextRunAtMs, now) : "—";
+                                        return (
+                                            <li key={job.id} className="flex items-center gap-3 rounded-[10px] bg-[var(--surface-panel)] px-4 py-3">
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-baseline gap-2">
+                                                        <span className="truncate font-app-body text-[15px] text-[var(--ink-primary)]">{name}</span>
+                                                        {symbol && <span className="shrink-0 font-app-body text-[12px] text-[var(--ink-secondary)]">{symbol}</span>}
+                                                    </div>
+                                                    <div className="mt-0.5 font-app-body text-[13px] text-[var(--ink-secondary)]">{scheduleLabel(job.schedule)}</div>
+                                                </div>
+                                                <span className="shrink-0 font-app-body text-[13px] text-[var(--ink-secondary)]">{when}</span>
+                                                <button
+                                                    type="button"
+                                                    aria-label={paused ? `Resume ${name}` : `Pause ${name}`}
+                                                    disabled={busyJobId === job.id}
+                                                    onClick={() => void toggleJob(job)}
+                                                    className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none"
+                                                >
+                                                    {paused ? <Play size={16} aria-hidden /> : <Pause size={16} aria-hidden />}
+                                                </button>
+                                                <button
+                                                    type="button"
+                                                    aria-label={`Delete schedule for ${name}`}
+                                                    disabled={busyJobId === job.id}
+                                                    onClick={() => setDeletingJob(job)}
+                                                    className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none"
+                                                >
+                                                    <Trash2 size={16} aria-hidden />
+                                                </button>
+                                            </li>
+                                        );
+                                    })}
+                                </ul>
+                            )}
+                        </div>
+                    </div>
 
-                        {card.instructions && (
-                            <Section title="Instructions">
-                                <details className="rounded-[8px] border border-[color:var(--hairline)] p-3">
-                                    <summary className="cursor-pointer font-app-body text-[13px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40">
-                                        Show instructions
-                                    </summary>
-                                    <div className="mt-2 max-h-[420px] overflow-y-auto whitespace-pre-wrap font-app-body text-[13.5px] leading-[1.6] text-[var(--ink-secondary)]">
-                                        {card.instructions}
+                    {/* Card 4: Details */}
+                    <div className="rounded-[14px] bg-[var(--surface-raised)] p-5 md:p-6">
+                        <h3 className="font-app-body text-[18px] font-medium text-[var(--ink-primary)]">Details</h3>
+                        <div className="mt-4 flex flex-col gap-5">
+                            <div>
+                                <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Skills</p>
+                                <div className="mt-2">
+                                    {card.skills.length ? <SkillChips ids={card.skills} /> : <p className={VALUE_CLS}>None</p>}
+                                </div>
+                            </div>
+                            <div className="flex flex-col gap-2">
+                                <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Configuration</p>
+                                <div className="flex flex-col gap-1.5">
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Model</span>
+                                        <span className="text-[var(--ink-primary)]">{card.llm === "default_llm" ? defaultModel || "default" : card.llm}</span>
                                     </div>
-                                </details>
-                            </Section>
-                        )}
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Rate limit</span>
+                                        <span className="text-[var(--ink-primary)]">{card.max_rpm != null ? `${card.max_rpm} calls/min` : "None"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Retries</span>
+                                        <span className="text-[var(--ink-primary)]">{card.max_retry_limit ?? "None"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Code execution</span>
+                                        <span className="text-[var(--ink-primary)]">{card.allow_code_execution ? "Allowed" : "Off"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Todo list</span>
+                                        <span className="text-[var(--ink-primary)]">{card.todo_list ? "On" : "Off"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Subagents</span>
+                                        <span className="text-[var(--ink-primary)]">{card.subagents.length ? `${card.subagents.length} configured` : "None"}</span>
+                                    </div>
+                                    <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-[14px]">
+                                        <span className="text-[var(--ink-secondary)]">Permissions</span>
+                                        <span className="text-[var(--ink-primary)]">{card.permissions.length ? `${card.permissions.length} rules` : "Default"}</span>
+                                    </div>
+                                </div>
+                            </div>
+                            <div>
+                                <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Tools</p>
+                                <div className="mt-2">
+                                    <Chips values={card.tools} empty="Every configured tool" />
+                                </div>
+                            </div>
+                            {card.instructions && (
+                                <div>
+                                    <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Instructions</p>
+                                    <details className="mt-2 rounded-[10px] bg-[var(--surface-panel)] p-4">
+                                        <summary className="cursor-pointer font-app-body text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none">
+                                            Show instructions
+                                        </summary>
+                                        <div className="mt-3 max-h-[420px] overflow-y-auto whitespace-pre-wrap font-app-body text-[13.5px] leading-[1.6] text-[var(--ink-secondary)]">
+                                            {card.instructions}
+                                        </div>
+                                    </details>
+                                </div>
+                            )}
+                        </div>
                     </div>
                 </div>
+                <ScheduleDialog
+                    open={scheduleOpen}
+                    onOpenChange={(o) => {
+                        setScheduleOpen(o);
+                        if (!o) loadJobs();
+                    }}
+                    presetAgentId={id}
+                />
+                <ConfirmDialog
+                    open={!!deletingJob}
+                    title="Delete schedule?"
+                    description="This stops future runs for this schedule."
+                    confirmLabel="Delete"
+                    destructive
+                    loading={busyJobId === deletingJob?.id}
+                    onCancel={() => setDeletingJob(null)}
+                    onConfirm={() => void confirmDeleteJob()}
+                />
             </DeskPanel>
         </WorkspaceDesk>
     );

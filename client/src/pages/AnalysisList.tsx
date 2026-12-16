@@ -247,10 +247,11 @@ export default function AnalysisList() {
     const [uniqueAnalysis, setUniqueAnalysis] = useState<any[]>([]);
     const [fetchError, setFetchError] = useState(false);
     const [loading, setLoading] = useState(false);
-    // Kill switch in flight — the row's run id, or null. Stays set after a
-    // successful stop until the 15s poll flips the row, so a double-click
-    // can't hit the 409 (same behavior as the result page's kill switch).
-    const [stoppingId, setStoppingId] = useState<string | null>(null);
+    // Kill switches in flight — run ids currently being stopped. Stays set
+    // after a successful stop until the 15s poll flips the row, so a
+    // double-click can't hit the 409 (same behavior as the result page's
+    // kill switch). A Set so multiple runs can be stopped independently.
+    const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
     // Header controls: sort preset + single-select filters (GitHub's table header).
     const [sort, setSort] = useState("newest");
     const [agentFilter, setAgentFilter] = useState(ALL);
@@ -394,13 +395,13 @@ export default function AnalysisList() {
     // Kill switch — the same control as the result page's: cancel the run,
     // toast the copy, stay disabled until the poll reflects the stop.
     const stopRun = async (id: string) => {
-        if (stoppingId) return;
-        setStoppingId(id);
+        if (stoppingIds.has(id)) return;
+        setStoppingIds((prev) => new Set(prev).add(id));
         try {
             await AnalysisService.cancelAnalysis(id);
             toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
         } catch (e: any) {
-            setStoppingId(null);
+            setStoppingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
             toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
         }
     };
@@ -976,7 +977,7 @@ export default function AnalysisList() {
                                                                         e.stopPropagation();
                                                                         void stopRun(id);
                                                                     }}
-                                                                    disabled={stoppingId === id}
+                                                                    disabled={stoppingIds.has(id)}
                                                                     aria-label="Stop the analysis"
                                                                     style={{
                                                                         color: "var(--signal-negative)",
@@ -985,7 +986,7 @@ export default function AnalysisList() {
                                                                     }}
                                                                 >
                                                                     <Square size={11} fill="currentColor" aria-hidden="true" />
-                                                                    {stoppingId === id ? "Stopping…" : "Stop"}
+                                                                    {stoppingIds.has(id) ? "Stopping…" : "Stop"}
                                                                 </ChakraButton>
                                                             ) : (
                                                                 <button

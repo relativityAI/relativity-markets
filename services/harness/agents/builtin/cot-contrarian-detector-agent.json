@@ -1,0 +1,35 @@
+{
+  "id": "cot-contrarian-detector-agent",
+  "name": "COT Contrarian Detector",
+  "type": "screener",
+  "description": "Screens 65 CFTC futures markets for crowded positioning",
+  "icon": "https://www.crowdedmarketreport.com/wp-content/uploads/2025/10/Jason_Shapiro_sm.jpg",
+  "skills": [
+    "cot-contrarian-detector",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

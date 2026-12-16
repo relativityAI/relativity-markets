@@ -27,11 +27,14 @@ export function ScheduleDialog({
     open,
     onOpenChange,
     preset,
+    presetAgentId,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
     /** Deep link from a stock/watchlist cell: `?symbol=&source=`. */
     preset?: Partial<Entity>;
+    /** Preselect this agent (e.g. from agent detail page). */
+    presetAgentId?: string;
 }) {
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [agentId, setAgentId] = useState("");
@@ -50,12 +53,22 @@ export function ScheduleDialog({
     useEffect(() => {
         if (!open) return;
         AgentService.list()
-            .then((l) => setAgents(Array.isArray(l) ? l : []))
+            .then((l) => {
+                const list = Array.isArray(l) ? l : [];
+                setAgents(list);
+                // Prefer preset agent if valid
+                if (presetAgentId && list.some((a) => a.id === presetAgentId)) {
+                    setAgentId(presetAgentId);
+                } else if (!agentId || !list.some((a) => a.id === agentId)) {
+                    setAgentId(list[0]?.id || "");
+                }
+            })
             .catch(() => {});
         AnalysisService.getAvailableModels()
             .then((d: unknown) => setModels(Array.isArray(d) ? d.map(String) : []))
             .catch(() => {});
-    }, [open]);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [open, presetAgentId]);
 
     const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
     const filteredAgents = useMemo(() => {
@@ -64,14 +77,17 @@ export function ScheduleDialog({
         return agents.filter(
             (a) =>
                 a.name.toLowerCase().includes(q) ||
-                a.category.toLowerCase().includes(q),
+                a.type.toLowerCase().includes(q),
         );
     }, [agents, agentQuery]);
-    // A list that lands after mount must not leave the picker on a card that
-    // never existed — fall back to the first built-in card.
+    // Keep selection valid if list changes
     useEffect(() => {
-        if (agents.length && !agents.some((a) => a.id === agentId)) setAgentId(agents[0].id);
-    }, [agents, agentId]);
+        if (agents.length && agentId && !agents.some((a) => a.id === agentId)) {
+            setAgentId(presetAgentId && agents.some((a) => a.id === presetAgentId) ? presetAgentId : agents[0].id);
+        } else if (agents.length && !agentId) {
+            setAgentId(presetAgentId && agents.some((a) => a.id === presetAgentId) ? presetAgentId : agents[0].id);
+        }
+    }, [agents, agentId, presetAgentId]);
 
     const pickEntity = (pick: EntityPick) => {
         if (pick.kind === "group") {
@@ -192,7 +208,7 @@ export function ScheduleDialog({
                                                 <DropdownItem
                                                     key={a.id}
                                                     label={a.name}
-                                                    sub={a.category || undefined}
+                                                    sub={a.type || undefined}
                                                     tag={a.built_in ? "Built-in" : undefined}
                                                     logo={<AgentIcon name={a.name} icon={a.icon} size={16} />}
                                                     selected={a.id === agentId}

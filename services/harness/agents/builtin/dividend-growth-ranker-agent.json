@@ -1,0 +1,35 @@
+{
+  "id": "dividend-growth-ranker-agent",
+  "name": "Dividend Growth Ranker",
+  "type": "screener",
+  "description": "G1-rule US dividend growers (4 yrs paid, ≥5% DPS growth, no cuts)",
+  "icon": "https://www.google.com/s2/favicons?domain=marketwatch.com&sz=128",
+  "skills": [
+    "dividend-growth-ranker",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

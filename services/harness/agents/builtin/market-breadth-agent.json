@@ -1,0 +1,35 @@
+{
+  "id": "market-breadth-agent",
+  "name": "Market Breadth Agent",
+  "type": "macro-analyst",
+  "description": "Participation health score from breadth CSV data",
+  "icon": "https://www.google.com/s2/favicons?domain=stockcharts.com&sz=128",
+  "skills": [
+    "market-breadth-analyzer",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

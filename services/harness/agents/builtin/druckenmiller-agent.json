@@ -1,7 +1,7 @@
 {
   "id": "druckenmiller-agent",
   "name": "Druckenmiller Agent",
-  "category": "equity",
+  "type": "investor-clone",
   "icon": "https://imageio.forbes.com/specials-images/imageserve/5d8a9ea218444200084e6e8b/0x0.jpg?format=jpg&crop=2663,2661,x1229,y6,safe&height=416&width=416&fit=bounds",
   "skills": [
     "druckenmiller",

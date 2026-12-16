@@ -39,7 +39,7 @@ const GROUP = {
 const DEFAULT_CARD = {
   id: "buffett-agent",
   name: "Buffett Agent",
-  category: "equity",
+  type: "investor-clone",
   icon: "",
   skills: ["buffett", "investment-checklist", "stop-slop"],
   llm: "default_llm",

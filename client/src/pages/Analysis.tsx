@@ -337,14 +337,14 @@ export function NewRunPanel() {
     // The card behind the picker: its mark and name show in the closed trigger.
     const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
     // The dropdown filters the card list on the search text (name,
-    // category); an empty query shows every card.
+    // type); an empty query shows every card.
     const filteredAgents = useMemo(() => {
         const q = agentQuery.trim().toLowerCase();
         if (!q) return agents;
         return agents.filter(
             (a) =>
                 a.name.toLowerCase().includes(q) ||
-                a.category.toLowerCase().includes(q),
+                a.type.toLowerCase().includes(q),
         );
     }, [agents, agentQuery]);
     // A draft may name an agent that no longer exists: fall back to the
@@ -803,7 +803,7 @@ export function NewRunPanel() {
                                                         <DropdownItem
                                                             key={a.id}
                                                             label={a.name}
-                                                            sub={a.category || undefined}
+                                                            sub={a.type || undefined}
                                                             tag={a.built_in ? "Built-in" : undefined}
                                                             logo={<AgentLogo agent={a} size={16} />}
                                                             selected={a.id === agentId}

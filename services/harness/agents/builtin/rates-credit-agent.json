@@ -1,0 +1,35 @@
+{
+  "id": "rates-credit-agent",
+  "name": "Rates & Credit Agent",
+  "type": "macro-analyst",
+  "description": "Bond, credit, duration and yield-curve setup via the Gundlach lens",
+  "icon": "https://doubleline.com/wp-content/uploads/Gundlach.png",
+  "skills": [
+    "gundlach-bonds",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

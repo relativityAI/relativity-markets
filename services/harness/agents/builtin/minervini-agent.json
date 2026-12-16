@@ -1,7 +1,7 @@
 {
   "id": "minervini-agent",
   "name": "Minervini Agent",
-  "category": "equity",
+  "type": "investor-clone",
   "icon": "https://cdn.prod.website-files.com/685b82c3380282133dbbe345/695bc4292d0a2b5160efa90b_mark_career.jpg",
   "skills": [
     "minervini-vcp",
