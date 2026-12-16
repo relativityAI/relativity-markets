@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.22.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.21.0...relativity-markets-v0.22.0) (2026-12-16)
+
+
+### Features
+
+* **agents:** six agent types, 43 built-in cards, and a polished library ([#268](https://github.com/relativityAI/relativity-markets/issues/268)) ([198ece1](https://github.com/relativityAI/relativity-markets/commit/198ece174da4f030c8f5d1a2ddaa412fc59a22d7))
+
 ## [0.21.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.20.0...relativity-markets-v0.21.0) (2026-12-13)
 
 
