@@ -1,0 +1,35 @@
+{
+  "id": "finviz-screener-agent",
+  "name": "FinViz Screener",
+  "type": "screener",
+  "description": "Builds/opens FinViz screener URLs from natural language (EN + JP)",
+  "icon": "https://finviz.com/favicon_2x.png",
+  "skills": [
+    "finviz-screener",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

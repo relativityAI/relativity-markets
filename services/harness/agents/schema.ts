@@ -14,8 +14,18 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
-export const AGENT_CATEGORIES = ["equity", "macro"] as const;
-export type AgentCategory = (typeof AGENT_CATEGORIES)[number];
+/** The agent types and their one-line descriptions — the single source of
+ *  truth for the picker, the API list and card validation. */
+export const AGENT_TYPES = [
+  { id: "screener", description: "Screen / filter stocks" },
+  { id: "equity-analyst", description: "Analyses publicly traded companies" },
+  { id: "macro-analyst", description: "Studies economies, interest rates and global markets" },
+  { id: "sector-analyst", description: "Specialises in a particular industry" },
+  { id: "portfolio-manager", description: "Portfolio constructions, allocation, rebalancing" },
+  { id: "investor-clone", description: "Modelled after famous investors" },
+] as const;
+export type AgentType = (typeof AGENT_TYPES)[number]["id"];
+const AGENT_TYPE_IDS = AGENT_TYPES.map((t) => t.id) as [AgentType, ...AgentType[]];
 
 /** Sentinel llm value: "use my default model" (the run's key-pool chain). */
 export const DEFAULT_LLM = "default_llm";
@@ -26,7 +36,8 @@ const builtIn = JSON.parse(
 
 /** The default agent's values, with neutral fallbacks if the file drops one. */
 const d = {
-  category: (builtIn.category ?? "equity") as AgentCategory,
+  type: (builtIn.type ?? "equity-analyst") as AgentType,
+  description: String(builtIn.description ?? ""),
   icon: String(builtIn.icon ?? ""),
   skills: (builtIn.skills ?? []) as string[],
   llm: String(builtIn.llm ?? DEFAULT_LLM),
@@ -43,7 +54,9 @@ const d = {
 export const AgentCardSchema = z.object({
   id: z.string().min(1).max(64),
   name: z.string().min(1).max(120),
-  category: z.enum(AGENT_CATEGORIES).default(d.category),
+  type: z.enum(AGENT_TYPE_IDS).default(d.type),
+  /** One-line "what it does" summary — shown on the card in the library. */
+  description: z.string().max(500).default(d.description),
   // Generous: a framed icon is baked to a small JPEG data-URL (the form's
   // crop editor), which is tens of KB — a plain URL still fits trivially.
   icon: z.string().max(100_000).default(d.icon),
@@ -62,11 +75,11 @@ export const AgentCardSchema = z.object({
 
 export type AgentCard = z.infer<typeof AgentCardSchema>;
 
-/** The static category list — also serves the run form's /categories route. */
-export function getAgentCategories(): string[] {
-  return [...AGENT_CATEGORIES];
+/** The static type list — also serves the /agent-types route. */
+export function getAgentTypes(): { id: AgentType; description: string }[] {
+  return [...AGENT_TYPES];
 }
 
-export function isValidAgentCategory(category: unknown): boolean {
-  return typeof category === "string" && (AGENT_CATEGORIES as readonly string[]).includes(category);
+export function isValidAgentType(type: unknown): boolean {
+  return typeof type === "string" && (AGENT_TYPE_IDS as readonly string[]).includes(type);
 }

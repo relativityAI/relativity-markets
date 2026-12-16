@@ -1,0 +1,35 @@
+{
+  "id": "position-sizing-agent",
+  "name": "Position Sizing Agent",
+  "type": "portfolio-manager",
+  "description": "Risk-based share count for a long trade",
+  "icon": "https://www.google.com/s2/favicons?domain=interactivebrokers.com&sz=128",
+  "skills": [
+    "position-sizer",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

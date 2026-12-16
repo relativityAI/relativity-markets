@@ -1,7 +1,7 @@
 {
   "id": "munger-agent",
   "name": "Munger Agent",
-  "category": "equity",
+  "type": "investor-clone",
   "icon": "https://imageio.forbes.com/specials-images/imageserve/88da1feb2b57450c4b7fe5a4423a1f8d/0x0.jpg?format=jpg&crop=668,669,x53,y16,safe&height=416&width=416&fit=bounds",
   "skills": [
     "munger",

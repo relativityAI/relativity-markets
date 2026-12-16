@@ -433,6 +433,7 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
     toolDupGuard(new Map()),
     createSummarizationMiddleware(o.model, o.modelId),
     ...(o.maxRpm ? [rateLimitMiddleware(o.maxRpm)] : []),
+    ...(o.subagents?.length ? [] : [noTaskToolMiddleware()]),
   ];
   const agent = createDeepAgent({
     model: o.model,
@@ -465,6 +466,19 @@ function rateLimitMiddleware(maxRpm: number) {
       nextAt = Date.now() + minGapMs;
       return handler(request);
     },
+  });
+}
+
+/** Cards with no configured subagents don't use delegation; hide the default
+ *  deepagents `task` tool so it doesn't add schema/cost or tempt fan-out. */
+function noTaskToolMiddleware() {
+  return createMiddleware({
+    name: "NoTaskTool",
+    wrapModelCall: async (request, handler) =>
+      handler({
+        ...request,
+        tools: request.tools.filter((t) => (t as { name?: string }).name !== "task"),
+      }),
   });
 }
 

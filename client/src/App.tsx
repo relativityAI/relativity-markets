@@ -153,6 +153,8 @@ function AppRoutes() {
       if (path.startsWith("/plugins/")) return "Knowledge";
       if (path.startsWith("/stock/")) return "Stock";
       if (path === "/settings") return "Settings";
+      if (path.startsWith("/workspace/agents")) return "Agents";
+      if (path.startsWith("/workspace/knowledge")) return "Knowledge";
       if (path === "/workspace" || path.startsWith("/workspace/")) return "Workspace";
       return "Relativity";
     };

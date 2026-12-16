@@ -85,6 +85,11 @@ function parseCard(raw: unknown): AgentCard | null {
     const { system_prompt, ...rest } = value as Record<string, unknown>;
     value = { ...rest, instructions: system_prompt };
   }
+  // Cards stored before the category → type rename keep their old class.
+  if (value && typeof value === "object" && !("type" in value) && "category" in value) {
+    const { category, ...rest } = value as Record<string, unknown>;
+    value = { ...rest, type: category === "macro" ? "macro-analyst" : "equity-analyst" };
+  }
   const parsed = AgentCardSchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }

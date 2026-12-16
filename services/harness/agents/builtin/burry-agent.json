@@ -1,7 +1,7 @@
 {
   "id": "burry-agent",
   "name": "Burry Agent",
-  "category": "equity",
+  "type": "investor-clone",
   "icon": "https://forbes.it/wp-content/uploads/2023/03/michael-burry.jpg",
   "skills": [
     "burry-asymmetric-contrarian",

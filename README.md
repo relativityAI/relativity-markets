@@ -98,6 +98,11 @@ docker compose down                       # stop (raw docker)
 </p>
 <p align="center"><sub>Plugin library</sub></p>
 
+<p align="center">
+  <img src="assets/investing-agents.png" alt="Investing Agents: the agent library with Investor Clone, Screener and Sector Analyst lanes" width="100%">
+</p>
+<p align="center"><sub>Investing Agents</sub></p>
+
 ### Top contributors:
 
 <a href="https://github.com/relativityAI/relativity-markets/graphs/contributors">

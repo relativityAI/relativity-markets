@@ -9,7 +9,7 @@ import { useMarketRegion } from "@/lib/marketRegion";
 import WatchlistPanel from "@/components/WatchlistPanel";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
-import { TickerTape } from "@/components/NavBar";
+
 import AgentIcon from "@/components/shared/AgentIcon";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { badgeAge, verdictTone } from "@/lib/analysisFormat";
@@ -64,13 +64,8 @@ function agoLabel(iso?: string | null): string {
     return age === "now" ? "just now" : `${age} ago`;
 }
 
-/** Scheduled agents — the inbox: a title with a count under it and one
- *  "Details" door, then one row per recurring run. A row reads left to
- *  right: the agent's mark over the stock's mark, the agent's name over
- *  its next-run badge, then the last run's verdict badge with its age in
- *  plain words. The agent's three marks open the agent; the stock's mark,
- *  the verdict and the age open the run. Rows sort live runs first, then
- *  by next run, paused last. */
+/** Scheduled agents — grouped by agent (stageshow-inspired): one entry per agent,
+ *  with scheduled symbols listed compactly underneath (logos visible, less crowded). */
 function ScheduledAgentsCard({ jobs, agents, runs }: {
     jobs: CronJobRow[];
     agents: AgentCardSummary[];
@@ -82,150 +77,167 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
         return rank(a) - rank(b) || next(a) - next(b);
     });
 
+    type Item = {
+        job: CronJobRow;
+        symbol: string | null;
+        runHref: string;
+        when: string;
+        whenTone: { bg: string; color: string };
+        verdictWord: string;
+        chip: { bg: string; color: string };
+        ago: string;
+    };
+
+    const groups: Array<{
+        key: string;
+        agentId: string | null;
+        agentName: string;
+        card?: AgentCardSummary;
+        agentHref: string;
+        items: Item[];
+    }> = [];
+
+    const groupIndex = new Map<string, number>();
+    for (const job of sorted) {
+        const running = job.state?.runningAtMs != null;
+        const symbol = job.payload.kind === "agentTurn" ? job.payload.symbol : null;
+        const payloadId = job.payload.kind === "agentTurn" ? job.payload.agent_id : null;
+        const runId = job.state?.lastRunId || null;
+        const run = runId ? runs.find((r) => (r.id || r.analysis_id) === runId) : undefined;
+
+        const agentId =
+            (payloadId && agents.find((a) => a.id === payloadId)?.id) ||
+            (run?.agent_id && agents.find((a) => a.id === run.agent_id)?.id) ||
+            run?.agent_id ||
+            payloadId ||
+            null;
+        const card = agentId ? agents.find((a) => a.id === agentId) : undefined;
+        const agentName =
+            run?.agent_name ||
+            (card && card.name !== "Default" ? card.name : "") ||
+            agentId ||
+            "Scheduled agent";
+        const agentHref = agentId
+            ? `/workspace/agents/${encodeURIComponent(agentId)}`
+            : "/workspace/agents?tab=schedule";
+        const runHref = runId ? `/runs/${encodeURIComponent(runId)}` : agentHref;
+        const verdictWord = run?.verdict || (running ? "Running" : "");
+        const chip = VERDICT_CHIP[verdictTone(verdictWord)] ?? VERDICT_CHIP.neutral;
+        const ago = agoLabel(
+            run?.created_at ||
+                (job.state?.lastRunAtMs ? new Date(job.state.lastRunAtMs).toISOString() : null),
+        );
+        const when = running
+            ? "Running"
+            : !job.enabled
+                ? "Paused"
+                : job.state?.nextRunAtMs != null
+                    ? `Next ${fmtWhen(job.state.nextRunAtMs, true)}`
+                    : job.state?.lastRunAtMs != null
+                        ? fmtWhen(job.state.lastRunAtMs, false)
+                        : "—";
+        const whenTone = !job.enabled
+            ? { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" }
+            : running
+                ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }
+                : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+
+        const key = agentId || agentName;
+        const item: Item = { job, symbol, runHref, when, whenTone, verdictWord, chip, ago };
+        const idx = groupIndex.get(key);
+        if (idx === undefined) {
+            groupIndex.set(key, groups.length);
+            groups.push({ key, agentId, agentName, card, agentHref, items: [item] });
+        } else {
+            groups[idx].items.push(item);
+        }
+    }
+
+    const focusCls = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40";
+
     return (
         <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} p-3`}>
-            {/* The title keeps a floor so it wraps on word boundaries and
-                the Details door drops to its own line instead of shearing
-                the heading apart in a narrow column. */}
-            <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1 px-1">
-                <div className="min-w-[7.5rem] flex-1">
-                    <h2 className="font-app-body text-[15px] leading-tight font-medium text-[var(--ink-primary)]">
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1 pb-2">
+                <div className="min-w-0">
+                    <h2 className="font-app-body text-[14px] font-medium leading-tight text-[var(--ink-primary)]">
                         Scheduled agents
                     </h2>
-                    <p className="mt-0.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
-                        {sorted.length ? `${sorted.length} scheduled` : "Nothing scheduled yet"}
+                    <p className="mt-0.5 font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">
+                        {groups.length ? `${groups.length} agent${groups.length === 1 ? "" : "s"}` : "No schedules yet"}
                     </p>
                 </div>
                 <Link
                     to="/workspace/agents?tab=schedule"
-                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[6px] bg-[var(--surface-raised)] px-2.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[6px] px-2 py-1 font-app-body text-[12px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                 >
-                    Details
+                    Manage
                     <ChevronRight size={13} aria-hidden="true" />
                 </Link>
             </div>
 
-            {sorted.length > 0 ? (
-                <ul className="mt-2">
-                    {sorted.map((job) => {
-                        const running = job.state?.runningAtMs != null;
-                        const symbol = job.payload.kind === "agentTurn" ? job.payload.symbol : null;
-                        const payloadId = job.payload.kind === "agentTurn" ? job.payload.agent_id : null;
-                        const runId = job.state?.lastRunId || null;
-                        const run = runId ? runs.find((r) => (r.id || r.analysis_id) === runId) : undefined;
-
-                        // A job's payload can still name an agent id that has
-                        // since been renamed away, so the run's own agent wins:
-                        // a card that exists, then the run's id, then the raw
-                        // payload id — never a made-up "Relativity agent".
-                        const agentId =
-                            (payloadId && agents.find((a) => a.id === payloadId)?.id) ||
-                            (run?.agent_id && agents.find((a) => a.id === run.agent_id)?.id) ||
-                            run?.agent_id ||
-                            payloadId ||
-                            null;
-                        const card = agentId ? agents.find((a) => a.id === agentId) : undefined;
-                        const agentName =
-                            run?.agent_name ||
-                            (card && card.name !== "Default" ? card.name : "") ||
-                            agentId ||
-                            "Scheduled agent";
-                        const agentHref = agentId
-                            ? `/workspace/agents/${encodeURIComponent(agentId)}`
-                            : "/workspace/agents?tab=schedule";
-
-                        const runHref = runId ? `/runs/${encodeURIComponent(runId)}` : agentHref;
-                        const verdictWord = run?.verdict || (running ? "Running" : "");
-                        const chip = VERDICT_CHIP[verdictTone(verdictWord)] ?? VERDICT_CHIP.neutral;
-                        const ago = agoLabel(
-                            run?.created_at ||
-                                (job.state?.lastRunAtMs ? new Date(job.state.lastRunAtMs).toISOString() : null),
-                        );
-
-                        const when = running
-                            ? "now"
-                            : !job.enabled
-                                ? "Paused"
-                                : job.state?.nextRunAtMs != null
-                                    ? fmtWhen(job.state.nextRunAtMs, true)
-                                    : job.state?.lastRunAtMs != null
-                                        ? fmtWhen(job.state.lastRunAtMs, false)
-                                        : "—";
-                        const whenTone = !job.enabled
-                            ? { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" }
-                            : running
-                                ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }
-                                : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
-                        const rowCls =
-                            "relative flex items-center gap-2.5 rounded-[8px] px-1.5 py-2 transition-colors hover:[background-color:var(--surface-raised-hover)]";
-                        const focusCls =
-                            "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40";
-
-                        return (
-                            <li key={job.id} className={rowCls} title={job.state?.lastError || undefined}>
-                                {/* The agent's mark — the manage page. */}
-                                <Link to={agentHref} aria-label={`${agentName} — manage`} className={`shrink-0 rounded-full ${focusCls}`}>
-                                    <AgentIcon name={agentName} icon={card?.icon} size={30} />
+            {groups.length > 0 ? (
+                <ul className="flex flex-col gap-2">
+                    {groups.map((g) => (
+                        <li key={g.key} className="rounded-[8px] px-2 py-2 hover:[background-color:var(--surface-raised-hover)]">
+                            <div className="flex items-center gap-2.5">
+                                <Link to={g.agentHref} aria-label={`${g.agentName} — manage`} className={`shrink-0 rounded-full ${focusCls}`}>
+                                    <AgentIcon name={g.agentName} icon={g.card?.icon} size={28} />
                                 </Link>
-                                {/* The stock it runs on — the run. */}
-                                {symbol && (
-                                    <Link
-                                        to={runHref}
-                                        aria-label={`${symbol} — open run`}
-                                        className={`shrink-0 rounded-full ${focusCls}`}
-                                    >
-                                        <TickerLogo symbol={symbol} size={22} />
-                                    </Link>
+                                <Link
+                                    to={g.agentHref}
+                                    className={`min-w-0 flex-1 truncate font-app-body text-[13px] font-medium text-[var(--ink-primary)] hover:opacity-80 ${focusCls}`}
+                                >
+                                    {g.agentName}
+                                </Link>
+                                {g.items.length > 1 && (
+                                    <span className="shrink-0 rounded-[6px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                        {g.items.length} symbols
+                                    </span>
                                 )}
-
-                                <span className="flex min-w-0 flex-1 flex-col gap-1">
-                                    <Link
-                                        to={agentHref}
-                                        className={`truncate font-app-body text-[13px] font-normal text-[var(--ink-primary)] hover:opacity-80 ${focusCls}`}
-                                    >
-                                        {agentName}
-                                    </Link>
-                                    {/* Next run, as its own badge under the name. */}
-                                    <Link
-                                        to={agentHref}
-                                        className={`w-fit max-w-full shrink-0 truncate rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal tabular-nums ${focusCls}`}
-                                        style={{ background: whenTone.bg, color: whenTone.color }}
-                                    >
-                                        {when}
-                                    </Link>
-                                </span>
-
-                                {/* Last run: the verdict badge, then its age
-                                    in plain words — the age never wears a
-                                    badge, or the two would compete. */}
-                                <span className="flex shrink-0 flex-col items-end gap-1">
-                                    <span className="flex items-center gap-1.5">
-                                        {verdictWord ? (
+                            </div>
+                            <ul className="mt-2 flex flex-col gap-2 pl-[38px]">
+                                {g.items.map((it) => (
+                                    <li key={it.job.id} className="flex items-start gap-3" title={it.job.state?.lastError || undefined}>
+                                        {it.symbol ? (
                                             <Link
-                                                to={runHref}
-                                                className={`max-w-[8.5rem] truncate rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal ${focusCls}`}
-                                                style={{ background: chip.bg, color: chip.color }}
+                                                to={it.runHref}
+                                                aria-label={`${it.symbol} — open run`}
+                                                className={`flex shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 hover:[background-color:var(--surface-raised)] ${focusCls}`}
                                             >
-                                                {verdictWord}
+                                                <TickerLogo symbol={it.symbol} size={16} />
+                                                <span className="font-app-body text-[12px] font-normal text-[var(--ink-secondary)]">{it.symbol}</span>
                                             </Link>
                                         ) : (
-                                            <span className="rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
-                                                —
-                                            </span>
+                                            <span className="shrink-0 font-app-body text-[11px] text-[var(--ink-tertiary)]">No symbol</span>
                                         )}
-                                        {ago && (
-                                            <Link
-                                                to={runHref}
-                                                className={`whitespace-nowrap font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] ${focusCls}`}
+                                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                            <span
+                                                className="w-fit rounded-[6px] px-2 py-0.5 font-app-body text-[11px] font-medium tabular-nums"
+                                                style={{ background: it.whenTone.bg, color: it.whenTone.color }}
                                             >
-                                                {ago}
-                                            </Link>
-                                        )}
-                                    </span>
-                                </span>
-                            </li>
-                        );
-                    })}
+                                                {it.when}
+                                            </span>
+                                            {it.verdictWord && it.verdictWord !== "Running" ? (
+                                                <span className="font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                                    <Link to={it.runHref} className={`hover:text-[var(--ink-secondary)] ${focusCls}`} style={{ color: it.chip.color }}>
+                                                        {it.verdictWord}
+                                                    </Link>
+                                                    {it.ago ? <span aria-hidden="true"> · </span> : null}
+                                                    {it.ago ? (
+                                                        <Link to={it.runHref} className={`hover:text-[var(--ink-secondary)] ${focusCls}`}>
+                                                            {it.ago}
+                                                        </Link>
+                                                    ) : null}
+                                                </span>
+                                            ) : it.verdictWord === "Running" ? (
+                                                <span className="font-app-body text-[11px] text-[var(--ink-tertiary)]">Running</span>
+                                            ) : null}
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        </li>
+                    ))}
                 </ul>
             ) : (
                 <BigGhost to="/workspace/agents?tab=schedule" icon={ClockIcon}>
@@ -396,7 +408,7 @@ export default function HomePage() {
                             to="/workspace/agents?tab=schedule"
                             onMouseEnter={scheduleHover.onMouseEnter}
                             onMouseLeave={scheduleHover.onMouseLeave}
-                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                             style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
                         >
                             <ClockIcon ref={scheduleHover.ref} size={24} className="shrink-0" aria-hidden="true" />
@@ -406,7 +418,7 @@ export default function HomePage() {
                             to="/new-run"
                             onMouseEnter={runHover.onMouseEnter}
                             onMouseLeave={runHover.onMouseLeave}
-                            className="cta-pill card-shadow flex h-9 cursor-pointer items-center gap-2.5 rounded-full px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                             style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
                         >
                             <PlayIcon ref={runHover.ref} size={24} className="shrink-0" aria-hidden="true" />
@@ -434,10 +446,8 @@ export default function HomePage() {
                         </div>
                     </div>
 
-                    {/* The market's column — the tape on top of the index
-                        mini-charts, the heatmap under them. */}
+                    {/* The market's column — index mini-charts above the heatmap. */}
                     <div className="flex min-w-0 flex-col gap-4 lg:col-start-3 lg:row-start-2">
-                        <TickerTape className="flex" />
                         <MarketOverview region={region} />
                         <WidgetCard
                             name="stock-heatmap"

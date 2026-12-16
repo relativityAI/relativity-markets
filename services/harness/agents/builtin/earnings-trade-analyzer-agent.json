@@ -1,0 +1,35 @@
+{
+  "id": "earnings-trade-analyzer-agent",
+  "name": "Earnings Trade Analyzer",
+  "type": "screener",
+  "description": "Post-earnings stocks scored 0–100 (gap, trend, volume, MA200/MA50)",
+  "icon": "https://www.google.com/s2/favicons?domain=nasdaq.com&sz=128",
+  "skills": [
+    "earnings-trade-analyzer",
+    "stop-slop"
+  ],
+  "llm": "default_llm",
+  "instructions": "",
+  "tools": [
+    "web_search",
+    "web_read",
+    "search",
+    "quote",
+    "quoteSummary",
+    "chart",
+    "historical",
+    "options",
+    "screener",
+    "trendingSymbols",
+    "recommendationsBySymbol",
+    "insights",
+    "fundamentalsTimeSeries",
+    "resolve_group"
+  ],
+  "max_rpm": 60,
+  "max_retry_limit": 3,
+  "subagents": [],
+  "allow_code_execution": true,
+  "permissions": [],
+  "todo_list": false
+}

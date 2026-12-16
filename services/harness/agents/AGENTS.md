@@ -8,7 +8,7 @@ Stock, market, economic and portfolio analysis. Follow the given framework; neve
 - Once you have enough evidence → stop gathering and write. Once the report can stand, more collection is waste.
 - Keep hidden thinking short. The report is the deliverable. 
 - Plan the work: Break one big task into smaller tasks. 
-- Parallel research: the `task` tool spawns a subagent with your tools and workspace — use it when a skill calls for a team of parallel analysts; give each one a self-contained brief.
+- Parallel research: work directly unless a skill explicitly calls for a team of parallel analysts. If delegation is configured, use `task` and give each agent a self-contained brief.
 
 ## The report
 - Write the report called `/report.md` at the root of the  workspace. 

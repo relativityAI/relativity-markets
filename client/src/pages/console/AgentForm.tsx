@@ -1,7 +1,17 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { ChevronRight, Pencil, SquareArrowOutUpRight, User, X, ZoomIn } from "lucide-react";
-import { AgentService, AnalysisService, SettingsService, ToolService, type AgentCardSummary } from "@/db";
+import {
+    AgentService,
+    AnalysisService,
+    AGENT_TYPE_IDS,
+    agentTypeLabel as typeLabel,
+    listAgentTypes,
+    SettingsService,
+    ToolService,
+    type AgentCardSummary,
+    type AgentTypeId,
+} from "@/db";
 import { useSkillIndex, type SkillIndexEntry } from "@/lib/skillLinks";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import { pluginAvatarUri } from "@/lib/pluginIdentity";
@@ -512,7 +522,8 @@ function SwitchRow({
 
 interface Draft {
     name: string;
-    category: "equity" | "macro";
+    description: string;
+    type: AgentTypeId;
     icon: string;
     skills: string[];
     llm: string;
@@ -528,7 +539,8 @@ interface Draft {
  *  60/min ceiling and 3 retries, shown rather than implied. */
 const emptyDraft = (): Draft => ({
     name: "",
-    category: "equity",
+    description: "",
+    type: "equity-analyst",
     icon: "",
     skills: [],
     llm: "default_llm",
@@ -543,7 +555,8 @@ const emptyDraft = (): Draft => ({
 function draftFrom(a: AgentCardSummary): Draft {
     return {
         name: a.name,
-        category: a.category === "macro" ? "macro" : "equity",
+        description: a.description ?? "",
+        type: AGENT_TYPE_IDS.includes(a.type as AgentTypeId) ? (a.type as AgentTypeId) : "equity-analyst",
         icon: a.icon,
         skills: [...a.skills],
         llm: a.llm,
@@ -570,6 +583,7 @@ export default function AgentForm() {
     const [advancedOpen, setAdvancedOpen] = useState(false);
     const [models, setModels] = useState<string[]>([]);
     const [catalog, setCatalog] = useState<{ name: string; description: string }[] | null>(null);
+    const [typeDescriptions, setTypeDescriptions] = useState<Record<string, string>>({});
     const [toolsNote, setToolsNote] = useState<string | null>(null);
     const [skillQuery, setSkillQuery] = useState("");
     const skillsFieldRef = useRef<HTMLDivElement>(null);
@@ -579,6 +593,18 @@ export default function AgentForm() {
     const [modelCatalog, setModelCatalog] = useState<Record<string, string[]> | null>(null);
 
     const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
+
+    useEffect(() => {
+        let alive = true;
+        listAgentTypes()
+            .then((types) => {
+                if (alive) setTypeDescriptions(Object.fromEntries(types.map((t) => [t.id, t.description])));
+            })
+            .catch(() => {});
+        return () => {
+            alive = false;
+        };
+    }, []);
 
     useEffect(() => {
         let alive = true;
@@ -775,7 +801,8 @@ export default function AgentForm() {
         }
         const payload = {
             name: draft.name.trim(),
-            category: draft.category,
+            description: draft.description.trim(),
+            type: draft.type,
             icon,
             skills: draft.skills,
             llm: draft.llm,
@@ -845,6 +872,17 @@ export default function AgentForm() {
                                             data-testid="agent-name"
                                         />
                                     </Field>
+                                    <Field label="Description" htmlFor="agent-description">
+                                        <input
+                                            id="agent-description"
+                                            value={draft.description}
+                                            onChange={(e) => set("description", e.target.value)}
+                                            placeholder="One line on what this agent does"
+                                            aria-label="Agent description"
+                                            className={FIELD_INPUT}
+                                            data-testid="agent-description"
+                                        />
+                                    </Field>
                                     <Field label="Icon" htmlFor="agent-icon">
                                         <input
                                             id="agent-icon"
@@ -870,29 +908,31 @@ export default function AgentForm() {
                                 />
                             </div>
 
-                            <Field label="Category">
+                            <Field label="Type">
                                 <div
                                     role="group"
-                                    aria-label="Agent category"
-                                    className="flex h-8 items-stretch gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
+                                    aria-label="Agent type"
+                                    className="flex flex-wrap items-stretch gap-1 rounded-[11px] bg-[var(--surface-raised)] p-1"
                                 >
-                                    {(["equity", "macro"] as const).map((c) => (
+                                    {AGENT_TYPE_IDS.map((t) => (
                                         <button
-                                            key={c}
+                                            key={t}
                                             type="button"
-                                            aria-pressed={draft.category === c}
-                                            onClick={() => set("category", c)}
+                                            aria-pressed={draft.type === t}
+                                            title={typeDescriptions[t]}
+                                            onClick={() => set("type", t)}
                                             className={cn(
-                                                "flex cursor-pointer items-center rounded-[8px] px-3 font-app-body text-[12.5px] font-normal leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
-                                                draft.category === c
+                                                "flex cursor-pointer items-center rounded-[8px] px-3 py-1.5 font-app-body text-[12.5px] font-normal leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                                                draft.type === t
                                                     ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                     : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                                             )}
                                         >
-                                            {c === "equity" ? "Equity" : "Macro"}
+                                            {typeLabel(t)}
                                         </button>
                                     ))}
                                 </div>
+                                <p className={HINT_CLS}>{typeDescriptions[draft.type]}</p>
                             </Field>
 
                             <Disclosure

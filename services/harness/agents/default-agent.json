@@ -1,7 +1,8 @@
 {
   "id": "default",
   "name": "Default",
-  "category": "equity",
+  "type": "equity-analyst",
+  "description": "",
   "icon": "",
   "skills": ["i-have-adhd", "uptrend-analyzer"],
   "llm": "default_llm",
