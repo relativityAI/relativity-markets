@@ -1,4 +1,5 @@
 import axios from "axios";
+import type { PortfolioData } from "@/lib/portfolio/types";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
 import type { ReportDocument } from "@/lib/reportContract";
 
@@ -166,6 +167,46 @@ export const WatchlistService = {
     async delete(id: string): Promise<void> {
         await retryWatchlistWrite(async () => {
             await axios.delete(`${API_BASE}/watchlists/${encodeURIComponent(id)}`);
+        });
+    },
+};
+
+/** A portfolio row — one JSON payload (`data`) per row, like WatchlistRow. */
+export interface PortfolioRow {
+    id: string;
+    user_id: string;
+    name: string;
+    data: PortfolioData;
+    created_at: string;
+    updated_at: string;
+}
+
+/** Portfolios — persisted per user, CRUD via /portfolios. The server seeds
+ *  "My Portfolio" on first list; saves are full-payload replaces (the
+ *  Watchlist's retry window covers local API restarts the same way). */
+export const PortfolioService = {
+    async list(): Promise<PortfolioRow[]> {
+        const response = await axios.get(`${API_BASE}/portfolios`);
+        return response.data as PortfolioRow[];
+    },
+
+    async create(name: string, data: PortfolioData): Promise<PortfolioRow> {
+        return retryWatchlistWrite(async () => {
+            const response = await axios.post(`${API_BASE}/portfolios`, { name, data });
+            return response.data as PortfolioRow;
+        });
+    },
+
+    async update(id: string, patch: { name?: string; data?: PortfolioData }): Promise<PortfolioRow> {
+        return retryWatchlistWrite(async () => {
+            const response = await axios.put(`${API_BASE}/portfolios/${encodeURIComponent(id)}`, patch);
+            return response.data as PortfolioRow;
+        });
+    },
+
+    async delete(id: string): Promise<void> {
+        await retryWatchlistWrite(async () => {
+            await axios.delete(`${API_BASE}/portfolios/${encodeURIComponent(id)}`);
         });
     },
 };

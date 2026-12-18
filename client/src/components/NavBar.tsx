@@ -60,6 +60,7 @@ const NAV_LINKS = [
   { to: "/runs", label: "Runs" },
   { to: "/opportunities", label: "Opportunities" },
   { to: "/watchlists", label: "Watchlists" },
+  { to: "/portfolios", label: "Portfolios" },
 ] as const;
 
 

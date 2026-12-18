@@ -679,6 +679,76 @@ export async function deleteWatchlistRow(userId: string, id: string): Promise<bo
     .run(id, userId).changes > 0;
 }
 
+// ── portfolios ───────────────────────────────────────────────────────────────
+// One JSON payload per portfolio (`data`: trades, dividends, benchmarks,
+// interviews, navSeries). Everything derived — holdings, XIRR, P&L — is
+// computed client-side from that payload.
+
+export interface PortfolioRow {
+  id: string;
+  user_id: string;
+  name: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+function portfolioRowOut(r: any): PortfolioRow {
+  return { ...r, data: fromJson<Record<string, unknown>>(r.data, {}) };
+}
+
+export async function listPortfolioRows(userId: string): Promise<PortfolioRow[]> {
+  return getSqlite()
+    .prepare("SELECT * FROM portfolios WHERE user_id = ? ORDER BY created_at ASC")
+    .all(userId)
+    .map(portfolioRowOut);
+}
+
+export async function getPortfolioRow(userId: string, id: string): Promise<PortfolioRow | null> {
+  const r = getSqlite()
+    .prepare("SELECT * FROM portfolios WHERE id = ? AND user_id = ?")
+    .get(id, userId) as any;
+  return r ? portfolioRowOut(r) : null;
+}
+
+export async function insertPortfolioRow(row: {
+  user_id: string;
+  name: string;
+  data?: Record<string, unknown>;
+}): Promise<PortfolioRow> {
+  const id = randomUUID();
+  getSqlite()
+    .prepare("INSERT INTO portfolios (id, user_id, name, data) VALUES (?, ?, ?, ?)")
+    .run(id, row.user_id, row.name, toJson(row.data ?? {}));
+  const out = getSqlite().prepare("SELECT * FROM portfolios WHERE id = ?").get(id) as any;
+  return portfolioRowOut(out);
+}
+
+export async function updatePortfolioRow(
+  userId: string,
+  id: string,
+  patch: { name?: string; data?: Record<string, unknown> },
+): Promise<PortfolioRow | null> {
+  const sets: string[] = [];
+  const vals: SQLInputValue[] = [];
+  if (patch.name !== undefined) { sets.push("name = ?"); vals.push(sqlVal(patch.name)); }
+  if (patch.data !== undefined) { sets.push("data = ?"); vals.push(sqlVal(toJson(patch.data))); }
+  if (!sets.length) return getPortfolioRow(userId, id);
+  sets.push("updated_at = ?");
+  vals.push(sqlVal(now()));
+  vals.push(sqlVal(id), sqlVal(userId));
+  const res = getSqlite()
+    .prepare(`UPDATE portfolios SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`)
+    .run(...vals);
+  return res.changes ? getPortfolioRow(userId, id) : null;
+}
+
+export async function deletePortfolioRow(userId: string, id: string): Promise<boolean> {
+  return getSqlite()
+    .prepare("DELETE FROM portfolios WHERE id = ? AND user_id = ?")
+    .run(id, userId).changes > 0;
+}
+
 // ── api_usage / stock_pulls / builder_sessions / app_meta ───────────────────
 
 export interface UsageRow {

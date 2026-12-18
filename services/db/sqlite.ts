@@ -130,6 +130,15 @@ CREATE TABLE IF NOT EXISTS watchlists (
   updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS watchlists_user_idx ON watchlists (user_id);
+CREATE TABLE IF NOT EXISTS portfolios (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  data        TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS portfolios_user_idx ON portfolios (user_id);
 CREATE TABLE IF NOT EXISTS analysis_runs (
   id                    TEXT PRIMARY KEY,
   user_id               TEXT NOT NULL,
@@ -252,7 +261,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 10;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -277,6 +286,20 @@ export const MIGRATIONS: { version: number; sql: string }[] = [
   updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS watchlists_user_idx ON watchlists (user_id);`,
+  },
+  // v10: portfolios — one JSON payload (trades/dividends/benchmarks/interviews/
+  // navSeries) per row; holdings and every metric are computed, never stored.
+  {
+    version: 10,
+    sql: `CREATE TABLE IF NOT EXISTS portfolios (
+  id          TEXT PRIMARY KEY,
+  user_id     TEXT NOT NULL,
+  name        TEXT NOT NULL,
+  data        TEXT NOT NULL DEFAULT '{}',
+  created_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS portfolios_user_idx ON portfolios (user_id);`,
   },
   // v5: schedules -> alert_rules (the feature is alerts: a rule watches a
   // symbol on a cadence, each fired run's verdict becomes an alert row).
