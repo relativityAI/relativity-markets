@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.23.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.22.0...relativity-markets-v0.23.0) (2026-12-18)
+
+
+### Features
+
+* portfolios, watchlist batch runs, and per-type run inputs ([#270](https://github.com/relativityAI/relativity-markets/issues/270)) ([eb3a50c](https://github.com/relativityAI/relativity-markets/commit/eb3a50ce9f04c4e718f0e049916778c49bb0f7f8))
+
 ## [0.22.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.21.0...relativity-markets-v0.22.0) (2026-12-16)
 
 
