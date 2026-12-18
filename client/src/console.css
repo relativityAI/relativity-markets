@@ -63,7 +63,7 @@
   --color-console-accent: var(--primary);
   --color-console-accent-strong: var(--accent-foreground);
   --color-console-accent-soft: var(--accent);
-  --color-console-positive: oklch(0.52 0.11 155);
+  --color-console-positive: var(--signal-positive-text);
   --color-console-negative: var(--destructive);
 
   /* App fonts from index.css, exposed as utilities so pages can use
@@ -325,4 +325,17 @@ html.dark {
 [data-slot="tool-call"] span.rounded-md,
 [data-slot="tool-timeline"] span.rounded-md {
   border-radius: 9999px;
+}
+
+/* Role-based type scale — values are the exact sizes the app already used
+   (nearest role per px), so text-[Npx] migrated to text-* without reshaping
+   layouts. Line height stays with each element as before. */
+@theme {
+  --text-micro: 10px;
+  --text-caption: 11px;
+  --text-label: 12px;
+  --text-body-sm: 13px;
+  --text-body: 14px;
+  --text-body-lg: 15px;
+  --text-title: 17px;
 }

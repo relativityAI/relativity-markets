@@ -112,7 +112,7 @@ export function TypeTag({ children }: { children: ReactNode }) {
     return (
         <span
             aria-hidden="true"
-            className="pointer-events-none shrink-0 select-none rounded-[4px] bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)] px-1.5 py-px leading-4 font-[family-name:var(--font-body)] text-[10.5px] font-normal tracking-[0.05em] text-[var(--ink-primary)] uppercase"
+            className="pointer-events-none shrink-0 select-none rounded-[4px] bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)] px-1.5 py-px leading-4 font-[family-name:var(--font-body)] text-micro font-normal tracking-[0.05em] text-[var(--ink-primary)] uppercase"
         >
             {children}
         </span>
@@ -125,7 +125,7 @@ function ChangeBadge({ pct }: { pct: number }) {
     return (
         <span
             className={cn(
-                "shrink-0 rounded-full px-1.5 py-px font-[family-name:var(--font-body)] text-[12px] font-normal tabular-nums",
+                "shrink-0 rounded-full px-1.5 py-px font-[family-name:var(--font-body)] text-label font-normal tabular-nums",
                 up
                     ? "bg-[color-mix(in_srgb,var(--signal-positive)_14%,transparent)] text-[var(--signal-positive-text,var(--signal-positive))]"
                     : "bg-[color-mix(in_srgb,var(--signal-negative)_14%,transparent)] text-[var(--signal-negative-text,var(--signal-negative))]",
@@ -177,14 +177,14 @@ function Row({
                 <span className="flex items-center gap-2">
                     <span
                         className={cn(
-                            "truncate font-app-body text-[16px] font-normal leading-tight",
+                            "truncate font-app-body text-title font-normal leading-tight",
                             querying ? "text-[var(--accent-primary)]" : "text-[var(--ink-primary)]",
                         )}
                     >
                         {title}
                     </span>
                 </span>
-                <span className="mt-0.5 flex items-center gap-2 truncate font-[family-name:var(--font-body)] text-[13.5px] text-[var(--ink-primary)]">
+                <span className="mt-0.5 flex items-center gap-2 truncate font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     <span className="truncate">
                         {isGroup ? `${LEVEL_LABEL[hit.level || "sector"].toLowerCase()} · ${hit.count ?? 0} stocks` : hit.name}
                     </span>
@@ -193,7 +193,7 @@ function Row({
             </span>
             <span className="flex shrink-0 items-center gap-2">
                 {!isGroup && pct != null && <ChangeBadge pct={pct} />}
-                <span className="font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                <span className="font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     {isGroup ? hit.source : hit.exchange || hit.source}
                 </span>
                 {/* One mark for every row — the source logo (NSE/SEC).
@@ -219,11 +219,11 @@ function Row({
 }
 
 /** Yahoo symbol for the quotes call — NSE needs the .NS suffix. */
-const yahooSymbol = (h: EntityHit) => (h.source.toUpperCase() === "NSE" ? `${h.symbol}.NS` : h.symbol);
+const yahooSymbol = (h: EntityHit): string => (h.source.toUpperCase() === "NSE" ? `${h.symbol}.NS` : h.symbol ?? "");
 
-// Session cache so tab-flips don't refetch plugin/run catalogs.
+// Session cache so tab-flips don’t refetch plugin/run catalogs.
 const pluginCache: { list?: PluginSummary[] } = {};
-const runCache: { list?: any[] } = [];
+const runCache: { list?: any[] } = {};
 
 export default function EntitySearch({
     open,
@@ -273,7 +273,7 @@ export default function EntitySearch({
 
     // Viewport fit — the list never drops off the bottom of the screen:
     // cap its height to the room below the bar, and flip it above the bar
-    // when that's the bigger half (deep zoom, short windows).
+    // when that’s the bigger half (deep zoom, short windows).
     const [fit, setFit] = useState<{ above: number; below: number } | null>(null);
     useLayoutEffect(() => {
         if (!open) return;
@@ -524,7 +524,7 @@ export default function EntitySearch({
                     onFocus={() => {
                         setRecents(loadRecents());
                         onOpenChange(true);
-                        glyph.ref.current?.startAnimation();
+                        glyph.ref.current?.startAnimation?.();
                     }}
                     placeholder={picked && !querying ? "" : placeholder}
                     aria-label={placeholder}
@@ -534,7 +534,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="h-9 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
+                    className="h-9 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-body-lg font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {/* The shortcut hint while the bar rests — navbar only
@@ -543,7 +543,7 @@ export default function EntitySearch({
                     {hotkey && !querying && !open && (
                         <kbd
                             aria-hidden="true"
-                            className="rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none text-[var(--ink-tertiary)]"
+                            className="rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-micro font-normal leading-none text-[var(--ink-tertiary)]"
                         >
                             Ctrl + K
                         </kbd>
@@ -576,7 +576,7 @@ export default function EntitySearch({
                         </button>
                     )}
                 </span>
-                {/* The picked entity, inside the bar — under the pointer it's
+                {/* The picked entity, inside the bar — under the pointer it’s
                     still the input: clicking focuses and opens the picker. */}
                 {picked && !querying && (
                     <span
@@ -608,7 +608,7 @@ export default function EntitySearch({
                                     onClick={() => setTab(t)}
                                     aria-selected={tab === t}
                                     className={cn(
-                                        "-mb-px border-b-2 py-2.5 font-[family-name:var(--font-body)] text-[14.5px] transition-colors",
+                                        "-mb-px border-b-2 py-2.5 font-[family-name:var(--font-body)] text-body transition-colors",
                                         tab === t
                                             ? "border-[var(--ink-primary)] text-[var(--ink-primary)]"
                                             : "border-transparent text-[var(--ink-primary)] hover:text-[var(--ink-primary)]",
@@ -629,7 +629,7 @@ export default function EntitySearch({
                                     onClick={() => setPill(p.id)}
                                     aria-pressed={pill === p.id}
                                     className={cn(
-                                        "rounded-full px-3 py-1 font-[family-name:var(--font-body)] text-[13.5px] transition-colors",
+                                        "rounded-full px-3 py-1 font-[family-name:var(--font-body)] text-body-sm transition-colors",
                                         pill === p.id
                                             ? "bg-[var(--ink-primary)] text-[var(--surface-canvas)]"
                                             : "bg-[var(--surface-recessed)] text-[var(--ink-primary)] hover:text-[var(--ink-primary)]",
@@ -643,7 +643,7 @@ export default function EntitySearch({
 
                     <div className="px-1.5 pt-1 pb-1.5">
                         {tab === "symbols" && searching && (
-                            <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                            <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                                 Searching…
                             </div>
                         )}
@@ -667,7 +667,7 @@ export default function EntitySearch({
                                         );
                                     })}
                                     {filteredRows.length === 0 && (
-                                        <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                                        <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                                             Nothing matches “{query}”.
                                         </div>
                                     )}
@@ -676,7 +676,7 @@ export default function EntitySearch({
                                 defaultSections.map((section) => (
                                     <div key={section.label} role="group" aria-label={section.label}>
                                         <div className="flex items-center justify-between px-2.5 pt-1 pb-1">
-                                            <span className="font-[family-name:var(--font-body)] text-[11.5px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase">
+                                            <span className="font-[family-name:var(--font-body)] text-caption font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase">
                                                 {section.label}
                                             </span>
                                             {section.clearable && (
@@ -733,7 +733,7 @@ export default function EntitySearch({
                                                 idx === activeIdx && "bg-[var(--surface-recessed)]",
                                             )}
                                         >
-                                            <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-[15px] text-[var(--ink-primary)]">
+                                            <span className="min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-body-lg text-[var(--ink-primary)]">
                                                 {p.name}
                                             </span>
                                             <TypeTag>KNOWLEDGE</TypeTag>
@@ -741,7 +741,7 @@ export default function EntitySearch({
                                     );
                                 })
                             ) : (
-                                <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                                <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                                     No knowledge matches “{query}”.
                                 </div>
                             ))}
@@ -767,11 +767,11 @@ export default function EntitySearch({
                                         >
                                             {r.symbol && <TickerLogo symbol={r.symbol} size={40} />}
                                             <span className="min-w-0 flex-1">
-                                                <span className="block truncate font-[family-name:var(--font-body)] text-[15px] text-[var(--ink-primary)]">
+                                                <span className="block truncate font-[family-name:var(--font-body)] text-body-lg text-[var(--ink-primary)]">
                                                     {r.label}
                                                 </span>
                                                 {r.status && (
-                                                    <span className="block font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                                                    <span className="block font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                                                         Run · {r.status}
                                                     </span>
                                                 )}
@@ -781,7 +781,7 @@ export default function EntitySearch({
                                     );
                                 })
                             ) : (
-                                <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)]">
+                                <div className="px-2.5 py-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                                     No runs match “{query}”.
                                 </div>
                             ))}

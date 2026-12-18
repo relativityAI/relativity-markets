@@ -1,4 +1,3 @@
-import React from "react";
 import { Box, Text, Flex } from "@/compat/ui";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
@@ -26,7 +25,7 @@ import {
   Legend,
   Cell
 } from "recharts";
-import { MdFormatQuote, MdInfo, MdCheckCircle, MdWarning, MdError } from "react-icons/md";
+import { MdInfo, MdCheckCircle, MdWarning, MdError } from "react-icons/md";
 import { MarketChart, type MarketChartVariant } from "./MarketChart";
 
 export type ReportBlock =
@@ -62,7 +61,7 @@ function EvidenceNote({ keys, lookup }: { keys?: string[]; lookup?: Record<strin
   const resolved = (keys || []).filter((k) => k !== "scored_data");
   if (resolved.length === 0) return null;
   return (
-    <Text mt={1.5} fontSize="11px" color="var(--ink-tertiary)" lineHeight="1.4">
+    <Text mt={1.5} fontSize="var(--text-caption)" color="var(--ink-tertiary)" lineHeight="1.4">
       Based on: {resolved.map((k) => lookup?.[k] ?? k).join(" · ")}
     </Text>
   );
@@ -88,7 +87,7 @@ function renderBlock(block: ReportBlock, lookup?: Record<string, string>) {
       return (
         <Text
           as="div"
-          fontSize="14px"
+          fontSize="var(--text-body)"
           lineHeight="1.6"
           color="var(--ink-secondary)"
           css={{
@@ -155,7 +154,7 @@ function renderBlock(block: ReportBlock, lookup?: Record<string, string>) {
           gap={3}
         >
           <Box color={color} mt="2px">{icon}</Box>
-          <Text fontSize="13px" color={color} lineHeight="1.5">
+          <Text fontSize="var(--text-body-sm)" color={color} lineHeight="1.5">
             {block.text}
           </Text>
         </Flex>
@@ -164,11 +163,11 @@ function renderBlock(block: ReportBlock, lookup?: Record<string, string>) {
     case "quote":
       return (
         <Box pl={4} borderLeft="3px solid var(--accent-primary)" py={1}>
-          <Text fontSize="14px" fontStyle="italic" color="var(--ink-primary)" lineHeight="1.5">
+          <Text fontSize="var(--text-body)" fontStyle="italic" color="var(--ink-primary)" lineHeight="1.5">
             {`"${block.text}"`}
           </Text>
           {block.attribution && (
-            <Text fontSize="12px" color="var(--ink-tertiary)" mt={2}>
+            <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" mt={2}>
               — {block.attribution}
             </Text>
           )}
@@ -181,7 +180,7 @@ function renderBlock(block: ReportBlock, lookup?: Record<string, string>) {
       return (
         <Box my={6}>
           {block.title && (
-            <Text fontSize="13px" fontWeight={600} color="var(--ink-secondary)" mb={2}>
+            <Text fontSize="var(--text-body-sm)" fontWeight={600} color="var(--ink-secondary)" mb={2}>
               {block.title}
             </Text>
           )}
@@ -231,7 +230,7 @@ function renderBlock(block: ReportBlock, lookup?: Record<string, string>) {
       const inner = (
         <>
           {block.title && (
-            <Text fontSize="13px" fontWeight={600} color="var(--ink-primary)" mb={4}>
+            <Text fontSize="var(--text-body-sm)" fontWeight={600} color="var(--ink-primary)" mb={4}>
               {block.title}
             </Text>
           )}
@@ -274,8 +273,8 @@ function renderRecharts(block: Extract<ReportBlock, { type: "chart" }>) {
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--hairline)" />
           <XAxis dataKey={xAxisKey} tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
           <YAxis tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
-          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "12px", borderRadius: "2px" }} />
-          <Legend wrapperStyle={{ fontSize: "11px", color: "var(--ink-tertiary)" }} />
+          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "var(--text-label)", borderRadius: "2px" }} />
+          <Legend wrapperStyle={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }} />
           {keys.map((k, i) => (
             <Bar key={k} dataKey={k} fill={colors[i % colors.length]} radius={[2, 2, 0, 0]} />
           ))}
@@ -302,8 +301,8 @@ function renderRecharts(block: Extract<ReportBlock, { type: "chart" }>) {
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--hairline)" />
           <XAxis dataKey={xAxisKey} tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
           <YAxis tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
-          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "12px", borderRadius: "2px" }} />
-          <Legend wrapperStyle={{ fontSize: "11px", color: "var(--ink-tertiary)" }} />
+          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "var(--text-label)", borderRadius: "2px" }} />
+          <Legend wrapperStyle={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }} />
           {keys.map((k, i) => {
             const c = colors[i % colors.length];
             return (
@@ -318,8 +317,8 @@ function renderRecharts(block: Extract<ReportBlock, { type: "chart" }>) {
           <PolarGrid stroke="var(--hairline)" />
           <PolarAngleAxis dataKey={xAxisKey} tick={{ fontSize: 10, fill: "var(--ink-secondary)" }} />
           <PolarRadiusAxis angle={30} domain={[0, 'dataMax']} tick={{ fontSize: 10, fill: "var(--ink-tertiary)" }} />
-          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "12px", borderRadius: "2px" }} />
-          <Legend wrapperStyle={{ fontSize: "11px", color: "var(--ink-tertiary)" }} />
+          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "var(--text-label)", borderRadius: "2px" }} />
+          <Legend wrapperStyle={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }} />
           {keys.map((k, i) => (
             <Radar key={k} name={k} dataKey={k} stroke={colors[i % colors.length]} fill={colors[i % colors.length]} fillOpacity={0.4} />
           ))}
@@ -331,8 +330,8 @@ function renderRecharts(block: Extract<ReportBlock, { type: "chart" }>) {
           <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="var(--hairline)" />
           <XAxis type="number" dataKey={xAxisKey} name={xAxisKey} tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
           <YAxis type="number" dataKey={keys[0]} name={keys[0]} tick={{ fontSize: 11, fill: "var(--ink-tertiary)" }} axisLine={false} tickLine={false} />
-          <RechartsTooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "12px", borderRadius: "2px" }} />
-          <Legend wrapperStyle={{ fontSize: "11px", color: "var(--ink-tertiary)" }} />
+          <RechartsTooltip cursor={{ strokeDasharray: '3 3' }} contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "var(--text-label)", borderRadius: "2px" }} />
+          <Legend wrapperStyle={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }} />
           <Scatter name="Data" data={data} fill={colors[0]} />
         </ScatterChart>
       );
@@ -344,8 +343,8 @@ function renderRecharts(block: Extract<ReportBlock, { type: "chart" }>) {
               <Cell key={i} fill={colors[i % colors.length]} />
             ))}
           </Pie>
-          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "12px", borderRadius: "2px" }} />
-          <Legend wrapperStyle={{ fontSize: "11px", color: "var(--ink-tertiary)" }} />
+          <RechartsTooltip contentStyle={{ backgroundColor: "var(--surface-floating)", border: "1px solid var(--hairline)", fontSize: "var(--text-label)", borderRadius: "2px" }} />
+          <Legend wrapperStyle={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }} />
         </PieChart>
       );
     default:

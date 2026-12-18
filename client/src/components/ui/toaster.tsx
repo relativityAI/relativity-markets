@@ -33,8 +33,9 @@ export const toaster = {
         return emit(input.title, {
             description: input.description,
             // A notice carrying a description (an error's cause) needs longer
-            // on screen than a bare headline.
-            duration: input.duration ?? (input.description ? 6000 : 4000),
+            // on screen than a bare headline; errors never auto-hide — a
+            // vanished error names no way to recover from it.
+            duration: input.duration ?? (input.type === "error" ? Infinity : input.description ? 6000 : 4000),
             action: input.action,
         });
     },

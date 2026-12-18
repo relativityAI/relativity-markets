@@ -28,7 +28,7 @@ export default function ApiKeySetupDialog({ user }: { user: any }) {
         if (missing) setIsOpen(true);
       })
       .catch(() => {
-        // Fail open: couldn't verify, so ask instead of staying silent.
+        // Fail open: couldn’t verify, so ask instead of staying silent.
         setHasLlm(null);
         setIsOpen(true);
       });
@@ -50,15 +50,15 @@ export default function ApiKeySetupDialog({ user }: { user: any }) {
   return (
     <Dialog open={isOpen} onOpenChange={(o) => { if (!o) setIsOpen(false); }}>
       <DialogContent showCloseButton={false} className="sm:max-w-xl">
-        <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-console-ink">
+        <DialogTitle className="flex items-center gap-2.5 font-app-body text-body font-normal text-console-ink">
           <KeyRound size={18} className="shrink-0 text-console-ink-3" />
-          <span className="truncate">Add your own API keys (optional)</span>
-          <span className="ml-auto text-[11px] font-medium text-console-ink-3">
-            {hasLlm === null ? "Couldn't check keys" : "No LLM key"}
+          <span className="min-w-0 truncate" title="Add your own API keys (optional)">Add your own API keys (optional)</span>
+          <span className="ml-auto shrink-0 text-caption font-medium text-console-ink-3">
+            {hasLlm === null ? "Couldn’t check keys" : "No LLM key"}
           </span>
         </DialogTitle>
 
-        <DialogDescription className="font-app-body text-[13px] leading-relaxed font-light text-console-ink-2">
+        <DialogDescription className="font-app-body text-body-sm leading-relaxed font-normal text-console-ink-2">
           Runs execute on this machine. Adding your own LLM key lets you use a preferred model and unlocks provider-specific models. Web search is configured separately in Settings → Web Search — DuckDuckGo, Parallel (Free) and Firecrawl (Keyless) need no key.
         </DialogDescription>
 

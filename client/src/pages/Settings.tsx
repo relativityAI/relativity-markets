@@ -56,7 +56,7 @@ const POPUP_FIELD =
 
 /** Field label above a popup input. */
 const POPUP_LEGEND =
-    "font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
+    "font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
 
 /** Key editor popup — one component shared by every AI Providers table row.
  * Draft state lives here and is cleared on close, so opening
@@ -105,17 +105,17 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
             <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-body font-normal text-[var(--ink-primary)]">
                     <ModelLogo model={value} size={26} />
                     <span className="truncate">{label}</span>
-                    <span className="ml-auto text-[11px] font-normal text-[var(--ink-primary)]">
+                    <span className="ml-auto text-caption font-normal text-[var(--ink-primary)]">
                         {connected ? "Key stored" : "No key"}
                     </span>
                 </DialogTitle>
 
                 {confirmRemove ? (
-                    <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-[var(--ink-primary)]">
+                    <div className="flex flex-col gap-2 rounded-[6px] border border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
+                        <p className="text-label text-[var(--ink-primary)]">
                             Remove the {label} key? Runs will stop using it immediately.
                         </p>
                         <div className="flex gap-2">
@@ -162,7 +162,7 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative-text)]"
                                     onClick={() => setConfirmRemove(true)}
                                     disabled={busy}
                                 >
@@ -177,17 +177,17 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
                             <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5">
                                 {models.length ? (
                                     models.map((m) => (
-                                        <span key={m} className="font-app-mono text-[12.5px] text-[var(--ink-primary)]">
+                                        <span key={m} className="font-app-mono text-label text-[var(--ink-primary)]">
                                             {m}
                                         </span>
                                     ))
                                 ) : (
-                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                    <span className="text-label text-[var(--ink-primary)]">
                                         No models listed for this provider yet.
                                     </span>
                                 )}
                             </div>
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
+                            <span className="text-caption text-[var(--ink-primary)]">
                                 {models.length} model{models.length === 1 ? "" : "s"} available
                             </span>
                         </div>
@@ -355,13 +355,13 @@ function CustomProviderDialog({
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
             <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-body font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add provider"}</span>
                 </DialogTitle>
 
                 {confirmDelete ? (
-                    <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-[var(--ink-primary)]">
+                    <div className="flex flex-col gap-2 rounded-[6px] border border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
+                        <p className="text-label text-[var(--ink-primary)]">
                             Remove {initial?.name}? Its models disappear from every model picker.
                         </p>
                         <div className="flex gap-2">
@@ -424,28 +424,28 @@ function CustomProviderDialog({
                             <span className={legend}>Available models</span>
                             <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] bg-[var(--surface-raised)] px-3.5 py-2.5">
                                 {probe === "probing" ? (
-                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                    <span className="text-label text-[var(--ink-primary)]">
                                         Checking the endpoint…
                                     </span>
                                 ) : probe === "down" && !models.length ? (
-                                    <span className="text-[12.5px] text-[var(--signal-negative-text)]">
-                                        Couldn't reach the server — check the URL and that it's running.
+                                    <span className="text-label text-[var(--signal-negative-text)]">
+                                        Couldn’t reach the server — check the URL and that it’s running.
                                     </span>
                                 ) : models.length ? (
                                     models.map((m) => (
-                                        <span key={m} className="font-app-mono text-[12.5px] text-[var(--ink-primary)]">
+                                        <span key={m} className="font-app-mono text-label text-[var(--ink-primary)]">
                                             {m}
                                         </span>
                                     ))
                                 ) : (
-                                    <span className="text-[12.5px] text-[var(--ink-primary)]">
+                                    <span className="text-label text-[var(--ink-primary)]">
                                         No models running on this endpoint.
                                     </span>
                                 )}
                             </div>
-                            <span className="text-[11.5px] text-[var(--ink-primary)]">
+                            <span className="text-caption text-[var(--ink-primary)]">
                                 {probe === "down" && models.length
-                                    ? "Couldn't refresh — is the server still running?"
+                                    ? "Couldn’t refresh — is the server still running?"
                                     : probe === "idle" && !models.length
                                         ? "Models appear here once the URL connects."
                                         : `${models.length} model${models.length === 1 ? "" : "s"} available`}
@@ -468,7 +468,7 @@ function CustomProviderDialog({
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative-text)]"
                                     onClick={() => setConfirmDelete(true)}
                                     disabled={busy}
                                 >
@@ -517,7 +517,7 @@ function SortTh({
             <button
                 type="button"
                 onClick={() => onSort(k)}
-                className="inline-flex items-center gap-1 text-[13px] font-normal text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
+                className="micro-label inline-flex items-center gap-1 text-body-sm text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
             >
                 {label}
                 {active ? (
@@ -630,7 +630,7 @@ function ModelProvidersPanel({
         <DeskPanel
             strip={
                 <>
-                    <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                         <div className="relative w-52 sm:w-60">
                             <Search
                                 aria-hidden
@@ -646,7 +646,7 @@ function ModelProvidersPanel({
                                 className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
                             />
                         </div>
-                        <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                        <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
                             {filtered.length} provider{filtered.length === 1 ? "" : "s"}
                         </span>
                     </div>
@@ -654,7 +654,7 @@ function ModelProvidersPanel({
                         type="button"
                         onClick={() => setCustomDlg({ open: true, initial: null })}
                         data-testid="provider-add"
-                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 font-app-body text-[13px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 font-app-body text-body-sm font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
                     >
                         <Plus size={14} /> Add provider
                     </button>
@@ -663,18 +663,18 @@ function ModelProvidersPanel({
         >
             {/* Table */}
             <div className="pt-1 pb-3">
-                <table className="w-full border-collapse text-[14px]">
+                <table className="stack-sm w-full border-collapse text-body">
                     <thead>
                         <tr>
                             <SortTh label="Name" k="name" sort={sort} onSort={onSort} />
                             <SortTh label="Status" k="status" sort={sort} onSort={onSort} className="w-[180px]" />
-                            <th scope="col" className="w-[52px] px-2" />
+                            <th scope="col" className="w-[52px] px-2"><span className="sr-only">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         {pageRows.length === 0 ? (
                             <tr>
-                                <td colSpan={colCount} className="px-4 py-10 text-center text-[13.5px] text-[var(--ink-primary)]">
+                                <td colSpan={colCount} className="px-4 py-10 text-center text-body-sm text-[var(--ink-primary)]">
                                     No providers match.
                                 </td>
                             </tr>
@@ -690,7 +690,7 @@ function ModelProvidersPanel({
                                             <ModelLogo model={r.value} size={30} className="transition-transform hover:-translate-y-0.5" />
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-1.5">
-                                                    <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                    <span className="truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                         {r.label}
                                                     </span>
                                                     {r.url && (
@@ -708,7 +708,7 @@ function ModelProvidersPanel({
                                                     )}
                                                 </div>
                                                 {r.models != null && (
-                                                    <div className="truncate font-app-body text-[12.5px] font-normal text-[var(--signal-live)]">
+                                                    <div className="truncate font-app-body text-label font-normal text-[var(--signal-live-text)]">
                                                         {r.models} model{r.models === 1 ? "" : "s"} available
                                                     </div>
                                                 )}
@@ -740,7 +740,7 @@ function ModelProvidersPanel({
             </div>
 
             {/* Footer — count, rows per page, pagination */}
-            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--hairline)] px-4 py-2.5 text-[13px] text-[var(--ink-tertiary)]">
+            <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-3 border-t border-[var(--hairline)] px-4 py-2.5 text-body-sm text-[var(--ink-tertiary)]">
                 <span className="tabular-nums">
                     {filtered.length} of {rows.length} row(s)
                 </span>
@@ -750,7 +750,7 @@ function ModelProvidersPanel({
                         <select
                             value={perPage}
                             onChange={(e) => { setPerPage(Number(e.target.value)); setPage(0); }}
-                            className="h-8 rounded-[6px] border border-[var(--hairline)] bg-transparent px-2 text-[13px] text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                            className="h-8 rounded-[6px] border border-[var(--hairline)] bg-transparent px-2 text-body-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
                         >
                             <option value={10}>10</option>
                             <option value={25}>25</option>
@@ -978,13 +978,13 @@ export default function Settings() {
                             role="alert"
                             className="mb-3 flex flex-wrap items-center gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-4 py-2.5"
                         >
-                            <span className="font-app-body text-[13px] text-[var(--signal-negative-text)]">
-                                Couldn't load your settings — the statuses below may be out of date.
+                            <span className="font-app-body text-body-sm text-[var(--signal-negative-text)]">
+                                Couldn’t load your settings — the statuses below may be out of date.
                             </span>
                             <button
                                 type="button"
                                 onClick={loadSettings}
-                                className="font-app-body ml-auto cursor-pointer text-[13px] text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
+                                className="font-app-body ml-auto cursor-pointer text-body-sm text-[var(--ink-primary)] underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--ink-primary)]"
                             >
                                 Retry
                             </button>
@@ -1013,10 +1013,10 @@ export default function Settings() {
                     {tab === "channels" && (
                         <DeskPanel heading="Channels">
                             <div className="flex flex-col items-center justify-center px-5 py-14 text-center">
-                                <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                                <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                                     Channels are on their way.
                                 </p>
-                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                     Email and chat notifications for run verdicts and schedule failures will land here.
                                 </p>
                             </div>

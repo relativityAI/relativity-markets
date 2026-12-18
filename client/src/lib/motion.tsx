@@ -10,15 +10,6 @@ export const fadeUp = {
   exit: { opacity: 0, y: -6, transition: { duration: dur.fast, ease } },
 }
 
-export const stagger = {
-  animate: { transition: { staggerChildren: 0.045, delayChildren: 0.06 } },
-}
-
-export const staggerItem = {
-  initial: { opacity: 0, y: 6 },
-  animate: { opacity: 1, y: 0, transition: { duration: dur.base, ease } },
-}
-
 export const page = {
   initial: { opacity: 0, y: 6 },
   animate: { opacity: 1, y: 0, transition: { duration: dur.base, ease } },

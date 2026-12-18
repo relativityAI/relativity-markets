@@ -245,7 +245,12 @@ export default function OverviewTab({ summary, data, series, loading = false }: 
               <span className="pf-series-x">
                 <span className="dot" style={{ width: 8, height: 8, borderRadius: 999, background: cssVar("--ink-secondary", "#5B5B57"), display: "inline-block" }} />
                 {benchmark.label}
-                <button type="button" aria-label={`Remove ${benchmark.label} benchmark`} onClick={() => setBenchOn(false)}>
+                <button
+                  type="button"
+                  className="ml-1 inline-flex size-6 cursor-pointer items-center justify-center"
+                  aria-label={`Remove ${benchmark.label} benchmark`}
+                  onClick={() => setBenchOn(false)}
+                >
                   <X size={12} />
                 </button>
               </span>

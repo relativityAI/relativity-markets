@@ -61,7 +61,7 @@ export function WebSearch({
             {provider && (
               <span
                 title={`Served by ${provider}`}
-                className={cn(mono, "bg-foreground/[0.06] ml-1.5 rounded-full px-1.5 py-0.5 text-[10px]")}
+                className={cn(mono, "bg-foreground/[0.06] ml-1.5 rounded-full px-1.5 py-0.5 text-micro")}
               >
                 {provider}
               </span>
@@ -75,10 +75,10 @@ export function WebSearch({
             key={`${cycle}-${result.domain}`}
             className="fade-in slide-in-from-bottom-1 animate-in fill-mode-both hover:bg-foreground/[0.03] -mx-2.5 flex items-center gap-2.5 rounded-xl px-2.5 py-1.5 transition-colors duration-300"
           >
-            <span className="bg-foreground/[0.06] text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded text-[9px] font-medium">
+            <span className="bg-foreground/[0.06] text-muted-foreground flex size-4 shrink-0 items-center justify-center rounded text-micro font-medium">
               {result.domain.charAt(0).toUpperCase()}
             </span>
-            <span className="text-foreground/90 min-w-0 flex-1 truncate text-[13.5px]">
+            <span className="text-foreground/90 min-w-0 flex-1 truncate text-body-sm">
               {result.title}
             </span>
             <span className={cn(mono, "text-muted-foreground shrink-0")}>

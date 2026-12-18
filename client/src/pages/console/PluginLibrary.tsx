@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import ScrollEdge from "@/components/ScrollEdge";
 import { BadgeCheck, ChevronRight, Globe, Link2, List, PenLine, Plus, Search, Upload, type LucideIcon } from "lucide-react";
 import { PluginService, type HubState, type PluginSkillRow } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
@@ -19,14 +20,14 @@ import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
 
 /**
- * Plugins & Skills — one table of every SKILL across every plugin
+ * Knowledge — one table of every SKILL across every plugin
  * (denormalized: the plugin's identity rides on each skill row), inside the
  * workspace desk: heading line with the count and Add, a control strip
  * (search + origin filter), then the table on the card's rhythm.
  */
 
-const HEAD_CLS = "py-2.5 pr-3 align-bottom text-left font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]";
-const CELL_CLS = "py-3 pr-3 align-top font-app-body text-[14px] font-normal text-[var(--ink-primary)]";
+const HEAD_CLS = "py-2.5 pr-3 align-bottom text-left font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]";
+const CELL_CLS = "py-3 pr-3 align-top font-app-body text-body font-normal text-[var(--ink-primary)]";
 const ROW_CLS = "transition-colors hover:bg-[var(--surface-recessed)]";
 /** The search bar's chrome — the same raised pill every page wears. */
 const SEARCH_CLS =
@@ -87,7 +88,7 @@ function SourceIcons({ row }: { row: PluginSkillRow }) {
                     rel="noreferrer noopener"
                     title={e.url}
                     aria-label={`Source: ${e.url}`}
-                    className="text-[var(--ink-secondary)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                    className="inline-flex size-6 items-center justify-center text-[var(--ink-secondary)] opacity-70 transition-opacity hover:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
                     {e.github ? <GitHubMark className="size-4" /> : <Globe className="size-4" />}
                 </a>
@@ -201,10 +202,10 @@ export default function PluginLibrary() {
                                 align="end"
                                 className="min-w-[210px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
                             >
-                                <DropdownMenuItem className="text-[14px]" onSelect={() => setUrlOpen(true)}>
+                                <DropdownMenuItem className="text-body" onSelect={() => setUrlOpen(true)}>
                                     <Link2 className="mr-2 size-4" /> Import from GitHub URL…
                                 </DropdownMenuItem>
-                                <DropdownMenuItem className="text-[14px]" onSelect={() => fileInputRef.current?.click()}>
+                                <DropdownMenuItem className="text-body" onSelect={() => fileInputRef.current?.click()}>
                                     <Upload className="mr-2 size-4" /> Upload a knowledge.zip…
                                 </DropdownMenuItem>
                             </DropdownMenuContent>
@@ -225,7 +226,7 @@ export default function PluginLibrary() {
                 }
                 strip={
                     <>
-                        <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                             <div className="relative w-52 sm:w-60">
                                 <Search
                                     aria-hidden
@@ -242,14 +243,14 @@ export default function PluginLibrary() {
                                 />
                             </div>
                             {!loading && (
-                                <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                                <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
                                     {rows.length} skill{rows.length === 1 ? "" : "s"}
                                 </span>
                             )}
                             {!loading && hub?.error && (
                                 <span
                                     title={`Last successful sync: ${hub.syncedAt ?? "never"} — ${hub.error}`}
-                                    className="shrink-0 rounded-[6px] bg-[color-mix(in_srgb,var(--warning,#d97706)_14%,transparent)] px-1.5 py-0.5 font-app-body text-[11px] leading-none text-[var(--warning,#d97706)]"
+                                    className="shrink-0 rounded-[6px] bg-[color-mix(in_srgb,var(--signal-caution-text)_14%,transparent)] px-1.5 py-0.5 font-app-body text-caption leading-none text-[var(--signal-caution-text)]"
                                 >
                                     Hub cache · sync failed
                                 </span>
@@ -260,7 +261,7 @@ export default function PluginLibrary() {
                         <div
                             role="group"
                             aria-label="Filter by origin"
-                            className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1"
+                            className="flex shrink-0 items-center gap-0.5 rounded-[12px] bg-[var(--surface-raised)] p-1"
                         >
                             {FILTERS.map(({ value, label, Icon }) => {
                                 const on = filter === value;
@@ -274,7 +275,7 @@ export default function PluginLibrary() {
                                         onClick={() => setFilter(value)}
                                         data-testid={`plugin-filter-${value}`}
                                         className={cn(
-                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                                             on
                                                 ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                 : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -292,10 +293,10 @@ export default function PluginLibrary() {
                 {/* ── Import from URL — one field ── */}
                 <Dialog open={urlOpen} onOpenChange={(open) => { if (!open) setUrlOpen(false); }}>
                     <DialogContent className="sm:max-w-lg" data-testid="add-plugin-form">
-                        <DialogTitle className="font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
+                        <DialogTitle className="font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
                             Import from GitHub
                         </DialogTitle>
-                        <p className="font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                        <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">
                             Claude plugin layout — a repo with plugin.json and/or skills/.
                         </p>
                         <div className="flex items-center gap-2">
@@ -324,19 +325,19 @@ export default function PluginLibrary() {
                     </div>
                 ) : fetchError ? (
                     <div className="flex flex-col items-center justify-center px-5 py-12 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                             The Workspace could not reach the server.
                         </p>
                         <Button className="mt-4" variant="outline" size="sm" onClick={loadSkills}>Retry</Button>
                     </div>
                 ) : rows.length === 0 ? (
                     <div className="m-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                             {lower || filter !== "all" ? "No skills match that search." : "No skills yet."}
                         </p>
                         {!lower && filter === "all" && (
                             <>
-                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                     Import one from GitHub or upload a zip — its skills become available to every run.
                                 </p>
                                 <Button className="mt-4" size="sm" onClick={() => setUrlOpen(true)}>
@@ -346,8 +347,8 @@ export default function PluginLibrary() {
                         )}
                     </div>
                 ) : (
-                    <div className="overflow-x-auto px-4 pt-1 pb-3">
-                        <table className="w-full min-w-[700px] table-fixed border-collapse text-[15px]">
+                    <ScrollEdge label="skills" className="overflow-x-auto px-4 pt-1 pb-3">
+                        <table className="w-full min-w-[700px] table-fixed border-collapse text-body-lg">
                             {/* Fixed rhythm: the skill name takes the slack, the
                                 rest hold their widths — rows line up no matter
                                 what each cell holds. */}
@@ -388,15 +389,15 @@ export default function PluginLibrary() {
                                                 <Link
                                                     to={`/workspace/knowledge/${encodeURIComponent(s.plugin.id)}/${encodeURIComponent(s.id)}`}
                                                     title={s.id}
-                                                    className="truncate text-[15px] text-[var(--ink-primary)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                    className="inline-flex min-h-6 items-center truncate text-body-lg text-[var(--ink-primary)] underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                 >
                                                     {s.name}
                                                 </Link>
-                                                <span className="flex min-w-0 items-center gap-1.5 font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                                <span className="flex min-w-0 items-center gap-1.5 font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                                     <Link
                                                         to={`/plugins/${encodeURIComponent(s.plugin.id)}`}
                                                         title={s.plugin.display_name}
-                                                        className="truncate underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                        className="inline-flex min-h-6 items-center truncate underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                     >
                                                         {s.plugin.display_name}
                                                     </Link>
@@ -412,13 +413,13 @@ export default function PluginLibrary() {
                                         </td>
                                         {/* One line that fades out instead of clamping hard. */}
                                         <td className="py-3 pr-3 align-top">
-                                            <span className="block truncate font-app-body text-[13px] whitespace-nowrap text-[var(--ink-tertiary)] [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
+                                            <span className="block truncate font-app-body text-body-sm whitespace-nowrap text-[var(--ink-tertiary)] [mask-image:linear-gradient(to_right,#000_72%,transparent)]">
                                                 {s.description}
                                             </span>
                                         </td>
                                         <td className={CELL_CLS}>
                                             <span
-                                                className="card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] leading-none whitespace-nowrap"
+                                                className="card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption leading-none whitespace-nowrap"
                                                 style={{
                                                     background:
                                                         s.plugin.origin === "relativity"
@@ -435,7 +436,7 @@ export default function PluginLibrary() {
                                                 {s.plugin.origin === "relativity" ? "Built-in" : s.plugin.origin === "hub" ? "Hub" : "Custom"}
                                             </span>
                                         </td>
-                                        <td className={cn(CELL_CLS, "whitespace-nowrap font-app-body text-[13px] text-[var(--ink-secondary)]")}>
+                                        <td className={cn(CELL_CLS, "whitespace-nowrap font-app-body text-body-sm text-[var(--ink-secondary)]")}>
                                             {s.plugin.version_date || s.plugin.updated_at?.slice(0, 10) || "—"}
                                         </td>
                                         <td className={cn(CELL_CLS, "pr-1")}>
@@ -447,7 +448,7 @@ export default function PluginLibrary() {
                                 ))}
                             </tbody>
                         </table>
-                    </div>
+                    </ScrollEdge>
                 )}
             </DeskPanel>
         </WorkspaceDesk>

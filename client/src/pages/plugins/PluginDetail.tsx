@@ -27,8 +27,8 @@ import { DeskPanel } from "@/components/shared/PageDesk";
 type Tab = "overview" | "files";
 
 const FIELD_INPUT =
-    "h-8 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-transparent px-2 font-app-body text-[13px] text-console-ink shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-console-accent/40 dark:bg-transparent";
-const LABEL_CLS = "font-app-body text-[11px] font-medium tracking-[0.12em] text-console-ink-3 uppercase";
+    "h-8 w-full rounded-[6px] border border-[color:var(--hairline)] bg-transparent px-2 font-app-body text-base md:text-sm text-console-ink shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)] dark:bg-transparent";
+const LABEL_CLS = "font-app-body text-caption font-medium tracking-[0.12em] text-console-ink-3 uppercase";
 
 function SidebarField({ label, children }: { label: string; children: ReactNode }) {
     return (
@@ -127,7 +127,7 @@ export default function PluginDetail() {
             toaster.create({ title: "Details saved", type: "success" });
         } catch (e: any) {
             toaster.create({
-                title: "Couldn't save",
+                title: "Couldn’t save",
                 description: e?.response?.data?.error || e?.message || "The metadata could not be updated.",
                 type: "error",
             });
@@ -210,7 +210,7 @@ export default function PluginDetail() {
                             <Button
                                 size="sm"
                                 variant="ghost"
-                                className="h-8 px-2.5 text-[var(--signal-negative)] hover:text-[var(--signal-negative)]"
+                                className="h-8 px-2.5 text-[var(--signal-negative-text)] hover:text-[var(--signal-negative-text)]"
                                 aria-label="Delete knowledge"
                                 onClick={() => setDeleteOpen(true)}
                             >
@@ -219,7 +219,7 @@ export default function PluginDetail() {
                         )}
                         <Link
                             to="/workspace/knowledge"
-                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-[13px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                            className="inline-flex cursor-pointer items-center gap-1.5 rounded-[6px] px-3 py-1.5 font-app-body text-body-sm text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                         >
                             <ArrowLeft className="size-3.5" aria-hidden /> All skills
                         </Link>
@@ -227,7 +227,7 @@ export default function PluginDetail() {
                 }
             >
             {/* Who made it, how many skills, what it is. */}
-            <p className="flex min-w-0 items-baseline gap-1.5 px-4 pt-1 pb-3 font-app-body text-[13px] text-[var(--ink-tertiary)]">
+            <p className="flex min-w-0 items-baseline gap-1.5 px-4 pt-1 pb-3 font-app-body text-body-sm text-[var(--ink-tertiary)]">
                 <span className="shrink-0">{originLine}</span>
                 {plugin.description && (
                     <>
@@ -247,7 +247,7 @@ export default function PluginDetail() {
                         aria-selected={tab === t}
                         onClick={() => setTab(t)}
                         className={cn(
-                            "-mb-px border-b-2 pb-2 font-app-body text-[14px] capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40",
+                            "-mb-px border-b-2 pb-2 font-app-body text-body capitalize transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                             tab === t
                                 ? "border-console-ink text-console-ink"
                                 : "border-transparent text-console-ink-3 hover:text-console-ink",
@@ -264,7 +264,7 @@ export default function PluginDetail() {
                     {/* ── Left: description + skills ── */}
                     <div className="min-w-0 lg:col-span-2">
                         {editing ? (
-                            <div className="flex flex-col gap-3 rounded-xl border-[0.5px] border-[color:var(--hairline)] p-4">
+                            <div className="flex flex-col gap-3 rounded-[10px] border border-[color:var(--hairline)] p-4">
                                 <div>
                                     <label className={LABEL_CLS} htmlFor="plugin-display-name">Display name</label>
                                     <input
@@ -286,7 +286,7 @@ export default function PluginDetail() {
                                 </div>
                             </div>
                         ) : (
-                            <p className="max-w-[70ch] font-app-body text-[16px] font-normal leading-relaxed text-console-ink-2">
+                            <p className="max-w-[70ch] font-app-body text-title font-normal leading-relaxed text-console-ink-2">
                                 {plugin.description || "No description yet."}
                             </p>
                         )}
@@ -294,9 +294,9 @@ export default function PluginDetail() {
                         <h2 className="mt-8 font-app-body text-[20px] leading-none font-normal tracking-tight text-console-ink">
                             Skills
                         </h2>
-                        <div className="mt-3 overflow-hidden rounded-xl border border-[color:var(--hairline)]">
+                        <div className="mt-3 overflow-hidden rounded-[10px] border border-[color:var(--hairline)]">
                             {plugin.skills.length === 0 ? (
-                                <p className="px-4 py-6 font-app-body text-[13px] text-console-ink-3">
+                                <p className="px-4 py-6 font-app-body text-body-sm text-console-ink-3">
                                     No skills in this plugin.
                                 </p>
                             ) : (
@@ -306,16 +306,16 @@ export default function PluginDetail() {
                                         type="button"
                                         onClick={() => openSkill(s.id)}
                                         className={cn(
-                                            "flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-[color-mix(in_srgb,var(--ink-primary)_5%,transparent)] focus-visible:outline-none focus-visible:[outline-offset:-2px]",
+ "flex w-full items-center gap-3 px-4 py-3 text-left transition hover:bg-[color-mix(in_srgb,var(--ink-primary)_5%,transparent)] focus-visible:[outline-offset:-2px]",
                                             i < list.length - 1 && "border-b border-[color:var(--hairline)]",
                                         )}
                                         data-testid={`skill-row-${s.id}`}
                                     >
                                         <FileText className="size-4 shrink-0 text-console-ink-4" aria-hidden />
-                                        <span className="w-[34%] max-w-[210px] shrink-0 truncate font-app-mono text-[13px] text-console-ink">
+                                        <span className="w-[34%] max-w-[210px] shrink-0 truncate font-app-mono text-body-sm text-console-ink">
                                             {s.id}
                                         </span>
-                                        <span className="min-w-0 flex-1 truncate font-app-body text-[13px] font-normal text-console-ink-3">
+                                        <span className="min-w-0 flex-1 truncate font-app-body text-body-sm font-normal text-console-ink-3">
                                             {s.description}
                                         </span>
                                         <span className="shrink-0 text-console-ink-4" aria-hidden>›</span>
@@ -329,7 +329,7 @@ export default function PluginDetail() {
                                     type="button"
                                     onClick={() => setShowAllSkills((v) => !v)}
                                     aria-expanded={showAllSkills}
-                                    className="flex items-center gap-1 rounded px-1 py-0.5 font-app-body text-[13px] text-console-ink-2 transition hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:ring-offset-2"
+                                    className="flex items-center gap-1 rounded px-1 py-0.5 font-app-body text-body-sm text-console-ink-2 transition hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:ring-offset-2"
                                     data-testid="skills-show-all"
                                 >
                                     {showAllSkills ? "Show fewer" : `Show all ${plugin.skills.length}`}
@@ -343,11 +343,11 @@ export default function PluginDetail() {
                     <aside className="flex min-w-0 flex-col gap-5">
                         <SidebarField label="Developer tier">
                             {plugin.verified ? (
-                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2.5 py-1 font-app-body text-[13px] text-console-ink">
+                                <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2.5 py-1 font-app-body text-body-sm text-console-ink">
                                     <BadgeCheck className="size-4 text-[var(--gh-blue)]" /> Verified
                                 </span>
                             ) : (
-                                <span className="font-app-body text-[14px] text-console-ink-2">Community</span>
+                                <span className="font-app-body text-body text-console-ink-2">Community</span>
                             )}
                         </SidebarField>
 
@@ -361,7 +361,7 @@ export default function PluginDetail() {
                                     className={cn(FIELD_INPUT, "h-auto resize-y py-2 leading-relaxed")}
                                 />
                             ) : (
-                                <p className="font-app-body text-[13.5px] font-normal leading-relaxed text-console-ink-2">
+                                <p className="font-app-body text-body-sm font-normal leading-relaxed text-console-ink-2">
                                     {plugin.safety}
                                 </p>
                             )}
@@ -385,7 +385,7 @@ export default function PluginDetail() {
                                                 href={s.url}
                                                 target="_blank"
                                                 rel="noreferrer noopener"
-                                                className="flex min-w-0 items-center gap-1 break-words font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                                className="flex min-w-0 items-center gap-1 break-words font-app-body text-body-sm text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                             >
                                                 {s.label || s.url}
                                                 <ExternalLink className="size-3.5" aria-hidden />
@@ -394,7 +394,7 @@ export default function PluginDetail() {
                                     ))}
                                 </ul>
                             ) : (
-                                <p className="font-app-body text-[13.5px] text-console-ink-4">No sources listed.</p>
+                                <p className="font-app-body text-body-sm text-console-ink-4">No sources listed.</p>
                             )}
                         </SidebarField>
 
@@ -412,14 +412,14 @@ export default function PluginDetail() {
                                     {plugin.categories.map((c) => (
                                         <span
                                             key={c}
-                                            className="rounded-[6px] bg-[var(--surface-recessed)] px-2 py-1 font-app-body text-[12.5px] text-console-ink-2"
+                                            className="rounded-[6px] bg-[var(--surface-recessed)] px-2 py-1 font-app-body text-label text-console-ink-2"
                                         >
                                             {c}
                                         </span>
                                     ))}
                                 </div>
                             ) : (
-                                <p className="font-app-body text-[13.5px] text-console-ink-4">No categories.</p>
+                                <p className="font-app-body text-body-sm text-console-ink-4">No categories.</p>
                             )}
                         </SidebarField>
 
@@ -442,7 +442,7 @@ export default function PluginDetail() {
                                     />
                                 </div>
                             ) : (
-                                <p className="font-app-body text-[14px] text-console-ink">
+                                <p className="font-app-body text-body text-console-ink">
                                     {plugin.version || "—"}
                                     {plugin.version_date ? <span className="text-console-ink-3"> ({plugin.version_date})</span> : null}
                                 </p>
@@ -459,7 +459,7 @@ export default function PluginDetail() {
                                     className={FIELD_INPUT}
                                 />
                             ) : (
-                                <p className="font-app-body text-[14px] text-console-ink">{plugin.license || "—"}</p>
+                                <p className="font-app-body text-body text-console-ink">{plugin.license || "—"}</p>
                             )}
                         </SidebarField>
 
@@ -473,7 +473,7 @@ export default function PluginDetail() {
                                     className={FIELD_INPUT}
                                 />
                             ) : (
-                                <p className="font-app-body text-[14px] text-console-ink">{plugin.listed_date || "—"}</p>
+                                <p className="font-app-body text-body text-console-ink">{plugin.listed_date || "—"}</p>
                             )}
                         </SidebarField>
 
@@ -491,13 +491,13 @@ export default function PluginDetail() {
                                     href={plugin.developer_url}
                                     target="_blank"
                                     rel="noreferrer noopener"
-                                    className="flex min-w-0 items-center gap-1 break-words font-app-body text-[13.5px] text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                    className="flex min-w-0 items-center gap-1 break-words font-app-body text-body-sm text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                 >
                                     Developer website
                                     <ExternalLink className="size-3.5" aria-hidden />
                                 </a>
                             ) : (
-                                <p className="font-app-body text-[13.5px] text-console-ink-4">—</p>
+                                <p className="font-app-body text-body-sm text-console-ink-4">—</p>
                             )}
                         </SidebarField>
 
@@ -512,12 +512,12 @@ export default function PluginDetail() {
                                     className={FIELD_INPUT}
                                 />
                             ) : plugin.country ? (
-                                <span className="inline-flex items-center gap-2 font-app-body text-[14px] text-console-ink">
+                                <span className="inline-flex items-center gap-2 font-app-body text-body text-console-ink">
                                     <CountryFlag country={plugin.country} size={16} />
                                     {plugin.country}
                                 </span>
                             ) : (
-                                <span className="inline-flex items-center gap-2 font-app-body text-[14px] text-console-ink-3">
+                                <span className="inline-flex items-center gap-2 font-app-body text-body text-console-ink-3">
                                     <MarketFlags country={plugin.country} size={16} />
                                     All markets
                                 </span>
@@ -542,7 +542,7 @@ export default function PluginDetail() {
                                                 <PluginAvatar plugin={plugin.id} size={40} />
                                             )}
                                         </span>
-                                        <span className="font-app-body text-[12.5px] text-console-ink-3">
+                                        <span className="font-app-body text-label text-console-ink-3">
                                             {draft.avatar.trim() ? "Preview" : "No image — the generated avatar is used"}
                                         </span>
                                     </span>
@@ -555,7 +555,7 @@ export default function PluginDetail() {
                                     onError={(e) => (e.currentTarget.style.visibility = "hidden")}
                                 />
                             ) : (
-                                <p className="font-app-body text-[14px] text-console-ink-3">Generated avatar</p>
+                                <p className="font-app-body text-body text-console-ink-3">Generated avatar</p>
                             )}
                         </SidebarField>
 
@@ -585,8 +585,8 @@ export default function PluginDetail() {
             <ConfirmDialog
                 open={deleteOpen}
                 title="Delete this knowledge?"
-                message={`“${plugin.display_name}” and its ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"} will be removed. This can't be undone.`}
-                confirmLabel="Delete"
+                message={`“${plugin.display_name}” and its ${plugin.skill_count} skill${plugin.skill_count === 1 ? "" : "s"} will be removed. This can’t be undone.`}
+                confirmLabel="Delete knowledge"
                 onCancel={() => setDeleteOpen(false)}
                 onConfirm={() => {
                     setDeleteOpen(false);
@@ -597,7 +597,7 @@ export default function PluginDetail() {
                         })
                         .catch((e: any) =>
                             toaster.create({
-                                title: "Couldn't delete",
+                                title: "Couldn’t delete",
                                 description: e?.response?.data?.error || e?.message,
                                 type: "error",
                             }),

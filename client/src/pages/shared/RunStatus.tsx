@@ -118,12 +118,12 @@ function StepRow({ step, now }: { step: RunStep; now: number }) {
             </Box>
             <Flex direction="column" gap={0.5} flex={1} minW={0}>
                 <HStack gap={2} justify="space-between" align="baseline">
-                    <Text fontSize="12.5px" fontWeight={500} color={labelColor} lineHeight="short">
+                    <Text fontSize="var(--text-label)" fontWeight={500} color={labelColor} lineHeight="short">
                         {step.label}
                     </Text>
                     {timeLabel && (
                         <Text
-                            fontSize="11px"
+                            fontSize="var(--text-caption)"
                             fontFamily="var(--font-tabular)"
                             fontVariantNumeric="tabular-nums"
                             color={step.status === "running" ? "var(--ink-secondary)" : "var(--ink-tertiary)"}
@@ -134,12 +134,12 @@ function StepRow({ step, now }: { step: RunStep; now: number }) {
                     )}
                 </HStack>
                 {step.detail && (
-                    <Text fontSize="11.5px" color="var(--ink-tertiary)" lineHeight="short">
+                    <Text fontSize="var(--text-caption)" color="var(--ink-tertiary)" lineHeight="short">
                         {step.detail}
                     </Text>
                 )}
                 {step.status === "pending" && !step.detail && (
-                    <Text fontSize="11.5px" color="var(--ink-tertiary)" lineHeight="short">
+                    <Text fontSize="var(--text-caption)" color="var(--ink-tertiary)" lineHeight="short">
                         Queued
                     </Text>
                 )}
@@ -164,7 +164,7 @@ export function RunSteps({ steps, now: externalNow }: { steps: RunStep[]; now: n
             <motion.div key="empty" initial={{ opacity: 0, y: 6 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: dur.fast, ease }}>
                 <HStack gap={1.5}>
                     <Spinner size="xs" borderWidth="2px" color="var(--accent-primary)" />
-                    <Text fontSize="12px" color="var(--ink-secondary)">
+                    <Text fontSize="var(--text-label)" color="var(--ink-secondary)">
                         Run in progress…
                     </Text>
                 </HStack>

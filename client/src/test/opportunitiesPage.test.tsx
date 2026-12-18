@@ -57,12 +57,13 @@ describe("opportunities page", () => {
     expect(screen.getByText("Market opportunities, surfaced daily by your agents.")).toBeTruthy();
   });
 
-  it("shows six cards, each opening its run", async () => {
+  it("shows six static cards", async () => {
     renderOpportunities();
     const cards = await screen.findAllByTestId(/^opportunity-/);
     expect(cards.length).toBe(6);
     for (const card of cards) {
-      expect(card.getAttribute("href")).toMatch(/^\/runs\//);
+      // Static for now: a card's run may not exist, so it never links there.
+      expect(card.getAttribute("href")).toBeNull();
     }
   });
 
@@ -73,6 +74,6 @@ describe("opportunities page", () => {
     expect(await screen.findAllByText("Momentum Agent").then((n) => n.length)).toBeGreaterThan(0);
 
     await user.click(screen.getAllByTestId(/^opportunity-/)[0]);
-    expect(screen.getByTestId("path").textContent).toMatch(/^\/runs\//);
+    expect(screen.getByTestId("path").textContent).not.toMatch(/^\/runs\//);
   });
 });

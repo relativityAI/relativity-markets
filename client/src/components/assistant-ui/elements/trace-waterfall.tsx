@@ -50,7 +50,7 @@ export function TraceWaterfall({
       {...props}
     >
       <div className="flex items-baseline justify-between">
-        <span className="text-[13.5px] font-medium">Trace</span>
+        <span className="text-body-sm font-medium">Trace</span>
         <span className={cn(mono, "text-muted-foreground tabular-nums")}>
           {totalMs}ms
         </span>

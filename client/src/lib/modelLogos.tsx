@@ -5,7 +5,6 @@ import {
     SiAnthropic,
     SiGooglegemini,
     SiMeta,
-    SiMistralai,
     SiNvidia,
     SiOllama,
     SiPerplexity,
@@ -102,7 +101,7 @@ export function modelLogoAsset(model?: string | null): { src: string; invert?: b
 
 /**
  * The provider's mark at text size. Falls back to a mono initial chip
- * for providers whose logo isn't available in react-icons.
+ * for providers whose logo isn’t available in react-icons.
  */
 export function ModelLogo({ model, size = 14, className }: { model?: string | null; size?: number; className?: string }) {
     const p = modelProvider(model);

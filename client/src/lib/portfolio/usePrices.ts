@@ -7,7 +7,7 @@
  *  - Fixed-rate accruals (PPF) → generated locally from the real notified
  *    rate and the seeded principal — a rule, not a random walk.
  *
- * Responses cache in-module for 60s so tab switches don't refetch. The
+ * Responses cache in-module for 60s so tab switches don’t refetch. The
  * collected series is read from that cache during render; fetches only bump
  * a version counter (no setState synchronously inside the effect). Partial
  * failure is by design: a symbol nothing resolves for falls back to the

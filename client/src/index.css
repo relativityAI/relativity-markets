@@ -22,11 +22,18 @@
      border-radius and border-width in those components silently resolves to 0. */
   --hairline-w: 1px;
   --radius-box: 6px;
+  /* The one page width: nav card, route container, footer, login. */
+  --page-w: 1400px;
+  --radius-surface: 10px;
+
+  /* One motion rhythm: the house ease and the single hover tempo. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-hover: 120ms;
 
   /* Ink */
   --ink-primary: #191918;
   --ink-secondary: #5B5B57;
-  --ink-tertiary: #75756F;
+  --ink-tertiary: #6A6A64;
 
   /* Inverse surface ink (always used against --surface-inverse, near-black) */
   --ink-inverse-primary: #EDEDEC;
@@ -38,6 +45,9 @@
      --accent-ink is the ink that sits ON the accent. */
   --accent-primary: #0E7490;
   --accent-ink: #FFFFFF;
+  /* Accent as TEXT on accent tints / as link ink: #0E7490 drops to
+     3.60–4.15:1 over its own 12% tint, this clears 4.5:1 (7.3:1 on white). */
+  --accent-ink-strong: #0B5E74;
 
   /* Ambient blobs — light value (dark overrides below) */
   --blob-opacity: 0.2;
@@ -49,6 +59,7 @@
   --signal-negative: #B85C5C;
   /* Live/agent pulse — the accent's cyan, so "working" reads as ours */
   --signal-live: #0891B2;
+  --signal-live-text: #0B5E74;
 
   /* Text-safe twins of the signal inks: same hues, darkened to clear 4.5:1 as
      text on the light canvas, its 14% verdict-chip tint and raised/recessed
@@ -58,8 +69,10 @@
   --signal-caution-text: #7A5C24;
   --signal-negative-text: #9C4444;
 
-  /* Watchlist change columns — vivid green/red, still AA on the light canvas */
+  /* Watchlist change columns. Raw hues are fills/borders only — as text
+     --signal-up lands at 4.38:1 and misses AA; text uses --signal-up-text. */
   --signal-up: #1F8A4C;
+  --signal-up-text: #1A7A43;
   --signal-down: #C0392B;
 
   /* Home run-row CTA fills — Schedule, Run and Explore each wear a hue.
@@ -78,10 +91,14 @@
      surface, which keeps the glyph above 4:1 in light and dark alike. */
   --file-sheet: #107C41;
 
-  /* Typography */
+  /* Typography — Inter only for sans (400..600 variable: bold clamps to
+     600, light clamps to 400 — no faux weights). Newsreader is display.
+     Mono falls back to the system face; no webfont mono. */
+  /* Role-based type scale lives in console.css's @theme (the Tailwind entry) —
+   text-micro … text-title. */
   --font-body: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: 'IBM Plex Mono', 'SF Mono', 'Menlo', monospace;
-  --font-tabular: 'IBM Plex Mono', 'Inter', monospace;
+  --font-mono: 'SF Mono', 'Menlo', ui-monospace, monospace;
+  --font-tabular: 'Inter', system-ui, sans-serif;
   --font-display: 'Newsreader', 'Inter', Georgia, serif;
 }
 
@@ -122,6 +139,11 @@ html.dark {
   --blob-opacity: 0.22;
 
   --signal-live: #22D3EE;
+  /* Text twins on dark — the bright originals already clear AA here, so the
+     twins alias them (5.2–8.6:1 on canvas/panel/raised). */
+  --signal-live-text: #22D3EE;
+  --signal-up-text: #22C55E;
+  --accent-ink-strong: #22D3EE;
 
   /* The Schedule CTA's fill lifts with the theme, the way the accent does,
      so the row keeps one weight in the dark — white ink still clears 5:1. */
@@ -169,8 +191,10 @@ html.dark img[data-mono-dark] {
   /* Flat: the homepage cards carry no elevation either, so the pills don't. */
   box-shadow: none;
 }
+@media (hover: hover) {
 .cta-pill:hover {
   background-color: color-mix(in srgb, var(--cta-hue) 26%, transparent);
+}
 }
 
 /* Home section switch — the raised track it always had, with one step
@@ -459,6 +483,45 @@ body {
   border-color: var(--grid-line);
 }
 
+/* Sticky chrome never covers the anchor a hash link or skip link targets. */
+html {
+  scroll-padding-block-start: 84px;
+}
+
+/* Below sm the settings table becomes stacked cards: three columns cannot
+   share a 320px row without pushing Status past the scroll edge. Each cell
+   is self-describing (name, status word, action), so no labels are needed. */
+@media (max-width: 639px) {
+  table.stack-sm {
+    display: block;
+  }
+  /* Hidden visually, kept in the a11y tree — the stacked cells still need
+     their headers (display:none would strip the association). */
+  table.stack-sm thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+  table.stack-sm tbody,
+  table.stack-sm tr,
+  table.stack-sm td {
+    display: block;
+    width: 100%;
+  }
+  table.stack-sm tr {
+    border: var(--hairline-w) solid var(--hairline);
+    border-radius: 10px;
+    padding: 8px 12px;
+    margin-bottom: 8px;
+  }
+  table.stack-sm td {
+    padding: 4px 0;
+  }
+}
+
 /* Global focus ring */
 :focus-visible {
   outline: 2px solid var(--accent-primary);
@@ -532,13 +595,16 @@ body {
 
 /* ── Report typography ────────────────────────────────────────────────────────
    Shared by both the deterministic ReportBlockRenderer and the report
-   (.report-container). Prose reads at a paper-like 15px/1.72 with serif
+   (.report-container). Prose reads at a paper-like 16px/1.72 with serif
    headings; the console `.skill-md` viewer is untouched.                        */
 .report-container {
   font-family: var(--font-body);
+  /* The measure: 60–75 characters a line, the reading-rhythm cap. */
+  max-width: 68ch;
+  margin-inline: auto;
 }
 .report-container .skill-md {
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.72;
   color: var(--ink-secondary);
 }
@@ -624,12 +690,14 @@ body {
     color: inherit;
   }
 }
-/* Hover behavior: no background change, just text brightness */
-[class*="hover:bg"]:not(.bg-transparent):hover {
+/* Hover behavior: no background change, just text brightness — except real
+   buttons, whose hover fill carries the label (a destructive button's white
+   text vanishes when its fill is stripped). */
+[class*="hover:bg"]:not(.bg-transparent):not(button):hover {
   background-color: transparent !important;
 }
-[class*="hover:bg-sidebar"]:hover,
-[class*="hover:bg-accent"]:hover {
+[class*="hover:bg-sidebar"]:not(button):hover,
+[class*="hover:bg-accent"]:not(button):hover {
   background-color: transparent !important;
 }
 /* This rule is unlayered, so its `transition` shorthand outranks every
@@ -647,14 +715,18 @@ a:not([class*="transition-"]):hover,
 /* Text/icon brightness only — solid-filled buttons opt out via [data-solid]:
    brightness() shifts their background too, and a disabled fill landed on the
    canvas value, so the button vanished on hover. */
+@media (hover: hover) {
 [role="button"]:not([class*="bg-"]):not([data-solid]):hover,
 button:not([class*="bg-"]):not([data-solid]):hover,
 [class*="hover:text-"]:hover {
   filter: brightness(1.15) saturate(1.05);
 }
+}
+@media (hover: hover) {
 [data-sidebar="menu-button"]:hover {
   background-color: transparent !important;
   filter: brightness(1.15);
+}
 }
 
 /* Raw inputs (dropdown search fields) inherit the page face; placeholder is
@@ -672,50 +744,16 @@ html.dark .sectoral-title {
   color: #e58b70;
 }
 
-/* Cards whose hover is a plain fill + body blur + cue overlay (the home
-   page's and AnalysisResult's). Named class rather than hover:bg utilities —
-   the global no-hover-fill rule above would switch those off; data-solid
-   opts the card out of the a:hover brightness tint. */
-.glass-hover {
-  position: relative;
-  border-radius: 10px;
-  overflow: hidden;
-  transition: background-color 160ms ease, border-radius 160ms ease;
-}
-.glass-hover:hover {
-  background-color: var(--surface-recessed);
-  border-radius: 16px;
-}
-.glass-hover-body {
-  transition: filter 160ms ease;
-}
-.glass-hover:hover .glass-hover-body {
-  filter: blur(4px);
-}
-.glass-hover-cue {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-.glass-hover:hover .glass-hover-cue,
-.glass-hover:focus-visible .glass-hover-cue {
-  opacity: 1;
-}
-
 /* Workspace (console) list rows: slight hover tint with rounded corners.
    Named class rather than hover:bg utilities — the global no-hover-fill
    rule would switch those off. */
 .ws-row {
-  transition: background-color 160ms ease;
+  transition: background-color var(--dur-hover) ease;
 }
+@media (hover: hover) {
 .ws-row:hover {
   background-color: var(--surface-recessed);
+}
 }
 
 /* Agents library card — press-and-lift. The card answers on pointer-down
@@ -759,7 +797,7 @@ html.dark .sectoral-title {
   width: 36px;
   height: 36px;
   overflow: hidden;
-  transition: width 300ms cubic-bezier(0.22, 1, 0.36, 1);
+  transition: width 300ms var(--ease-out);
 }
 .section-search[data-open="true"] {
   width: 192px;
@@ -799,7 +837,8 @@ html.dark .sectoral-title {
   padding: 4px;
   background: var(--surface-floating);
   border: var(--hairline-w) solid var(--hairline);
-  border-radius: var(--radius-box);
+  /* Concentric with .compat-menu-item: item 5 + panel padding 4 + border 1 = 10 */
+  border-radius: var(--radius-surface);
   animation: pop-down-in 120ms ease-out;
 }
 /* Shared dropdown enter: fade + fall into place. The exit is a state flip in
@@ -807,15 +846,14 @@ html.dark .sectoral-title {
 @keyframes pop-down-in {
   from { opacity: 0; transform: translateY(-4px); }
 }
-.compat-menu-item {
-  outline: none;
-}
 .compat-menu-item[data-highlighted] {
   background: var(--surface-recessed);
 }
 
+@media (hover: hover) {
 .listbox-panel [role="option"]:hover {
   background-color: var(--surface-recessed) !important;
+}
 }
 
 /* First-watchlist nudge: the arrow + line shake every few seconds so a new
@@ -965,8 +1003,10 @@ html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]
   background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
   color: var(--accent-primary);
 }
+@media (hover: hover) {
 html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]:hover {
   background: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+}
 }
 html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]:focus-visible {
   box-shadow: none;
@@ -982,9 +1022,11 @@ html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-b
   border-radius: 6px;
   color: var(--ink-tertiary);
 }
+@media (hover: hover) {
 html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
   background: var(--surface-recessed);
   color: var(--ink-primary);
+}
 }
 html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
   box-shadow: none;
@@ -1026,15 +1068,36 @@ html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] [data-icon] 
 /* The card's signature — its top rule — in the same hue, so a glance at the
    edge tells success from failure before any glyph is read. */
 html [data-sonner-toaster] [data-sonner-toast][data-type='success'] {
-  border-top-color: var(--signal-positive);
+  border-top-color: var(--signal-positive-text);
 }
 html [data-sonner-toaster] [data-sonner-toast][data-type='error'] {
-  border-top-color: var(--signal-negative);
+  border-top-color: var(--signal-negative-text);
 }
 html [data-sonner-toaster] [data-sonner-toast][data-type='warning'] {
-  border-top-color: var(--signal-caution);
+  border-top-color: var(--signal-caution-text);
 }
 html [data-sonner-toaster] [data-sonner-toast][data-type='info'],
 html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
   border-top-color: var(--accent-primary);
+}
+
+
+/* One mark, one name: a radar axis label is named by hovering ITS mark —
+   plain CSS, not a group-hover utility, so the reveal can't be lost when
+   the utility scanner misses this file. */
+[data-axis] > text[data-axis-name] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+[data-axis]:hover > text[data-axis-name],
+[data-axis]:focus-visible > text[data-axis-name] {
+  opacity: 1;
+}
+
+/* One micro-label spec — kickers, table headers and legends. */
+.micro-label {
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
 }

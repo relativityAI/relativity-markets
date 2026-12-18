@@ -32,9 +32,12 @@
     "build": "npm --prefix services run build && npm --prefix client run build",
     "test": "npm --prefix services test && npm --prefix client test",
     "typecheck": "npm --prefix services run typecheck && npm --prefix client run typecheck",
-    "lint": "npm --prefix client run lint"
+    "lint": "npm --prefix client run lint",
+    "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
-    "concurrently": "^10.1.0"
+    "concurrently": "^10.1.0",
+    "eslint": "^9.39.5",
+    "typescript": "~5.9.3"
   }
 }

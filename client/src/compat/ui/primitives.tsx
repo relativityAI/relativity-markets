@@ -165,14 +165,14 @@ function styleOf(props: Props): CSSProperties {
     if (p.flexShrink != null) s.flexShrink = p.flexShrink;
     if (p.flexGrow != null) s.flexGrow = p.flexGrow;
     if (p.flexBasis != null) s.flexBasis = p.flexBasis;
-    if (p.align != null) s.alignItems = responsive(p.align);
-    if (p.alignItems != null) s.alignItems = responsive(p.alignItems);
-    if (p.justify != null) s.justifyContent = responsive(p.justify);
-    if (p.justifyContent != null) s.justifyContent = responsive(p.justifyContent);
-    if (p.direction != null) s.flexDirection = responsive(p.direction);
-    if (p.flexDirection != null) s.flexDirection = responsive(p.flexDirection);
-    if (p.wrap != null) s.flexWrap = responsive(p.wrap) === "wrap" || responsive(p.wrap) === true ? "wrap" : responsive(p.wrap);
-    if (p.flexWrap != null) s.flexWrap = responsive(p.flexWrap);
+    if (p.align != null) s.alignItems = responsive(p.align) as CSSProperties["alignItems"];
+    if (p.alignItems != null) s.alignItems = responsive(p.alignItems) as CSSProperties["alignItems"];
+    if (p.justify != null) s.justifyContent = responsive(p.justify) as CSSProperties["justifyContent"];
+    if (p.justifyContent != null) s.justifyContent = responsive(p.justifyContent) as CSSProperties["justifyContent"];
+    if (p.direction != null) s.flexDirection = responsive(p.direction) as CSSProperties["flexDirection"];
+    if (p.flexDirection != null) s.flexDirection = responsive(p.flexDirection) as CSSProperties["flexDirection"];
+    if (p.wrap != null) s.flexWrap = (responsive(p.wrap) === "wrap" || responsive(p.wrap) === true ? "wrap" : responsive(p.wrap)) as CSSProperties["flexWrap"];
+    if (p.flexWrap != null) s.flexWrap = responsive(p.flexWrap) as CSSProperties["flexWrap"];
     if (p.textAlign != null) s.textAlign = p.textAlign;
     if (p.fontSize != null) { const fs = responsive(p.fontSize); s.fontSize = (typeof fs === "number" ? `${fs}px` : fs) as CSSProperties["fontSize"]; }
     if (p.fontWeight != null) s.fontWeight = p.fontWeight;
@@ -225,7 +225,7 @@ function styleOf(props: Props): CSSProperties {
 }
 
 /* ── Pseudo-selector props (_hover/_focus/_active) ─────────────────────────
- * Inline styles can't express `:hover`, so a shared rule is registered once
+ * Inline styles can’t express `:hover`, so a shared rule is registered once
  * in a single <style> element and referenced by class. Identical rule objects
  * share one class. ponytail: no per-element <style>, hover rules only —
  * escalate to CSS-in-JS if a call site needs nested selectors.
@@ -327,7 +327,7 @@ function make<Tag extends keyof JSX.IntrinsicElements>(tag: Tag, defaults?: CSSP
     const C = forwardRef<HTMLElement, Props>(function C(props, ref) {
         const { as, ...restProps } = props;
         const [style, rest] = split(restProps as Props);
-        return createElement(as || tag, {
+        return createElement((as || tag) as ElementType, {
             ref,
             style: { ...defaults, ...style, ...(props as any).style },
             ...rest,
@@ -350,14 +350,14 @@ export const Span = make("span");
 export const Text = forwardRef<HTMLElement, Props & { as?: ElementType }>(function Text(props, ref) {
     const { as, ...restProps } = props;
     const [style, rest] = split(restProps as Props);
-    return createElement(as || "p", { ref, style: { margin: 0, ...style, ...(props as any).style }, ...rest });
+    return createElement((as || "p") as ElementType, { ref, style: { margin: 0, ...style, ...(props as any).style }, ...rest });
 });
 Text.displayName = "Compat.Text";
 
 export const Heading = forwardRef<HTMLElement, Props & { as?: ElementType }>(function Heading(props, ref) {
     const { as, ...restProps } = props;
     const [style, rest] = split(restProps as Props);
-    return createElement(as || "h2", { ref, style: { margin: 0, fontWeight: 600, ...style, ...(props as any).style }, ...rest });
+    return createElement((as || "h2") as ElementType, { ref, style: { margin: 0, fontWeight: 600, ...style, ...(props as any).style }, ...rest });
 });
 Heading.displayName = "Compat.Heading";
 
@@ -381,7 +381,7 @@ export function Container(props: Props & { maxW?: string }) {
     const [style, rest2] = split(rest as Props);
     return createElement("div", {
         style: {
-            maxWidth: maxW ?? "1400px",
+            maxWidth: maxW ?? "var(--page-w)",
             marginInline: "auto",
             width: "100%",
             ...style,

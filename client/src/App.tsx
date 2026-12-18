@@ -98,10 +98,12 @@ function AgentsRoute() {
   return sp.get("tab") === "schedule" ? <ScheduledAgents /> : <AgentLibrary />;
 }
 
-/** Old /plugins/:id URLs → the workspace's knowledge detail (same page). */
+/** Old /plugins/:id URLs → the workspace's knowledge detail (same page).
+ *  The query travels too: ?skill=<id> is how a skill link lands on its file. */
 function PluginRedirect() {
   const { id } = useParams();
-  return <Navigate to={`/workspace/knowledge/${encodeURIComponent(id ?? "")}`} replace />;
+  const { search } = useLocation();
+  return <Navigate to={`/workspace/knowledge/${encodeURIComponent(id ?? "")}${search}`} replace />;
 }
 
 /** Old /console URLs → /workspace, keeping the sub-path and query. */
@@ -139,6 +141,9 @@ function AppRoutes() {
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     scrollRef.current?.scrollTo(0, 0);
+    // Route change → focus the main landmark: the new page is announced and
+    // keyboard users start at its content instead of the nav.
+    scrollRef.current?.focus({ preventScroll: true });
   }, [locationPath]);
 
   useEffect(() => {
@@ -190,7 +195,7 @@ function AppRoutes() {
           data-source chips" defect. */}
       <a
         href="#main-content"
-        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[2000] focus:rounded-[2px] focus:border focus:border-[var(--hairline)] focus:bg-[var(--surface-panel)] focus:px-3 focus:py-2 focus:font-[family-name:var(--font-body)] focus:text-sm focus:text-[var(--ink-primary)] focus:shadow-[0_8px_24px_rgba(0,0,0,0.2)]"
+        className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[2000] focus:rounded-[2px] focus:border focus:border-[var(--hairline)] focus:bg-[var(--surface-panel)] focus:px-3 focus:py-2 focus:font-[family-name:var(--font-body)] focus:text-sm focus:text-[var(--ink-primary)]"
       >
         Skip to content
       </a>
@@ -201,11 +206,11 @@ function AppRoutes() {
         {/* One natural page scroller for every route — no inner scroll boxes.
             This is the app's single <main> landmark (the console's inner
             container is a plain div so there is never a second one). */}
-        <Box as="main" id="main-content" ref={scrollRef} w="100%" flex={1} overflowY="auto" overflowX="hidden" paddingX={0}>
+        <Box as="main" id="main-content" ref={scrollRef} tabIndex={-1} w="100%" flex={1} overflowY="auto" overflowX="hidden" paddingX={0}>
               {/* Width cap shared with the NavBar's mast (max-w-[1400px]
                   there) so page content and navbar content stay aligned on
                   every page. */}
-              <div key={isConsole ? "console" : location.pathname} style={{ height: "100%", maxWidth: "1400px", margin: "0 auto", paddingLeft: "1.5rem", paddingRight: "1.5rem" }}>
+              <div key={isConsole ? "console" : location.pathname} style={{ height: "100%", maxWidth: "var(--page-w)", margin: "0 auto", paddingLeft: "1.5rem", paddingRight: "1.5rem" }}>
                 <Suspense fallback={<PageFallback />}>
                   <Routes location={location}>
                     <Route path="/login" element={<Login />} />

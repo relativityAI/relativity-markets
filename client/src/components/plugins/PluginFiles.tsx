@@ -14,7 +14,7 @@ import { cn } from "@/lib/utils";
  * Left: the plugin directory (plugin.json, skills dirs, scripts…) with
  * add/delete. Right: the selected file, rendered as markdown when it is one,
  * raw otherwise. The tree loads as paths and each file's contents only when
- * it's opened — a plugin can hold thousands of files. Edits live in one
+ * it’s opened — a plugin can hold thousands of files. Edits live in one
  * in-memory map; Save merge-writes only the changed paths (and `deleted`) —
  * the API keeps the rest untouched. Relativity plugins open read-only.
  */
@@ -78,7 +78,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
         // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [pluginId, initialPath]);
 
-    // 2) the open file's contents, fetched when it's opened
+    // 2) the open file's contents, fetched when it’s opened
     useEffect(() => {
         if (!active || active.endsWith("/") || !paths) return;
         if (!paths.includes(active) || contents[active] !== undefined) return;
@@ -214,7 +214,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                     <button
                         type="button"
                         onClick={() => (node.kind === "dir" ? (toggleDir(node.path), setActive(node.path)) : setActiveFile(node.path))}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left focus-visible:outline-none"
+ className="flex min-w-0 flex-1 items-center gap-1.5 py-1 text-left "
                         aria-current={active === node.path}
                     >
                         {node.kind === "dir" ? (
@@ -232,28 +232,28 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                         ) : (
                             <FileText aria-hidden className="size-3.5 shrink-0 text-console-ink-4" />
                         )}
-                        <span className="truncate font-app-mono text-[12px]">{node.name}</span>
+                        <span className="truncate font-app-mono text-label">{node.name}</span>
                     </button>
                     {editable && (
                         <button
                             type="button"
                             onClick={() => setConfirmDel(node.path)}
                             aria-label={`Delete ${node.name}`}
-                            className="rounded p-1 text-console-ink-4 opacity-0 transition hover:text-console-negative group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:outline-none"
+                            className="rounded p-1 text-console-ink-4 opacity-0 transition hover:text-console-negative group-hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                         >
                             <Trash2 className="size-3.5" />
                         </button>
                     )}
                 </div>
                 {confirmDel === node.path && (
-                    <div className="my-1 ml-6 flex items-center gap-2 rounded-[6px] border-[0.5px] border-[color:var(--hairline)] px-2 py-1">
-                        <span className="min-w-0 flex-1 truncate font-app-body text-[11px] text-console-ink-3">
+                    <div className="my-1 ml-6 flex items-center gap-2 rounded-[6px] border border-[color:var(--hairline)] px-2 py-1">
+                        <span className="min-w-0 flex-1 truncate font-app-body text-caption text-console-ink-3">
                             Delete {node.name}{node.kind === "dir" ? " and everything inside it?" : "?"}
                         </span>
                         <button
                             type="button"
                             onClick={() => remove(node)}
-                            className="rounded px-1.5 py-0.5 font-app-body text-[11px] text-console-negative transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:outline-none"
+                            className="rounded px-1.5 py-0.5 font-app-body text-caption text-console-negative transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                         >
                             Delete
                         </button>
@@ -261,7 +261,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             type="button"
                             onClick={() => setConfirmDel(null)}
                             aria-label="Cancel delete"
-                            className="rounded p-0.5 font-app-body text-[11px] text-console-ink-4 transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:outline-none"
+                            className="rounded p-0.5 font-app-body text-caption text-console-ink-4 transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                         >
                             ✕
                         </button>
@@ -274,24 +274,24 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
         ));
 
     if (loadError) {
-        return <p className="py-8 text-[13px] text-console-negative">Couldn&apos;t load this plugin&apos;s files.</p>;
+        return <p className="py-8 text-body-sm text-console-negative">Couldn&apos;t load this plugin&apos;s files.</p>;
     }
     if (paths === null) {
-        return <p className="py-8 text-[13px] text-console-ink-3" role="status">Loading…</p>;
+        return <p className="py-8 text-body-sm text-console-ink-3" role="status">Loading…</p>;
     }
 
     return (
-        <div className="flex h-full min-h-[520px] overflow-hidden">
+        <div className="flex h-full min-h-[520px] flex-col overflow-hidden md:flex-row">
             {/* ── File tree ── */}
-            <aside className="flex w-64 shrink-0 flex-col border-r border-[var(--hairline)]">
+            <aside className="flex w-full shrink-0 flex-col border-b border-[var(--hairline)] md:w-64 md:border-b-0 md:border-r">
                 <div className="flex items-center justify-between border-b border-[var(--hairline)] px-3 py-2">
-                    <span className="font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Files</span>
+                    <span className="font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Files</span>
                     {editable && (
                         <button
                             type="button"
                             onClick={() => { setAdding("file"); setNewPath(""); }}
                             aria-label="New file"
-                            className="rounded p-1 text-console-ink-3 transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-console-accent/40 focus-visible:outline-none"
+                            className="rounded p-1 text-console-ink-3 transition hover:text-console-ink focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                         >
                             <FilePlus className="size-3.5" />
                         </button>
@@ -310,7 +310,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             onBlur={() => setAdding(null)}
                             placeholder="path/to/file.md"
                             aria-label="New file path"
-                            className="h-7 w-full rounded-[6px] border-[0.5px] border-[color:var(--hairline)] bg-[var(--surface-floating)] px-2 font-app-mono text-[12px] text-console-ink outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
+                            className="h-7 w-full rounded-[6px] border border-[color:var(--hairline)] bg-[var(--surface-floating)] px-2 font-app-mono text-base md:text-sm text-console-ink outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
                         />
                     </div>
                 )}
@@ -322,7 +322,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
             {/* ── Viewer / editor ── */}
             <section className="flex min-w-0 flex-1 flex-col">
                 <div className="flex items-center gap-2 border-b border-[var(--hairline)] px-3 py-2">
-                    <span className="min-w-0 flex-1 truncate font-app-mono text-[12px] text-console-ink-2">{active || "—"}</span>
+                    <span className="min-w-0 flex-1 truncate font-app-mono text-label text-console-ink-2">{active || "—"}</span>
                     {canPreview && (
                         <div className="flex shrink-0 items-center gap-0.5 rounded-[11px] bg-[var(--surface-raised)] p-1">
                             <button
@@ -331,7 +331,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                                 aria-pressed={preview}
                                 onClick={() => setPreview(true)}
                                 className={cn(
-                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
+                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-caption transition-colors",
                                     preview
                                         ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
                                         : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -345,7 +345,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                                 aria-pressed={!preview}
                                 onClick={() => setPreview(false)}
                                 className={cn(
-                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
+                                    "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-caption transition-colors",
                                     !preview
                                         ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
                                         : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -358,12 +358,12 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                     {editable && (
                         <span className="flex shrink-0 items-center gap-1.5">
                             <span className={cn("size-1.5 rounded-full", dirty ? "bg-console-negative animate-[pulse_3s_ease-in-out_infinite]" : "bg-console-positive")} />
-                            <span className="text-[11px] text-[var(--ink-tertiary)]">{dirty ? "Unsaved" : "Saved"}</span>
+                            <span className="text-caption text-[var(--ink-tertiary)]">{dirty ? "Unsaved" : "Saved"}</span>
                             <button
                                 type="button"
                                 onClick={save}
                                 disabled={saving || !dirty}
-                                className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-full border-0 bg-[var(--primary)] px-3 py-1 font-app-body text-[12px] text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                                className="ml-1 inline-flex cursor-pointer items-center gap-1 rounded-full border-0 bg-[var(--primary)] px-3 py-1 font-app-body text-label text-[var(--primary-foreground)] transition-opacity hover:opacity-90 disabled:pointer-events-none disabled:opacity-40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                             >
                                 <Save className="size-3.5" /> {saving ? "Saving…" : "Save"}
                             </button>
@@ -373,9 +373,9 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
 
                 <div className="flex-1 overflow-y-auto">
                     {isFolder ? (
-                        <p className="px-4 py-6 text-[13px] text-console-ink-3">Folder — pick a file.</p>
+                        <p className="px-4 py-6 text-body-sm text-console-ink-3">Folder — pick a file.</p>
                     ) : !active ? (
-                        <p className="px-4 py-6 text-[13px] text-console-ink-3">No files in this plugin.</p>
+                        <p className="px-4 py-6 text-body-sm text-console-ink-3">No files in this plugin.</p>
                     ) : canPreview && preview && content.trim() ? (
                         <div
                             onClick={() => editable && setPreview(false)}
@@ -390,10 +390,10 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             onChange={(e) => setContents((prev) => ({ ...prev, [active]: e.target.value }))}
                             spellCheck={false}
                             aria-label={`Editing ${active}`}
-                            className="min-h-[420px] w-full resize-none bg-transparent px-4 py-3 font-app-mono text-[12.5px] leading-relaxed text-console-ink-2 focus:outline-none"
+                            className="min-h-[420px] w-full resize-none bg-transparent px-4 py-3 font-app-mono text-label leading-relaxed text-console-ink-2 focus:outline-none"
                         />
                     ) : (
-                        <pre className="min-h-[420px] whitespace-pre-wrap px-4 py-3 font-app-mono text-[12.5px] leading-relaxed text-console-ink-2">
+                        <pre className="min-h-[420px] whitespace-pre-wrap px-4 py-3 font-app-mono text-label leading-relaxed text-console-ink-2">
                             {content || "(empty file)"}
                         </pre>
                     )}
@@ -402,7 +402,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                 {issues.length > 0 && (
                     <div className="border-t border-[var(--hairline)] px-4 py-2">
                         {issues.map((iss, i) => (
-                            <p key={i} className="text-[11.5px] text-console-negative">
+                            <p key={i} className="text-caption text-console-negative">
                                 ✗ line {iss.line}: {iss.message}
                             </p>
                         ))}

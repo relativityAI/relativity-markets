@@ -16,7 +16,7 @@ import {
   CandlestickSeries,
   LineSeries,
   HistogramSeries,
-  type IChartApi,
+  ColorType,
   type CandlestickData,
   type LineData,
   type HistogramData,
@@ -240,7 +240,7 @@ export function MarketChart({ data, variant, height = 380, title }: MarketChartP
     const chart = createChart(container, {
       // attributionLogo: false — the library's TradingView mark is removed
       // from every plot; charts carry the app's own title and legend instead.
-      layout: { background: { type: "solid", color: "transparent" }, textColor: ink, fontSize: 11, attributionLogo: false },
+      layout: { background: { type: ColorType.Solid, color: "transparent" }, textColor: ink, fontSize: 11, attributionLogo: false },
       grid: { vertLines: { color: grid }, horzLines: { color: grid } },
       crosshair: {
         vertLine: { color: ink, labelBackgroundColor: accent },
@@ -313,7 +313,7 @@ export function MarketChart({ data, variant, height = 380, title }: MarketChartP
     // hover readout: date + every series' value at the cursor (single & multiline)
     const tip = document.createElement("div");
     tip.style.cssText =
-      "position:absolute;pointer-events:none;display:none;z-index:5;padding:6px 9px;border-radius:6px;font-size:11px;line-height:1.5;background:var(--surface-panel,#fff);box-shadow:0 2px 8px rgb(0 0 0 / 0.15);color:var(--ink,#333);white-space:nowrap";
+      "position:absolute;pointer-events:none;display:none;z-index:5;padding:6px 9px;border-radius:6px;font-size:11px;line-height:1.5;background:var(--surface-panel,#fff);color:var(--ink,#333);white-space:nowrap";
     container.appendChild(tip);
     chart.subscribeCrosshairMove((param) => {
       if (!param.time || !param.point) {
@@ -350,7 +350,7 @@ export function MarketChart({ data, variant, height = 380, title }: MarketChartP
   }, [model, height]);
 
   if (!model) {
-    return <Text fontSize="12px" color="var(--ink-tertiary)">Not enough data to chart this series.</Text>;
+    return <Text fontSize="var(--text-label)" color="var(--ink-tertiary)">Not enough data to chart this series.</Text>;
   }
 
   return (
@@ -362,7 +362,7 @@ export function MarketChart({ data, variant, height = 380, title }: MarketChartP
         {model.legend.map((entry) => (
           <Flex key={entry.label} align="center" gap={1.5}>
             <Box w="8px" h="8px" borderRadius="1px" bg={entry.color} />
-            <Text fontSize="11px" color="var(--ink-tertiary)">{entry.label}</Text>
+            <Text fontSize="var(--text-caption)" color="var(--ink-tertiary)">{entry.label}</Text>
           </Flex>
         ))}
       </Flex>

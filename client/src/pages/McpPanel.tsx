@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { Check, X, Trash2, Plus, Pencil, Search, Eye, EyeOff, KeyRound } from "lucide-react";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
+import { errorCopy } from "@/lib/utils";
 import { toaster } from "@/components/ui/toaster";
 import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
@@ -29,9 +30,9 @@ function parseMcpPrefs(prefs: Record<string, string>): McpPref[] {
 
 /** Shared by both dialogs: pill input field and small uppercase label. */
 const field =
-    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
+    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-base md:text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
 const legend =
-    "font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase";
+    "micro-label font-app-body text-caption text-[var(--ink-primary)]";
 
 /**
  * Add/edit a remote MCP server - the custom-connector form: name, url and
@@ -73,7 +74,13 @@ function McpServerDialog({
         reset();
         onOpenChange(false);
     };
-    const fail = (title: string) => toaster.create({ title, type: "error" });
+    // Inline field errors: aria-invalid on the input, the message below it,
+    // focus lands on the field that failed.
+    const [fieldErr, setFieldErr] = useState<{ name?: string; url?: string }>({});
+    const bad = (f: "name" | "url", msg: string) => {
+        setFieldErr({ [f]: msg });
+        requestAnimationFrame(() => document.getElementById(f === "name" ? "mcp-name" : "mcp-url")?.focus());
+    };
 
     // Claude.ai-style detection: as soon as a full http(s) URL is set the
     // server is probed (600ms debounce) and the verdict — connected tools, or
@@ -115,16 +122,16 @@ function McpServerDialog({
     const handleSave = async () => {
         const id = name.trim();
         const target = url.trim();
-        if (!id) return fail("Give the server a name");
-        if (/\s/.test(id)) return fail("The name can't contain spaces");
-        if (existing.includes(id) && id !== initial?.name) return fail(`"${id}" is already in use`);
+        if (!id) return bad("name", "Give the server a name");
+        if (/\s/.test(id)) return bad("name", "The name can’t contain spaces");
+        if (existing.includes(id) && id !== initial?.name) return bad("name", `"${id}" is already in use`);
         let parsed: URL;
         try {
             parsed = new URL(target);
         } catch {
-            return fail("URL must be a full URL, e.g. https://example.com/mcp");
+            return bad("url", "URL must be a full URL, e.g. https://example.com/mcp");
         }
-        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return fail("URL must be http:// or https://");
+        if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return bad("url", "URL must be http:// or https://");
         setBusy(true);
         try {
             await onSave(id, target, apiKey.trim());
@@ -148,18 +155,18 @@ function McpServerDialog({
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) close(); }}>
             <DialogContent showCloseButton={false} className="sm:max-w-xl font-normal">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-body font-normal text-[var(--ink-primary)]">
                     <span className="truncate">{initial ? initial.name : "Add custom connector"}</span>
                 </DialogTitle>
 
                 {confirmDelete ? (
-                    <div className="flex flex-col gap-2 rounded-[6px] border-[0.5px] border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
-                        <p className="text-[12.5px] text-[var(--ink-primary)]">
+                    <div className="flex flex-col gap-2 rounded-[6px] border border-[color:color-mix(in_srgb,var(--signal-negative)_35%,transparent)] bg-[color:color-mix(in_srgb,var(--signal-negative)_6%,transparent)] p-3">
+                        <p className="text-label text-[var(--ink-primary)]">
                             Remove {initial?.name}? Runs lose its tools immediately.
                         </p>
                         <div className="flex gap-2">
                             <UIButton size="sm" variant="destructive" onClick={handleDelete} disabled={busy}>
-                                {busy ? "Removing..." : <><Trash2 size={14} /> Confirm remove</>}
+                                {busy ? "Removing…" : <><Trash2 size={14} /> Confirm remove</>}
                             </UIButton>
                             <UIButton size="sm" variant="ghost" onClick={() => setConfirmDelete(false)} disabled={busy}>
                                 <X size={14} /> Cancel
@@ -173,11 +180,16 @@ function McpServerDialog({
                             <input
                                 id="mcp-name"
                                 value={name}
-                                onChange={(e) => setName(e.target.value)}
+                                onChange={(e) => { setName(e.target.value); setFieldErr((v) => ({ ...v, name: undefined })); }}
                                 placeholder="my-notes"
                                 autoFocus
+                                aria-invalid={!!fieldErr.name || undefined}
+                                aria-describedby={fieldErr.name ? "mcp-name-err" : undefined}
                                 className={field}
                             />
+                            {fieldErr.name && (
+                                <p id="mcp-name-err" role="alert" className="text-caption text-[var(--signal-negative-text)]">{fieldErr.name}</p>
+                            )}
                         </div>
 
                         <div className="flex flex-col gap-1.5">
@@ -185,18 +197,23 @@ function McpServerDialog({
                             <input
                                 id="mcp-url"
                                 value={url}
-                                onChange={(e) => setUrl(e.target.value)}
+                                onChange={(e) => { setUrl(e.target.value); setFieldErr((v) => ({ ...v, url: undefined })); }}
                                 placeholder="https://example.com/mcp"
+                                aria-invalid={!!fieldErr.url || undefined}
+                                aria-describedby={fieldErr.url ? "mcp-url-err" : undefined}
                                 className={field}
                             />
+                            {fieldErr.url && (
+                                <p id="mcp-url-err" role="alert" className="text-caption text-[var(--signal-negative-text)]">{fieldErr.url}</p>
+                            )}
                             {/* Probe verdict — own line, wraps anywhere: a
                                 nowrap result would inflate the dialog's
                                 intrinsic width and spill out of it. */}
                             {probing ? (
-                                <p className="text-[11.5px] text-[var(--ink-primary)]">Checking the server…</p>
+                                <p className="text-caption text-[var(--ink-primary)]">Checking the server…</p>
                             ) : probe && (
                                 <p
-                                    className="text-[11.5px] [overflow-wrap:anywhere]"
+                                    className="text-caption [overflow-wrap:anywhere]"
                                     style={{ color: probe.ok ? "var(--signal-positive)" : "var(--signal-negative)" }}
                                     role={probe.ok ? undefined : "alert"}
                                 >
@@ -225,7 +242,7 @@ function McpServerDialog({
                                 disabled={busy}
                                 className="bg-[var(--primary)] text-[var(--primary-foreground)] hover:opacity-90"
                             >
-                                {busy ? "Saving..." : <><Check size={14} /> {initial ? "Save server" : "Add server"}</>}
+                                {busy ? "Saving…" : <><Check size={14} /> {initial ? "Save server" : "Add server"}</>}
                             </UIButton>
                             <UIButton size="sm" variant="ghost" onClick={close} disabled={busy}>
                                 Cancel
@@ -234,7 +251,7 @@ function McpServerDialog({
                                 <UIButton
                                     size="sm"
                                     variant="ghost"
-                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
+                                    className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative-text)]"
                                     onClick={() => setConfirmDelete(true)}
                                     disabled={busy}
                                 >
@@ -300,14 +317,14 @@ function ToolKeyDialog({
     return (
         <Dialog open={open} onOpenChange={onOpenChange}>
             <DialogContent showCloseButton={false} className="sm:max-w-md font-normal">
-                <DialogTitle className="flex items-center gap-2.5 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 font-app-body text-body font-normal text-[var(--ink-primary)]">
                     {MCP_LOGOS[source.name] ? (
                         <img src={MCP_LOGOS[source.name]} alt="" aria-hidden="true" className="size-4 shrink-0 object-contain" />
                     ) : (
                         <KeyRound size={16} className="shrink-0 text-[var(--ink-tertiary)]" />
                     )}
                     <span className="truncate">{source.name}</span>
-                    <span className="ml-auto shrink-0 text-[11px] font-normal text-[var(--ink-primary)]">
+                    <span className="ml-auto shrink-0 text-caption font-normal text-[var(--ink-primary)]">
                         {source.hasKey ? "Key saved" : "No key"}
                     </span>
                 </DialogTitle>
@@ -351,7 +368,7 @@ function ToolKeyDialog({
                             <UIButton
                                 size="sm"
                                 variant="ghost"
-                                className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative)]"
+                                className="ml-auto text-[var(--ink-primary)] hover:text-[var(--signal-negative-text)]"
                                 onClick={remove}
                                 disabled={busy}
                             >
@@ -416,8 +433,8 @@ export function McpPanel({ prefs, savePrefs }: {
             else await SettingsService.deleteLLMKey(keyName);
             load(true);
             return true;
-        } catch {
-            toaster.create({ title: key ? "Key not saved" : "Key not removed", type: "error" });
+        } catch (e) {
+            toaster.create({ title: key ? "Key not saved" : "Key not removed", description: errorCopy(e, key ? "The key didn’t save — try again." : "The key didn’t remove — try again."), type: "error" });
             return false;
         }
     };
@@ -452,7 +469,7 @@ export function McpPanel({ prefs, savePrefs }: {
         <DeskPanel
             strip={
                 <>
-                    <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                         <div className="relative w-52 sm:w-60">
                             <Search
                                 aria-hidden
@@ -468,7 +485,7 @@ export function McpPanel({ prefs, savePrefs }: {
                                 className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
                             />
                         </div>
-                        <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                        <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
                             {visible.length} tool{visible.length === 1 ? "" : "s"}
                         </span>
                     </div>
@@ -476,7 +493,7 @@ export function McpPanel({ prefs, savePrefs }: {
                         type="button"
                         onClick={() => setDlg({ open: true, initial: null })}
                         data-testid="mcp-add"
-                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--primary)] px-3.5 font-app-body text-[13px] font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
+                        className="inline-flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--primary)] px-3.5 font-app-body text-body-sm font-normal text-[var(--primary-foreground)] transition-opacity hover:opacity-90"
                     >
                         <Plus size={14} /> Add MCP server
                     </button>
@@ -486,13 +503,13 @@ export function McpPanel({ prefs, savePrefs }: {
 
             {failed && (
                 <div role="alert" className="mb-3 flex flex-wrap items-center gap-3 bg-[var(--surface-recessed)] px-3 py-2.5">
-                    <span className="font-app-body text-[13px] text-[var(--signal-negative-text)]">
-                        Couldn't load MCP servers - the list below may be out of date.
+                    <span className="font-app-body text-body-sm text-[var(--signal-negative-text)]">
+                        Couldn’t load MCP servers - the list below may be out of date.
                     </span>
                     <button
                         type="button"
                         onClick={() => load(true)}
-                        className="font-app-body ml-auto cursor-pointer text-[13px] font-normal text-[var(--ink-primary)] underline underline-offset-2"
+                        className="font-app-body ml-auto cursor-pointer text-body-sm font-normal text-[var(--ink-primary)] underline underline-offset-2"
                     >
                         Retry
                     </button>
@@ -500,23 +517,23 @@ export function McpPanel({ prefs, savePrefs }: {
             )}
 
             {servers === null && !failed && (
-                <p className="text-[13.5px] text-[var(--ink-tertiary)]">Loading...</p>
+                <p className="text-body-sm text-[var(--ink-tertiary)]">Loading...</p>
             )}
             {servers && visible.length === 0 && !failed && (
-                <p className="text-[13.5px] text-[var(--ink-tertiary)]">
+                <p className="text-body-sm text-[var(--ink-tertiary)]">
                     {servers.length === 0 ? "No MCP servers configured." : "No tools match."}
                 </p>
             )}
 
             {visible.length > 0 && (
                 <div className="pt-1 pb-3">
-                <table className="w-full border-collapse text-[14px]">
+                <table className="w-full border-collapse text-body">
                     <thead>
                         <tr>
-                            <th scope="col" className="px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                            <th scope="col" className="px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
                                 Name
                             </th>
-                            <th scope="col" className="w-[180px] px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                            <th scope="col" className="w-[180px] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
                                 Status
                             </th>
                             <th scope="col" className="w-[52px] px-2" />
@@ -549,26 +566,26 @@ export function McpPanel({ prefs, savePrefs }: {
                                             ) : (
                                                 <span
                                                     aria-hidden="true"
-                                                    className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-[13px] text-[var(--ink-tertiary)] transition-transform hover:-translate-y-0.5"
+                                                    className="flex size-9 shrink-0 items-center justify-center rounded-full border border-[var(--hairline)] font-app-body text-body-sm text-[var(--ink-tertiary)] transition-transform hover:-translate-y-0.5"
                                                 >
                                                     {s.name.slice(0, 1).toUpperCase()}
                                                 </span>
                                             )}
                                             <div className="min-w-0">
                                                 <div className="flex items-center gap-2">
-                                                    <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                    <span className="truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                         {s.name}
                                                     </span>
                                                 </div>
                                                 {s.tools.length > 0 && (
                                                     <span className="group relative w-fit">
-                                                        <span className="truncate font-app-body text-[12.5px] font-normal text-[var(--signal-live)]">
+                                                        <span className="truncate font-app-body text-label font-normal text-[var(--signal-live-text)]">
                                                             {s.tools.length} tool{s.tools.length === 1 ? "" : "s"} available
                                                         </span>
                                                         {/* Mini hover popup — floats over the table, the row never shifts. */}
-                                                        <span className="pointer-events-none invisible absolute left-0 top-full z-20 flex flex-col gap-0.5 rounded-[8px] px-3 py-2 shadow-md opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto bg-[var(--surface-canvas)]">
+                                                        <span className="pointer-events-none invisible absolute left-0 top-full z-20 flex flex-col gap-0.5 rounded-[8px] border border-[var(--hairline)] px-3 py-2 opacity-0 transition-opacity group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto bg-[var(--surface-canvas)]">
                                                             {s.tools.map((t) => (
-                                                                <span key={t} className="font-app-mono text-[11.5px] text-[var(--ink-primary)]">
+                                                                <span key={t} className="font-app-mono text-caption text-[var(--ink-primary)]">
                                                                     {t}
                                                                 </span>
                                                             ))}

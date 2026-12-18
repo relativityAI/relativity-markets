@@ -9,7 +9,7 @@ import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 
 /**
- * One skill, read-only, in place: opened from the Plugins & Skills drawer, so
+ * One skill, read-only, in place: opened from the Knowledge drawer, so
  * it opens back into the same card — the rail stays put and the panel takes
  * the SKILL.md. Never a new tab, never a new page.
  */
@@ -61,13 +61,13 @@ export default function SkillInPlace() {
                         {!!plugin?.verified && (
                             <BadgeCheck className="size-4 shrink-0 text-[var(--accent-primary)]" aria-label="Verified" />
                         )}
-                        <span className="shrink-0 font-app-mono text-[12px] text-[var(--ink-tertiary)]">{skillId}</span>
+                        <span className="shrink-0 font-app-mono text-label text-[var(--ink-tertiary)]">{skillId}</span>
                     </span>
                 }
                 actions={
                     <Link
                         to="/workspace/knowledge"
-                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-[13px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                        className="inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-body-sm text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                     >
                         <ArrowLeft className="size-3.5" aria-hidden /> All skills
                     </Link>
@@ -75,16 +75,16 @@ export default function SkillInPlace() {
             >
                 <div className="px-4 pb-8 pt-1">
                     {plugin && (
-                        <p className="mb-4 font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                        <p className="mb-4 font-app-body text-body-sm text-[var(--ink-tertiary)]">
                             {plugin.display_name} · SKILL.md
                         </p>
                     )}
 
                     {error ? (
                         <div className="flex flex-col items-center justify-center py-12 text-center">
-                            <p className="font-app-body text-[15px] text-[var(--ink-primary)]">{error}</p>
+                            <p className="font-app-body text-body-lg text-[var(--ink-primary)]">{error}</p>
                             <Button variant="outline" size="sm" className="mt-4" asChild>
-                                <Link to="/workspace/knowledge">Back to All skills</Link>
+                                <Link to="/workspace/knowledge">Back to Knowledge</Link>
                             </Button>
                         </div>
                     ) : markdown == null ? (

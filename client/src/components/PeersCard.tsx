@@ -45,10 +45,10 @@ function StockTile({ constituent }: { constituent: GroupConstituent }) {
         >
             <TickerLogo symbol={constituent.symbol} size={28} />
             <span className="min-w-0 flex-1">
-                <span className="block truncate font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
+                <span className="block truncate font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
                     {shortCompanyName(constituent.name, constituent.symbol)}
                 </span>
-                <span className="mt-0.5 block truncate font-app-body text-[11.5px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                <span className="mt-0.5 block truncate font-app-body text-caption font-normal tabular-nums text-[var(--ink-tertiary)]">
                     {constituent.symbol}
                 </span>
             </span>
@@ -88,7 +88,7 @@ function LevelToggle({
                         aria-pressed={on}
                         data-testid={`peer-level-${g.level}`}
                         className={cn(
-                            "h-7 shrink-0 cursor-pointer rounded-full px-3 font-app-body text-[12.5px] transition-colors",
+                            "h-7 shrink-0 cursor-pointer rounded-full px-3 font-app-body text-label transition-colors",
                             on
                                 ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[inset_0_0_0_1px_var(--hairline)]"
                                 : "font-normal text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -149,7 +149,7 @@ export default function PeersCard({ symbol, source }: { symbol: string; source: 
     }, [levelKey]);
 
     // No taxonomy row for this ticker → no card at all (an empty panel
-    // would be a hole where the story isn't); while it loads, the same:
+    // would be a hole where the story isn’t); while it loads, the same:
     // the card arrives with its group, never as a skeleton that vanishes.
     if (!groups || groups.length === 0) return null;
 
@@ -162,12 +162,12 @@ export default function PeersCard({ symbol, source }: { symbol: string; source: 
             className={`${CARD_CLS} mt-5 p-3`}
         >
             <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-                <h2 className="flex items-center gap-2 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                <h2 className="flex items-center gap-2 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                     Peers
                     {selected && (
                         <span
                             aria-hidden="true"
-                            className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-[10px] font-light tabular-nums text-[var(--accent-primary)]"
+                            className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-micro font-normal tabular-nums text-[var(--accent-primary)]"
                         >
                             {selected.count}
                         </span>
@@ -185,17 +185,17 @@ export default function PeersCard({ symbol, source }: { symbol: string; source: 
                         the tree, and the way out to its own page. */}
                     <div className="mt-3.5 flex min-w-0 items-center gap-2.5 px-1">
                         <GroupMark size={24} />
-                        <span className="truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)]">
+                        <span className="truncate font-app-body text-body-lg font-medium text-[var(--ink-primary)]">
                             {selected.name}
                         </span>
-                        <span className="hidden min-w-0 flex-1 truncate font-app-body text-[12px] font-normal text-[var(--ink-tertiary)] sm:block">
+                        <span className="hidden min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-tertiary)] sm:block">
                             {/* A top-level group's path is its own name — say
                                 it once. */}
                             {selected.path.length > 1 ? selected.path.slice(0, -1).join(" › ") : ""}
                         </span>
                         <Link
                             to={`/group/${encodeURIComponent(selected.key)}`}
-                            className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none"
+ className="ml-auto inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[6px] px-1.5 py-1 font-app-body text-label font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] "
                         >
                             Open group
                             <ArrowUpRight size={13} aria-hidden="true" />

@@ -22,6 +22,7 @@ import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
 import Echart from "@/components/shared/Echart";
 import { Button } from "@/components/ui/button";
+import { errorCopy } from "@/lib/utils";
 import { toaster, useColorMode } from "@/compat/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import ScheduleDialog from "./ScheduleDialog";
@@ -39,9 +40,9 @@ import { DeskPanel } from "@/components/shared/PageDesk";
  * ids read as words ("Quote summary"), not as code.
  */
 
-const VALUE_CLS = "font-app-body text-[14px] font-normal text-[var(--ink-primary)]";
+const VALUE_CLS = "font-app-body text-body font-normal text-[var(--ink-primary)]";
 const CHIP_CLS =
-    "inline-flex items-center rounded-full bg-[var(--surface-raised)] px-2.5 py-1 font-app-body text-[12.5px] font-normal text-[var(--ink-primary)]";
+    "inline-flex items-center rounded-full bg-[var(--surface-raised)] px-2.5 py-1 font-app-body text-label font-normal text-[var(--ink-primary)]";
 
 /** The section heading — the page's only weight step. Sections here carry
  *  no box, so the heading does the structuring: primary ink, one size, an
@@ -49,7 +50,7 @@ const CHIP_CLS =
 function SectionTitle({ children, action }: { children: ReactNode; action?: ReactNode }) {
     return (
         <div className="flex items-center justify-between gap-3">
-            <h3 className="font-app-body text-[15px] font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
+            <h3 className="font-app-body text-body-lg font-semibold tracking-[-0.01em] text-[var(--ink-primary)]">
                 {children}
             </h3>
             {action}
@@ -65,7 +66,7 @@ function Stat({ value, label }: { value: ReactNode; label: string }) {
             <p className="font-app-body text-[26px] leading-none font-semibold tabular-nums text-[var(--ink-primary)]">
                 {value}
             </p>
-            <p className="mt-1.5 font-app-body text-[12px] text-[var(--ink-secondary)]">{label}</p>
+            <p className="mt-1.5 font-app-body text-label text-[var(--ink-secondary)]">{label}</p>
         </div>
     );
 }
@@ -95,7 +96,7 @@ function VerdictChip({ label }: { label: string | null }) {
     const ink = verdictInk(label);
     return (
         <span
-            className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11.5px] font-medium whitespace-nowrap"
+            className="inline-flex max-w-full shrink-0 flex-wrap items-center gap-x-1 gap-y-0.5 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-medium whitespace-nowrap"
             style={{
                 color: ink ?? "var(--ink-tertiary)",
                 background: ink
@@ -117,7 +118,7 @@ function VerdictTimeline({ points }: { points: AgentInsightPoint[] }) {
         .filter((p): p is AgentInsightPoint & { band: number } => p.band != null)
         .slice(-5);
     if (!plotted.length) {
-        return <span className="hidden w-[108px] shrink-0 text-right font-app-body text-[12px] text-[var(--ink-secondary)] sm:block">No history</span>;
+        return <span className="hidden w-[108px] shrink-0 text-right font-app-body text-label text-[var(--ink-secondary)] sm:block">No history</span>;
     }
     return (
         <span className="hidden w-[108px] shrink-0 items-center justify-end gap-1 sm:flex">
@@ -420,7 +421,7 @@ export function RunCalendar({
                 {/* Weekday ticks on the rows that carry a letter. */}
                 <div
                     aria-hidden
-                    className="flex flex-col gap-1 font-app-body text-[9px] leading-[14px] text-[var(--ink-tertiary)]"
+                    className="flex flex-col gap-1 font-app-body text-micro leading-[14px] text-[var(--ink-tertiary)]"
                 >
                     {["M", "", "W", "", "F", "", ""].map((label, i) => (
                         <span key={i} className="h-[14px]">{label}</span>
@@ -460,16 +461,16 @@ export function RunCalendar({
                 </div>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1">
-                <span className="font-app-body text-[11px] text-[var(--ink-secondary)]">Runs per day</span>
+                <span className="font-app-body text-caption text-[var(--ink-secondary)]">Runs per day</span>
                 {FREQ_BANDS.map(([n, label]) => (
                     <span key={label} className="flex items-center gap-1.5">
                         <span className="size-2 rounded-[3px]" style={{ background: freqBg(n) }} />
-                        <span className="font-app-body text-[11px] text-[var(--ink-secondary)]">{label}</span>
+                        <span className="font-app-body text-caption text-[var(--ink-secondary)]">{label}</span>
                     </span>
                 ))}
             </div>
             {note ? (
-                <p className="mt-2 font-app-body text-[13px] text-[var(--ink-tertiary)]">{note}</p>
+                <p className="mt-2 font-app-body text-body-sm text-[var(--ink-tertiary)]">{note}</p>
             ) : null}
         </div>
     );
@@ -525,7 +526,7 @@ function InsightsSection({
             <section aria-label="Insights" className="min-w-0">
                 <SectionTitle>Insights</SectionTitle>
                 <div className="mt-4 flex items-center gap-2 py-6">
-                    <span className="font-app-body text-[13px] text-[var(--ink-tertiary)]">Couldn't load insights.</span>
+                    <span className="font-app-body text-body-sm text-[var(--ink-tertiary)]">Couldn’t load insights.</span>
                     <Button variant="outline" size="sm" onClick={onRetry}>Retry</Button>
                 </div>
             </section>
@@ -564,19 +565,19 @@ function InsightsSection({
                         >
                             <span className="min-w-0 flex-1">
                                 <span className="flex min-w-0 items-center gap-2">
-                                    <span className="truncate font-app-body text-[14px] font-medium text-[var(--ink-primary)]">
+                                    <span className="truncate font-app-body text-body font-medium text-[var(--ink-primary)]">
                                         {s.symbol}
                                     </span>
                                     <VerdictChip label={s.last_verdict} />
                                 </span>
-                                <span className="mt-0.5 block truncate font-app-body text-[12px] text-[var(--ink-secondary)]">
+                                <span className="mt-0.5 block truncate font-app-body text-label text-[var(--ink-secondary)]">
                                     {s.share_name}
                                     {s.last_verdict_date ? ` · ${shortDay(s.last_verdict_date)}` : ""}
                                 </span>
                             </span>
                             <span className="w-[74px] shrink-0 text-right">
                                 <span
-                                    className="block font-app-body text-[13px] tabular-nums"
+                                    className="block font-app-body text-body-sm tabular-nums"
                                     style={{
                                         color: s.price
                                             ? s.price.change_pct >= 0
@@ -587,7 +588,7 @@ function InsightsSection({
                                 >
                                     {s.price ? pctText(s.price.change_pct) : "—"}
                                 </span>
-                                <span className="mt-0.5 block font-app-body text-[10.5px] text-[var(--ink-secondary)]">
+                                <span className="mt-0.5 block font-app-body text-micro text-[var(--ink-secondary)]">
                                     since verdict
                                 </span>
                             </span>
@@ -601,7 +602,7 @@ function InsightsSection({
 }
 
 const BACK_CLS =
-    "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-[13px] text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50";
+    "inline-flex cursor-pointer items-center gap-1.5 rounded-full px-3 py-1.5 font-app-body text-body-sm text-[var(--ink-secondary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
 export default function AgentDetail() {
     const { id = "" } = useParams();
@@ -665,8 +666,8 @@ export default function AgentDetail() {
         setBusyJobId(job.id);
         try {
             await AnalysisService.setCronJobEnabled(job.id, !job.enabled);
-        } catch {
-            toaster.create({ title: "Couldn't update the schedule", type: "error" });
+        } catch (e) {
+            toaster.create({ title: "Couldn’t update the schedule", description: errorCopy(e, "The schedule change didn’t save — try again."), type: "error" });
         } finally {
             setBusyJobId(null);
         }
@@ -679,8 +680,8 @@ export default function AgentDetail() {
             await AnalysisService.deleteCronJob(deletingJob.id);
             toaster.create({ title: "Schedule deleted", type: "success" });
             setDeletingJob(null);
-        } catch {
-            toaster.create({ title: "Couldn't delete the schedule", type: "error" });
+        } catch (e) {
+            toaster.create({ title: "Couldn’t delete the schedule", description: errorCopy(e, "The schedule didn’t delete — try again."), type: "error" });
         } finally {
             setBusyJobId(null);
         }
@@ -704,9 +705,9 @@ export default function AgentDetail() {
             <WorkspaceDesk section="agents">
                 <DeskPanel heading="Agent">
                     <div className="flex flex-col items-center justify-center px-5 py-14 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">Agent not found.</p>
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">Agent not found.</p>
                         <Button className="mt-4" variant="outline" size="sm" asChild>
-                            <Link to="/workspace/agents">Back to My Agents</Link>
+                            <Link to="/workspace/agents">Back to Agents</Link>
                         </Button>
                     </div>
                 </DeskPanel>
@@ -733,7 +734,7 @@ export default function AgentDetail() {
                             </Button>
                         )}
                         <Link to="/workspace/agents" className={BACK_CLS}>
-                            <ArrowLeft className="size-3.5" aria-hidden /> My Agents
+                            <ArrowLeft className="size-3.5" aria-hidden /> Agents
                         </Link>
                     </span>
                 }
@@ -750,7 +751,7 @@ export default function AgentDetail() {
                                     </span>
                                     {card.built_in && (
                                         <span
-                                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 font-app-body text-[13px] font-medium leading-none"
+                                            className="inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-1.5 font-app-body text-body-sm font-medium leading-none"
                                             style={{
                                                 background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
                                                 color: "var(--accent-primary)",
@@ -762,7 +763,7 @@ export default function AgentDetail() {
                                 </div>
                                 <div className="flex flex-wrap items-center gap-2">
                                     <span
-                                        className="shrink-0 rounded-full px-2 py-0.5 font-app-body text-[12px] font-normal"
+                                        className="shrink-0 rounded-full px-2 py-0.5 font-app-body text-label font-normal"
                                         style={{
                                             background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
                                             color: "var(--accent-primary)",
@@ -770,12 +771,12 @@ export default function AgentDetail() {
                                     >
                                         {typeLabel}
                                     </span>
-                                    <span className="font-app-body text-[13px] font-normal text-[var(--ink-secondary)]">
+                                    <span className="font-app-body text-body-sm font-normal text-[var(--ink-secondary)]">
                                         {card.built_in ? "Ships with Relativity" : "Your agent"}
                                     </span>
                                 </div>
                                 {card.description && (
-                                    <p className="max-w-[58ch] font-app-body text-[13.5px] leading-[1.5] text-[var(--ink-secondary)]">
+                                    <p className="max-w-[58ch] font-app-body text-body-sm leading-[1.5] text-[var(--ink-secondary)]">
                                         {card.description}
                                     </p>
                                 )}
@@ -803,7 +804,7 @@ export default function AgentDetail() {
                                             />
                                         ))}
                                     </span>
-                                    <p className="mt-1.5 font-app-body text-[12px] text-[var(--ink-secondary)]">
+                                    <p className="mt-1.5 font-app-body text-label text-[var(--ink-secondary)]">
                                         latest verdicts
                                     </p>
                                 </div>
@@ -829,16 +830,16 @@ export default function AgentDetail() {
                                 >
                                     Schedules
                                 </SectionTitle>
-                                <p className="mt-1.5 font-app-body text-[12.5px] text-[var(--ink-secondary)]">
+                                <p className="mt-1.5 font-app-body text-label text-[var(--ink-secondary)]">
                                     Runs set for this agent
                                 </p>
                                 <div className="mt-4">
                                     {jobsLoading ? (
-                                        <div className="py-6 font-app-body text-[13px] text-[var(--ink-secondary)]">Loading schedules</div>
+                                        <div className="py-6 font-app-body text-body-sm text-[var(--ink-secondary)]">Loading schedules</div>
                                     ) : jobs.length === 0 ? (
                                         <div className="py-5">
-                                            <p className="font-app-body text-[14px] text-[var(--ink-primary)]">No schedules yet</p>
-                                            <p className="mt-1 font-app-body text-[13px] text-[var(--ink-secondary)]">Set this agent to run on a schedule.</p>
+                                            <p className="font-app-body text-body text-[var(--ink-primary)]">No schedules yet</p>
+                                            <p className="mt-1 font-app-body text-body-sm text-[var(--ink-secondary)]">Set this agent to run on a schedule.</p>
                                         </div>
                                     ) : (
                                         <ul className="flex flex-col gap-2">
@@ -852,18 +853,18 @@ export default function AgentDetail() {
                                                     <li key={job.id} className="flex items-center gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-3.5 py-3">
                                                         <div className="min-w-0 flex-1">
                                                             <div className="flex items-baseline gap-2">
-                                                                <span className="truncate font-app-body text-[14px] font-medium text-[var(--ink-primary)]">{name}</span>
-                                                                {symbol && <span className="shrink-0 font-app-body text-[12px] text-[var(--ink-secondary)]">{symbol}</span>}
+                                                                <span className="truncate font-app-body text-body font-medium text-[var(--ink-primary)]">{name}</span>
+                                                                {symbol && <span className="shrink-0 font-app-body text-label text-[var(--ink-secondary)]">{symbol}</span>}
                                                             </div>
-                                                            <div className="mt-0.5 font-app-body text-[12.5px] text-[var(--ink-secondary)]">{scheduleLabel(job.schedule)}</div>
+                                                            <div className="mt-0.5 font-app-body text-label text-[var(--ink-secondary)]">{scheduleLabel(job.schedule)}</div>
                                                         </div>
-                                                        <span className="shrink-0 font-app-body text-[12.5px] tabular-nums text-[var(--ink-secondary)]">{when}</span>
+                                                        <span className="shrink-0 font-app-body text-label tabular-nums text-[var(--ink-secondary)]">{when}</span>
                                                         <button
                                                             type="button"
                                                             aria-label={paused ? `Resume ${name}` : `Pause ${name}`}
                                                             disabled={busyJobId === job.id}
                                                             onClick={() => void toggleJob(job)}
-                                                            className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                            className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                         >
                                                             {paused ? <Play size={16} aria-hidden /> : <Pause size={16} aria-hidden />}
                                                         </button>
@@ -872,7 +873,7 @@ export default function AgentDetail() {
                                                             aria-label={`Delete schedule for ${name}`}
                                                             disabled={busyJobId === job.id}
                                                             onClick={() => setDeletingJob(job)}
-                                                            className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                                            className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                         >
                                                             <Trash2 size={16} aria-hidden />
                                                         </button>
@@ -889,14 +890,14 @@ export default function AgentDetail() {
                                 <SectionTitle>Details</SectionTitle>
                                 <div className="mt-4 flex flex-col gap-6">
                                     <div>
-                                        <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Skills</p>
+                                        <p className="font-app-body text-label text-[var(--ink-secondary)]">Skills</p>
                                         <div className="mt-2.5">
                                             {card.skills.length ? <SkillChips ids={card.skills} /> : <p className={VALUE_CLS}>None</p>}
                                         </div>
                                     </div>
                                     <div>
-                                        <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Configuration</p>
-                                        <dl className="mt-2.5 grid grid-cols-[124px_minmax(0,1fr)] gap-x-3 gap-y-2 font-app-body text-[13.5px]">
+                                        <p className="font-app-body text-label text-[var(--ink-secondary)]">Configuration</p>
+                                        <dl className="mt-2.5 grid grid-cols-[124px_minmax(0,1fr)] gap-x-3 gap-y-2 font-app-body text-body-sm">
                                             <dt className="text-[var(--ink-secondary)]">Model</dt>
                                             <dd className="min-w-0 break-words text-[var(--ink-primary)]">{card.llm === "default_llm" ? defaultModel || "default" : card.llm}</dd>
                                             <dt className="text-[var(--ink-secondary)]">Rate limit</dt>
@@ -914,19 +915,19 @@ export default function AgentDetail() {
                                         </dl>
                                     </div>
                                     <div>
-                                        <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Tools</p>
+                                        <p className="font-app-body text-label text-[var(--ink-secondary)]">Tools</p>
                                         <div className="mt-2.5">
                                             <Chips values={card.tools} empty="Every configured tool" />
                                         </div>
                                     </div>
                                     {card.instructions && (
                                         <div>
-                                            <p className="font-app-body text-[12.5px] text-[var(--ink-secondary)]">Instructions</p>
+                                            <p className="font-app-body text-label text-[var(--ink-secondary)]">Instructions</p>
                                             <details className="mt-2.5 rounded-[10px] bg-[var(--surface-recessed)] p-4">
-                                                <summary className="cursor-pointer font-app-body text-[13px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40">
+                                                <summary className="cursor-pointer font-app-body text-body-sm text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]">
                                                     Show instructions
                                                 </summary>
-                                                <div className="mt-3 max-h-[420px] overflow-y-auto whitespace-pre-wrap font-app-body text-[13.5px] leading-[1.6] text-[var(--ink-secondary)]">
+                                                <div className="mt-3 max-h-[420px] overflow-y-auto whitespace-pre-wrap font-app-body text-body-sm leading-[1.6] text-[var(--ink-secondary)]">
                                                     {card.instructions}
                                                 </div>
                                             </details>
@@ -948,8 +949,8 @@ export default function AgentDetail() {
                 <ConfirmDialog
                     open={!!deletingJob}
                     title="Delete schedule?"
-                    message="This stops future runs for this schedule."
-                    confirmLabel="Delete"
+                    message="This stops future runs for this schedule. This can’t be undone."
+                    confirmLabel="Delete schedule"
                     busy={busyJobId === deletingJob?.id}
                     onCancel={() => setDeletingJob(null)}
                     onConfirm={() => void confirmDeleteJob()}

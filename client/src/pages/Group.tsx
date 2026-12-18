@@ -40,7 +40,7 @@ export default function Group() {
         setFilter("");
         TaxonomyService.group(String(key || ""))
             .then(setGroup)
-            .catch((e) => setError(e?.response?.data?.error || e?.message || "Couldn't load this group."));
+            .catch((e) => setError(e?.response?.data?.error || e?.message || "Couldn’t load this group."));
     }, [key]);
 
     const createWatchlist = async () => {
@@ -59,7 +59,7 @@ export default function Group() {
             navigate("/watchlists");
         } catch (e: any) {
             toaster.create({
-                title: "Couldn't create the watchlist",
+                title: "Couldn’t create the watchlist",
                 description: e?.response?.data?.error || e?.message,
                 type: "error",
             });
@@ -79,14 +79,14 @@ export default function Group() {
         <div className="min-h-full bg-[var(--surface-canvas)] pb-16 text-[var(--ink-primary)]">
             <section className="pt-8">
                 {error && (
-                    <p className="font-app-body text-[13px] font-normal text-[var(--signal-negative-text)]">
+                    <p className="font-app-body text-body-sm font-normal text-[var(--signal-negative-text)]">
                         {error}
                     </p>
                 )}
                 {!error && !group && (
                     <div className="flex items-center justify-center gap-3 py-20 text-[var(--ink-secondary)]">
                         <Spinner size="sm" borderWidth="2px" />
-                        <span className="font-app-body text-[13px] font-normal">Loading group…</span>
+                        <span className="font-app-body text-body-sm font-normal">Loading group…</span>
                     </div>
                 )}
 
@@ -99,12 +99,12 @@ export default function Group() {
                                 <GroupMark size={56} />
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-2.5">
-                                        <h1 className="font-app-body text-[26px] leading-tight font-light tracking-tight text-[var(--ink-primary)]">
+                                        <h1 className="font-app-display text-[26px] leading-tight font-normal tracking-tight text-[var(--ink-primary)]">
                                             {group.name}
                                         </h1>
                                         <TypeTag>{LEVEL_WORD[group.level] || group.level}</TypeTag>
                                     </div>
-                                    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
+                                    <div className="mt-2 flex flex-wrap items-center gap-x-1.5 gap-y-1 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                                         <FlagLogo source={group.market} size={13} />
                                         <span>{group.market === "NSE" ? "India" : "United States"}</span>
                                         {group.path.length > 1 && (
@@ -117,11 +117,11 @@ export default function Group() {
                                         <span className="tabular-nums">{group.count} stocks</span>
                                     </div>
                                 </div>
-                                <div className="flex shrink-0 flex-wrap items-center gap-2">
+                                <div className="flex min-w-0 flex-wrap items-center gap-2">
                                     <Link
                                         to={`/new-run?group=${encodeURIComponent(group.key)}`}
                                         data-testid="group-run"
-                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--accent-primary)] px-4 font-app-body text-body-sm font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
                                     >
                                         <Play size={14} aria-hidden /> Run analysis
                                     </Link>
@@ -131,7 +131,7 @@ export default function Group() {
                                         onClick={() => void createWatchlist()}
                                         disabled={creating}
                                         aria-busy={creating || undefined}
-                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] disabled:cursor-default disabled:opacity-60"
+                                        className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--surface-raised)] px-4 font-app-body text-body-sm font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] disabled:cursor-default disabled:opacity-60"
                                     >
                                         {creating ? <Spinner size="xs" borderWidth="2px" /> : <ListPlus size={14} aria-hidden />}
                                         Create a watchlist
@@ -145,11 +145,11 @@ export default function Group() {
                             groups that run long. */}
                         <div className={`${CARD_CLS} mt-5 p-3`}>
                             <div className="flex flex-wrap items-center justify-between gap-3 px-1">
-                                <h2 className="flex items-center gap-2 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                                <h2 className="flex items-center gap-2 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                                     Constituents
                                     <span
                                         aria-hidden="true"
-                                        className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-[10px] font-light tabular-nums text-[var(--accent-primary)]"
+                                        className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-micro font-normal tabular-nums text-[var(--accent-primary)]"
                                     >
                                         {group.count}
                                     </span>
@@ -165,7 +165,7 @@ export default function Group() {
                                         onChange={(e) => setFilter(e.target.value)}
                                         placeholder="Filter companies…"
                                         aria-label="Filter companies"
-                                        className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-app-body text-[13px] font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 sm:w-56"
+                                        className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-app-body text-body-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] sm:w-56"
                                     />
                                 </div>
                             </div>
@@ -174,10 +174,10 @@ export default function Group() {
                                 <table className="w-full border-collapse text-left">
                                     <thead>
                                         <tr className="border-b border-[var(--hairline)]">
-                                            <th scope="col" className="py-2 pr-2 font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">
+                                            <th scope="col" className="py-2 pr-2 micro-label font-app-body text-caption text-[var(--ink-tertiary)]">
                                                 Company
                                             </th>
-                                            <th scope="col" className="py-2 text-right font-app-body text-[11px] font-light text-[var(--ink-tertiary)]">
+                                            <th scope="col" className="py-2 text-right micro-label font-app-body text-caption text-[var(--ink-tertiary)]">
                                                 Symbol
                                             </th>
                                         </tr>
@@ -196,13 +196,13 @@ export default function Group() {
                                                         style={{ textDecoration: "none" }}
                                                     >
                                                         <TickerLogo symbol={c.symbol} size={28} />
-                                                        <span className="truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                        <span className="truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                             {shortCompanyName(c.name, c.symbol)}
                                                         </span>
                                                     </Link>
                                                 </td>
                                                 <td className="py-2.5 text-right align-middle">
-                                                    <span className="flex items-center justify-end gap-2 font-app-body text-[13px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                                                    <span className="flex items-center justify-end gap-2 font-app-body text-body-sm font-normal tabular-nums text-[var(--ink-tertiary)]">
                                                         {c.symbol}
                                                         <ArrowUpRight
                                                             size={13}
@@ -217,7 +217,7 @@ export default function Group() {
                                             <tr>
                                                 <td
                                                     colSpan={2}
-                                                    className="py-6 text-center font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]"
+                                                    className="py-6 text-center font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]"
                                                 >
                                                     {needle ? "No companies match your filter." : "No constituents in this group."}
                                                 </td>

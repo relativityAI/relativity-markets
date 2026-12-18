@@ -11,7 +11,7 @@ export default function ThankYou() {
         <meta name="description" content="Your submission has been received." />
       </Helmet>
       <Flex direction="column" align="center" justify="center" minH="60vh" gap={4}>
-        <MdCheckCircleOutline size={56} color="var(--signal-positive)" />
+        <MdCheckCircleOutline size={56} color="var(--signal-positive-text)" />
         <Text as="h1" fontSize="2xl" fontWeight="bold">
           Thank you
         </Text>

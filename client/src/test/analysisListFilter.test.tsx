@@ -92,7 +92,7 @@ describe("analysis list stock deep link", () => {
     const link = await screen.findByRole("link", { name: "Exide Industries Limited" });
     fireEvent.click(within(link.closest("tr")!).getByRole("button", { name: "Delete run" }));
     await screen.findByRole("dialog");
-    fireEvent.click(screen.getByRole("button", { name: "Delete" })); // confirm
+    fireEvent.click(screen.getByRole("button", { name: "Delete run" })); // confirm
     await act(async () => {}); // flush the async delete
 
     // The request goes out right away — the old 30s client-side deferral lost

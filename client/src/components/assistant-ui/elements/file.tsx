@@ -318,8 +318,11 @@ const FileImpl: FileMessagePartComponent = ({
   filename,
   data,
   mimeType,
-  sourceType,
+  ...rest
 }) => {
+  // assistant-ui passes sourceType ("url" | "id") at runtime; the installed
+  // FileMessagePart type doesn’t declare it yet.
+  const sourceType = (rest as { sourceType?: "url" | "id" }).sourceType;
   const kind = getFileDataKind(data, sourceType);
   const showSize =
     typeof data === "string" && (kind === "base64" || kind === "data-uri");
@@ -343,7 +346,7 @@ const FileImpl: FileMessagePartComponent = ({
               bytes={
                 kind === "data-uri" ? getDataUrlSize(data) : getBase64Size(data)
               }
-              className="text-muted-foreground text-[11px]"
+              className="text-muted-foreground text-caption"
             />
           )}
           <FileDownload

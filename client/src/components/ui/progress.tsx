@@ -13,7 +13,7 @@ const ProgressContext = React.createContext<number | null>(null)
  *     <ProgressValue />
  *   </Progress>
  *
- * Pass `value={null}` (or omit it) for work whose length isn't known yet — the
+ * Pass `value={null}` (or omit it) for work whose length isn’t known yet — the
  * bar renders as an indeterminate sweep instead of a false percentage.
  */
 function Progress({
@@ -41,7 +41,7 @@ function Progress({
         {...props}
       >
         {children ? (
-          <div className="flex items-baseline justify-between gap-3 text-[12px]">
+          <div className="flex items-baseline justify-between gap-3 text-label">
             {children}
           </div>
         ) : null}

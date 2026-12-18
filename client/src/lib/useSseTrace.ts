@@ -14,7 +14,7 @@ import type { TraceEvent } from "@/lib/traceTypes";
  * retries with exponential backoff (1s → 30s cap).
  *
  * ponytail: gives up after 6 consecutive reconnect cycles that deliver no
- * data (~1 min of backoff), so a finished run doesn't poll forever; reset the
+ * data (~1 min of backoff), so a finished run doesn’t poll forever; reset the
  * `misses` ceiling in `schedule()` if a caller ever knows the run is live and
  * wants endless retries.
  */

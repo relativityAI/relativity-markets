@@ -1,6 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type DragEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { motion } from "motion/react";
+import { motion, useReducedMotion } from "motion/react";
 import { Radar, type GridLabelProps } from "@nivo/radar";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
@@ -212,14 +212,14 @@ function VerdictBadge({ agent, showAgent = true }: { agent: Agent; showAgent?: b
                     data-tone={tone}
                 >
                     <span aria-hidden="true" className="size-[6px] shrink-0 rounded-full" style={{ background: dot }} />
-                    <span className="shrink-0 whitespace-nowrap text-[13.5px] leading-none font-normal" style={{ color: ink }}>
+                    <span className="shrink-0 whitespace-nowrap text-body-sm leading-none font-normal" style={{ color: ink }}>
                         {agent.verdict || "Run"}
                     </span>
                     {/* The word, then its five stars — the count is the
                         rating, the ink is the band. */}
                     <VerdictStars label={agent.verdict} size={12} className="shrink-0" />
                     {showAgent && (
-                        <span className="min-w-0 truncate text-[12.5px] leading-none font-normal text-[var(--ink-tertiary)]">
+                        <span className="min-w-0 truncate text-label leading-none font-normal text-[var(--ink-tertiary)]">
                             {agent.agent || "Knowledge"}
                         </span>
                     )}
@@ -233,7 +233,7 @@ function VerdictBadge({ agent, showAgent = true }: { agent: Agent; showAgent?: b
                     style={{
                         background: "var(--surface-inverse)",
                         color: "var(--ink-inverse-primary)",
-                        fontSize: "11.5px",
+                        fontSize: "var(--text-caption)",
                         padding: "5px 8px",
                         borderRadius: 4,
                         maxWidth: 260,
@@ -297,8 +297,8 @@ const EMPTY_ENTRIES = new Map<string, BatchRunEntry>();
 
 /** The stock's agent roster as a mini-waffle: one cell per linked agent at
  *  the card's bottom-left, colored by that agent's run on THIS stock.
- *  One hover shows the whole roster — who's done, who's pending, verdicts —
- *  and a cell with a run is a link straight to it. */
+ *  One cell per agent, one hover each: that agent's name, state and
+ *  verdict — and a cell with a run is a link straight to it. */
 function AgentStrip({ symbol, agents, entries }: {
     symbol: string;
     agents: AgentCardSummary[];
@@ -306,65 +306,59 @@ function AgentStrip({ symbol, agents, entries }: {
     entries: Map<string, BatchRunEntry>;
 }) {
     return (
-        <Tooltip.Root>
-            <Tooltip.Trigger asChild>
-                <span
-                    role="img"
-                    aria-label={`Agent status for ${symbol}: ${agents
-                        .map((a) => `${a.name} ${STATE_LABEL[entries.has(a.id) ? runState(entries.get(a.id)?.status) : "pending"]}`)
-                        .join(", ")}`}
-                    className="flex shrink-0 items-center gap-1"
-                >
-                    {agents.map((a) => {
-                        const entry = entries.get(a.id);
-                        const state: "done" | "failed" | "running" | "pending" = entry ? runState(entry.status) : "pending";
-                        const cell = (
-                            <span
-                                aria-hidden="true"
-                                className={`block size-3.5 rounded-[3px] transition-colors ${state === "running" ? "animate-pulse" : ""}`}
-                                style={
-                                    state === "pending"
-                                        ? { background: "var(--surface-raised)", boxShadow: "inset 0 0 0 1px var(--hairline)" }
-                                        : { background: agentCellColor(state, entry?.verdict) }
-                                }
-                            />
-                        );
-                        return entry?.run_id ? (
-                            <Link
-                                key={a.id}
-                                to={`/runs/${encodeURIComponent(entry.run_id)}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                aria-label={`${a.name} — ${STATE_LABEL[state]}${entry.verdict ? ` · ${entry.verdict}` : ""} — open run`}
-                                className="rounded-[3px] transition-transform hover:scale-110"
+        <span
+            role="img"
+            aria-label={`Agent status for ${symbol}: ${agents
+                .map((a) => `${a.name} ${STATE_LABEL[entries.has(a.id) ? runState(entries.get(a.id)?.status) : "pending"]}`)
+                .join(", ")}`}
+            className="flex shrink-0 items-center gap-1"
+        >
+            {agents.map((a) => {
+                const entry = entries.get(a.id);
+                const state: "done" | "failed" | "running" | "pending" = entry ? runState(entry.status) : "pending";
+                const cell = (
+                    <span
+                        aria-hidden="true"
+                        className={`block size-3.5 rounded-[3px] transition-colors ${state === "running" ? "animate-pulse" : ""}`}
+                        style={
+                            state === "pending"
+                                ? { background: "var(--surface-raised)", boxShadow: "inset 0 0 0 1px var(--hairline)" }
+                                : { background: agentCellColor(state, entry?.verdict) }
+                        }
+                    />
+                );
+                // One cell, one tooltip: hovering a mark names THAT agent —
+                // not the whole roster. The roster stays in the aria-label.
+                const mark = entry?.run_id ? (
+                    <Link
+                        to={`/runs/${encodeURIComponent(entry.run_id)}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        aria-label={`${a.name} — ${STATE_LABEL[state]}${entry.verdict ? ` · ${entry.verdict}` : ""} — open run`}
+                        className="rounded-[3px] transition-transform hover:scale-110"
+                    >
+                        {cell}
+                    </Link>
+                ) : (
+                    <span className="rounded-[3px]">{cell}</span>
+                );
+                return (
+                    <Tooltip.Root key={a.id}>
+                        <Tooltip.Trigger asChild>{mark}</Tooltip.Trigger>
+                        <Tooltip.Portal>
+                            <Tooltip.Content
+                                sideOffset={6}
+                                style={{
+                                    background: "var(--surface-inverse)",
+                                    color: "var(--ink-inverse-primary)",
+                                    fontSize: "var(--text-caption)",
+                                    padding: "6px 9px",
+                                    borderRadius: 6,
+                                    maxWidth: 260,
+                                    zIndex: 60,
+                                }}
                             >
-                                {cell}
-                            </Link>
-                        ) : (
-                            <span key={a.id} className="rounded-[3px]">{cell}</span>
-                        );
-                    })}
-                </span>
-            </Tooltip.Trigger>
-            <Tooltip.Portal>
-                <Tooltip.Content
-                    sideOffset={6}
-                    style={{
-                        background: "var(--surface-inverse)",
-                        color: "var(--ink-inverse-primary)",
-                        fontSize: "11.5px",
-                        padding: "6px 9px",
-                        borderRadius: 6,
-                        maxWidth: 260,
-                        zIndex: 60,
-                    }}
-                >
-                    <span className="flex flex-col gap-1">
-                        {agents.map((a) => {
-                            const entry = entries.get(a.id);
-                            const state: "done" | "failed" | "running" | "pending" = entry ? runState(entry.status) : "pending";
-                            return (
-                                <span key={a.id} className="flex items-center gap-1.5 whitespace-nowrap">
+                                <span className="flex items-center gap-1.5 whitespace-nowrap">
                                     <span
                                         aria-hidden="true"
                                         className="block size-2 shrink-0 rounded-[2px]"
@@ -380,12 +374,12 @@ function AgentStrip({ symbol, agents, entries }: {
                                         {entry?.verdict ? ` · ${entry.verdict}` : ""}
                                     </span>
                                 </span>
-                            );
-                        })}
-                    </span>
-                </Tooltip.Content>
-            </Tooltip.Portal>
-        </Tooltip.Root>
+                            </Tooltip.Content>
+                        </Tooltip.Portal>
+                    </Tooltip.Root>
+                );
+            })}
+        </span>
     );
 }
 
@@ -394,6 +388,7 @@ function AgentStrip({ symbol, agents, entries }: {
  *  empty cells are pending. Hovering a band names its count; the sweep
  *  crawls while runs are live. Grid pitch is fixed so cells stay square. */
 function Coverage({ batch }: { batch: BatchProgress }) {
+    const reduced = useReducedMotion();
     const [ref, boxWidth] = useBoxWidth<HTMLDivElement>();
     const PITCH = 11; // cell + gap, px
     const maxCols = Math.max(1, Math.floor(boxWidth / PITCH));
@@ -421,6 +416,7 @@ function Coverage({ batch }: { batch: BatchProgress }) {
             className={`relative w-full overflow-hidden rounded-[4px]${batch.ongoing > 0 ? " batch-live" : ""}`}
         >
             <WaffleHtml
+                animate={!reduced}
                 width={cols * PITCH}
                 height={rows * PITCH}
                 data={data}
@@ -440,7 +436,7 @@ function Coverage({ batch }: { batch: BatchProgress }) {
                         style={{
                             background: "var(--surface-inverse)",
                             color: "var(--ink-inverse-primary)",
-                            fontSize: "11.5px",
+                            fontSize: "var(--text-caption)",
                             padding: "5px 8px",
                             borderRadius: 4,
                             display: "flex",
@@ -489,7 +485,7 @@ function AgentActions({ row, agent, job, onScheduled }: {
         } catch (e) {
             const err = e as { message?: string; response?: { data?: { error?: string } } };
             toaster.create({
-                title: "Couldn't start the run",
+                title: "Couldn’t start the run",
                 description: err?.response?.data?.error || err?.message,
                 type: "error",
             });
@@ -520,7 +516,7 @@ function AgentActions({ row, agent, job, onScheduled }: {
         } catch (e) {
             const err = e as { message?: string; response?: { data?: { error?: string } } };
             toaster.create({
-                title: "Couldn't set the schedule",
+                title: "Couldn’t set the schedule",
                 description: err?.response?.data?.error || err?.message,
                 type: "error",
             });
@@ -532,7 +528,7 @@ function AgentActions({ row, agent, job, onScheduled }: {
             <button
                 type="button"
                 aria-label={`Run ${row.symbol} with ${agent.agent || "agent"} again`}
-                title="Run again"
+                title="Start a new run"
                 disabled={busy}
                 onClick={() => void runAgain()}
                 className={ACTION_BTN}
@@ -556,7 +552,7 @@ function AgentActions({ row, agent, job, onScheduled }: {
                 </DropdownMenuTrigger>
                 <DropdownMenuContent align="start" className={`min-w-[190px] ${MENU_CLS}`}>
                     {job && (
-                        <div className="px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-primary)]">
+                        <div className="px-2.5 py-1.5 font-app-body text-caption font-normal text-[var(--ink-primary)]">
                             Scheduled — {scheduleLabel(job.schedule)}
                         </div>
                     )}
@@ -577,7 +573,7 @@ function AgentActions({ row, agent, job, onScheduled }: {
 const fmtLast = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 3 });
 const fmtPct = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
 const changeColor = (n: number | null) =>
-    n == null || n === 0 ? "var(--ink-primary)" : n > 0 ? "var(--signal-up)" : "var(--signal-down)";
+    n == null || n === 0 ? "var(--ink-primary)" : n > 0 ? "var(--signal-up-text)" : "var(--signal-down)";
 
 /** The width of the element the radar draws in — nivo's own responsive
  *  wrapper measures with AutoSizer, which never resolves in a DOM without
@@ -626,7 +622,7 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
        marks wear around it (28px out for the mark, 76px above and 72px
        below for the name that appears on hover). A fixed 320px box left a
        tall empty margin under a small radius on a narrow card — this
-       height follows the width instead, capped so one card can't tower
+       height follows the width instead, capped so one card can’t tower
        over its row. */
     const inner = Math.min(Math.max(chartWidth - 112, 140), 208);
     const chartH = inner + 148;
@@ -664,7 +660,7 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
                         })}
                     </g>
                 </svg>
-                <span className="font-app-body text-[13.5px] font-normal text-[var(--ink-tertiary)]">
+                <span className="font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                     No agent runs yet
                 </span>
             </span>
@@ -716,11 +712,11 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
     );
 
     return (
-        /* `group/radar` — the axis names below are hidden until this plot
-           (or a mark on it) is hovered, so the shape reads first and the
-           words arrive on demand. Named, so the card's own `group` (which
-           reveals its remove button) doesn't leak the names out. */
-        <span ref={boxRef} className="group/radar block w-full min-w-0">
+        /* The axis names are named by their OWN mark's hover (plain CSS in
+           index.css) — the shape reads first, the words arrive on demand,
+           one at a time. Named, so the card's own `group` (which reveals
+           its remove button) doesn't leak the names out. */
+        <span ref={boxRef} className="block w-full min-w-0">
             <Radar
                 width={chartWidth}
                 height={chartH}
@@ -780,6 +776,7 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
                     return (
                         <g
                             data-axis={name}
+                            className="group/axis"
                             transform={`translate(${x},${y})`}
                             role={href ? "link" : undefined}
                             aria-label={href ? `${name} — open run` : undefined}
@@ -847,9 +844,11 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
                                 </text>
                             )}
                             {/* The name is drawn whole but stays out of the
-                                way until the plot or this mark is hovered;
-                                when it runs past the canvas its right end
-                                dissolves, so the start always reads. */}
+                                way until THIS mark is hovered — one agent,
+                                one name; the plot going quiet is what keeps
+                                the shape readable. When it runs past the
+                                canvas its right end dissolves, so the start
+                                always reads. */}
                             <text
                                 y={nameY}
                                 x={shift}
@@ -858,7 +857,7 @@ export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons:
                                 fontSize={14}
                                 fill="var(--ink-tertiary)"
                                 mask={`url(#m${key})`}
-                                className="opacity-0 transition-opacity duration-150 group-hover/radar:opacity-100"
+                                data-axis-name=""
                             >
                                 {name}
                             </text>
@@ -880,7 +879,7 @@ export function ViewToggle({ view, onView, label = "Watchlist view" }: {
     return (
         <div
             role="group"
-            aria-label={label}
+            aria-label={`${label} — Table Radar`}
             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
         >
             {(["table", "radar"] as const).map((v) => (
@@ -889,7 +888,7 @@ export function ViewToggle({ view, onView, label = "Watchlist view" }: {
                     type="button"
                     aria-pressed={view === v}
                     onClick={() => onView(v)}
-                    className={`h-7 cursor-pointer rounded-full px-3 font-app-body text-[12.5px] capitalize transition-colors ${
+                    className={`h-7 cursor-pointer rounded-full px-3 font-app-body text-label capitalize transition-colors ${
                         view === v
                             ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[inset_0_0_0_1px_var(--hairline)]"
                             : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:[background-color:var(--surface-raised-hover)]"
@@ -1106,7 +1105,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     useEffect(() => {
         if (cursor < 0) return;
         const el = document.getElementById(`stock-opt-${cursor}`);
-        el?.scrollIntoView?.({ block: "nearest" }); // ?. — jsdom doesn't implement it
+        el?.scrollIntoView?.({ block: "nearest" }); // ?. — jsdom doesn’t implement it
     }, [cursor]);
 
     const replace = (row: WatchlistRow) =>
@@ -1131,7 +1130,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 replace(await WatchlistService.update(editor.id, { name }));
             }
         } catch (e: any) {
-            toaster.create({ title: "Couldn't save watchlist", description: e?.message, type: "error" });
+            toaster.create({ title: "Couldn’t save watchlist", description: e?.message, type: "error" });
         }
         setEditor(null); setNameDraft("");
     };
@@ -1145,7 +1144,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             setLists(remaining);
             setActiveId(remaining[0]?.id || null);
         } catch (e: any) {
-            toaster.create({ title: "Couldn't delete watchlist", description: e?.message, type: "error" });
+            toaster.create({ title: "Couldn’t delete watchlist", description: e?.message, type: "error" });
         }
     };
 
@@ -1155,11 +1154,34 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         catch (e: any) {
             const status = e?.response?.status;
             toaster.create({
-                title: "Couldn't update watchlist",
-                description: status ? `Server returned ${status}. Try again in a moment.` : "The change wasn't saved. Try again in a moment.",
+                title: "Couldn’t update watchlist",
+                description: status ? `Server returned ${status}. Try again in a moment.` : "The change wasn’t saved. Try again in a moment.",
                 type: "error",
             });
         }
+    };
+
+    /** Reorder by drag: one mover shared by the card and row views. */
+    const moveItem = (from: number, to: number) => {
+        if (!active || from === to || to < 0 || to >= active.items.length) return;
+        const items = [...active.items];
+        const [moved] = items.splice(from, 1);
+        items.splice(to, 0, moved);
+        void saveItems(items);
+    };
+
+    /** The row X is destructive: remove with a one-tap undo rather than a
+        confirm dialog on every row. */
+    const removeItemWithUndo = (symbol: string) => {
+        if (!active) return;
+        const before = active.items;
+        void saveItems(before.filter((it) => it.symbol !== symbol));
+        toaster.create({
+            title: `Removed ${symbol} from ${active.name}`,
+            type: "info",
+            duration: 6000,
+            action: { label: "Undo", onClick: () => void saveItems(before) },
+        });
     };
 
     // ── Batch runs: link/unlink agents and run all ───────────────────────────
@@ -1174,7 +1196,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         try {
             await WatchlistBatchService.linkAgent(active.id, agentId);
             await refreshAgents(active.id);
-        } catch (e) { agentErr(e, "Couldn't link the agent"); }
+        } catch (e) { agentErr(e, "Couldn’t link the agent"); }
     };
 
     const unlinkAgent = async (agentId: string) => {
@@ -1182,7 +1204,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         try {
             await WatchlistBatchService.unlinkAgent(active.id, agentId);
             await refreshAgents(active.id);
-        } catch (e) { agentErr(e, "Couldn't unlink the agent"); }
+        } catch (e) { agentErr(e, "Couldn’t unlink the agent"); }
     };
 
     const runAll = async () => {
@@ -1196,7 +1218,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 type: "success",
             });
             setBatchNonce((n) => n + 1);
-        } catch (e) { agentErr(e, "Couldn't start the batch"); }
+        } catch (e) { agentErr(e, "Couldn’t start the batch"); }
         finally { setRunAllBusy(false); }
     };
 
@@ -1209,11 +1231,8 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     const dropAt = (to: number) => {
         const from = dragFrom.current;
         dragFrom.current = null;
-        if (from === null || from === to || !active) return;
-        const items = [...active.items];
-        const [moved] = items.splice(from, 1);
-        items.splice(to, 0, moved);
-        void saveItems(items);
+        if (from === null) return;
+        moveItem(from, to);
     };
     const dragProps = (i: number) => ({
         draggable: true,
@@ -1340,18 +1359,18 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             {page && (
                 <header className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 pb-4 pt-8">
                     <div className="min-w-0">
-                        <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight text-[var(--ink-primary)]">
+                        <h1 className="font-app-display text-[30px] leading-none font-light tracking-tight text-[var(--ink-primary)]">
                             Watchlist
                         </h1>
                     </div>
-                    <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.97 }} className="shrink-0">
+                    <motion.div whileHover={{ y: -1 }} whileTap={{ scale: 0.96 }} className="shrink-0">
                         {/* The accent pill — the home page's "Run agent"
                             treatment, so a primary action looks like one
                             everywhere instead of a bordered Chakra button. */}
                         <button
                             type="button"
                             onClick={startCreate}
-                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-body-sm font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
                         >
                             <Plus size={15} aria-hidden="true" /> New watchlist
                         </button>
@@ -1376,11 +1395,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                 if (e.key === "Escape") { setEditor(null); setNameDraft(""); }
                             }}
                             placeholder="Watchlist name" aria-label="Watchlist name"
-                            className="h-8 w-48 max-w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-recessed)] px-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-tertiary)]"
+                            className="h-8 w-48 max-w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-recessed)] px-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)] outline-none focus:border-[var(--ink-tertiary)]"
                         />
                         <button
                             type="button" onClick={() => void saveName()} disabled={!nameDraft.trim()}
-                            className="h-8 shrink-0 rounded-[6px] bg-[var(--surface-raised)] px-3 font-app-body text-[13px] text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-raised-hover)] disabled:cursor-not-allowed disabled:opacity-40"
+                            className="h-8 shrink-0 rounded-[6px] bg-[var(--surface-raised)] px-3 font-app-body text-body-sm text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-raised-hover)] disabled:cursor-not-allowed disabled:opacity-40"
                         >
                             {editor.kind === "create" ? "Create" : "Save"}
                         </button>
@@ -1394,13 +1413,13 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 ) : loading ? (
                     <div role="status" aria-label="Loading watchlists" className="flex h-8 items-center gap-2 text-[var(--ink-primary)]">
                         <Loader2 size={16} className="animate-spin" />
-                        <span className="font-app-body text-[13px] font-normal">Loading watchlists…</span>
+                        <span className="font-app-body text-body-sm font-normal">Loading watchlists…</span>
                     </div>
                 ) : (
                     <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                             <button
-                                type="button" aria-label="Switch watchlist" title="Switch watchlist"
+                                type="button" aria-label={`Switch watchlist — ${active?.name || "Watchlist"} ${active?.items.length ?? 0} stocks`} title="Switch watchlist"
                                 className="group flex min-w-0 cursor-pointer items-center gap-2.5 rounded-[8px] px-2 py-1 text-left transition-colors hover:[background-color:var(--surface-raised-hover)]"
                             >
                                 {/* The avatar matches the two lines beside it —
@@ -1408,10 +1427,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                     block, not a disc and some text. */}
                                 <ListAvatar seed={active?.id || "watchlist"} size={30} />
                                 <span className="flex min-w-0 flex-col gap-1">
-                                    <span className="truncate text-[15px] leading-tight font-normal text-[var(--ink-primary)]">
+                                    <span className="truncate text-body-lg leading-tight font-normal text-[var(--ink-primary)]">
                                         {active?.name || "Watchlist"}
                                     </span>
-                                    <span className="text-[12.5px] leading-tight font-normal text-[var(--ink-tertiary)]">
+                                    {" "}
+                                    <span className="text-label leading-tight font-normal text-[var(--ink-tertiary)]">
                                         {active?.items.length ?? 0} stocks
                                     </span>
                                 </span>
@@ -1430,7 +1450,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                 >
                                     <ListAvatar seed={l.id} size={20} />
                                     <span className="min-w-0 flex-1 truncate font-normal">{l.name}</span>
-                                    <span className="shrink-0 font-normal text-[11px] text-[var(--ink-primary)]">{l.items.length}</span>
+                                    <span className="shrink-0 font-normal text-caption text-[var(--ink-primary)]">{l.items.length}</span>
                                 </DropdownMenuItem>
                             ))}
                             <DropdownMenuItem onSelect={startCreate} className="gap-2.5">
@@ -1445,7 +1465,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
 
                 {/* `pr-2` puts the action cluster on the table's own right
                     edge (20px in), so the header and every row end together. */}
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-1 gap-y-2 pr-2">
+                <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-1 gap-y-2 pr-2">
                     {/* The format switch sits with the actions — it changes
                         what the rows below render, so it lives on the list. */}
                     {active && rows.length > 0 && <ViewToggle view={view} onView={setView} />}
@@ -1456,7 +1476,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                             onClick={() => void runAll()}
                             disabled={runAllBusy || (batch?.ongoing ?? 0) > 0}
                             title={`Run ${linkedAgents.length} agent${linkedAgents.length === 1 ? "" : "s"} on ${rows.length} stocks`}
-                            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3 font-app-body text-[12.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)] disabled:cursor-not-allowed disabled:opacity-50"
+                            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3 font-app-body text-label font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                             <Play size={13} aria-hidden="true" /> Run all
                         </button>
@@ -1475,11 +1495,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                             </button>
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end" className={`min-w-[250px] ${MENU_CLS}`}>
-                            <div className="px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                            <div className="px-2.5 py-1.5 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">
                                 Agents · {linkedAgents.length} linked
                             </div>
                             {linkedAgents.length === 0 && (
-                                <div className="px-2.5 py-1.5 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
+                                <div className="px-2.5 py-1.5 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                                     None linked yet — add one below.
                                 </div>
                             )}
@@ -1491,7 +1511,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                             ))}
                             {allAgents.filter((a) => !linkedAgents.some((l) => l.id === a.id)).length > 0 && (
                                 <>
-                                    <div className="mt-1 border-t border-[var(--hairline)] px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                    <div className="mt-1 border-t border-[var(--hairline)] px-2.5 py-1.5 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">
                                         Link an agent
                                     </div>
                                     {allAgents
@@ -1527,7 +1547,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         against the + it is pointing at. */}
                     {showFirstHint && (
                         <span className="rel-hint mr-1.5 flex select-none items-center gap-1 whitespace-nowrap">
-                            <span className="font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
+                            <span className="font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
                                 add stocks to watchlist
                             </span>
                             <span
@@ -1588,16 +1608,16 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             {active && batch && batch.total > 0 && (
                 <div className="mt-3">
                     <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
-                        <span className="flex items-center gap-1.5 font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
+                        <span className="flex items-center gap-1.5 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
                             Coverage
-                            <span className="font-app-body text-[12px] tracking-normal text-[var(--ink-primary)] tabular-nums">
+                            <span className="font-app-body text-label tracking-normal text-[var(--ink-primary)] tabular-nums">
                                 {batch.completed}/{batch.total}
                             </span>
                             {batch.ongoing > 0 && (
                                 <Loader2 size={11} className="animate-spin text-[var(--accent-primary)]" aria-hidden="true" />
                             )}
                         </span>
-                        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 font-app-body text-[11.5px] text-[var(--ink-tertiary)] tabular-nums">
+                        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 font-app-body text-caption text-[var(--ink-tertiary)] tabular-nums">
                             <span className="flex items-center gap-1">
                                 <span className="block size-2 rounded-[2px]" style={{ background: "var(--signal-positive)" }} aria-hidden="true" />
                                 {batch.completed} completed
@@ -1625,8 +1645,8 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             )}
 
             {loadError && !loading && (
-                <p role="alert" className="mt-2 font-app-body text-[13px] text-[var(--signal-negative-text)]">
-                    Couldn't load your watchlists. Refresh to retry.
+                <p role="alert" className="mt-2 font-app-body text-body-sm text-[var(--signal-negative-text)]">
+                    Couldn’t load your watchlists. Refresh to retry.
                 </p>
             )}
 
@@ -1655,7 +1675,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                 setAdding(false); setQuery(""); setResults([]); setCursor(-1);
                             }
                         }}
-                        className="h-9 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-recessed)] pl-8 pr-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-tertiary)]"
+                        className="h-9 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-recessed)] pl-8 pr-2.5 font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)] outline-none focus:border-[var(--ink-tertiary)]"
                     />
                     {query.trim() !== "" && (
                         <div id="watchlist-stock-listbox" role="listbox" aria-label="Stock results" className="listbox-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-[280px] w-full overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-1">
@@ -1705,8 +1725,14 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                     <div
                                         key={`${row.symbol}-${row.source || ""}`}
                                         {...dragProps(i)}
-                                        className="group rounded-[8px] bg-[var(--surface-recessed)] p-3"
+                                        className="group relative rounded-[8px] bg-[var(--surface-recessed)] p-3"
                                     >
+                                        {/* The reposition cue, pointer-only:
+                                            how a row says it can be dragged
+                                            now that the arrows are gone. */}
+                                        <span className="pointer-events-none absolute right-3 bottom-1.5 font-app-body text-caption text-[var(--ink-tertiary)] opacity-0 transition-opacity group-hover:opacity-100">
+                                            Hold and drag
+                                        </span>
                                         <div className="flex items-center gap-3">
                                             <Link
                                                 to={row.href} target="_blank" rel="noreferrer"
@@ -1720,11 +1746,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                 <Link
                                                     to={row.href} target="_blank" rel="noreferrer"
                                                     title={row.name}
-                                                    className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                    className="block truncate font-app-body text-body-lg font-medium text-[var(--ink-primary)] hover:opacity-80"
                                                 >
                                                     {row.symbol}
                                                 </Link>
-                                                <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-[14px] tabular-nums">
+                                                <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-body tabular-nums">
                                                     <span className="text-[var(--ink-primary)]">
                                                         {q?.last != null
                                                             ? `${currencyForSource(row.source) === "INR" ? "₹" : "$"}${fmtLast(q.last)}`
@@ -1739,7 +1765,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                 type="button"
                                                 aria-label={`Remove ${row.symbol} from watchlist`}
                                                 title="Remove from watchlist"
-                                                onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
+                                                onClick={() => removeItemWithUndo(row.symbol)}
                                                 className={ROW_X}
                                             >
                                                 <X size={16} />
@@ -1758,7 +1784,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                     agents={linkedAgents}
                                                     entries={entriesBySymbol.get(row.symbol) ?? EMPTY_ENTRIES}
                                                 />
-                                                <span className="shrink-0 font-app-body text-[11px] text-[var(--ink-tertiary)] tabular-nums">
+                                                <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)] tabular-nums">
                                                     {bc?.completed ?? 0}/{linkedAgents.length}
                                                 </span>
                                             </div>
@@ -1782,22 +1808,22 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         </colgroup>
                         <thead>
                             <tr className="border-b border-[var(--hairline)]">
-                                <th scope="col" className="py-2 px-2 text-left font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">Symbol</th>
+                                <th scope="col" className="py-2 px-2 text-left font-app-body text-label font-normal text-[var(--ink-tertiary)]">Symbol</th>
                                 {page && (
-                                    <th scope="col" className="py-2 px-2 text-center font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">Chart</th>
+                                    <th scope="col" className="py-2 px-2 text-center font-app-body text-label font-normal text-[var(--ink-tertiary)]">Chart</th>
                                 )}
                                 {agentCols.map((a) => (
                                     <th
                                         key={a}
                                         scope="col"
                                         title={a}
-                                        className="py-2 px-2 text-left font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]"
+                                        className="py-2 px-2 text-left font-app-body text-label font-normal text-[var(--ink-tertiary)]"
                                     >
                                         {/* The agent, by its mark and its
                                             name — one agent, one column. */}
                                         <span className="flex items-center gap-2">
                                             <AgentIcon name={a} icon={agentIcons[a]} size={20} />
-                                            <span className="min-w-0 truncate text-[15px] font-medium text-[var(--ink-primary)]">
+                                            <span className="min-w-0 truncate text-body-lg font-medium text-[var(--ink-primary)]">
                                                 {a}
                                             </span>
                                         </span>
@@ -1816,7 +1842,10 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                             both lines, the ticker over the
                                             price and the day's change in the
                                             instrument's own currency. */}
-                                        <th scope="row" className="py-2.5 px-2 text-left align-middle font-normal">
+                                        <th scope="row" className="relative py-2.5 px-2 text-left align-middle font-normal">
+                                            <span className="pointer-events-none absolute right-2 bottom-1 font-app-body text-caption text-[var(--ink-tertiary)] opacity-0 transition-opacity group-hover:opacity-100">
+                                                Hold and drag
+                                            </span>
                                             <div className="flex items-center gap-2.5">
                                                 {/* The logo is a link too — same
                                                     target as the ticker, so any
@@ -1834,11 +1863,11 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                     <Link
                                                         to={row.href} target="_blank" rel="noreferrer" data-solid=""
                                                         title={row.name}
-                                                        className="block truncate font-app-body text-[15px] font-medium text-[var(--ink-primary)] hover:opacity-80"
+                                                        className="block truncate font-app-body text-body-lg font-medium text-[var(--ink-primary)] hover:opacity-80"
                                                     >
                                                         {row.symbol}
                                                     </Link>
-                                                    <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-[14px] tabular-nums">
+                                                    <span className="flex items-baseline gap-1.5 whitespace-nowrap font-app-body text-body tabular-nums">
                                                         <span className="text-[var(--ink-primary)]">
                                                             {q?.last != null
                                                                 ? `${currencyForSource(row.source) === "INR" ? "₹" : "$"}${fmtLast(q.last)}`
@@ -1857,7 +1886,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                                 agents={linkedAgents}
                                                                 entries={entriesBySymbol.get(row.symbol) ?? EMPTY_ENTRIES}
                                                             />
-                                                            <span className="font-app-body text-[11px] text-[var(--ink-tertiary)] tabular-nums">
+                                                            <span className="font-app-body text-caption text-[var(--ink-tertiary)] tabular-nums">
                                                                 {bc?.completed ?? 0}/{linkedAgents.length}
                                                             </span>
                                                         </span>
@@ -1867,7 +1896,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                     type="button"
                                                     aria-label={`Remove ${row.symbol} from watchlist`}
                                                     title="Remove from watchlist"
-                                                    onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
+                                                    onClick={() => removeItemWithUndo(row.symbol)}
                                                     className={ROW_X}
                                                 >
                                                     <X size={15} />
@@ -1892,7 +1921,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                     return (
                                                         <td
                                                             key={name}
-                                                            className="py-3 px-2 align-middle font-app-body text-[13.5px] font-normal text-[var(--ink-tertiary)]"
+                                                            className="py-3 px-2 align-middle font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]"
                                                         >
                                                             —
                                                         </td>
@@ -1938,8 +1967,9 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 open={confirmDelete}
                 title="Delete watchlist?"
                 message={active
-                    ? `“${active.name}” and its ${active.items.length} stock${active.items.length === 1 ? "" : "s"} will be permanently removed.`
-                    : "This watchlist will be permanently removed."}
+                    ? `“${active.name}” and its ${active.items.length} stock${active.items.length === 1 ? "" : "s"} will be permanently removed. This can’t be undone.`
+                    : "This watchlist will be permanently removed. This can’t be undone."}
+                confirmLabel="Delete watchlist"
                 onCancel={() => setConfirmDelete(false)}
                 onConfirm={() => void removeList()}
             />

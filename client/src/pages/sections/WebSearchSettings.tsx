@@ -12,6 +12,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { errorCopy } from "@/lib/utils";
 import { toaster } from "@/components/ui/toaster";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { SettingsService, type WebSearchProviderInfo, type WebSearchProviders } from "@/db";
@@ -57,7 +58,7 @@ export function WebSearchSettings({
 
     // The server resolves the choice: "" means auto-detect, which is also the
     // default — DuckDuckGo until a keyed provider shows up. One source of
-    // truth, so the dropdown and what runs use can't disagree.
+    // truth, so the dropdown and what runs use can’t disagree.
     const pin = data?.provider ?? prefs.web_search_provider ?? "";
     const isAuto = !pin || pin === AUTO;
     // What a search would actually be served by right now.
@@ -97,8 +98,8 @@ export function WebSearchSettings({
             await SettingsService.updateSettings({ llm_keys: { [keyDlg.keyName]: draft.trim() } });
             setKeyDlg(null);
             load();
-        } catch {
-            toaster.create({ title: "Key not saved", type: "error" });
+        } catch (e) {
+            toaster.create({ title: "Key not saved", description: errorCopy(e, "The key didn’t save — try again."), type: "error" });
         } finally {
             setBusy(false);
         }
@@ -109,8 +110,8 @@ export function WebSearchSettings({
         try {
             await SettingsService.deleteLLMKey(row.keyName);
             load();
-        } catch {
-            toaster.create({ title: "Key not removed", type: "error" });
+        } catch (e) {
+            toaster.create({ title: "Key not removed", description: errorCopy(e, "The key didn’t remove — try again."), type: "error" });
         } finally {
             setBusy(false);
         }
@@ -125,13 +126,13 @@ export function WebSearchSettings({
         <DeskPanel heading="Web search" count={data ? `${data.providers.length} providers` : undefined}>
             {failed && (
                 <div role="alert" className="flex items-center gap-3 px-4 py-3">
-                    <span className="font-app-body text-[13px] text-[var(--signal-negative-text)]">
-                        Couldn't load the provider list.
+                    <span className="font-app-body text-body-sm text-[var(--signal-negative-text)]">
+                        Couldn’t load the provider list.
                     </span>
                     <button
                         type="button"
                         onClick={load}
-                        className="font-app-body cursor-pointer text-[13px] text-[var(--ink-primary)] underline underline-offset-2"
+                        className="font-app-body cursor-pointer text-body-sm text-[var(--ink-primary)] underline underline-offset-2"
                     >
                         Retry
                     </button>
@@ -141,7 +142,7 @@ export function WebSearchSettings({
             {/* The choice: one control, its own icon, and the provider that
                 would actually serve a search right now. */}
             <div className="flex flex-wrap items-center gap-3 px-4 py-3" style={{ borderBottom: "1px solid var(--hairline)" }}>
-                <span id="web-provider-label" className="font-app-body text-[13px] text-[var(--ink-secondary)]">
+                <span id="web-provider-label" className="font-app-body text-body-sm text-[var(--ink-secondary)]">
                     Choose provider
                 </span>
                 <DropdownMenu>
@@ -151,7 +152,7 @@ export function WebSearchSettings({
                             data-testid="web-provider-pin"
                             aria-labelledby="web-provider-label"
                             disabled={!data}
-                            className="group flex h-11 min-w-[248px] max-w-full cursor-pointer items-center gap-2.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-raised)] pr-2.5 pl-2 text-left transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 disabled:cursor-default disabled:opacity-60"
+                            className="group flex h-11 min-w-[248px] max-w-full cursor-pointer items-center gap-2.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-raised)] pr-2.5 pl-2 text-left transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:cursor-default disabled:opacity-60"
                         >
                             {effectiveLogo ? (
                                 <img src={effectiveLogo} alt="" aria-hidden className="size-7 shrink-0 object-contain" />
@@ -164,10 +165,10 @@ export function WebSearchSettings({
                                 </span>
                             )}
                             <span className="flex min-w-0 flex-col">
-                                <span className="truncate font-app-body text-[14.5px] leading-tight font-medium text-[var(--ink-primary)]">
+                                <span className="truncate font-app-body text-body leading-tight font-medium text-[var(--ink-primary)]">
                                     {effectiveLabel}
                                 </span>
-                                <span className="font-app-body text-[11px] leading-tight text-[var(--ink-tertiary)]">
+                                <span className="font-app-body text-caption leading-tight text-[var(--ink-tertiary)]">
                                     {isAuto ? "Auto" : "Pinned"}
                                 </span>
                             </span>
@@ -179,12 +180,12 @@ export function WebSearchSettings({
                         </button>
                     </DropdownMenuTrigger>
                     {/* collisionPadding keeps the menu off the viewport edges
-                        at any window size; the kit's max-height already clamps
+                        at any window size; the kit’s max-height already clamps
                         it to the space left and scrolls inside that. */}
                     <DropdownMenuContent align="start" collisionPadding={16} className="w-[276px]">
                         <DropdownMenuItem
                             onSelect={() => void setPin(AUTO)}
-                            className="gap-2.5 py-2 font-app-body text-[13.5px]"
+                            className="gap-2.5 py-2 font-app-body text-body-sm"
                         >
                             <span
                                 aria-hidden
@@ -196,7 +197,7 @@ export function WebSearchSettings({
                             {isAuto ? (
                                 <Check className="ml-auto size-4 shrink-0 text-[var(--accent-primary)]" />
                             ) : (
-                                <span className="shrink-0 font-app-body text-[11.5px] text-[var(--ink-tertiary)]">
+                                <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">
                                     {autoLabel}
                                 </span>
                             )}
@@ -206,14 +207,14 @@ export function WebSearchSettings({
                             <DropdownMenuItem
                                 key={p.id}
                                 onSelect={() => void setPin(p.id)}
-                                className="gap-2.5 py-2 font-app-body text-[13.5px]"
+                                className="gap-2.5 py-2 font-app-body text-body-sm"
                             >
                                 {MCP_LOGOS[p.id] ? (
                                     <img src={MCP_LOGOS[p.id]} alt="" aria-hidden className="size-6 shrink-0 object-contain" />
                                 ) : (
                                     <span
                                         aria-hidden
-                                        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)] font-app-body text-[11px] text-[var(--ink-secondary)]"
+                                        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)] font-app-body text-caption text-[var(--ink-secondary)]"
                                     >
                                         {p.label.slice(0, 1).toUpperCase()}
                                     </span>
@@ -228,13 +229,13 @@ export function WebSearchSettings({
 
             {data && (
                 <div className="pt-1 pb-3">
-                    <table className="w-full table-fixed border-collapse text-[14px]">
+                    <table className="w-full table-fixed border-collapse text-body">
                         <thead>
                             <tr>
-                                <th scope="col" className="w-[45%] px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                                <th scope="col" className="w-[45%] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
                                     Provider
                                 </th>
-                                <th scope="col" className="w-[27%] px-4 py-3 text-left align-bottom text-[13px] font-normal text-[var(--ink-primary)]">
+                                <th scope="col" className="w-[27%] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
                                     Status
                                 </th>
                                 <th scope="col" className="w-[28%] px-4 py-3" />
@@ -267,12 +268,12 @@ export function WebSearchSettings({
                                                 ) : (
                                                     <span
                                                         aria-hidden
-                                                        className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-[13px] font-medium text-[var(--ink-secondary)]"
+                                                        className="flex size-[30px] shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-body-sm font-medium text-[var(--ink-secondary)]"
                                                     >
                                                         {p.label.slice(0, 1).toUpperCase()}
                                                     </span>
                                                 )}
-                                                <span className="min-w-0 truncate font-app-body text-[14.5px] font-normal text-[var(--ink-primary)]">
+                                                <span className="min-w-0 truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                     {p.label}
                                                 </span>
                                                 {p.signupUrl && (
@@ -301,7 +302,7 @@ export function WebSearchSettings({
                                                         type="button"
                                                         onClick={() => (stored ? removeKey(p) : openKey(p))}
                                                         title={stored ? `Remove ${keyLabel(p).toLowerCase()}` : `Add ${keyLabel(p).toLowerCase()}`}
-                                                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-full border border-[var(--hairline)] px-3 font-app-body text-[12.5px] text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                                                        className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] px-3 font-app-body text-label text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
                                                     >
                                                         {stored ? <Trash2 size={13} aria-hidden /> : <KeyRound size={13} aria-hidden />}
                                                         {stored ? "Remove" : "Add"}
@@ -319,10 +320,10 @@ export function WebSearchSettings({
 
             <Dialog open={!!keyDlg} onOpenChange={(o) => { if (!o) setKeyDlg(null); }}>
                 <DialogContent showCloseButton={false} className="sm:max-w-md">
-                    <DialogTitle className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                    <DialogTitle className="font-app-body text-body font-normal text-[var(--ink-primary)]">
                         {keyDlg ? `${keyLabel(keyDlg)} — ${keyDlg.label}` : ""}
                     </DialogTitle>
-                    <p className="font-app-body text-[12.5px] text-[var(--ink-tertiary)]">
+                    <p className="font-app-body text-label text-[var(--ink-tertiary)]">
                         {keyDlg?.id === "searxng"
                             ? "Your SearXNG instance. It must have `json` in search.formats, and `server.limiter` off."
                             : "Stored encrypted. Falls back to the server env var when empty."}

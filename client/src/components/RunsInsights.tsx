@@ -97,7 +97,7 @@ export default function RunsInsights({
     }, [runs, period]);
 
     // Calendar days covered by the selection, oldest → newest (capped so an
-    // all-time span with an ancient row can't build a huge axis).
+    // all-time span with an ancient row can’t build a huge axis).
     const days = useMemo(() => {
         const today = new Date();
         today.setHours(0, 0, 0, 0);
@@ -215,7 +215,7 @@ export default function RunsInsights({
                     <h2 className="font-[family-name:var(--font-display)] text-[24px] leading-tight font-normal tracking-tight text-[var(--gh-fg)]">
                         Runs insights
                     </h2>
-                    {range && <span className="text-[14px] text-[var(--gh-muted)]">{range}</span>}
+                    {range && <span className="text-body text-[var(--gh-muted)]">{range}</span>}
                 </div>
                 <PeriodMenu value={period} onChange={setPeriod} />
             </div>
@@ -224,36 +224,36 @@ export default function RunsInsights({
                 shaded by how many runs landed on it, with the headline
                 numbers beside it. No stat boxes. */}
             <div className="flex flex-col gap-3">
-                <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Overview</h3>
+                <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Overview</h3>
                 {empty ? (
                     <InsightEmpty />
                 ) : (
                     <DayCalendar days={days} byDay={byDay} reduced={reduced}>
                         <p
                             data-testid="insights-summary"
-                            className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[14px] text-[var(--gh-muted)]"
+                            className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-body text-[var(--gh-muted)]"
                         >
                             <span>
-                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{total}</span> runs
+                                <span className="text-title font-normal text-[var(--gh-fg)]">{total}</span> runs
                             </span>
                             <span>
-                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
+                                <span className="text-title font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
                                 covered
                             </span>
                             <span>
-                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">
+                                <span className="text-title font-normal text-[var(--gh-fg)]">
                                     {medianDur != null ? fmtDur(medianDur) : "—"}
                                 </span>{" "}
                                 median run
                             </span>
                             <span>
-                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">
+                                <span className="text-title font-normal text-[var(--gh-fg)]">
                                     {avgScore != null ? String(avgScore) : "—"}
                                 </span>{" "}
                                 avg score
                             </span>
                         </p>
-                        <p className="text-[13px] text-[var(--gh-muted)]">
+                        <p className="text-body-sm text-[var(--gh-muted)]">
                             Hover a day for its runs and the stocks they covered.
                         </p>
                     </DayCalendar>
@@ -267,12 +267,12 @@ export default function RunsInsights({
                 {/* Runs over time — a point a day, down to zero on the days
                     nobody ran */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Runs over time</h3>
+                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Runs over time</h3>
                     {empty ? (
                         <InsightEmpty />
                     ) : (
                         <>
-                            <p className="text-[14px] text-[var(--gh-muted)]">
+                            <p className="text-body text-[var(--gh-muted)]">
                                 <span className="text-[22px] font-normal text-[var(--gh-fg)]">{total}</span> runs ·{" "}
                                 {failed} failed
                             </p>
@@ -283,13 +283,13 @@ export default function RunsInsights({
 
                 {/* Top stocks */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top stocks</h3>
+                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Top stocks</h3>
                     {topStocks.length === 0 ? <InsightEmpty /> : <StockBars stocks={topStocks} reduced={reduced} />}
                 </div>
 
                 {/* Top knowledge — every graded run as one dot, by score */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top knowledge</h3>
+                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Top knowledge</h3>
                     {topPlugins.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -299,7 +299,7 @@ export default function RunsInsights({
 
                 {/* Most used models */}
                 <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Most used models</h3>
+                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Most used models</h3>
                     {topModels.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -320,19 +320,19 @@ function PeriodMenu({ value, onChange }: { value: string; onChange: (v: string) 
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
-                    className="inline-flex shrink-0 items-center gap-1.5 text-[14px] font-normal text-[var(--gh-fg)] hover:text-[var(--gh-blue)] focus-visible:outline-none"
+ className="inline-flex shrink-0 items-center gap-1.5 text-body font-normal text-[var(--gh-fg)] hover:text-[var(--gh-blue)] "
                 >
                     <span className="text-[var(--gh-muted)]">Period:</span> {label}
                     <ChevronDown className="size-3.5 text-[var(--gh-muted)]" aria-hidden />
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end" className="min-w-[150px]">
-                <DropdownMenuLabel className="text-[13px] font-normal text-[var(--gh-muted)]">
+                <DropdownMenuLabel className="text-body-sm font-normal text-[var(--gh-muted)]">
                     Period
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
                     {PERIODS.map((p) => (
-                        <DropdownMenuRadioItem key={p.key} value={p.key} className="text-[13px]">
+                        <DropdownMenuRadioItem key={p.key} value={p.key} className="text-body-sm">
                             {p.label}
                         </DropdownMenuRadioItem>
                     ))}
@@ -346,8 +346,8 @@ function InsightEmpty() {
     return (
         <div className="flex flex-col items-start gap-1 py-3">
             <Activity className="size-5 text-[var(--gh-muted)]" aria-hidden />
-            <p className="text-[15px] font-normal text-[var(--gh-fg)]">Not enough data yet.</p>
-            <p className="text-[13px] text-[var(--gh-muted)]">Runs in this period will show up here.</p>
+            <p className="text-body-lg font-normal text-[var(--gh-fg)]">Not enough data yet.</p>
+            <p className="text-body-sm text-[var(--gh-muted)]">Runs in this period will show up here.</p>
         </div>
     );
 }
@@ -694,7 +694,7 @@ function KnowledgeSwarm({ plugins, reduced }: { plugins: any[]; reduced: boolean
 
     if (data.length === 0) {
         return (
-            <p className="py-3 text-[14px] text-[var(--gh-muted)]">
+            <p className="py-3 text-body text-[var(--gh-muted)]">
                 No scored runs yet — scores land here as they come in.
             </p>
         );

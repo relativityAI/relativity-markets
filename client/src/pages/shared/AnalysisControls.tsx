@@ -149,7 +149,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                         : undefined
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
-                whileTap={{ scale: 0.997 }}
+                whileTap={{ scale: 0.96 }}
                 className={`flex gap-x-1.5 gap-y-2 ${chips ? "min-h-8 flex-wrap rounded-[16px] py-1" : tall ? "min-h-14 rounded-[28px] py-2" : "h-8 rounded-full"} items-center bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
                 style={{
                     outline: "none",
@@ -163,7 +163,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                         placeholder={open ? (search.placeholder ?? placeholder) : placeholder}
                         onChange={(e) => {
                             search.onChange(e.target.value);
-                            // Typing must open the panel even if focus didn't
+                            // Typing must open the panel even if focus didn’t
                             // (e.g. refocus after a prior pick) — otherwise the
                             // keystrokes hit a closed list and vanish.
                             if (!disabled) setOpen(true);
@@ -178,7 +178,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                             outline: "none",
                             background: "transparent",
                             padding: 0,
-                            fontSize: "14px",
+                            fontSize: "var(--text-body)",
                             fontFamily: font,
                             fontWeight: 400,
                             color: ink1,
@@ -192,7 +192,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                             overflow: "hidden",
                             textOverflow: "ellipsis",
                             whiteSpace: "nowrap",
-                            fontSize: "14px",
+                            fontSize: "var(--text-body)",
                             fontFamily: font,
                             fontWeight: 400,
                             color: value ? ink1 : ink3,
@@ -276,7 +276,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
         cursor: "pointer",
     };
     /* No outline: "none" — the global :focus-visible ring shows; inset
-       offset so the ring isn't clipped by the panel's scroll box. */
+       offset so the ring isn’t clipped by the panel's scroll box. */
     const a11y = {
         role: "option" as const,
         id,
@@ -293,7 +293,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
                 <span
                     style={{
                         display: "block",
-                        fontSize: "13px",
+                        fontSize: "var(--text-body-sm)",
                         fontFamily: font,
                         fontWeight: selected ? 500 : 400,
                         color: ink1,
@@ -308,7 +308,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
                     <span
                         style={{
                             display: "block",
-                            fontSize: "11px",
+                            fontSize: "var(--text-caption)",
                             fontWeight: 300,
                             fontFamily: font,
                             color: ink3,
@@ -325,7 +325,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
                 <span
                     style={{
                         flexShrink: 0,
-                        fontSize: "11px",
+                        fontSize: "var(--text-caption)",
                         fontWeight: 300,
                         fontFamily: font,
                         color: ink3,
@@ -352,7 +352,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
         <motion.button
             type="button"
             {...a11y}
-            whileTap={{ scale: 0.99 }}
+            whileTap={{ scale: 0.96 }}
             transition={{ type: "spring", bounce: 0, duration: 0.12 }}
         >
             {body}
@@ -375,7 +375,7 @@ export function PrimaryButton({ children, onClick, disabled, flex, style }: Pres
             data-solid=""
             disabled={disabled}
             onClick={onClick}
-            whileTap={disabled ? undefined : { scale: 0.98 }}
+            whileTap={disabled ? undefined : { scale: 0.96 }}
             transition={{ type: "spring", bounce: 0, duration: 0.15 }}
             style={{
                 display: "inline-flex",
@@ -392,7 +392,7 @@ export function PrimaryButton({ children, onClick, disabled, flex, style }: Pres
                 borderRadius: "9999px",
                 fontFamily: font,
                 fontWeight: 500,
-                fontSize: "14px",
+                fontSize: "var(--text-body)",
                 cursor: disabled ? "default" : "pointer",
                 boxShadow: disabled
                     ? "none"
@@ -412,7 +412,7 @@ export function SecondaryButton({ children, onClick, disabled, flex, style }: Pr
             data-solid=""
             disabled={disabled}
             onClick={onClick}
-            whileTap={disabled ? undefined : { scale: 0.98 }}
+            whileTap={disabled ? undefined : { scale: 0.96 }}
             transition={{ type: "spring", bounce: 0, duration: 0.15 }}
             style={{
                 display: "inline-flex",
@@ -428,7 +428,7 @@ export function SecondaryButton({ children, onClick, disabled, flex, style }: Pr
                 borderRadius: "9999px",
                 fontFamily: font,
                 fontWeight: 500,
-                fontSize: "13px",
+                fontSize: "var(--text-body-sm)",
                 cursor: disabled ? "default" : "pointer",
                 ...style,
             }}
@@ -457,7 +457,7 @@ export function ResumingButton({ children, style }: { children: ReactNode; style
                 borderRadius: "12px",
                 fontFamily: font,
                 fontWeight: 500,
-                fontSize: "14px",
+                fontSize: "var(--text-body)",
                 cursor: "default",
                 ...style,
             }}

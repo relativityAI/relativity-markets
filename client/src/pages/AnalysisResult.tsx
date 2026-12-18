@@ -102,8 +102,8 @@ function DownloadButton({ runId, name }: { runId?: string; name?: string }) {
             setState("error");
             // The aria-label flip alone is invisible to sighted users.
             toaster.create({
-                title: "Couldn't export the PDF",
-                description: (e as Error)?.message || "The download didn't come through. Try again.",
+                title: "Couldn’t export the PDF",
+                description: (e as Error)?.message || "The download didn’t come through. Try again.",
                 type: "error",
             });
         }
@@ -117,7 +117,7 @@ function DownloadButton({ runId, name }: { runId?: string; name?: string }) {
             aria-label={state === "busy" ? "Generating PDF…" : state === "error" ? "Export failed — retry" : "Download as PDF"}
             onMouseEnter={glyph.onMouseEnter}
             onMouseLeave={glyph.onMouseLeave}
-            className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-[12.5px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+            className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-label font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
             style={{ gap: 8 }}
         >
             {state === "busy" ? (
@@ -141,13 +141,13 @@ function BackToRuns() {
     return (
         <Link
             to="/runs"
-            aria-label="Back to all runs"
+            aria-label="Back to Runs"
             onMouseEnter={glyph.onMouseEnter}
             onMouseLeave={glyph.onMouseLeave}
-            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-[13px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+            className="inline-flex shrink-0 items-center gap-1 rounded-[4px] px-1.5 py-1 text-body-sm text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
         >
             <ArrowLeftIcon ref={glyph.ref} size={15} className="shrink-0" aria-hidden="true" />
-            <span className="hidden sm:inline">Back to all runs</span>
+            <span className="hidden sm:inline">Back to Runs</span>
         </Link>
     );
 }
@@ -253,7 +253,7 @@ function waterfallFor(trace: any[], durationSec?: number): { spans: TraceSpan[];
     const events = Array.isArray(trace) ? trace : [];
     if (!events.length) return { spans: [], totalMs: 0 };
     const t0 = typeof events[0]?.ts === "number" ? events[0].ts : 0;
-    const acc: (TraceSpan & { startTs: number })[] = [];
+    const acc: (Omit<TraceSpan, "startMs"> & { startTs: number })[] = [];
     for (const ev of events) {
         if (ev?.type === "tool_call") {
             acc.push({
@@ -293,7 +293,7 @@ export function RunMetadata({ run }: { run: any }) {
     const { rows } = useMemo(() => runMetadata(run), [run]);
     const [timelineOpen, setTimelineOpen] = useState(false);
 
-    const { spans, totalMs } = useMemo(() => waterfallFor(run?.trace, typeof run?.duration === "number" ? run.duration : undefined), [run?.trace, run?.duration]);
+    const { spans } = useMemo(() => waterfallFor(run?.trace, typeof run?.duration === "number" ? run.duration : undefined), [run?.trace, run?.duration]);
 
     // Same source as the rows above — the harness "usage" trace event, else
     // legacy per-section tokens.
@@ -320,10 +320,10 @@ export function RunMetadata({ run }: { run: any }) {
                 <Flex direction="column" gap={1.5}>
                     {rows.map((r) => (
                         <Flex key={r.label} gap={3} align="baseline" minW={0}>
-                            <Text w="140px" flexShrink={0} fontSize="12.5px" fontWeight={300} color="var(--ink-tertiary)">
+                            <Text w="140px" flexShrink={0} fontSize="var(--text-label)" fontWeight={300} color="var(--ink-tertiary)">
                                 {r.label}
                             </Text>
-                            <Text fontSize="13px" fontWeight={400} color="var(--ink-primary)" overflowWrap="anywhere" minW={0}>
+                            <Text fontSize="var(--text-body-sm)" fontWeight={400} color="var(--ink-primary)" overflowWrap="anywhere" minW={0}>
                                 {r.value}
                             </Text>
                         </Flex>
@@ -495,7 +495,7 @@ export default function AnalysisResult() {
             await AnalysisService.retryAnalysis(id!);
             reload();
         } catch (e: any) {
-            toaster.create({ title: "Couldn't retry the run", description: e?.message, type: "error" });
+            toaster.create({ title: "Couldn’t retry the run", description: e?.message, type: "error" });
         }
     };
 
@@ -506,7 +506,7 @@ export default function AnalysisResult() {
             await AnalysisService.resumeAnalysis(id!);
             reload();
         } catch (e: any) {
-            toaster.create({ title: "Couldn't resume the run", description: e?.message, type: "error" });
+            toaster.create({ title: "Couldn’t resume the run", description: e?.message, type: "error" });
         }
     };
 
@@ -518,7 +518,7 @@ export default function AnalysisResult() {
             if (!res?.id) throw new Error("No run id returned");
             navigate(`/runs/${encodeURIComponent(res.id)}`);
         } catch (e: any) {
-            toaster.create({ title: "Couldn't rerun the analysis", description: e?.message, type: "error" });
+            toaster.create({ title: "Couldn’t start a new run", description: e?.message, type: "error" });
         }
     };
 
@@ -534,7 +534,7 @@ export default function AnalysisResult() {
             const el = document.getElementById("tab-panels");
             if (el) {
                 const top = el.getBoundingClientRect().top;
-                if (top < 0) el.scrollIntoView({ behavior: "smooth", block: "start" });
+                if (top < 0) el.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
             }
         });
     }, []);
@@ -542,17 +542,19 @@ export default function AnalysisResult() {
     // Resolve reported citedKeys/sourceKeys to concrete data points for captions.
     const evidenceLookup = useMemo(() => {
         const m: Record<string, string> = {};
-        const quant = analysis?.quantitative_analysis || {};
+        type QuantEntry = { metric_name?: string; operator?: string; threshold?: number | string; price_unavailable?: boolean; value?: number | string; score?: number };
+        type QualEntry = { error?: string; score?: number };
+        const quant = (analysis?.quantitative_analysis || {}) as Record<string, QuantEntry>;
         for (const [k, d] of Object.entries(quant)) {
             const label = d.metric_name || k;
-            const rule = `${OP_SYMBOL[d.operator] || "="} ${d.threshold ?? "—"}`;
+            const rule = `${OP_SYMBOL[d.operator ?? ""] || "="} ${d.threshold ?? "—"}`;
             const line = d.price_unavailable
                 ? `${label} → N/A (no live price)`
                 : `${label} ${rule} → ${d.value ?? "—"} · score ${Math.round((d.score ?? 0) * 10) / 10}`;
             m[k] = line;
             m[label] = line;
         }
-        const qual = analysis?.qualitative_analysis || {};
+        const qual = (analysis?.qualitative_analysis || {}) as Record<string, QualEntry>;
         for (const [k, p] of Object.entries(qual)) {
             const line = p.error ? `score N/A (${p.error})` : `score ${Math.round((p.score ?? 0) * 10) / 10}`;
             m[k] = line;
@@ -592,7 +594,7 @@ export default function AnalysisResult() {
             <Box bg="var(--surface-canvas)" minH="100%">
                 <Flex direction="column" align="center" justify="center" minH="60vh" gap={3}>
                     <LoadingGlyph />
-                    <Text fontSize="13px" color="var(--ink-tertiary)">Loading run…</Text>
+                    <Text fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">Loading run…</Text>
                 </Flex>
             </Box>
         );
@@ -617,10 +619,10 @@ export default function AnalysisResult() {
                             <TriangleAlert size={16} style={{ color: "var(--signal-negative-text)" }} />
                         </span>
                         <div className="min-w-0">
-                            <p className="font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
-                                {notFound ? "This run isn't here" : "Couldn't load this run"}
+                            <p className="font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
+                                {notFound ? "This run isn’t here" : "Couldn’t load this run"}
                             </p>
-                            <p className="mt-1 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                            <p className="mt-1 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                                 {notFound
                                     ? "It may have been deleted, or the link is out of date."
                                     : error}
@@ -630,7 +632,7 @@ export default function AnalysisResult() {
                     <div className="mt-5 flex flex-wrap items-center gap-2">
                         <Link
                             to="/runs"
-                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--surface-raised)] px-4 font-app-body text-[13px] font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--surface-raised)] px-4 font-app-body text-body-sm font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
                         >
                             <ArrowLeftIcon size={14} aria-hidden="true" />
                             Back to Runs
@@ -638,7 +640,7 @@ export default function AnalysisResult() {
                         <button
                             type="button"
                             onClick={reload}
-                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-4 font-app-body text-[13px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--accent-primary)] px-4 font-app-body text-body-sm font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
                         >
                             <RotateCw size={14} aria-hidden="true" />
                             Try again
@@ -658,9 +660,6 @@ export default function AnalysisResult() {
     if (isRunning || analysis.report_document || fileReport || statusKey === "canceled" || statusKey === "cancelled") {
         return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} onRerun={rerunRun} />;
     }
-
-    const s = (analysis.status || "").toLowerCase();
-    const isError = s === "error" || s === "failed";
 
     // Per-skill reports — what the skill pipeline actually produced for this run.
     const skillOutputs: any[] = Array.isArray(analysis.skill_outputs) ? analysis.skill_outputs : [];
@@ -733,7 +732,7 @@ export default function AnalysisResult() {
                                     <Tabs.Trigger
                                         key={tab}
                                         value={tab}
-                                        fontSize="13px"
+                                        fontSize="var(--text-body-sm)"
                                         fontWeight={400}
                                         color={activeTab === tab ? "var(--ink-primary)" : "var(--ink-tertiary)"}
                                         bg={activeTab === tab ? "var(--surface-recessed)" : "transparent"}
@@ -766,7 +765,7 @@ export default function AnalysisResult() {
                         <TickerLogo symbol={analysis.symbol} size={22} />
                         <Text
                             as="h1"
-                            fontSize="16px"
+                            fontSize="var(--text-title)"
                             fontWeight={600}
                             color="var(--ink-primary)"
                             lineHeight="short"
@@ -775,7 +774,7 @@ export default function AnalysisResult() {
                             {analysis.share_name || analysis.symbol}
                         </Text>
                         <Text
-                            fontSize="12px"
+                            fontSize="var(--text-label)"
                             fontFamily="var(--font-mono)"
                             color="var(--ink-tertiary)"
                             flexShrink={0}
@@ -806,7 +805,7 @@ export default function AnalysisResult() {
                     block; only the wording of the sentence changes. */}
                 {isComplete && (
                     <Box mb={6} as={motion.div} initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: dur.base, ease }}>
-                        <Text fontSize="12px" color="var(--ink-tertiary)" mb={3} letterSpacing="0.03em">
+                        <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" mb={3} letterSpacing="0.03em">
                             {verdictDate ? `Verdict as of ${verdictDate}` : "Verdict"}
                         </Text>
                         {/* The rating under the date, over the word: five
@@ -825,7 +824,7 @@ export default function AnalysisResult() {
                         <Flex align="flex-start" gap={3} mb={4}>
                             <PluginAvatar plugin={analysis.plugin_ids?.[0] || analysis.agent_name || "run"} size={56} />
                             <Box minW={0}>
-                                <Text fontSize="15px" fontWeight={600} color="var(--ink-primary)" lineHeight="1.35">
+                                <Text fontSize="var(--text-body-lg)" fontWeight={600} color="var(--ink-primary)" lineHeight="1.35">
                                     {runSkillLink ? (
                                         <a href={runSkillLink} target="_blank" rel="noopener noreferrer" className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]">
                                             {runSubject || runSkillName || "Skill"}
@@ -836,7 +835,7 @@ export default function AnalysisResult() {
                                 </Text>
                                 {identityLine && (
                                     <Text
-                                        fontSize="12px"
+                                        fontSize="var(--text-label)"
                                         fontFamily="var(--font-mono)"
                                         color="var(--ink-tertiary)"
                                         mt={1}
@@ -847,13 +846,13 @@ export default function AnalysisResult() {
                                 )}
                                 <HStack gap={1.5} mt={1} align="center">
                                     <ModelLogo model={analysis.model} size={13} />
-                                    <Text fontSize="12px" color="var(--ink-tertiary)" truncate>
+                                    <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" truncate>
                                         {analysis.model || "Unknown model"}
                                     </Text>
                                 </HStack>
                             </Box>
                         </Flex>
-                        <Text fontSize="15px" color="var(--ink-secondary)" lineHeight="1.6" maxW="74ch" mb={2}>
+                        <Text fontSize="var(--text-body-lg)" color="var(--ink-secondary)" lineHeight="1.6" maxW="74ch" mb={2}>
                             <ScoreSentence
                                 mode="skill"
                                 actor={runSubject}
@@ -868,7 +867,7 @@ export default function AnalysisResult() {
                             display="flex"
                             alignItems="flex-start"
                             gap={1.5}
-                            fontSize="11.5px"
+                            fontSize="var(--text-caption)"
                             color="var(--ink-tertiary)"
                             lineHeight="1.5"
                             maxW="74ch"
@@ -891,7 +890,7 @@ export default function AnalysisResult() {
                         <HStack gap={2} flexWrap="wrap">
                             {coverage != null && (
                                 <Box px={3} py={1} borderRadius="full" border="1px solid var(--hairline)" bg="var(--surface-panel)">
-                                    <Text fontSize="12px" fontFamily="var(--font-mono)" color="var(--ink-secondary)">
+                                    <Text fontSize="var(--text-label)" fontFamily="var(--font-mono)" color="var(--ink-secondary)">
                                         {coverageLabel(coverage)} of rubric scored
                                     </Text>
                                 </Box>
@@ -944,7 +943,7 @@ export default function AnalysisResult() {
                                         </Box>
                                         </Box>
                                 ) : (
-                                    <EmptyState message="Waiting for the run to complete — the report appears here when it's done." />
+                                    <EmptyState message="Waiting for the run to complete — the report appears here when it’s done." />
                                 )}
                             </Box>
                         </Tabs.Content>
@@ -1030,11 +1029,11 @@ function Callout({
             py={3}
         >
             {title && (
-                <Text fontSize="13px" fontWeight={500} color="var(--ink-primary)" mb={1}>
+                <Text fontSize="var(--text-body-sm)" fontWeight={500} color="var(--ink-primary)" mb={1}>
                     {title}
                 </Text>
             )}
-            <Text fontSize="13px" color="var(--ink-secondary)">
+            <Text fontSize="var(--text-body-sm)" color="var(--ink-secondary)">
                 {children}
             </Text>
         </Box>
@@ -1101,12 +1100,12 @@ function ScoreSentence({
 }
 
 // 5f: no per-header fade/slide — the only entrance animation is the hero's,
-// and it's disabled under prefers-reduced-motion.
+// and it’s disabled under prefers-reduced-motion.
 function SectionHeader({ label, count }: { label: string; count: number }) {
     return (
         <Flex align="center" gap={2} mb={4}>
             <Text
-                fontSize="13px"
+                fontSize="var(--text-body-sm)"
                 fontWeight={600}
                 color="var(--ink-primary)"
                 letterSpacing="0.04em"
@@ -1116,7 +1115,7 @@ function SectionHeader({ label, count }: { label: string; count: number }) {
             {count > 0 && (
                 <Box
                     as="span"
-                    fontSize="12px"
+                    fontSize="var(--text-label)"
                     fontFamily="var(--font-mono)"
                     color="var(--ink-tertiary)"
                     px={2}
@@ -1138,7 +1137,7 @@ function EmptyState({ message }: { message: string }) {
             py={16}
             justify="center"
             color="var(--ink-tertiary)"
-            fontSize="13px"
+            fontSize="var(--text-body-sm)"
         >
             {message}
         </Flex>
@@ -1154,12 +1153,12 @@ const VERDICT_BAND_EXAMPLE: Record<string, number> = {
     Excellent: 95, Good: 80, Poor: 20, "Very Poor": 20,
 };
 
-/** The page's load state: the loader glyph spins for as long as it's
+/** The page's load state: the loader glyph spins for as long as it’s
  *  mounted (the animation loops once started). */
 function LoadingGlyph() {
     const ref = useRef<LoaderCircleIconHandle>(null);
     useEffect(() => {
-        ref.current?.startAnimation();
+        ref.current?.startAnimation?.();
     }, []);
     return (
         <Box color="var(--ink-secondary)">
@@ -1260,14 +1259,14 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
     // A dead run shows its cause up front; a finished run with notes stays tucked away.
     const [notesOpen, setNotesOpen] = useState(failed || canceled);
     // The run usually turns failed/canceled AFTER this view mounted (the poll
-    // flips it) — open the cause when that happens, since state won't re-init.
+    // flips it) — open the cause when that happens, since state won’t re-init.
     useEffect(() => {
         if (failed || canceled) setNotesOpen(true);
     }, [failed, canceled]);
-    const issueTone = failed ? "var(--signal-negative)" : canceled ? "var(--ink-secondary)" : "var(--signal-caution)";
+    const issueTone = failed ? "var(--signal-negative-text)" : canceled ? "var(--ink-secondary)" : "var(--signal-caution-text)";
     // Kill switch: armed only while the analysis is running (rendered only
     // then). Stays disabled after a successful stop until the poll flips the
-    // view, so a double-click can't hit the 409.
+    // view, so a double-click can’t hit the 409.
     const [stopping, setStopping] = useState(false);
     const stopRun = async () => {
         if (stopping) return;
@@ -1277,7 +1276,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
             toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
         } catch (e: any) {
             setStopping(false);
-            toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
+            toaster.create({ title: "Couldn’t stop the run", description: e?.message || "Try again.", type: "error" });
         }
     };
 
@@ -1355,15 +1354,15 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 size="sm"
                                 onClick={() => void stopRun()}
                                 disabled={stopping}
-                                aria-label="Stop the analysis"
+                                aria-label="Stop the run"
                                 style={{
-                                    color: "var(--signal-negative)",
+                                    color: "var(--signal-negative-text)",
                                     background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
                                     gap: 6,
                                 }}
                             >
                                 <Square size={11} fill="currentColor" aria-hidden="true" />
-                                {stopping ? "Stopping…" : "Stop analysis"}
+                                {stopping ? "Stopping…" : "Stop run"}
                             </Button>
                         )}
                         <DownloadButton runId={run.id} name={run.share_name || run.symbol} />
@@ -1386,7 +1385,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                     key={line}
                                     whiteSpace="pre-wrap"
                                     wordBreak="break-word"
-                                    fontSize="13px"
+                                    fontSize="var(--text-body-sm)"
                                     lineHeight={1.6}
                                     color="var(--ink-secondary)"
                                     mb={1}
@@ -1395,14 +1394,14 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 </Text>
                             ))
                         ) : (
-                            <Text fontSize="13px" color="var(--ink-secondary)">
+                            <Text fontSize="var(--text-body-sm)" color="var(--ink-secondary)">
                                 The run stopped before it could finish — no cause was recorded.
                             </Text>
                         )}
                         <Flex align="center" gap={3} mt={2} flexWrap="wrap">
                                             {keyIssue && (
-                                <Text fontSize="13px" color="var(--ink-tertiary)">
-                                    Check Settings → API keys, then retry.
+                                <Text fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">
+                                    Check <Link to="/settings?tab=providers" style={{ textDecoration: "underline" }}>Settings → Model Providers</Link>, then retry.
                                 </Text>
                             )}
                             {/* Resume continues THIS run from its checkpoint
@@ -1433,7 +1432,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                             Reasoning
                                         </Text>
                                         <Spinner size="xs" color="var(--ink-tertiary)" aria-label="Run in progress" />
-                                        <Text fontSize="12px" color="var(--ink-tertiary)" ml="auto">
+                                        <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" ml="auto">
                                             The report opens here once the run completes.
                                         </Text>
                                     </Flex>
@@ -1453,7 +1452,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                         />
                                     ) : (
                                         <Flex justify="center" align="center" minH="40vh">
-                                            <Text fontSize="13px" color="var(--ink-tertiary)">
+                                            <Text fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">
                                                 Waiting for the agent to start…
                                             </Text>
                                         </Flex>
@@ -1462,7 +1461,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                             ) : (
                                 <div className="w-full pb-10">
                                     {(failed || canceled) && (
-                                        <Text mt={4} fontSize="13px" color="var(--ink-secondary)">
+                                        <Text mt={4} fontSize="var(--text-body-sm)" color="var(--ink-secondary)">
                                             {canceled
                                                 ? "The run was stopped — the report below is what had been written before the stop."
                                                 : "The run did not complete — the report below is partial."}
@@ -1523,15 +1522,30 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                             className={`min-w-0 pb-10 lg:min-h-0 lg:flex-none lg:overflow-y-auto ${reasoningOpen ? "lg:w-[460px]" : "lg:w-[340px]"}`}
                         >
                             {/* Identity — the agent and its skills. The run's
-                                status leads the metadata card below. */}
-                            <Flex align="center" gap={3} minW={0}>
-                                <AgentIcon name={agentName} icon={agentCard?.icon} size={72} />
-                                <Flex direction="column" minW={0} gap={1}>
-                                    <Text className="font-app-body" fontSize="18px" fontWeight={400} lineHeight="1.25" color="var(--ink-primary)" truncate>
+                                status leads the metadata card below. With a
+                                known agent the icon + name become the way to
+                                that agent's page; the skill chips stay
+                                siblings so no link ever nests in a link. */}
+                            <Flex direction="column" minW={0} gap={1}>
+                                <Flex
+                                    as={agentCard?.id ? Link : "div"}
+                                    {...(agentCard?.id ? { to: `/workspace/agents/${encodeURIComponent(agentCard.id)}` } : {})}
+                                    align="center"
+                                    gap={3}
+                                    minW={0}
+                                    title={agentCard?.id ? `Open ${agentName}` : undefined}
+                                    className={
+                                        agentCard?.id
+                                            ? "group -mx-1 cursor-pointer rounded-[8px] px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                            : undefined
+                                    }
+                                >
+                                    <AgentIcon name={agentName} icon={agentCard?.icon} size={72} />
+                                    <Text className="font-app-body group-hover:underline" fontSize="18px" fontWeight={400} lineHeight="1.25" color="var(--ink-primary)" truncate>
                                         {agentName}
                                     </Text>
-                                    {skillIds.length > 0 && <SkillChips ids={skillIds} />}
                                 </Flex>
+                                {skillIds.length > 0 && <SkillChips ids={skillIds} />}
                             </Flex>
 
                             {/* Run metadata — the whole record in one floating
@@ -1540,7 +1554,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 name the knowledge. */}
                             <Box mt={5} className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-4">
                                 <Flex align="center" justify="space-between" gap={2} mb={3}>
-                                    <Text as="h2" fontSize="12px" letterSpacing="0.04em" color="var(--ink-tertiary)">
+                                    <Text as="h2" fontSize="var(--text-label)" letterSpacing="0.04em" color="var(--ink-tertiary)">
                                         Run metadata
                                     </Text>
                                     {onRerun && (
@@ -1549,7 +1563,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                             onClick={rerun}
                                             disabled={rerunning || drafting}
                                             title={drafting ? "Wait for this run to finish" : "Start a new run with the same settings"}
-                                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-[12px] font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
+                                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[var(--radius-box)] bg-[var(--surface-recessed)] px-2.5 font-app-body text-label font-medium text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] disabled:cursor-not-allowed disabled:opacity-50"
                                         >
                                             <RotateCw size={12} aria-hidden="true" className={rerunning ? "animate-spin" : undefined} />
                                             {rerunning ? "Rerunning…" : "Rerun"}
@@ -1560,10 +1574,10 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                     <Flex direction="column" gap={2}>
                                         {infoRows.map((r) => (
                                             <Flex key={r.label} gap={3} align="baseline" minW={0}>
-                                                <Text w="96px" flexShrink={0} fontSize="12.5px" color="var(--ink-tertiary)">
+                                                <Text w="96px" flexShrink={0} fontSize="var(--text-label)" color="var(--ink-tertiary)">
                                                     {r.label}
                                                 </Text>
-                                                <Text fontSize="13px" color="var(--ink-primary)" overflowWrap="anywhere" minW={0}>
+                                                <Text fontSize="var(--text-body-sm)" color="var(--ink-primary)" overflowWrap="anywhere" minW={0}>
                                                     {r.label === "Model" && typeof r.value === "string" ? (
                                                         <Flex align="center" gap={1.5}>
                                                             <ModelLogo model={r.value} size={14} />
@@ -1593,11 +1607,11 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 )}
                                 {infoNotes.length > 0 && (
                                     <Box mt={4} pt={3} borderTop="1px solid var(--hairline)">
-                                        <Text fontSize="11px" letterSpacing="0.04em" color="var(--ink-tertiary)" mb={1.5}>
+                                        <Text fontSize="var(--text-caption)" letterSpacing="0.04em" color="var(--ink-tertiary)" mb={1.5}>
                                             Run notes
                                         </Text>
                                         {infoNotes.map((line) => (
-                                            <Text key={line} fontSize="12px" color="var(--ink-tertiary)" lineHeight={1.6} mb={1}>
+                                            <Text key={line} fontSize="var(--text-label)" color="var(--ink-tertiary)" lineHeight={1.6} mb={1}>
                                                 {line}
                                             </Text>
                                         ))}
@@ -1627,7 +1641,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                             className="motion-reduce:transition-none"
                                         />
                                         <BrainIcon ref={brainHover.ref} size={15} aria-hidden="true" />
-                                        <Text as="h2" fontSize="13px" color="var(--ink-primary)">
+                                        <Text as="h2" fontSize="var(--text-body-sm)" color="var(--ink-primary)">
                                             Reasoning
                                         </Text>
                                     </button>
@@ -1657,7 +1671,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                                 maxHeight={420}
                                             />
                                         ) : (
-                                            <Text mt={2} fontSize="13px" color="var(--ink-tertiary)">
+                                            <Text mt={2} fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">
                                                 No activity recorded for this run.
                                             </Text>
                                         )}

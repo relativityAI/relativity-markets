@@ -25,7 +25,7 @@ function BigGhost({ to, icon: Icon, children }: { to: string; icon: ComponentTyp
     return (
         <Link
             to={to}
-            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[8px] border-0 bg-[var(--surface-raised)] font-app-body text-[13.5px] font-normal text-[var(--ink-secondary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
+            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[8px] border-0 bg-[var(--surface-raised)] font-app-body text-body-sm font-normal text-[var(--ink-secondary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
         >
             <Icon size={16} />
             {children}
@@ -141,8 +141,8 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
         const whenTone = !job.enabled
             ? { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" }
             : running
-                ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" }
-                : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+                ? { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live-text)" }
+                : { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-ink-strong)" };
 
         const key = agentId || agentName;
         const item: Item = { job, symbol, runHref, when, whenTone, verdictWord, chip, ago };
@@ -155,7 +155,7 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
         }
     }
 
-    const focusCls = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40";
+    const focusCls = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
     return (
         <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} p-3`}>
@@ -163,16 +163,16 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                 the title, the list and the Manage link read on one edge. */}
             <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2 pb-2">
                 <div className="min-w-0">
-                    <h2 className="font-app-body text-[14px] font-medium leading-[1.3] text-[var(--ink-primary)]">
+                    <h2 className="font-app-body text-title leading-[1.3] font-medium text-[var(--ink-primary)]">
                         Scheduled agents
                     </h2>
-                    <p className="mt-0.5 font-app-body text-[11.5px] font-normal leading-[1.3] text-[var(--ink-tertiary)]">
+                    <p className="mt-0.5 font-app-body text-caption font-normal leading-[1.3] text-[var(--ink-tertiary)]">
                         {groups.length ? `${groups.length} agent${groups.length === 1 ? "" : "s"}` : "No schedules yet"}
                     </p>
                 </div>
                 <Link
                     to="/workspace/agents?tab=schedule"
-                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[6px] px-2 py-1 font-app-body text-[12px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                    className="ml-auto flex shrink-0 cursor-pointer items-center gap-0.5 rounded-[6px] px-2 py-1 font-app-body text-label font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
                     Manage
                     <ChevronRight size={13} aria-hidden="true" />
@@ -192,12 +192,12 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                 </Link>
                                 <Link
                                     to={g.agentHref}
-                                    className={`min-w-0 flex-1 truncate font-app-body text-[13px] font-medium text-[var(--ink-primary)] hover:opacity-80 ${focusCls}`}
+                                    className={`min-w-0 flex-1 truncate font-app-body text-body-sm font-medium text-[var(--ink-primary)] hover:opacity-80 ${focusCls}`}
                                 >
                                     {g.agentName}
                                 </Link>
                                 {g.items.length > 1 && (
-                                    <span className="shrink-0 rounded-[6px] border border-[var(--hairline)] px-1.5 py-0.5 font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                    <span className="shrink-0 rounded-[6px] border border-[var(--hairline)] px-1.5 py-0.5 font-app-body text-caption text-[var(--ink-tertiary)]">
                                         {g.items.length} symbols
                                     </span>
                                 )}
@@ -212,14 +212,14 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                                 className={`flex shrink-0 items-center gap-1.5 rounded-[6px] px-1 py-0.5 hover:[background-color:var(--surface-raised)] ${focusCls}`}
                                             >
                                                 <TickerLogo symbol={it.symbol} size={16} />
-                                                <span className="font-app-body text-[12px] font-normal text-[var(--ink-secondary)]">{it.symbol}</span>
+                                                <span className="font-app-body text-label font-normal text-[var(--ink-secondary)]">{it.symbol}</span>
                                             </Link>
                                         ) : (
-                                            <span className="shrink-0 font-app-body text-[11px] text-[var(--ink-tertiary)]">No symbol</span>
+                                            <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">No symbol</span>
                                         )}
                                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                                             <span
-                                                className="w-fit rounded-[6px] px-2 py-0.5 font-app-body text-[11px] font-medium tabular-nums"
+                                                className="w-fit rounded-[6px] px-2 py-0.5 font-app-body text-caption font-medium tabular-nums"
                                                 style={{ background: it.whenTone.bg, color: it.whenTone.color }}
                                             >
                                                 {it.when}
@@ -228,7 +228,7 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                                 chip above — never a second
                                                 "Running" under it. */}
                                             {it.verdictWord && it.verdictWord !== "Running" ? (
-                                                <span className="flex flex-wrap items-center gap-x-1 font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                                <span className="flex flex-wrap items-center gap-x-1 font-app-body text-caption text-[var(--ink-tertiary)]">
                                                     <VerdictStars label={it.verdictWord} size={9} />
                                                     <Link to={it.runHref} className={`hover:text-[var(--ink-secondary)] ${focusCls}`} style={{ color: it.chip.color }}>
                                                         {it.verdictWord}
@@ -265,8 +265,7 @@ function OpportunitiesLink() {
         <Link
             to="/opportunities"
             data-testid="opportunities"
-            aria-label="Opportunities — coming soon"
-            className="group ml-auto flex shrink-0 cursor-pointer items-center gap-2 font-app-body text-[13px] font-normal text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+            className="group ml-auto flex shrink-0 cursor-pointer items-center gap-2 font-app-body text-body-sm font-normal text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
         >
             {/* The rule is on the word alone — the badge never picks it up. */}
             <span className="group-hover:underline">Opportunities</span>
@@ -398,6 +397,7 @@ export default function HomePage() {
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
+            <h1 className="sr-only">Relativity</h1>
             {/* One gutter: the page's 24px side inset, kept between the
                 navbar and the first row (navbar pad 12 + pt-3 12). */}
             <div className="pb-12">
@@ -407,7 +407,7 @@ export default function HomePage() {
                     mini-charts, heatmap. `items-start` keeps each column at
                     its own height instead of stretching the short ones to the
                     tallest. One 16px gutter on both axes. */}
-                <div className="grid gap-4 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)] lg:items-start">
+                <div className="grid gap-4 pt-3 lg:grid-cols-[minmax(220px,1fr)_minmax(0,3fr)_minmax(220px,1fr)] lg:items-start">
                     {/* Run actions and the opportunities bar share one line.
                         Each pill wears the scheduled agents' time badge's own
                         treatment — a translucent wash of its hue, the hue as
@@ -419,14 +419,14 @@ export default function HomePage() {
                             to="/workspace/agents?tab=schedule"
                             onMouseEnter={scheduleHover.onMouseEnter}
                             onMouseLeave={scheduleHover.onMouseLeave}
-                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                             style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
                         >
                             <ClockIcon ref={scheduleHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                             Create schedule
                             <kbd
                                 aria-hidden="true"
-                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none md:block"
+                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-micro font-normal leading-none md:block"
                                 style={{ background: "color-mix(in srgb, var(--signal-positive) 22%, transparent)" }}
                             >
                                 S
@@ -436,14 +436,14 @@ export default function HomePage() {
                             to="/new-run"
                             onMouseEnter={runHover.onMouseEnter}
                             onMouseLeave={runHover.onMouseLeave}
-                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                             style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
                         >
                             <PlayIcon ref={runHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                             Run agent
                             <kbd
                                 aria-hidden="true"
-                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none md:block"
+                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-micro font-normal leading-none md:block"
                                 style={{ background: "color-mix(in srgb, var(--accent-primary) 22%, transparent)" }}
                             >
                                 N

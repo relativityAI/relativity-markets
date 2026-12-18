@@ -1,8 +1,7 @@
 import { Box, Text, Flex } from "@/compat/ui"
-import { SiAgentskills } from "react-icons/si"
 import { TbFileSpreadsheet } from "react-icons/tb"
 import { LuDownload } from "react-icons/lu"
-import { useState } from "react"
+import { useState, type ComponentProps } from "react"
 import ReactMarkdown from "react-markdown"
 import remarkGfm from "remark-gfm"
 import {
@@ -10,7 +9,6 @@ import {
     MdExpandLess,
     MdDataset,
     MdOutlineWarningAmber,
-    MdOutlineDownload,
     MdOutlineOpenInNew,
     MdOutlineCalendarToday,
 } from "react-icons/md"
@@ -96,7 +94,7 @@ interface SkillArtifact {
 function SkillSummaryMarkdown({ children }: { children: string }) {
     return (
         <Box
-            fontSize="13.5px"
+            fontSize="var(--text-body-sm)"
             color="var(--ink-secondary)"
             lineHeight="relaxed"
             css={{
@@ -121,10 +119,10 @@ function SkillSummaryMarkdown({ children }: { children: string }) {
             <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
-                    ol: ({ node: _node, ...props }) => (
+                    ol: ({ node: _node, ...props }: { node?: unknown } & ComponentProps<"ol">) => (
                         <ol {...props} style={{ listStyleType: "decimal", paddingLeft: "1.5em", margin: "0.55em 0" }} />
                     ),
-                    ul: ({ node: _node, ...props }) => (
+                    ul: ({ node: _node, ...props }: { node?: unknown } & ComponentProps<"ul">) => (
                         <ul {...props} style={{ listStyleType: "disc", paddingLeft: "1.5em", margin: "0.55em 0" }} />
                     ),
                 }}
@@ -193,14 +191,14 @@ function SourceLine({ citations }: { citations?: Citation[] }) {
                                 <Flex
                                     align="center"
                                     gap={1}
-                                    fontSize="11px"
-                                    color="var(--accent, #23747D)"
+                                    fontSize="var(--text-caption)"
+                                    color="var(--accent-ink-strong)"
                                     borderRadius="3px"
                                     px={1.5}
                                     py="2px"
                                     minW={0}
-                                    bg="color-mix(in srgb, var(--accent, #23747D) 9%, transparent)"
-                                    _hover={{ bg: "color-mix(in srgb, var(--accent, #23747D) 18%, transparent)" }}
+                                    bg="color-mix(in srgb, var(--accent-ink-strong) 9%, transparent)"
+                                    _hover={{ bg: "color-mix(in srgb, var(--accent-ink-strong) 18%, transparent)" }}
                                     title={valueTitle}
                                 >
                                     <FaviconMark url={c.url} size={13} />
@@ -219,7 +217,7 @@ function SourceLine({ citations }: { citations?: Citation[] }) {
                             key={i}
                             align="center"
                             gap={1.5}
-                            fontSize="11px"
+                            fontSize="var(--text-caption)"
                             borderRadius="3px"
                             px={1.5}
                             py="2px"
@@ -244,18 +242,12 @@ function SourceLine({ citations }: { citations?: Citation[] }) {
     );
 }
 
-/** Score-band edge color, matching the app's shared 0.7/D4 band semantics. */
-function scoreSignalColor(score: number): string {
-    if (score >= 70) return "var(--signal-positive)";
-    if (score >= 40) return "var(--signal-caution)";
-    return "var(--signal-negative)";
-}
 
 /** Verdict text + subtle tinted wash per outcome; no border, no surface. */
 const VERDICT_TONE: Record<string, { color: string; bg: string; label: string }> = {
-    PASS: { color: "var(--signal-positive)", bg: "color-mix(in srgb, var(--signal-positive) 11%, transparent)", label: "Met" },
-    PARTIAL: { color: "var(--signal-caution)", bg: "color-mix(in srgb, var(--signal-caution) 11%, transparent)", label: "Partly met" },
-    FAIL: { color: "var(--signal-negative)", bg: "color-mix(in srgb, var(--signal-negative) 11%, transparent)", label: "Not met" },
+    PASS: { color: "var(--signal-positive-text)", bg: "color-mix(in srgb, var(--signal-positive) 11%, transparent)", label: "Met" },
+    PARTIAL: { color: "var(--signal-caution-text)", bg: "color-mix(in srgb, var(--signal-caution) 11%, transparent)", label: "Partly met" },
+    FAIL: { color: "var(--signal-negative-text)", bg: "color-mix(in srgb, var(--signal-negative) 11%, transparent)", label: "Not met" },
     INSUFFICIENT: { color: "var(--ink-tertiary)", bg: "var(--surface-recessed)", label: "No data" },
 };
 
@@ -270,7 +262,7 @@ function VerdictPill({ verdict, flexShrink }: { verdict: string; flexShrink?: nu
         <Text
             as="span"
             display="inline-block"
-            fontSize="11.5px"
+            fontSize="var(--text-caption)"
             fontWeight={500}
             whiteSpace="nowrap"
             px={2.5}
@@ -384,10 +376,10 @@ function PayloadFields({ fields }: { fields: { label: string; value: string }[] 
         <Flex direction="column" gap={1} px={3} py={2}>
             {fields.map((field, i) => (
                 <Flex key={i} gap={2} align="baseline" wrap="wrap">
-                    <Text fontSize="11px" fontWeight={600} color="var(--ink-tertiary)" minW="140px">
+                    <Text fontSize="var(--text-caption)" fontWeight={600} color="var(--ink-tertiary)" minW="140px">
                         {field.label}
                     </Text>
-                    <Text fontSize="12px" color="var(--ink-secondary)" style={{ overflowWrap: "anywhere" }}>
+                    <Text fontSize="var(--text-label)" color="var(--ink-secondary)" style={{ overflowWrap: "anywhere" }}>
                         {field.value}
                     </Text>
                 </Flex>
@@ -411,9 +403,9 @@ function ArtifactCard({ artifact, analysisId }: { artifact: SkillArtifact; analy
     const downloadable = !!artifact.recipe && artifact.status !== "unavailable";
     const statusLabel = artifact.status === "ready" ? "Ready" : artifact.status === "partial" ? "Partial" : "Unavailable";
     const statusTone = {
-        ready: "text-[var(--signal-positive)]",
-        partial: "text-[var(--signal-caution)]",
-        unavailable: "text-[var(--signal-negative)]",
+        ready: "text-[var(--signal-positive-text)]",
+        partial: "text-[var(--signal-caution-text)]",
+        unavailable: "text-[var(--signal-negative-text)]",
     }[artifact.status];
 
     const download = async () => {
@@ -438,7 +430,7 @@ function ArtifactCard({ artifact, analysisId }: { artifact: SkillArtifact; analy
     return (
         <div
             tabIndex={0}
-            className="group mt-3 flex items-center gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-panel)] px-3 py-2 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[color-mix(in_srgb,var(--accent-primary)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-primary)_5%,var(--surface-panel))] hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_30%,transparent)] focus-visible:border-[var(--accent-primary)] focus-visible:shadow-[inset_0_0_0_1px_var(--accent-primary)] focus-visible:outline-none"
+ className="group mt-3 flex items-center gap-3 rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-panel)] px-3 py-2 transition-[border-color,box-shadow,background-color] duration-150 hover:border-[color-mix(in_srgb,var(--accent-primary)_55%,transparent)] hover:bg-[color-mix(in_srgb,var(--accent-primary)_5%,var(--surface-panel))] hover:shadow-[inset_0_0_0_1px_color-mix(in_srgb,var(--accent-primary)_30%,transparent)] focus-visible:border-[var(--accent-primary)] focus-visible:shadow-[inset_0_0_0_1px_var(--accent-primary)] "
         >
             <span
                 className="flex size-9 shrink-0 items-center justify-center rounded-[5px]"
@@ -447,15 +439,15 @@ function ArtifactCard({ artifact, analysisId }: { artifact: SkillArtifact; analy
                 <TbFileSpreadsheet size={18} aria-hidden />
             </span>
 
-            <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-[var(--ink-primary)]">
+            <span className="min-w-0 flex-1 truncate text-label font-medium text-[var(--ink-primary)]">
                 {artifact.recipe?.filename ?? statusLabel}
             </span>
 
-            <span className="hidden min-w-0 flex-1 truncate text-[11px] text-[var(--ink-tertiary)] md:block">
+            <span className="hidden min-w-0 flex-1 truncate text-caption text-[var(--ink-tertiary)] md:block">
                 {artifact.summary}
             </span>
 
-            <span className={`shrink-0 text-[10px] font-semibold uppercase tracking-[0.06em] ${statusTone}`}>
+            <span className={`shrink-0 text-micro font-semibold uppercase tracking-[0.06em] ${statusTone}`}>
                 {statusLabel}
             </span>
 
@@ -463,7 +455,6 @@ function ArtifactCard({ artifact, analysisId }: { artifact: SkillArtifact; analy
                 <Button
                     variant="secondary"
                     size="sm"
-                    loading={busy}
                     disabled={!analysisId}
                     onClick={download}
                     aria-busy={busy}
@@ -475,7 +466,7 @@ function ArtifactCard({ artifact, analysisId }: { artifact: SkillArtifact; analy
             )}
 
             {error && (
-                <span role="alert" className="shrink-0 text-[11px] text-[var(--signal-negative-text)]">
+                <span role="alert" className="shrink-0 text-caption text-[var(--signal-negative-text)]">
                     {error}
                 </span>
             )}
@@ -505,10 +496,10 @@ function SourceDataPanel({ observations }: { observations: RawObservation[] }) {
         <Box mt={4}>
             <Flex align="center" gap={2} py={1.5}>
                 <MdDataset size={15} aria-hidden style={{ color: "var(--ink-tertiary)", flexShrink: 0 }} />
-                <Text fontSize="12.5px" fontWeight={600} color="var(--ink-primary)" flexShrink={0}>
+                <Text fontSize="var(--text-label)" fontWeight={600} color="var(--ink-primary)" flexShrink={0}>
                     Source data
                 </Text>
-                <Text fontSize="11.5px" fontWeight={400} color="var(--ink-tertiary)" flex={1} textAlign="left" noOfLines={1}>
+                <Text fontSize="var(--text-caption)" fontWeight={400} color="var(--ink-tertiary)" flex={1} textAlign="left" noOfLines={1}>
                     ({summary}
                     {failed.length > 0 ? ` · ${failed.length} failed` : empty.length > 0 ? ` · ${empty.length} empty` : ""})
                 </Text>
@@ -564,7 +555,7 @@ function RenderedEvidence({ text }: { text: string }) {
         <Flex direction="column" gap={2} px={3} py={2} maxH={420} overflow="auto">
             {blocks.map((b, i) =>
                 b.kind === "text" ? (
-                    <Text key={i} as="pre" m={0} fontSize="11px" lineHeight="1.55" color="var(--ink-tertiary)" fontFamily="var(--font-mono)" whiteSpace="pre-wrap">
+                    <Text key={i} as="pre" m={0} fontSize="var(--text-caption)" lineHeight="1.55" color="var(--ink-tertiary)" fontFamily="var(--font-mono)" whiteSpace="pre-wrap">
                         {b.text}
                     </Text>
                 ) : (
@@ -573,7 +564,7 @@ function RenderedEvidence({ text }: { text: string }) {
                             <Box as="thead">
                                 <Box as="tr">
                                     {b.head.map((c, j) => (
-                                        <Box as="th" key={j} style={{ textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--hairline)", fontSize: "10.5px", color: "var(--ink-tertiary)", whiteSpace: "nowrap" }}>
+                                        <Box as="th" key={j} style={{ textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--hairline)", fontSize: "var(--text-micro)", color: "var(--ink-tertiary)", whiteSpace: "nowrap" }}>
                                             {c}
                                         </Box>
                                     ))}
@@ -583,7 +574,7 @@ function RenderedEvidence({ text }: { text: string }) {
                                 {b.rows.map((r, j) => (
                                     <Box as="tr" key={j}>
                                         {r.map((c, k) => (
-                                            <Box as="td" key={k} style={{ padding: "4px 6px", fontSize: "11.5px", color: "var(--ink-secondary)", borderBottom: "1px solid var(--hairline)", whiteSpace: "nowrap" }}>
+                                            <Box as="td" key={k} style={{ padding: "4px 6px", fontSize: "var(--text-caption)", color: "var(--ink-secondary)", borderBottom: "1px solid var(--hairline)", whiteSpace: "nowrap" }}>
                                                 {c}
                                             </Box>
                                         ))}
@@ -628,12 +619,12 @@ function ObservationCard({ o }: { o: RawObservation }) {
                 aria-expanded={open}
             >
                 <SourceMark source={sourceKey} size={13} muted={sourceKey === "voyager"} />
-                <Text as="span" fontSize="11.5px" fontWeight={600} color="var(--ink-primary)">
+                <Text as="span" fontSize="var(--text-caption)" fontWeight={600} color="var(--ink-primary)">
                     {headerLabel}
                 </Text>
                 <Text
                     as="span"
-                    fontSize="10px"
+                    fontSize="var(--text-micro)"
                     fontFamily="var(--font-mono)"
                     color="var(--ink-secondary)"
                     title="Tool called"
@@ -641,9 +632,9 @@ function ObservationCard({ o }: { o: RawObservation }) {
                     {readableKey(o.tool)}
                 </Text>
                 <Text
-                    fontSize="10.5px"
+                    fontSize="var(--text-micro)"
                     fontFamily="var(--font-mono)"
-                    color={ok ? "var(--signal-positive)" : o.status === "ERR" ? "var(--signal-negative)" : "var(--ink-tertiary)"}
+                    color={ok ? "var(--signal-positive-text)" : o.status === "ERR" ? "var(--signal-negative-text)" : "var(--ink-tertiary)"}
                     ml="auto"
                 >
                     {ok ? "returned" : o.status === "ERR" ? "failed" : "empty"}
@@ -670,9 +661,9 @@ function ObservationCard({ o }: { o: RawObservation }) {
                                     <a href={it.url} target="_blank" rel="noopener noreferrer" style={{ textDecoration: "none", minWidth: 0 }}>
                                         <Text
                                             as="span"
-                                            fontSize="12.5px"
+                                            fontSize="var(--text-label)"
                                             fontWeight={600}
-                                            color="var(--accent, #23747D)"
+                                            color="var(--accent-ink-strong)"
                                             lineHeight="1.45"
                                             _hover={{ textDecoration: "underline" }}
                                         >
@@ -681,7 +672,7 @@ function ObservationCard({ o }: { o: RawObservation }) {
                                     </a>
                                 ) : (
                                     it.title && (
-                                        <Text as="span" fontSize="12.5px" fontWeight={600} color="var(--ink-primary)">
+                                        <Text as="span" fontSize="var(--text-label)" fontWeight={600} color="var(--ink-primary)">
                                             {it.title}
                                         </Text>
                                     )
@@ -689,25 +680,25 @@ function ObservationCard({ o }: { o: RawObservation }) {
                             </Flex>
                             <Flex align="center" gap={2} mt={0.5} wrap="wrap">
                                 {it.source && (
-                                    <Text as="span" fontSize="10.5px" color="var(--ink-tertiary)">
+                                    <Text as="span" fontSize="var(--text-micro)" color="var(--ink-tertiary)">
                                         {it.source}
                                     </Text>
                                 )}
                                 {it.url && !it.source && (
-                                    <Text as="span" fontSize="10.5px" color="var(--ink-tertiary)" display="inline-flex" alignItems="center" gap={1.5}>
+                                    <Text as="span" fontSize="var(--text-micro)" color="var(--ink-tertiary)" display="inline-flex" alignItems="center" gap={1.5}>
                                         <FaviconMark url={it.url} size={12} />
                                         {domainOf(it.url)}
                                     </Text>
                                 )}
                                 {it.date && (
-                                    <Flex as="span" align="center" gap={0.5} fontSize="10.5px" color="var(--ink-tertiary)">
+                                    <Flex as="span" align="center" gap={0.5} fontSize="var(--text-micro)" color="var(--ink-tertiary)">
                                         <MdOutlineCalendarToday size={9} aria-hidden />
                                         {shortDate(it.date)}
                                     </Flex>
                                 )}
                             </Flex>
                             {it.summary && (
-                                <Text fontSize="12px" color="var(--ink-secondary)" lineHeight="relaxed" mt={1}>
+                                <Text fontSize="var(--text-label)" color="var(--ink-secondary)" lineHeight="relaxed" mt={1}>
                                     {it.summary}
                                 </Text>
                             )}
@@ -718,7 +709,7 @@ function ObservationCard({ o }: { o: RawObservation }) {
             ) : (
                 (ok || !ok) && (
                     <Box px={3} py={2}>
-                        <Text fontSize="12px" color="var(--ink-tertiary)" lineHeight="relaxed">
+                        <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" lineHeight="relaxed">
                             {ok
                                 ? "Returned a payload that could not be parsed into readable fields."
                                 : o.status === "ERR"
@@ -739,12 +730,12 @@ function NoDataNote({ message }: { message: string }) {
     return (
         <Box py={2}>
             <Flex gap={1.5} align="center">
-                <MdOutlineWarningAmber size={13} aria-hidden style={{ color: "var(--signal-caution)", flexShrink: 0 }} />
-                <Text fontSize="13px" fontWeight={600} color="var(--signal-caution)">
+                <MdOutlineWarningAmber size={13} aria-hidden style={{ color: "var(--signal-caution-text)", flexShrink: 0 }} />
+                <Text fontSize="var(--text-body-sm)" fontWeight={600} color="var(--signal-caution-text)">
                     No real data reached this skill
                 </Text>
             </Flex>
-            <Text fontSize="12.5px" color="var(--ink-tertiary)" mt={1} lineHeight="relaxed" maxW="75ch">
+            <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" mt={1} lineHeight="relaxed" maxW="75ch">
                 {message}
             </Text>
         </Box>
@@ -756,7 +747,7 @@ function renderBlock(b: Block, datasets?: any[]) {
     if (b.kind === "text") {
         return (
             <Box py={1}>
-                <Text fontSize="13.5px" color="var(--ink-secondary)" lineHeight="relaxed" whiteSpace="pre-wrap">
+                <Text fontSize="var(--text-body-sm)" color="var(--ink-secondary)" lineHeight="relaxed" whiteSpace="pre-wrap">
                     {b.body}
                 </Text>
             </Box>
@@ -764,16 +755,16 @@ function renderBlock(b: Block, datasets?: any[]) {
     }
     if (b.kind === "table") {
         const ds = datasets?.find((d) => d.id === b.dataset_id)
-        const cols = b.columns || ds?.columns?.map((c: any) => c.name) || []
+        const cols: string[] = b.columns || ds?.columns?.map((c: any) => c.name) || []
         const rows = ((ds?.data || []) as any[]).slice(-(b.last_n || 30))
         return (
             <Box py={2} overflowX="auto">
-                <Text fontSize="12px" fontWeight={600} color="var(--ink-primary)" mb={1}>{b.title}</Text>
+                <Text fontSize="var(--text-label)" fontWeight={600} color="var(--ink-primary)" mb={1}>{b.title}</Text>
                 <Box as="table" style={{ borderCollapse: "collapse", width: "100%" }}>
                     <Box as="thead">
                         <Box as="tr">
                             {cols.map((col, i) => (
-                                <Box as="th" key={i} style={{ textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--hairline)", fontSize: "11px", color: "var(--ink-tertiary)" }}>
+                                <Box as="th" key={i} style={{ textAlign: "left", padding: "4px 6px", borderBottom: "1px solid var(--hairline)", fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }}>
                                     {col}
                                 </Box>
                             ))}
@@ -783,7 +774,7 @@ function renderBlock(b: Block, datasets?: any[]) {
                         {rows.map((r, i) => (
                             <Box as="tr" key={i}>
                                 {cols.map((col, j) => (
-                                    <Box as="td" key={j} style={{ padding: "4px 6px", fontSize: "12px", color: "var(--ink-secondary)", borderBottom: "1px solid var(--hairline)" }}>
+                                    <Box as="td" key={j} style={{ padding: "4px 6px", fontSize: "var(--text-label)", color: "var(--ink-secondary)", borderBottom: "1px solid var(--hairline)" }}>
                                         {String(r?.[col] ?? "")}
                                     </Box>
                                 ))}
@@ -800,9 +791,9 @@ function renderBlock(b: Block, datasets?: any[]) {
         const cols = [b.x, ...(b.y || [])]
         return (
             <Box py={2}>
-                <Text fontSize="12px" fontWeight={600} color="var(--ink-primary)" mb={1}>{b.title}</Text>
+                <Text fontSize="var(--text-label)" fontWeight={600} color="var(--ink-primary)" mb={1}>{b.title}</Text>
                 <Box bg="var(--surface-recessed)" p={2} borderRadius="4px">
-                    <Text fontSize="11px" color="var(--ink-tertiary)">
+                    <Text fontSize="var(--text-caption)" color="var(--ink-tertiary)">
                         [{b.type}] chart using {cols.join(", ")} ({dataRows.length} rows)
                     </Text>
                 </Box>
@@ -813,15 +804,11 @@ function renderBlock(b: Block, datasets?: any[]) {
 }
 
 export default function SkillResultCard({ output, analysisId }: { output: SkillOutput; analysisId?: string }) {
-    const scored = typeof output.score_0_100 === "number";
     const hasAnalysis = !!output.analysis?.trim();
-    const summaryOnly = output.scored_by === "summary" || hasAnalysis || (output.findings || []).some((f) => f.title === "Skill summary");
     const hasError = !!output.error;
     const hasVerdicts = (output.verdicts || []).length > 0;
     const hasFindings = (output.findings || []).length > 0;
     const hasBlocks = (output.blocks || []).length > 0;
-    const met = (output.verdicts || []).filter((v) => v.verdict === "PASS").length;
-    const total = output.total_checklist ?? (output.verdicts || []).length;
     const showAnchors = hasVerdicts || hasBlocks;
     const showFindings = hasFindings && !hasBlocks;
     const observations = output.raw_observations || [];
@@ -837,7 +824,7 @@ export default function SkillResultCard({ output, analysisId }: { output: SkillO
 
                 {output.rawText && (
                     <Box mb={4} p={3} bg="var(--surface-recessed)" borderRadius="4px">
-                        <Text fontSize="12px" fontFamily="var(--font-mono)" color="var(--ink-secondary)" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
+                        <Text fontSize="var(--text-label)" fontFamily="var(--font-mono)" color="var(--ink-secondary)" style={{ whiteSpace: "pre-wrap", wordBreak: "break-word" }}>
                             {output.rawText}
                         </Text>
                     </Box>
@@ -860,13 +847,13 @@ export default function SkillResultCard({ output, analysisId }: { output: SkillO
                         {output.verdicts.map((v, i) => (
                             <Box key={i} py={2}>
                                 <Flex justify="space-between" gap={3} align="baseline">
-                                    <Text fontSize="13.5px" fontWeight={500} color="var(--ink-primary)" noOfLines={2}>
+                                    <Text fontSize="var(--text-body-sm)" fontWeight={500} color="var(--ink-primary)" noOfLines={2}>
                                         {v.anchor || v.checklist_id}
                                     </Text>
                                     <VerdictPill verdict={v.verdict} flexShrink={0} />
                                 </Flex>
                                 {(v.evidence || v.rationale) && (
-                                    <Text fontSize="12.5px" color="var(--ink-tertiary)" mt={1} lineHeight="1.55" maxW="75ch">
+                                    <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" mt={1} lineHeight="1.55" maxW="75ch">
                                         {v.evidence || v.rationale}
                                     </Text>
                                 )}
@@ -879,7 +866,7 @@ export default function SkillResultCard({ output, analysisId }: { output: SkillO
                 {showFindings && (
                     <Box>
                         <Text
-                            fontSize="11px"
+                            fontSize="var(--text-caption)"
                             fontWeight={500}
                             letterSpacing="0.05em"
                             textTransform="uppercase"
@@ -889,7 +876,7 @@ export default function SkillResultCard({ output, analysisId }: { output: SkillO
                             Findings
                         </Text>
                         <Flex direction="column" gap={2.5}>
-                            {output.findings.map((f, i) => (
+                            {(output.findings || []).map((f, i) => (
                                 <Box key={i}>
                                     <SkillSummaryMarkdown>{f.detail}</SkillSummaryMarkdown>
                                     <SourceLine citations={f.citations} />
