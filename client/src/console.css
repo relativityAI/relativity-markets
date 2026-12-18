@@ -124,6 +124,7 @@
   --chart-3: oklch(0.398 0.07 227.392);
   --chart-4: oklch(0.828 0.189 84.429);
   --chart-5: oklch(0.769 0.188 70.08);
+  --chart-6: oklch(0.55 0.18 300);
   --radius: 0.625rem;
   --sidebar: #F4F4F2;
   --sidebar-foreground: #191918;
@@ -159,6 +160,7 @@ html.dark {
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
+  --chart-6: oklch(0.72 0.13 210);
   --sidebar: #161616;
   --sidebar-foreground: #EDEDEB;
   --sidebar-primary: #22D3EE;
@@ -182,24 +184,15 @@ html.dark .console-shell {
   color-scheme: dark;
 }
 
-/* The client's brief bans borders on surfaces. Cards, sheets, and inputs
-   keep shadcn's structure but separate with shadow, not outline. */
-.console-shell {
-  --console-shadow-card: 0 1px 2px rgba(16, 18, 22, 0.05), 0 12px 32px -12px rgba(16, 18, 22, 0.16);
-  --console-shadow-pop: 0 12px 32px rgba(9, 9, 11, 0.14), 0 4px 12px rgba(9, 9, 11, 0.08);
-}
-
+/* Surfaces are flat: the console's cards, accordion rows and sheets take
+   the app's top rule instead of a drop shadow. The old brief here asked
+   for shadow-not-border; the current direction is the opposite — a
+   hairline along the top edge, no elevation. */
 .console-shell [data-slot="card"],
 .console-shell [data-slot="accordion-item"],
 .console-shell [data-slot="sheet-content"] {
   border: none;
-  box-shadow: var(--console-shadow-card);
-}
-
-html.dark .console-shell {
-  /* Near-black canvas: same elevation trick as the app cards — a 1px top
-     highlight over a deep under-shadow, since plain black drops vanish. */
-  --console-shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+  border-top: var(--hairline-w) solid var(--hairline);
 }
 
 /* Client brief: input boxes carry a hairline, not a full 1px border. */

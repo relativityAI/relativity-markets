@@ -12,7 +12,7 @@ const hairline = "var(--hairline)";
 const positive = "var(--signal-positive)";
 const canvas = "var(--surface-canvas)";
 
-export function MenuDropdown({ value, placeholder, search, logo, chips, disabled, children }: {
+export function MenuDropdown({ value, placeholder, search, logo, chips, tall, disabled, children }: {
     value: string | null;
     placeholder: string;
     /** In-place search: the trigger itself is the text input — no header block in the panel. */
@@ -23,6 +23,9 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, disabled
      *  they stay visible while the panel is open over them. Passing chips
      *  grows the trigger; passing none keeps the fixed one-line pill. */
     chips?: ReactNode;
+    /** Grow the trigger to a tall pill — room for a big leading logo (the
+     *  agent picker wears the card's mark at 40px instead of the 16px chip). */
+    tall?: boolean;
     disabled?: boolean;
     children: (close: () => void) => ReactNode;
 }) {
@@ -147,7 +150,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, disabled
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
                 whileTap={{ scale: 0.997 }}
-                className={`flex gap-x-1.5 gap-y-2 ${chips ? "min-h-8 flex-wrap rounded-[16px] py-1" : "h-8 rounded-full"} items-center bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
+                className={`flex gap-x-1.5 gap-y-2 ${chips ? "min-h-8 flex-wrap rounded-[16px] py-1" : tall ? "min-h-14 rounded-[28px] py-2" : "h-8 rounded-full"} items-center bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
                 style={{
                     outline: "none",
                 }}

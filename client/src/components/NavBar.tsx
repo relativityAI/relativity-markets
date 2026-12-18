@@ -8,6 +8,7 @@ import { EarthIcon } from "@/components/icons/earth";
 import { useIconHover } from "@/components/icons/useIconHover";
 import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
+import ComingSoonBadge from "@/components/ComingSoonBadge";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
 import { FlagLogo } from "@/lib/sourceLogos";
 import { useMarketRegion, type MarketRegion } from "@/lib/marketRegion";
@@ -253,7 +254,7 @@ export default function NavBar() {
           own background, nothing inside overflows them. */}
       {/* auto | 1fr | auto: the links keep their full width, the search
           absorbs whatever remains (centred in it) — labels never clip. */}
-      <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)]">
+      <div className="rounded-[10px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]">
         {/* One line at every width, never two. Below lg the five links
             don't fit beside the brand and the controls (~800px), and below
             sm the global touch rule (index.css) gives every button 44px, so
@@ -297,7 +298,7 @@ export default function NavBar() {
               <DropdownMenuContent
                 align="start"
                 sideOffset={8}
-                className="min-w-[216px] rounded-[10px] bg-[var(--surface-floating)] p-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.18)] [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-[14px] [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
+                className="min-w-[216px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-[14px] [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
               >
                 {NAV_LINKS.map((item) => (
                   <DropdownMenuItem key={item.to} asChild>
@@ -385,7 +386,14 @@ export default function NavBar() {
                 >
                   {({ isActive }) => (
                     <>
-                      {item.label}
+                      {/* One link wears the mark: Opportunities is the only
+                          section that hasn't launched, so its badge rides
+                          inline with the label — same line, same baseline
+                          row as every other link. */}
+                      <span className="flex items-center gap-1.5">
+                        {item.label}
+                        {item.to === "/opportunities" && <ComingSoonBadge />}
+                      </span>
                       {isActive && (
                         <span
                           aria-hidden="true"
@@ -414,7 +422,7 @@ export default function NavBar() {
             <div
               className={
                 mobileSearch
-                  ? "fixed inset-x-3 top-3 z-50 mx-auto w-auto max-w-[560px] rounded-[12px] bg-[var(--surface-floating)] p-1.5 shadow-[0_12px_36px_rgba(0,0,0,0.18)]"
+                  ? "fixed inset-x-3 top-3 z-50 mx-auto w-auto max-w-[560px] rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5"
                   : "hidden w-full max-w-[384px] lg:block"
               }
             >
@@ -476,7 +484,7 @@ export default function NavBar() {
               <PopoverContent
                 align="end"
                 sideOffset={8}
-                className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4 shadow-[0_12px_32px_rgba(0,0,0,0.18)]"
+                className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4"
               >
                 <p className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">Data sources</p>
                 <p className="mt-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">

@@ -1,7 +1,7 @@
 import axios from "axios";
-import type { PortfolioData } from "@/lib/portfolio/types";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
 import type { ReportDocument } from "@/lib/reportContract";
+import type { PortfolioData } from "@/lib/portfolio/types";
 
 export const API_BASE = import.meta.env.VITE_RELATIVITY_API || "/api";
 
@@ -473,10 +473,25 @@ export const PluginService = {
     },
 };
 
-/** Agent types + one-line descriptions for the card picker (GET /agent-types). */
+/** One field the New Run form renders for an agent type (GET /agent-types).
+ *  `entity` is the company/sector picker — its value rides the run's symbol;
+ *  every other kind is a plain value in the run's `inputs`. */
+export interface AgentInputSpec {
+    key: string;
+    kind: "entity" | "text" | "select" | "portfolio";
+    label: string;
+    hint?: string;
+    placeholder?: string;
+    options?: string[];
+    required?: boolean;
+}
+
+/** Agent types + one-line descriptions + their inputs for the card picker
+ *  (GET /agent-types). */
 export interface AgentTypeMeta {
     id: string;
     description: string;
+    inputs?: AgentInputSpec[];
 }
 /** Client-side mirror of the server's type ids — the picker's options exist
  *  even before /agent-types answers. */
@@ -754,6 +769,9 @@ export const AnalysisService = {
         max_steps?: number;
         /** Named system prompt (agent.yaml prompts.<name>); omitted = default. */
         system_prompt?: string;
+        /** The agent type's own inputs, keyed by the spec's `key` — the
+         *  server validates them against that same spec. */
+        inputs?: Record<string, string>;
     }) {
         const response = await axios.post(`${API_BASE}/analysis`, config);
         return response.data as {

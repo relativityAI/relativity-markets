@@ -152,6 +152,9 @@ export function resolvedTheme(dark: boolean) {
             read("--chart-3", "#5B7FDE"),
             read("--chart-4", "#A64D4D"),
             read("--chart-5", "#3A7258"),
+            // Sixth series color: six stocks plot at once, and a wrapped
+            // repeat would read as two stocks sharing one line.
+            read("--chart-6", dark ? "#4FB6CC" : "#8B5FBF"),
         ],
         fonts: {
             mono: "'JetBrains Mono', 'SF Mono', 'Menlo', monospace",

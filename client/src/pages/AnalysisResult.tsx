@@ -16,6 +16,7 @@ import axios from "axios";
 import { formatSeconds } from "@/utils";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentIcon from "@/components/shared/AgentIcon";
+import VerdictStars from "@/components/VerdictStars";
 import AgentActivity, { planFromTrace } from "../components/shared/AgentActivity";
 import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
 import { MdInfo } from "react-icons/md";
@@ -808,6 +809,9 @@ export default function AnalysisResult() {
                         <Text fontSize="12px" color="var(--ink-tertiary)" mb={3} letterSpacing="0.03em">
                             {verdictDate ? `Verdict as of ${verdictDate}` : "Verdict"}
                         </Text>
+                        {/* The rating under the date, over the word: five
+                            stars, the verdict's own band filling them. */}
+                        <VerdictStars label={verdict.label} size={26} className="mb-2" />
                         <Text
                             fontSize={{ base: "52px", md: "88px" }}
                             fontWeight={400}
@@ -954,7 +958,7 @@ export default function AnalysisResult() {
                                         title={`Analyzing ${analysis.share_name || analysis.symbol || "…"}`}
                                         streamUrl={`/analysis/${id}/stream`}
                                         steps={[]}
-                                        agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
+                                        agent={analysis.agent_name || analysis.plugin_ids?.[0] || undefined}
                                         agentHref={runSkillLink}
                                         skillIds={runSkillIdList}
                                         startedAt={analysis.created_at ? +new Date(analysis.created_at) : undefined}
@@ -967,7 +971,7 @@ export default function AnalysisResult() {
                                         subtitle="full tool and thought trace"
                                         events={analysis.trace || []}
                                         steps={[]}
-                                        agent={analysis.plugin_ids?.[0] || analysis.agent_name || undefined}
+                                        agent={analysis.agent_name || analysis.plugin_ids?.[0] || undefined}
                                         agentHref={runSkillLink}
                                         skillIds={runSkillIdList}
                                         active={false}
@@ -1493,7 +1497,11 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                                     {grading ? (
                                                         <Spinner size="lg" color="var(--ink-tertiary)" aria-label="Waiting for the verdict" />
                                                     ) : (
-                                                        verdictWord
+                                                        <>
+                                                            {verdictWord}
+                                                            {/* The word is the headline; its five stars sit beside it. */}
+                                                            <VerdictStars label={verdictWord} size={40} className="ml-5" />
+                                                        </>
                                                     )}
                                                 </Text>
                                             </Flex>

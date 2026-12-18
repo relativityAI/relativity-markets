@@ -90,7 +90,7 @@ function LevelToggle({
                         className={cn(
                             "h-7 shrink-0 cursor-pointer rounded-full px-3 font-app-body text-[12.5px] transition-colors",
                             on
-                                ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
+                                ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[inset_0_0_0_1px_var(--hairline)]"
                                 : "font-normal text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                         )}
                     >

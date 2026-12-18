@@ -13,9 +13,10 @@
   --hairline: #DEDEDC;
   --grid-line: #CFCFCC;
 
-  /* Elevation — cards separate from the canvas by shadow, not border.
-     Light: a soft ambient drop, tight contact layer + wide diffuse layer. */
-  --shadow-card: 0 1px 2px rgba(16, 18, 22, 0.05), 0 12px 32px -12px rgba(16, 18, 22, 0.16);
+  /* Elevation — none. Cards separate from the canvas by their own fill
+     plus a 1px top rule (see .card-shadow); the token stays so the few
+     callers of var(--shadow-card) resolve to nothing instead of erroring. */
+  --shadow-card: none;
 
   /* Structure. Referenced by the compat/ui primitives; without these every
      border-radius and border-width in those components silently resolves to 0. */
@@ -106,9 +107,9 @@ html.dark {
   --hairline: #2C2C2C;
   --grid-line: #383838;
 
-  /* Shadows barely read on a near-black canvas, so dark elevation is a 1px
-     top highlight (light catching the card's edge) over a deep under-shadow. */
-  --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 16px 40px -12px rgba(0, 0, 0, 0.7);
+  /* Elevation — none here either: the top rule reads on near-black, a
+     deep under-shadow does not. */
+  --shadow-card: none;
 
   --ink-primary: #EDEDEB;
   --ink-secondary: #A6A6A1;
@@ -145,18 +146,17 @@ html.dark img[data-mono-dark] {
   filter: invert(1);
 }
 
-/* Card elevation — every floating surface (home cards, navbar) carries the
-   themed --shadow-card token. One class, so the elevation language stays
-   identical everywhere it's used. */
+/* Card elevation — a top rule, not a drop. Every surface that asks for
+   the card treatment wears the same hairline along its top edge, the
+   homepage's language applied across the app; nothing casts a shadow. */
 .card-shadow {
-  box-shadow: var(--shadow-card);
+  border-top: var(--hairline-w) solid var(--hairline);
 }
 
 /* ── Home run-action pills ──────────────────────────────────────────────────
    The three CTA pills wear the scheduled-agents time badge's treatment at
-   button size: a translucent wash of their own hue, the hue as ink, the
-   card's elevation (card-shadow): the badge has no border of its own, just
-   that 1px top highlight over a deep under-shadow. The tint
+   button size: a translucent wash of their own hue, the hue as ink, and
+   no shadow — flat like the homepage cards now are. The tint
    and its hover step live here rather than in a hover:bg utility — the
    global no-hover-fill rule below strips every one of those, and its
    arbitrary-property twin (class*="hover:bg" matches hover:[background-…])
@@ -166,8 +166,8 @@ html.dark img[data-mono-dark] {
   --cta-ink: var(--accent-primary);
   background-color: color-mix(in srgb, var(--cta-hue) 14%, transparent);
   color: var(--cta-ink);
-  /* Same elevation as the homepage cards. */
-  box-shadow: var(--shadow-card);
+  /* Flat: the homepage cards carry no elevation either, so the pills don't. */
+  box-shadow: none;
 }
 .cta-pill:hover {
   background-color: color-mix(in srgb, var(--cta-hue) 26%, transparent);
@@ -719,22 +719,20 @@ html.dark .sectoral-title {
 }
 
 /* Agents library card — press-and-lift. The card answers on pointer-down
-   (a short scale, not a wait for release), lifts a hair on hover and
-   carries the themed elevation with it, so depth reads the same in both
-   themes. Named class for the same reason as .ws-row above: the global
-   no-hover-fill and forced-transition rules would otherwise strip it.
-   Transform stays compositor-only, so the lift costs no layout. */
+   (a short scale, not a wait for release) and lifts a hair on hover; no
+   shadow rides along, the elevation is the movement. Named class for the
+   same reason as .ws-row above: the global no-hover-fill and
+   forced-transition rules would otherwise strip it. Transform stays
+   compositor-only, so the lift costs no layout. */
 .agent-card {
   transition:
     transform 160ms cubic-bezier(0.22, 1, 0.36, 1),
-    box-shadow 160ms ease,
     background-color 160ms ease,
     border-color 160ms ease;
 }
 .agent-card:hover,
 .agent-card:focus-within {
   transform: translateY(-2px);
-  box-shadow: var(--shadow-card);
 }
 /* Feedback on the press itself — faster than the hover lift, so the two
    never read as the same event. */
@@ -802,7 +800,6 @@ html.dark .sectoral-title {
   background: var(--surface-floating);
   border: var(--hairline-w) solid var(--hairline);
   border-radius: var(--radius-box);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.14);
   animation: pop-down-in 120ms ease-out;
 }
 /* Shared dropdown enter: fade + fall into place. The exit is a state flip in
@@ -880,4 +877,164 @@ html.dark .sectoral-title {
   background-color: currentColor;
   -webkit-mask: url("./assets/rotated-right-arrow.svg") no-repeat center / contain;
   mask: url("./assets/rotated-right-arrow.svg") no-repeat center / contain;
+}
+
+/* ── Toasts ─────────────────────────────────────────────────────────────────
+   Every toaster.create() notice — the run-completed popup above all — is a
+   homepage card wearing a status: --surface-floating fill, the hairline edge,
+   an 8px radius, no shadow (nothing in this system casts one), Inter at card
+   sizes, and the tinted-chip recipe on the type icon. Sonner's own look
+   (richColors candy backgrounds, a solid black action, a circular corner
+   close) is gone — richColors was dropped from <Toaster />.
+
+   Sonner injects its stylesheet at runtime, so it lands *after* this file and
+   wins every specificity tie; every selector below therefore carries the
+   `html [data-sonner-toaster]` prefix, which lifts it one attribute+type
+   above sonner's matching rule (its darkest, the dark-theme close button, is
+   four attributes deep). The positioning vars (--toast-close-button-*,
+   --toast-icon-margin-*) are declared on the toast element itself, which
+   beats the values sonner inherits down from the list. */
+
+html [data-sonner-toaster],
+html [data-sonner-toaster][data-sonner-theme] {
+  --normal-bg: var(--surface-floating);
+  --normal-border: var(--hairline);
+  --normal-text: var(--ink-primary);
+}
+html [data-sonner-toaster] {
+  font-family: var(--font-body);
+}
+
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] {
+  /* Right gutter: the close × sits at top-right, clear of the action pill
+     (which ends 8px to its left) and of the title line. */
+  --toast-icon-margin-start: 0;
+  --toast-icon-margin-end: 8px;
+  --toast-svg-margin-start: 0;
+  --toast-svg-margin-end: 0;
+  /* `auto`, not `unset`: custom properties are inherited, so `unset` would
+     resolve to `inherit` and re-read sonner's `0` from the list — the close
+     button would stay pinned to the left edge. */
+  --toast-close-button-start: auto;
+  --toast-close-button-end: 8px;
+  --toast-close-button-transform: none;
+
+  padding: 12px 34px 12px 14px;
+  gap: 8px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  background: var(--surface-floating);
+  border: var(--hairline-w) solid var(--hairline);
+  border-radius: 8px;
+  color: var(--ink-primary);
+  box-shadow: none;
+}
+
+/* The global :focus-visible outline is this app's ring; sonner's grey
+   box-shadow would double it. */
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true']:focus-visible {
+  box-shadow: none;
+}
+
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-title] {
+  font-family: var(--font-body);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--ink-primary);
+}
+
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-description] {
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--ink-tertiary);
+}
+
+/* The action ("Open" on a finished run) wears the home CTA pill's treatment:
+   a 14% wash of the accent, the accent as ink, one hover step up. */
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button] {
+  height: 26px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 6px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+  color: var(--accent-primary);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]:hover {
+  background: color-mix(in srgb, var(--accent-primary) 26%, transparent);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-button]:focus-visible {
+  box-shadow: none;
+}
+
+/* Close: a quiet × in the gutter, no plated circle poking out of the corner. */
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button] {
+  top: 6px;
+  width: 18px;
+  height: 18px;
+  background: transparent;
+  border: none;
+  border-radius: 6px;
+  color: var(--ink-tertiary);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
+  background: var(--surface-recessed);
+  color: var(--ink-primary);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:focus-visible {
+  box-shadow: none;
+}
+
+/* Type icon — the card's tinted-chip recipe: a 14% wash of the signal behind
+   the text-safe twin of its ink, so the glyph stays AA on its own plate. */
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-icon] {
+  width: 20px;
+  height: 20px;
+  flex: none;
+  border-radius: 6px;
+  align-items: center;
+  justify-content: center;
+}
+html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-icon] svg {
+  width: 13px;
+  height: 13px;
+  margin: 0;
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='success'] [data-icon] {
+  background: color-mix(in srgb, var(--signal-positive) 14%, transparent);
+  color: var(--signal-positive-text);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='error'] [data-icon] {
+  background: color-mix(in srgb, var(--signal-negative) 14%, transparent);
+  color: var(--signal-negative-text);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='warning'] [data-icon] {
+  background: color-mix(in srgb, var(--signal-caution) 14%, transparent);
+  color: var(--signal-caution-text);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='info'] [data-icon],
+html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] [data-icon] {
+  background: color-mix(in srgb, var(--accent-primary) 14%, transparent);
+  color: var(--accent-primary);
+}
+
+/* The card's signature — its top rule — in the same hue, so a glance at the
+   edge tells success from failure before any glyph is read. */
+html [data-sonner-toaster] [data-sonner-toast][data-type='success'] {
+  border-top-color: var(--signal-positive);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='error'] {
+  border-top-color: var(--signal-negative);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='warning'] {
+  border-top-color: var(--signal-caution);
+}
+html [data-sonner-toaster] [data-sonner-toast][data-type='info'],
+html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
+  border-top-color: var(--accent-primary);
 }

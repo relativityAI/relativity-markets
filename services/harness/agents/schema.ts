@@ -14,16 +14,101 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
 
-/** The agent types and their one-line descriptions — the single source of
- *  truth for the picker, the API list and card validation. */
+/** One field a run of this type asks the user for. The New Run form renders
+ *  exactly the picked card's type's specs — nothing else.
+ *
+ *  `entity` is the existing company/sector picker: its value rides the run's
+ *  `symbol`, never `inputs`. Every other kind is a plain value collected into
+ *  the run's `inputs` and appended to its prompt. */
+export interface AgentInputSpec {
+  key: string;
+  kind: "entity" | "text" | "select" | "portfolio";
+  label: string;
+  /** Quiet words under/behind the label. */
+  hint?: string;
+  placeholder?: string;
+  /** select only — the allowed values. */
+  options?: string[];
+  /** Absent = optional. */
+  required?: boolean;
+}
+
+/** The agent types, their one-line descriptions and the inputs each needs —
+ *  the single source of truth for the picker, the API list, card validation
+ *  and the New Run form's fields. */
 export const AGENT_TYPES = [
-  { id: "screener", description: "Screen / filter stocks" },
-  { id: "equity-analyst", description: "Analyses publicly traded companies" },
-  { id: "macro-analyst", description: "Studies economies, interest rates and global markets" },
-  { id: "sector-analyst", description: "Specialises in a particular industry" },
-  { id: "portfolio-manager", description: "Portfolio constructions, allocation, rebalancing" },
-  { id: "investor-clone", description: "Modelled after famous investors" },
-] as const;
+  {
+    id: "screener",
+    description: "Screen / filter stocks",
+    inputs: [
+      { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"], required: true },
+      {
+        key: "criteria",
+        kind: "text",
+        label: "Screen criteria",
+        placeholder: "e.g. market cap > $1B, ROE > 15%",
+        required: true,
+      },
+    ],
+  },
+  {
+    id: "equity-analyst",
+    description: "Analyses publicly traded companies",
+    inputs: [
+      { key: "entity", kind: "entity", label: "Company", required: true },
+      { key: "focus", kind: "text", label: "Focus", placeholder: "e.g. margins, guidance" },
+    ],
+  },
+  {
+    id: "macro-analyst",
+    description: "Studies economies, interest rates and global markets",
+    inputs: [
+      {
+        key: "region",
+        kind: "text",
+        label: "Country / region",
+        placeholder: "e.g. India, United States, Eurozone",
+        required: true,
+      },
+      { key: "topic", kind: "text", label: "Topic", placeholder: "e.g. rate path, inflation, FX" },
+    ],
+  },
+  {
+    id: "sector-analyst",
+    description: "Specialises in a particular industry",
+    inputs: [
+      {
+        key: "entity",
+        kind: "entity",
+        label: "Sector / industry",
+        hint: "pick a sector or industry",
+        required: true,
+      },
+      { key: "focus", kind: "text", label: "Focus", placeholder: "e.g. capex cycle, margins" },
+    ],
+  },
+  {
+    id: "portfolio-manager",
+    description: "Portfolio constructions, allocation, rebalancing",
+    inputs: [
+      { key: "portfolio", kind: "portfolio", label: "Portfolio", required: true },
+      {
+        key: "objective",
+        kind: "text",
+        label: "Objective",
+        placeholder: "e.g. income, low volatility, rebalancing bands",
+      },
+    ],
+  },
+  {
+    id: "investor-clone",
+    description: "Modelled after famous investors",
+    inputs: [
+      { key: "investor", kind: "text", label: "Investor", placeholder: "e.g. Warren Buffett", required: true },
+      { key: "entity", kind: "entity", label: "Company", hint: "optional — the company to apply the lens to" },
+    ],
+  },
+] as const satisfies readonly { id: string; description: string; inputs: readonly AgentInputSpec[] }[];
 export type AgentType = (typeof AGENT_TYPES)[number]["id"];
 const AGENT_TYPE_IDS = AGENT_TYPES.map((t) => t.id) as [AgentType, ...AgentType[]];
 
@@ -75,11 +160,62 @@ export const AgentCardSchema = z.object({
 
 export type AgentCard = z.infer<typeof AgentCardSchema>;
 
-/** The static type list — also serves the /agent-types route. */
-export function getAgentTypes(): { id: AgentType; description: string }[] {
+/** The static type list — also serves the /agent-types route (each entry
+ *  carries its `inputs`, which is what the New Run form renders). */
+export function getAgentTypes(): Array<{ id: AgentType; description: string; inputs: readonly AgentInputSpec[] }> {
   return [...AGENT_TYPES];
 }
 
 export function isValidAgentType(type: unknown): boolean {
   return typeof type === "string" && (AGENT_TYPE_IDS as readonly string[]).includes(type);
+}
+
+/** The input specs for a type; an unknown type has none. */
+export function getAgentInputs(type: unknown): readonly AgentInputSpec[] {
+  return (AGENT_TYPES as readonly { id: string; inputs: readonly AgentInputSpec[] }[]).find((t) => t.id === type)
+    ?.inputs ?? [];
+}
+
+/** Carried on the error so the API can answer 400 instead of 503. */
+export const RUN_INPUT_ERROR = "INVALID_RUN_INPUTS";
+
+function inputError(message: string): Error {
+  return Object.assign(new Error(message), { code: RUN_INPUT_ERROR });
+}
+
+/** The run inputs a request carried, filtered to the type's own spec:
+ *  unknown keys dropped, `entity` skipped (it rides `symbol`), a missing
+ *  required value rejected at the trust boundary. Returns null when the type
+ *  declares no inputs at all. */
+export function validateRunInputs(type: unknown, raw: unknown): Record<string, string> | null {
+  const specs = getAgentInputs(type);
+  if (!specs.length) return null;
+  const src = (raw && typeof raw === "object" && !Array.isArray(raw) ? raw : {}) as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  for (const s of specs) {
+    if (s.kind === "entity") continue;
+    const v = String(src[s.key] ?? "").trim().slice(0, 4000);
+    if (!v) {
+      if (s.required) throw inputError(`${s.label} is required.`);
+      continue;
+    }
+    if (s.kind === "select" && s.options?.length && !s.options.includes(v)) {
+      throw inputError(`${s.label} must be one of: ${s.options.join(", ")}.`);
+    }
+    out[s.key] = v;
+  }
+  return out;
+}
+
+/** The inputs as a prompt block, so the agent is told what it was handed.
+ *  Empty string when there are none — the prompt then reads as it always did. */
+export function formatRunInputs(
+  type: unknown,
+  inputs: Record<string, string> | null | undefined,
+): string {
+  if (!inputs) return "";
+  const lines = getAgentInputs(type)
+    .filter((s) => s.kind !== "entity" && inputs[s.key])
+    .map((s) => `- ${s.label}: ${inputs[s.key]}`);
+  return lines.length ? `\n\nRun inputs:\n${lines.join("\n")}` : "";
 }

@@ -155,6 +155,7 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   plugin_ids            TEXT,
   mcp_enabled           TEXT,
   system_prompt         TEXT,
+  inputs                TEXT,
   report                TEXT,
   trace                 TEXT DEFAULT '[]',
   workspace             TEXT,
@@ -282,7 +283,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -466,6 +467,13 @@ CREATE TABLE IF NOT EXISTS batch_runs (
 CREATE INDEX IF NOT EXISTS batch_runs_watchlist_idx ON batch_runs (watchlist_id, created_at DESC);
 ALTER TABLE analysis_runs ADD COLUMN batch_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_batch ON analysis_runs(batch_id);`,
+  },
+  // v12: the run's per-type inputs — the New Run form's fields for the agent
+  // type it rode (rendered from AGENT_TYPES' specs). Stored so a retry/rerun
+  // keeps them and the prompt can be rebuilt.
+  {
+    version: 12,
+    sql: "ALTER TABLE analysis_runs ADD COLUMN inputs TEXT;",
   },
 ];
 

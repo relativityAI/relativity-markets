@@ -283,7 +283,7 @@ export async function deletePluginRow(id: string): Promise<void> {
 
 // ── Analysis runs ───────────────────────────────────────────────────────────
 
-const RUN_JSON_COLS = ["report", "trace", "workspace", "skill_outputs", "market_snapshot"] as const;
+const RUN_JSON_COLS = ["report", "trace", "workspace", "skill_outputs", "market_snapshot", "inputs"] as const;
 const RUN_JSON_LIST_COLS = ["skill_ids", "plugin_ids", "mcp_enabled"] as const;
 
 export interface RunRow {
@@ -303,6 +303,9 @@ export interface RunRow {
   plugin_ids?: string[] | null;
   mcp_enabled?: string[] | null;
   system_prompt?: string | null;
+  /** The run's per-type inputs (the New Run form's fields) — null for runs
+   *  that predate them or rode a type that declares none. */
+  inputs?: Record<string, string> | null;
   report?: Record<string, unknown> | null;
   trace?: unknown[] | null;
   workspace?: Record<string, string> | null;

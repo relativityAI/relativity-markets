@@ -33,7 +33,7 @@ function fromDateKey(key: string): Date {
 }
 
 const CARD = "rounded-xl border-[0.5px] border-[color:var(--hairline)] bg-white dark:bg-[var(--surface-panel)] p-4";
-const BOXED = "inline-flex size-7 items-center justify-center rounded-lg border-[0.5px] border-[color:var(--hairline)] bg-white shadow-sm transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+const BOXED = "inline-flex size-7 items-center justify-center rounded-lg border-[0.5px] border-[color:var(--hairline)] bg-white transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
 const OK_BTN = "h-9 flex-1 rounded-lg bg-[#2563EB] text-[13px] font-medium text-white shadow-none transition-colors hover:bg-[#1d4fd8] cursor-pointer";
 const CANCEL_BTN = "h-9 flex-1 rounded-lg border-[0.5px] border-[color:var(--hairline)] bg-white text-[13px] font-medium text-[var(--ink-primary)] shadow-none transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer";
 

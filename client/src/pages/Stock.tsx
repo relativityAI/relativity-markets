@@ -1,12 +1,12 @@
 /**
  * Stock — /stock/:symbol — the ticker's page.
  *
- * Two columns: the agent runs for this stock on the left (one card per
+ * Two columns: the agent runs for this stock on the left (one row per
  * agent — its icon, name and verdict, the rail the reference calls Agent's
- * Consensus), the TradingView block on the right (symbol overview over
- * fundamental data). Under both, the Peers card — the group this stock sits
- * in, toggled across taxonomy levels, every constituent one single-ticker
- * tile.
+ * Consensus, in a table or a radar behind one toggle), the TradingView
+ * block on the right (symbol overview over fundamental data). Under both,
+ * the Peers card — the group this stock sits in, toggled across taxonomy
+ * levels, every constituent one single-ticker tile.
  */
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -15,12 +15,16 @@ import { Tooltip } from "radix-ui";
 import { AnalysisService, AgentService, type AgentCardSummary } from "@/db";
 import { toaster } from "@/compat/ui";
 import { useColorMode } from "@/components/ui/color-mode";
-import { verdictInk, badgeIcons } from "@/lib/analysisFormat";
+import { verdictInk } from "@/lib/analysisFormat";
+import VerdictStars from "@/components/VerdictStars";
 import { skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
 import AgentIcon from "@/components/shared/AgentIcon";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 import PeersCard from "@/components/PeersCard";
+// The watchlist's own radar + format switch, reused: same verdict bands,
+// same axes, one control that picks between them.
+import { RadarCell, ViewToggle } from "@/components/WatchlistPanel";
 
 function timeAgo(dateStr?: string): string {
     if (!dateStr) return "";
@@ -62,7 +66,6 @@ function IconTip({ label, trigger }: { label: string; trigger: ReactNode }) {
 /** Hover fill via arbitrary property, not hover:bg-* — index.css has a global
  *  `[class*="hover:bg"] { background: transparent !important }` that kills
  *  every hover:bg utility. */
-const HOVER_FILL = "hover:[background-color:color-mix(in_srgb,var(--ink-primary)_4%,transparent)]";
 const ICON_BTN =
     "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]";
 
@@ -74,6 +77,8 @@ export default function Stock() {
 
     const [runs, setRuns] = useState<{ key: string; rows: any[] } | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
+    /** Table or radar — the two formats the runs below render in. */
+    const [view, setView] = useState<"table" | "radar">("table");
 
     // Agent cards — the row's icon + name ride on these; a run with no card
     // keeps its plugin chip and skill label instead.
@@ -103,12 +108,15 @@ export default function Stock() {
         (r?.agent_id && agentCards.find((a) => a.id === r.agent_id)) ||
         (r?.agent_name && agentCards.find((a) => a.name === r.agent_name)) ||
         undefined;
-    /** What the row calls it: the agent card's name, else the skills, else the
-     *  legacy agent label — one identity per row, whatever the run carries. */
+    /** What the row calls it: the agent card's name, then the run's own
+     *  agent label, else the skills — one identity per row, whatever the
+     *  run carries. The skills are a fallback, never the name. */
     const nameFor = (r: any): string => {
         const ids = runSkillIds(r);
         return cardFor(r)?.name
-            || skillLabel(ids, skillIdx, r.agent_name || r.agent || "Knowledge");
+            || r?.agent_name
+            || r?.agent
+            || skillLabel(ids, skillIdx, "Knowledge");
     };
     const agentRuns = (runs?.key === `${symbol}|${source}` ? runs.rows : [])
         .filter((r) => r.symbol === symbol
@@ -122,6 +130,21 @@ export default function Stock() {
         seenAgents.add(name);
         return true;
     });
+
+    /** The radar's axes: one per visible agent, its verdict the level. */
+    const radarAgents = visibleRuns.map((r) => ({
+        agent: nameFor(r),
+        verdict: r.verdict || r.status || undefined,
+        when: timeAgo(r.created_at),
+        runId: r.id || r.analysis_id,
+        pluginIds: Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : undefined,
+        skills: runSkillIds(r),
+    }));
+    /** Each axis wears its agent's mark, same as the watchlist's radar. */
+    const agentIcons = useMemo(
+        () => Object.fromEntries(agentCards.map((a) => [a.name, a.icon || ""])),
+        [agentCards],
+    );
 
     /** Re-fire this run's own config (plugins + skills) on this symbol. */
     const runAgain = async (r: any, ids: string[], pluginIds: string[], label: string) => {
@@ -235,31 +258,39 @@ export default function Stock() {
                                 </span>
                                 <span className="sr-only">{visibleRuns.length} runs</span>
                             </h2>
-                            <span className="flex shrink-0 items-center gap-0.5">
-                                <IconTip
-                                    label="New run"
-                                    trigger={
-                                        <Link to={newRunTo} aria-label="New run" className={ICON_BTN}>
-                                            <Play size={16} aria-hidden />
-                                        </Link>
-                                    }
-                                />
-                                <IconTip
-                                    label="New scheduled run"
-                                    trigger={
-                                        <Link to={newScheduleTo} aria-label="New scheduled run" className={ICON_BTN}>
-                                            <CalendarClock size={16} aria-hidden />
-                                        </Link>
-                                    }
-                                />
-                                <IconTip
-                                    label="View all runs"
-                                    trigger={
-                                        <Link to={allRunsTo} aria-label="View all runs" className={ICON_BTN}>
-                                            <ArrowUpRight size={16} aria-hidden />
-                                        </Link>
-                                    }
-                                />
+                            <span className="flex shrink-0 items-center gap-1.5">
+                                {/* The format switch — same pill bar the
+                                    watchlist uses, so both lists read
+                                    one control. */}
+                                {visibleRuns.length > 0 && (
+                                    <ViewToggle view={view} onView={setView} label="Agent runs view" />
+                                )}
+                                <span className="flex shrink-0 items-center gap-0.5">
+                                    <IconTip
+                                        label="New run"
+                                        trigger={
+                                            <Link to={newRunTo} aria-label="New run" className={ICON_BTN}>
+                                                <Play size={16} aria-hidden />
+                                            </Link>
+                                        }
+                                    />
+                                    <IconTip
+                                        label="New scheduled run"
+                                        trigger={
+                                            <Link to={newScheduleTo} aria-label="New scheduled run" className={ICON_BTN}>
+                                                <CalendarClock size={16} aria-hidden />
+                                            </Link>
+                                        }
+                                    />
+                                    <IconTip
+                                        label="View all runs"
+                                        trigger={
+                                            <Link to={allRunsTo} aria-label="View all runs" className={ICON_BTN}>
+                                                <ArrowUpRight size={16} aria-hidden />
+                                            </Link>
+                                        }
+                                    />
+                                </span>
                             </span>
                         </div>
 
@@ -268,88 +299,122 @@ export default function Stock() {
                                 <p className="px-1 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
                                     {runs == null ? "" : `No runs for ${symbol} yet.`}
                                 </p>
-                            ) : visibleRuns.map((r) => {
-                                const ids = runSkillIds(r);
-                                const card = cardFor(r);
-                                const agent = nameFor(r);
-                                const verdict = r.verdict || r.status || "Run";
-                                const runId = r.id || r.analysis_id;
-                                const glyphs = badgeIcons(verdict);
-                                // What we can re-fire: the row's own plugins,
-                                // plus the plugins that own its skills.
-                                const pluginIds = [...new Set([
-                                    ...(Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : []),
-                                    ...ids.map((id) => skillIdx.get(id)?.pluginId).filter((x): x is string => !!x),
-                                ])];
-                                const busy = busyId === (runId || agent);
-                                return (
-                                    <Link
-                                        key={runId || agent}
-                                        to={runId ? `/runs/${runId}` : "/runs"}
-                                        data-solid=""
-                                        className={`group flex items-center gap-3 rounded-[8px] px-2 py-2 transition-colors ${HOVER_FILL} focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]`}
-                                    >
-                                        {/* The agent's own mark — the card's
-                                            icon, or the plugin chip when the
-                                            run predates agent cards. */}
-                                        {card ? (
-                                            <AgentIcon name={card.name} icon={card.icon} size={38} className="shrink-0" />
-                                        ) : (
-                                            <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={38} />
-                                        )}
-                                        <span className="min-w-0 flex-1">
-                                            <span className="block truncate font-[family-name:var(--font-body)] text-[15px] leading-snug font-normal text-[var(--ink-primary)]">
-                                                {agent}
-                                            </span>
-                                            <span className="mt-0.5 block truncate font-[family-name:var(--font-body)] text-[12px] font-normal text-[var(--ink-tertiary)]">
-                                                {timeAgo(r.created_at)}
-                                            </span>
-                                        </span>
-                                        {/* Verdict — the row's read, set larger
-                                            and pushed to the right edge. */}
-                                        <span
-                                            role="img"
-                                            aria-label={`Verdict: ${verdict}`}
-                                            className="flex max-w-[40%] shrink-0 items-center gap-1.5 text-[16px] font-medium"
-                                            style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
-                                        >
-                                            {glyphs.map((Glyph, i) => <Glyph key={i} size={16} aria-hidden className="shrink-0" />)}
-                                            <span className="truncate">{verdict}</span>
-                                        </span>
-                                        {/* Nested button: the card is the link
-                                            (cancel its navigation) — same trick
-                                            the skill links use for anchors. */}
-                                        {pluginIds.length > 0 && (
-                                            <IconTip
-                                                label="Run again"
-                                                trigger={
-                                                    <button
-                                                        type="button"
-                                                        aria-label={`Run ${agent} again`}
-                                                        disabled={busy}
-                                                        onClick={(e) => {
-                                                            e.preventDefault();
-                                                            e.stopPropagation();
-                                                            void runAgain(r, ids, pluginIds, agent);
-                                                        }}
-                                                        className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+                            ) : view === "radar" ? (
+                                /* One axis per agent — its verdict sets the
+                                   level, the tint the consensus. */
+                                <div className="px-1">
+                                    <RadarCell agents={radarAgents} agentIcons={agentIcons} />
+                                </div>
+                            ) : (
+                            <table className="w-full table-fixed border-collapse text-left">
+                                <colgroup>
+                                    <col />
+                                    <col className="w-[34%]" />
+                                    <col className="w-[64px]" />
+                                    <col className="w-8" />
+                                </colgroup>
+                                <thead>
+                                    <tr>
+                                        <th scope="col" className="py-1.5 pl-2 pr-1 text-left font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Agent</th>
+                                        <th scope="col" className="py-1.5 px-1 text-left font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Verdict</th>
+                                        <th scope="col" className="py-1.5 px-1 text-right font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Last run</th>
+                                        <th scope="col" className="py-1.5 pr-1"><span className="sr-only">Actions</span></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {visibleRuns.map((r) => {
+                                        const ids = runSkillIds(r);
+                                        const card = cardFor(r);
+                                        const agent = nameFor(r);
+                                        const verdict = r.verdict || r.status || "Run";
+                                        const runId = r.id || r.analysis_id;
+                                        // What we can re-fire: the row's own plugins,
+                                        // plus the plugins that own its skills.
+                                        const pluginIds = [...new Set([
+                                            ...(Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : []),
+                                            ...ids.map((id) => skillIdx.get(id)?.pluginId).filter((x): x is string => !!x),
+                                        ])];
+                                        const busy = busyId === (runId || agent);
+                                        return (
+                                            <tr
+                                                key={runId || agent}
+                                                onClick={() => navigate(runId ? `/runs/${runId}` : "/runs")}
+                                                className="group cursor-pointer border-t border-[var(--hairline)] transition-colors hover:bg-[var(--surface-recessed)]"
+                                            >
+                                                {/* The agent, by its mark and its
+                                                    name — the name is the row's
+                                                    own link into the run. */}
+                                                <th scope="row" className="py-2 pl-2 pr-1 text-left align-middle font-normal">
+                                                    <Link
+                                                        to={runId ? `/runs/${runId}` : "/runs"}
+                                                        data-solid=""
+                                                        onClick={(e) => e.stopPropagation()}
+                                                        className="flex min-w-0 items-center gap-2 rounded-[6px] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                                     >
-                                                        {busy ? (
-                                                            <Loader2 size={16} className="animate-spin" aria-hidden />
+                                                        {card ? (
+                                                            <AgentIcon name={card.name} icon={card.icon} size={26} className="shrink-0" />
                                                         ) : (
-                                                            <RotateCw
-                                                                size={16}
-                                                                aria-hidden
-                                                                className="transition-transform duration-500 ease-out group-hover:rotate-180"
-                                                            />
+                                                            <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={26} />
                                                         )}
-                                                    </button>
-                                                }
-                                            />
-                                        )}
-                                    </Link>
-                                );
-                            })}
+                                                        <span className="min-w-0 truncate font-[family-name:var(--font-body)] text-[13.5px] font-normal text-[var(--ink-primary)]">
+                                                            {agent}
+                                                        </span>
+                                                    </Link>
+                                                </th>
+                                                {/* Verdict — the row's read, in
+                                                    the band's own ink. */}
+                                                <td className="py-2 px-1 align-middle">
+                                                    <span
+                                                        role="img"
+                                                        aria-label={`Verdict: ${verdict}`}
+                                                        className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] font-medium"
+                                                        style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
+                                                    >
+                                                        <span className="min-w-0 truncate">{verdict}</span>
+                                                        <VerdictStars label={verdict} size={14} />
+                                                    </span>
+                                                </td>
+                                                <td className="py-2 px-1 text-right align-middle font-[family-name:var(--font-body)] text-[12px] font-normal whitespace-nowrap tabular-nums text-[var(--ink-tertiary)]">
+                                                    {timeAgo(r.created_at)}
+                                                </td>
+                                                {/* Re-fire this run's config —
+                                                    its own button, never the
+                                                    row's navigation. */}
+                                                <td className="py-2 pr-1 text-right align-middle">
+                                                    {pluginIds.length > 0 && (
+                                                        <IconTip
+                                                            label="Run again"
+                                                            trigger={
+                                                                <button
+                                                                    type="button"
+                                                                    aria-label={`Run ${agent} again`}
+                                                                    disabled={busy}
+                                                                    onClick={(e) => {
+                                                                        e.stopPropagation();
+                                                                        void runAgain(r, ids, pluginIds, agent);
+                                                                    }}
+                                                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
+                                                                >
+                                                                    {busy ? (
+                                                                        <Loader2 size={14} className="animate-spin" aria-hidden />
+                                                                    ) : (
+                                                                        <RotateCw
+                                                                            size={14}
+                                                                            aria-hidden
+                                                                            className="transition-transform duration-500 ease-out group-hover:rotate-180"
+                                                                        />
+                                                                    )}
+                                                                </button>
+                                                            }
+                                                        />
+                                                    )}
+                                                </td>
+                                            </tr>
+                                        );
+                                    })}
+                                </tbody>
+                            </table>
+                            )}
                         </div>
                         </div>
                         </Tooltip.Provider>

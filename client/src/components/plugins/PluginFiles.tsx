@@ -333,7 +333,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                                 className={cn(
                                     "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
                                     preview
-                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
+                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
                                         : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                                 )}
                             >
@@ -347,7 +347,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                                 className={cn(
                                     "cursor-pointer rounded-[8px] px-2 py-1 font-app-body text-[11px] transition-colors",
                                     !preview
-                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
+                                        ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:shadow-none dark:ring-white/[0.07]"
                                         : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                                 )}
                             >

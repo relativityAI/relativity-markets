@@ -534,7 +534,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="card-shadow h-9 w-full rounded-full bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
+                    className="h-9 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-[15px] font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {/* The shortcut hint while the bar rests — navbar only
@@ -543,7 +543,7 @@ export default function EntitySearch({
                     {hotkey && !querying && !open && (
                         <kbd
                             aria-hidden="true"
-                            className="card-shadow rounded-[5px] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none text-[var(--ink-tertiary)]"
+                            className="rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none text-[var(--ink-tertiary)]"
                         >
                             Ctrl + K
                         </kbd>
@@ -594,7 +594,7 @@ export default function EntitySearch({
                     role="listbox"
                     aria-label="Search results"
                     className={cn(
-                        "absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] bg-[var(--surface-canvas)] py-3 shadow-[0_12px_36px_rgba(0,0,0,0.18)]",
+                        "absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-3",
                         flipUp ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
                     )}
                     style={{ maxHeight: listMaxH }}

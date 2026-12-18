@@ -33,7 +33,7 @@ import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
-import { getAgentTypes } from "./agent-types.js";
+import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
@@ -1050,6 +1050,12 @@ app.post("/analysis", requireAuth, async (req, res) => {
     }
     const mcpEnabled = Array.isArray(body.mcp_enabled) ? body.mcp_enabled.map(String).filter(Boolean) : undefined;
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : undefined;
+    // The New Run form's per-type fields, keyed by the agent type's spec —
+    // validated against that spec inside startAnalysisRun.
+    const inputs =
+      body.inputs && typeof body.inputs === "object" && !Array.isArray(body.inputs)
+        ? (body.inputs as Record<string, unknown>)
+        : undefined;
 
     const userId = (req as AuthedRequest).user.id;
 
@@ -1095,6 +1101,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
         model: body.model ? String(body.model) : undefined,
         systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
         prompt,
+        inputs,
         budget: budgetOverride,
         agentId,
         onDone: (err, id) => {
@@ -1113,6 +1120,8 @@ app.post("/analysis", requireAuth, async (req, res) => {
     publish("agent", userId, { event: "started", run_id: runId, symbol, source });
     res.json({ id: runId, status: "RUNNING" });
   } catch (e: any) {
+    // The agent type's own spec rejected the inputs — a 400, not a 503.
+    if (e?.code === RUN_INPUT_ERROR) return res.status(400).json({ error: e.message });
     console.error("POST /analysis ERROR:", e);
     res.status(503).json({ error: e?.message || "Analysis failed" });
   }

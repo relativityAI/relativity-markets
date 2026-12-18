@@ -32,12 +32,20 @@ export const toaster = {
         const emit = EMIT[input.type ?? "info"] ?? toast;
         return emit(input.title, {
             description: input.description,
-            duration: input.duration,
+            // A notice carrying a description (an error's cause) needs longer
+            // on screen than a bare headline.
+            duration: input.duration ?? (input.description ? 6000 : 4000),
             action: input.action,
         });
     },
 };
 
+/**
+ * No `richColors` — sonner's candy backgrounds are the old look. Every toast
+ * is a homepage card instead: the surface/hairline/ink tokens, tinted by type.
+ * The styling lives in index.css (§ Toasts), where sonner's runtime-injected
+ * stylesheet is outranked by selector specificity.
+ */
 export function Toaster() {
-    return <SonnerToaster position="bottom-right" richColors closeButton />;
+    return <SonnerToaster position="bottom-right" closeButton />;
 }
