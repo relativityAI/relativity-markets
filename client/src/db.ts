@@ -1,6 +1,7 @@
 import axios from "axios";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
 import type { ReportDocument } from "@/lib/reportContract";
+import type { PortfolioData } from "@/lib/portfolio/types";
 
 export const API_BASE = import.meta.env.VITE_RELATIVITY_API || "/api";
 
@@ -57,7 +58,9 @@ export type PayloadSpec =
           /** Agent card this schedule rides — absent = the built-in default. */
           agent_id?: string;
       }
-    | { kind: "command"; command: string; timeoutMs?: number };
+    | { kind: "command"; command: string; timeoutMs?: number }
+    /** One fire = one batch run over a whole watchlist (stock × linked agent). */
+    | { kind: "watchlistBatch"; watchlist_id: string; agent_ids?: string[] };
 
 const LABEL_WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 function labelOrdinal(n: number): string {
@@ -109,6 +112,24 @@ export function scheduleLabel(schedule: ScheduleSpec): string {
     }
     if (time && /^\d+$/.test(dom) && mon === "*" && dow === "*") return `Monthly on the ${labelOrdinal(Number(dom))} at ${time}`;
     return schedule.expression;
+}
+
+/** Tool, type and agent ids read as prose: `quoteSummary` → "Quote summary",
+ *  `warren-buffett` → "Warren buffett". Shared by every surface that has to
+ *  spell an id out loud. */
+export function humanize(value: string): string {
+    return value
+        .replace(/([a-z0-9])([A-Z])/g, "$1 $2")
+        .replace(/[_-]+/g, " ")
+        .replace(/^./, (c) => c.toUpperCase());
+}
+
+/** The name a schedule row shows: agent turns name their stock, commands
+ *  name themselves, watchlist batches read as what they are. */
+export function payloadName(payload: PayloadSpec): string {
+    if (payload.kind === "agentTurn") return payload.share_name || payload.symbol;
+    if (payload.kind === "watchlistBatch") return "Watchlist batch";
+    return payload.command;
 }
 
 /** A named watchlist and its watched symbols (persisted in SQLite). */
@@ -166,6 +187,106 @@ export const WatchlistService = {
     async delete(id: string): Promise<void> {
         await retryWatchlistWrite(async () => {
             await axios.delete(`${API_BASE}/watchlists/${encodeURIComponent(id)}`);
+        });
+    },
+};
+
+/** Batch-run progress — one aggregate read over the batch's run rows. */
+export interface BatchCounts {
+    total: number;
+    completed: number;
+    ongoing: number;
+    failed: number;
+    pending: number;
+}
+
+/** One dispatched (stock × agent) run — feeds the per-stock agent strip. */
+export interface BatchRunEntry {
+    run_id: string;
+    symbol: string;
+    agent_id: string | null;
+    status: string | null;
+    verdict: string | null;
+}
+
+export interface BatchProgress extends BatchCounts {
+    id: string;
+    status: string;
+    created_at: string;
+    by_symbol: Record<string, BatchCounts>;
+    runs: BatchRunEntry[];
+}
+
+/** Watchlist agents (linked global cards) + batch runs — CRUD and progress
+ *  for the per-list "run every agent on every stock" feature. */
+export const WatchlistBatchService = {
+    async agents(id: string): Promise<AgentCardSummary[]> {
+        const response = await axios.get(`${API_BASE}/watchlists/${encodeURIComponent(id)}/agents`);
+        return response.data;
+    },
+
+    async linkAgent(id: string, agentId: string): Promise<{ ok: boolean }> {
+        const response = await axios.post(`${API_BASE}/watchlists/${encodeURIComponent(id)}/agents`, { agent_id: agentId });
+        return response.data;
+    },
+
+    async unlinkAgent(id: string, agentId: string): Promise<{ ok: boolean }> {
+        const response = await axios.delete(
+            `${API_BASE}/watchlists/${encodeURIComponent(id)}/agents/${encodeURIComponent(agentId)}`,
+        );
+        return response.data;
+    },
+
+    /** Fan out stock × agent — returns 202 with the batch id. */
+    async start(id: string, agentIds?: string[]): Promise<{ id: string; total: number }> {
+        const response = await axios.post(`${API_BASE}/watchlists/${encodeURIComponent(id)}/batch-runs`, {
+            ...(agentIds?.length ? { agent_ids: agentIds } : {}),
+        });
+        return response.data;
+    },
+
+    async progress(id: string): Promise<BatchProgress | null> {
+        const response = await axios.get(`${API_BASE}/watchlists/${encodeURIComponent(id)}/batch-progress`);
+        return response.data;
+    },
+};
+
+/** A portfolio row — one JSON payload (`data`) per row, like WatchlistRow. */
+export interface PortfolioRow {
+    id: string;
+    user_id: string;
+    name: string;
+    data: PortfolioData;
+    created_at: string;
+    updated_at: string;
+}
+
+/** Portfolios — persisted per user, CRUD via /portfolios. The server seeds
+ *  "My Portfolio" on first list; saves are full-payload replaces (the
+ *  Watchlist's retry window covers local API restarts the same way). */
+export const PortfolioService = {
+    async list(): Promise<PortfolioRow[]> {
+        const response = await axios.get(`${API_BASE}/portfolios`);
+        return response.data as PortfolioRow[];
+    },
+
+    async create(name: string, data: PortfolioData): Promise<PortfolioRow> {
+        return retryWatchlistWrite(async () => {
+            const response = await axios.post(`${API_BASE}/portfolios`, { name, data });
+            return response.data as PortfolioRow;
+        });
+    },
+
+    async update(id: string, patch: { name?: string; data?: PortfolioData }): Promise<PortfolioRow> {
+        return retryWatchlistWrite(async () => {
+            const response = await axios.put(`${API_BASE}/portfolios/${encodeURIComponent(id)}`, patch);
+            return response.data as PortfolioRow;
+        });
+    },
+
+    async delete(id: string): Promise<void> {
+        await retryWatchlistWrite(async () => {
+            await axios.delete(`${API_BASE}/portfolios/${encodeURIComponent(id)}`);
         });
     },
 };
@@ -352,10 +473,25 @@ export const PluginService = {
     },
 };
 
-/** Agent types + one-line descriptions for the card picker (GET /agent-types). */
+/** One field the New Run form renders for an agent type (GET /agent-types).
+ *  `entity` is the company/sector picker — its value rides the run's symbol;
+ *  every other kind is a plain value in the run's `inputs`. */
+export interface AgentInputSpec {
+    key: string;
+    kind: "entity" | "text" | "select" | "portfolio";
+    label: string;
+    hint?: string;
+    placeholder?: string;
+    options?: string[];
+    required?: boolean;
+}
+
+/** Agent types + one-line descriptions + their inputs for the card picker
+ *  (GET /agent-types). */
 export interface AgentTypeMeta {
     id: string;
     description: string;
+    inputs?: AgentInputSpec[];
 }
 /** Client-side mirror of the server's type ids — the picker's options exist
  *  even before /agent-types answers. */
@@ -633,6 +769,9 @@ export const AnalysisService = {
         max_steps?: number;
         /** Named system prompt (agent.yaml prompts.<name>); omitted = default. */
         system_prompt?: string;
+        /** The agent type's own inputs, keyed by the spec's `key` — the
+         *  server validates them against that same spec. */
+        inputs?: Record<string, string>;
     }) {
         const response = await axios.post(`${API_BASE}/analysis`, config);
         return response.data as {
@@ -665,6 +804,13 @@ export const AnalysisService = {
 
     async setCronJobEnabled(id: string, enabled: boolean) {
         const response = await axios.patch(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}`, { enabled });
+        notifyCronJobsChanged();
+        return response.data as CronJobRow;
+    },
+
+    /** Edit a job's cadence (and/or payload) in place — PATCH /cron/jobs/:id. */
+    async updateCronJob(id: string, patch: { schedule?: ScheduleSpec; payload?: PayloadSpec }) {
+        const response = await axios.patch(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}`, patch);
         notifyCronJobsChanged();
         return response.data as CronJobRow;
     },

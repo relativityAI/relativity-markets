@@ -10,7 +10,7 @@ export default function ComingSoonBadge({ className }: { className?: string }) {
         <span
             data-testid="coming-soon-badge"
             className={cn(
-                "inline-flex shrink-0 items-center rounded-full px-2 py-0.5 font-app-body text-[10.5px] font-normal leading-none",
+                "inline-flex shrink-0 items-center rounded-full border-t border-[var(--hairline)] px-2 py-0.5 font-app-body text-[10.5px] font-normal leading-none",
                 className,
             )}
             style={{

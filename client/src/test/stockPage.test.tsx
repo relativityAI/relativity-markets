@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { render, screen, within, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Routes, Route } from "react-router-dom";
 
@@ -89,9 +89,11 @@ describe("stock page", () => {
     expect(screen.queryByText("Other Agent")).toBeNull();
     expect(screen.getByRole("link", { name: /Chartist Analyst/i }).getAttribute("href")).toBe("/runs/run-1");
 
-    // The runs are stacked one below another, not a multi-column grid.
-    const list = screen.getByText("Chartist Analyst").closest("a")!.parentElement!;
-    expect(list.className).toContain("flex-col");
+    // One row per agent in the runs table — a header over them, not a
+    // multi-column grid.
+    const table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).getByRole("columnheader", { name: "Verdict" })).toBeTruthy();
 
     // Title stays as a heading, and the stock's own widgets mount: the
     // symbol overview over the fundamentals table.
@@ -99,6 +101,36 @@ describe("stock page", () => {
     const srcs = embedSrcs();
     expect(srcs.some((s) => s.includes("symbol-overview"))).toBe(true);
     expect(srcs.some((s) => s.includes("financials"))).toBe(true);
+  });
+
+  it("switches the agent runs between the table and the radar view", async () => {
+    const user = userEvent.setup();
+    state.runs = [
+      { id: "run-1", symbol: "EXIDEIND", source: "NSE", agent_name: "Chartist Analyst", verdict: "Strong", created_at: "2026-11-17T09:00:00Z" },
+      { id: "run-2", symbol: "EXIDEIND", source: "NSE", agent_name: "Risk Agent", verdict: "Poor", created_at: "2026-11-16T09:00:00Z" },
+    ];
+    renderStock();
+    // The table is the default — the runs read as rows until picked away.
+    expect(await screen.findByRole("table")).toBeTruthy();
+
+    await user.click(screen.getByRole("button", { name: /^radar$/i }));
+    expect(screen.getByRole("button", { name: /^radar$/i }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.queryByRole("table")).toBeNull();
+
+    // One axis per agent, its verdict setting the level — the same chart
+    // the watchlist draws.
+    await waitFor(() => {
+      expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeTruthy();
+    });
+    const chart = document.querySelector('svg[aria-label^="Radar of agent"]') as SVGElement;
+    expect(chart.getAttribute("role")).toBe("img");
+    expect(chart.getAttribute("aria-label")).toContain("Chartist Analyst: Strong");
+    expect(chart.getAttribute("aria-label")).toContain("Risk Agent: Poor");
+
+    // …and the table comes back when it is picked again.
+    await user.click(screen.getByRole("button", { name: /^table$/i }));
+    expect(screen.getByRole("table")).toBeTruthy();
+    expect(screen.queryByTestId("watchlist-radar")).toBeNull();
   });
 
   it("opens peers on the deepest group and switches level on the pill bar", async () => {

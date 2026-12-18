@@ -256,6 +256,27 @@ export function verdictInk(label: string | null | undefined): string | undefined
   }
 }
 
+/** How many of the five stars a verdict word fills — the same 1 (worst) …
+ *  5 (best) band the radar plot and the insights timeline read, so a
+ *  verdict always means the same number of stars wherever it shows. The
+ *  vocabulary outside that scale (buy/sell, failed runs) falls back to its
+ *  tone: good → 4, caution → 3, bad → 1. null = not a verdict this project
+ *  knows — draw five empty stars rather than guess. */
+export function verdictStars(label: string | null | undefined): number | null {
+  const band = verdictBandIndex(label);
+  if (band != null) return band;
+  switch (verdictTone(label)) {
+    case "good":
+      return 4;
+    case "caution":
+      return 3;
+    case "bad":
+      return 1;
+    default:
+      return null;
+  }
+}
+
 export interface RunVerdict {
   label: string;
   tone: VerdictTone;

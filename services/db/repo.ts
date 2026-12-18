@@ -283,7 +283,7 @@ export async function deletePluginRow(id: string): Promise<void> {
 
 // ── Analysis runs ───────────────────────────────────────────────────────────
 
-const RUN_JSON_COLS = ["report", "trace", "workspace", "skill_outputs", "market_snapshot"] as const;
+const RUN_JSON_COLS = ["report", "trace", "workspace", "skill_outputs", "market_snapshot", "inputs"] as const;
 const RUN_JSON_LIST_COLS = ["skill_ids", "plugin_ids", "mcp_enabled"] as const;
 
 export interface RunRow {
@@ -303,6 +303,9 @@ export interface RunRow {
   plugin_ids?: string[] | null;
   mcp_enabled?: string[] | null;
   system_prompt?: string | null;
+  /** The run's per-type inputs (the New Run form's fields) — null for runs
+   *  that predate them or rode a type that declares none. */
+  inputs?: Record<string, string> | null;
   report?: Record<string, unknown> | null;
   trace?: unknown[] | null;
   workspace?: Record<string, string> | null;
@@ -676,6 +679,169 @@ export async function updateWatchlistRow(
 export async function deleteWatchlistRow(userId: string, id: string): Promise<boolean> {
   return getSqlite()
     .prepare("DELETE FROM watchlists WHERE id = ? AND user_id = ?")
+    .run(id, userId).changes > 0;
+}
+
+// ── watchlist agents + batch runs ────────────────────────────────────────────
+// A watchlist links the user's global agent cards (watchlist_agents). Each
+// batch run (batch_runs) fans out one analysis run per stock × agent, tagged
+// analysis_runs.batch_id so progress aggregates read straight off run rows.
+
+export interface BatchRunRow {
+  id: string;
+  user_id: string;
+  watchlist_id: string;
+  agent_ids: string[];
+  total: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function batchRowOut(r: any): BatchRunRow {
+  return { ...r, agent_ids: fromJson<string[]>(r.agent_ids, []) };
+}
+
+export function insertBatchRunRow(row: {
+  id: string;
+  user_id: string;
+  watchlist_id: string;
+  agent_ids: string[];
+  total: number;
+}): BatchRunRow {
+  getSqlite()
+    .prepare(
+      "INSERT INTO batch_runs (id, user_id, watchlist_id, agent_ids, total, status) VALUES (?, ?, ?, ?, ?, 'RUNNING')",
+    )
+    .run(row.id, row.user_id, row.watchlist_id, JSON.stringify(row.agent_ids), row.total);
+  return getBatchRunRow(row.id)!;
+}
+
+export function getBatchRunRow(id: string): BatchRunRow | null {
+  const r = getSqlite().prepare("SELECT * FROM batch_runs WHERE id = ?").get(id) as any;
+  return r ? batchRowOut(r) : null;
+}
+
+/** The watchlist's most recent batch — what the progress bar renders (idle
+ *  bars show the last batch's state, per the Q9 decision). */
+export function getLatestBatchRunRow(userId: string, watchlistId: string): BatchRunRow | null {
+  const r = getSqlite()
+    .prepare("SELECT * FROM batch_runs WHERE user_id = ? AND watchlist_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    .get(userId, watchlistId) as any;
+  return r ? batchRowOut(r) : null;
+}
+
+export function updateBatchRunStatus(id: string, status: string): void {
+  getSqlite()
+    .prepare("UPDATE batch_runs SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+    .run(status, id);
+}
+
+/** One row per (symbol, agent) pair the batch dispatched — the raw counts
+ *  the progress aggregate classifies, plus run id + verdict so the UI can
+ *  link each cell to its run. */
+export function batchRunStatusRows(batchId: string): {
+  id: string;
+  symbol: string;
+  agent_id: string | null;
+  status: string | null;
+  verdict: string | null;
+}[] {
+  return getSqlite()
+    .prepare(
+      `SELECT id, symbol, agent_id, status, json_extract(report, '$.verdict') AS verdict
+       FROM analysis_runs WHERE batch_id = ?`,
+    )
+    .all(batchId) as any;
+}
+
+export function listWatchlistAgentIds(watchlistId: string): string[] {
+  return (getSqlite()
+    .prepare("SELECT agent_id FROM watchlist_agents WHERE watchlist_id = ? ORDER BY agent_id")
+    .all(watchlistId) as any[]).map((r) => r.agent_id as string);
+}
+
+export function linkWatchlistAgent(userId: string, watchlistId: string, agentId: string): void {
+  getSqlite()
+    .prepare("INSERT OR IGNORE INTO watchlist_agents (watchlist_id, agent_id, user_id) VALUES (?, ?, ?)")
+    .run(watchlistId, agentId, userId);
+}
+
+export function unlinkWatchlistAgent(userId: string, watchlistId: string, agentId: string): boolean {
+  return (
+    getSqlite()
+      .prepare("DELETE FROM watchlist_agents WHERE watchlist_id = ? AND agent_id = ? AND user_id = ?")
+      .run(watchlistId, agentId, userId).changes > 0
+  );
+}
+
+// ── portfolios ───────────────────────────────────────────────────────────────
+// One JSON payload per portfolio (`data`: trades, dividends, benchmarks,
+// interviews, navSeries). Everything derived — holdings, XIRR, P&L — is
+// computed client-side from that payload.
+
+export interface PortfolioRow {
+  id: string;
+  user_id: string;
+  name: string;
+  data: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+}
+
+function portfolioRowOut(r: any): PortfolioRow {
+  return { ...r, data: fromJson<Record<string, unknown>>(r.data, {}) };
+}
+
+export async function listPortfolioRows(userId: string): Promise<PortfolioRow[]> {
+  return getSqlite()
+    .prepare("SELECT * FROM portfolios WHERE user_id = ? ORDER BY created_at ASC")
+    .all(userId)
+    .map(portfolioRowOut);
+}
+
+export async function getPortfolioRow(userId: string, id: string): Promise<PortfolioRow | null> {
+  const r = getSqlite()
+    .prepare("SELECT * FROM portfolios WHERE id = ? AND user_id = ?")
+    .get(id, userId) as any;
+  return r ? portfolioRowOut(r) : null;
+}
+
+export async function insertPortfolioRow(row: {
+  user_id: string;
+  name: string;
+  data?: Record<string, unknown>;
+}): Promise<PortfolioRow> {
+  const id = randomUUID();
+  getSqlite()
+    .prepare("INSERT INTO portfolios (id, user_id, name, data) VALUES (?, ?, ?, ?)")
+    .run(id, row.user_id, row.name, toJson(row.data ?? {}));
+  const out = getSqlite().prepare("SELECT * FROM portfolios WHERE id = ?").get(id) as any;
+  return portfolioRowOut(out);
+}
+
+export async function updatePortfolioRow(
+  userId: string,
+  id: string,
+  patch: { name?: string; data?: Record<string, unknown> },
+): Promise<PortfolioRow | null> {
+  const sets: string[] = [];
+  const vals: SQLInputValue[] = [];
+  if (patch.name !== undefined) { sets.push("name = ?"); vals.push(sqlVal(patch.name)); }
+  if (patch.data !== undefined) { sets.push("data = ?"); vals.push(sqlVal(toJson(patch.data))); }
+  if (!sets.length) return getPortfolioRow(userId, id);
+  sets.push("updated_at = ?");
+  vals.push(sqlVal(now()));
+  vals.push(sqlVal(id), sqlVal(userId));
+  const res = getSqlite()
+    .prepare(`UPDATE portfolios SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`)
+    .run(...vals);
+  return res.changes ? getPortfolioRow(userId, id) : null;
+}
+
+export async function deletePortfolioRow(userId: string, id: string): Promise<boolean> {
+  return getSqlite()
+    .prepare("DELETE FROM portfolios WHERE id = ? AND user_id = ?")
     .run(id, userId).changes > 0;
 }
 

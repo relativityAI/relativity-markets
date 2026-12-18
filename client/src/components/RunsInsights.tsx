@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Activity, ChevronDown } from "lucide-react";
 import {
     DropdownMenu,
@@ -8,16 +8,21 @@ import {
     DropdownMenuRadioItem,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
-import { TickerLogo } from "@/lib/sourceLogos";
-import { ModelLogo } from "@/lib/modelLogos";
-import PluginAvatar from "@/components/shared/PluginAvatar";
-import { runVerdict } from "@/lib/analysisFormat";
-import { cn } from "@/lib/utils";
+import { Bar } from "@nivo/bar";
+import { TimeRange } from "@nivo/calendar";
+import { Line } from "@nivo/line";
+import { SwarmPlot } from "@nivo/swarmplot";
+import { TreeMap } from "@nivo/treemap";
 
 /**
  * Runs insights — GitHub Insights' information layout (title → number →
- * hand-rolled SVG chart) flattened to the house style: no card boxes, no
- * borders, no bold — whitespace and type size do the separating.
+ * chart) flattened to the house style: no card boxes, no borders, no bold,
+ * whitespace and type size do the separating. The overview is the period's
+ * days as a nivo calendar — one cell a day, shaded by how many runs landed
+ * on it — and every figure below is a nivo plot picked for the shape of its
+ * data: runs landing on each day (line), the ranked stocks (bars), how each
+ * knowledge source scored (swarm), the model share (treemap) — and every
+ * mark is hoverable for its own numbers.
  * Scoped by Period; the runs table keeps its own filters.
  */
 
@@ -31,11 +36,48 @@ const PERIODS = [
 const dayFmt = (d: Date) => d.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 const dayKey = (d: Date) =>
     `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+/** "YYYY-MM-DD" read as a local date — `new Date(string)` would parse it as UTC. */
+const parseDay = (s: string) => {
+    const [y, m, d] = s.split("-").map(Number);
+    return new Date(y, (m || 1) - 1, d || 1);
+};
+const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+/** The Sunday on or before `d` — a calendar week starts here, so every
+ *  column of the overview calendar holds one whole week. */
+const startOfWeek = (d: Date) => addDays(d, -d.getDay());
 const fmtDur = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
-const isDone = (s: string) => s === "complete" || s === "completed" || s === "success";
 const isFailed = (s: string) => s === "failed" || s === "error";
 /** Same 70/40 bands the runs table uses. */
 const tone = (score: number) => (score >= 70 ? "var(--gh-green)" : score >= 40 ? "var(--gh-amber)" : "var(--gh-red)");
+
+/** Round tick values under `max` — a short chart's auto ticks crowd. */
+function roundTicks(max: number, count: number): number[] {
+    const rough = Math.max(max, 1) / count;
+    const mag = Math.pow(10, Math.floor(Math.log10(rough)));
+    const norm = rough / mag;
+    const step = Math.max(1, (norm <= 1 ? 1 : norm <= 2 ? 2 : norm <= 5 ? 5 : 10) * mag);
+    const out: number[] = [];
+    for (let v = 0; v <= max + 1e-9; v += step) out.push(v);
+    return out.length ? out : [0, Math.max(1, Math.round(max))];
+}
+
+/** nivo's own chrome, in the page's tokens: quiet labels, dashed hairlines. */
+const NIVO_THEME = {
+    text: { fontFamily: "var(--font-app-body, sans-serif)", fontSize: 11, fill: "var(--gh-muted)" },
+    axis: {
+        domain: { line: { stroke: "var(--gh-muted)", strokeOpacity: 0.45 } },
+        ticks: { text: { fontSize: 11, fill: "var(--gh-muted)" } },
+        legend: { text: { fontSize: 11, fill: "var(--gh-muted)" } },
+    },
+    grid: { line: { stroke: "var(--gh-muted)", strokeOpacity: 0.3, strokeDasharray: "3 3" } },
+    labels: { text: { fontSize: 11, fill: "var(--gh-muted)" } },
+};
+
+/** The overview calendar's ramp — four steps of the accent, dark enough to
+ *  read as "busier" against both the light and the dark canvas. */
+const DAY_RAMP = ["#cfe6ff", "#86b9ff", "#3d8bfd", "#1c5fd0"];
+/** A day nobody ran: a whisper of the muted ink, never a band of its own. */
+const DAY_EMPTY = "color-mix(in srgb, var(--gh-muted) 16%, transparent)";
 
 export default function RunsInsights({
     runs,
@@ -46,6 +88,7 @@ export default function RunsInsights({
     labelPlugin: (a: any) => string;
 }) {
     const [period, setPeriod] = useState("7");
+    const reduced = useReducedMotion();
 
     const inPeriod = useMemo(() => {
         if (period === "all") return runs;
@@ -75,16 +118,24 @@ export default function RunsInsights({
 
     const total = inPeriod.length;
     const failed = inPeriod.filter((a) => isFailed(String(a.status || "").toLowerCase())).length;
-    const done = inPeriod.filter((a) => isDone(String(a.status || "").toLowerCase())).length;
-    const running = total - done - failed;
 
-    const verdictCounts = useMemo(() => {
-        const c = { good: 0, caution: 0, bad: 0 };
+    /** One cell per local calendar day: how many runs landed on it and
+     *  which stocks those were — the overview calendar's data and hover. */
+    const byDay = useMemo(() => {
+        const m = new Map<string, { runs: number; stocks: Set<string> }>();
         inPeriod.forEach((a) => {
-            const v = runVerdict(a);
-            if (v && v.tone !== "neutral") c[v.tone] += 1;
+            if (!a.created_at) return;
+            const k = dayKey(new Date(a.created_at));
+            let day = m.get(k);
+            if (!day) {
+                day = { runs: 0, stocks: new Set() };
+                m.set(k, day);
+            }
+            day.runs += 1;
+            const sym = a.symbol || a.share_name;
+            if (sym) day.stocks.add(String(sym));
         });
-        return c;
+        return m;
     }, [inPeriod]);
 
     const scores = useMemo(
@@ -108,16 +159,12 @@ export default function RunsInsights({
         [inPeriod]
     );
 
-    // Runs per calendar day for the column chart.
+    // Runs per calendar day, for the line chart.
     const perDay = useMemo(() => {
         const m = new Map<string, number>();
-        inPeriod.forEach((a) => {
-            if (!a.created_at) return;
-            const k = dayKey(new Date(a.created_at));
-            m.set(k, (m.get(k) || 0) + 1);
-        });
+        byDay.forEach((v, k) => m.set(k, v.runs));
         return m;
-    }, [inPeriod]);
+    }, [byDay]);
 
     const topStocks = useMemo(() => {
         const m = new Map<string, { label: string; symbol: string; count: number; scores: number[] }>();
@@ -173,44 +220,25 @@ export default function RunsInsights({
                 <PeriodMenu value={period} onChange={setPeriod} />
             </div>
 
-            {/* Overview — two count-strips + one summary line, no stat boxes */}
+            {/* Overview — the period's days as one calendar, each cell
+                shaded by how many runs landed on it, with the headline
+                numbers beside it. No stat boxes. */}
             <div className="flex flex-col gap-3">
                 <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Overview</h3>
                 {empty ? (
                     <InsightEmpty />
                 ) : (
-                    <div className="flex flex-col gap-2.5">
-                        <BarLine
-                            parts={[
-                                { name: "Completed", value: done, color: "var(--gh-green)" },
-                                { name: "Failed", value: failed, color: "var(--gh-red)" },
-                                { name: "Running", value: running, color: "var(--gh-amber)" },
-                            ]}
-                            label={
-                                <>
-                                    <span className="text-[16px] font-normal text-[var(--gh-fg)]">{total}</span> runs ·{" "}
-                                    {failed} failed
-                                </>
-                            }
-                        />
-                        <BarLine
-                            parts={[
-                                { name: "Good", value: verdictCounts.good, color: "var(--gh-green)" },
-                                { name: "Fair", value: verdictCounts.caution, color: "var(--gh-amber)" },
-                                { name: "Poor", value: verdictCounts.bad, color: "var(--gh-red)" },
-                            ]}
-                            label={
-                                <>
-                                    <span className="text-[16px] font-normal text-[var(--gh-fg)]">
-                                        {verdictCounts.good}
-                                    </span>{" "}
-                                    good · {verdictCounts.caution} fair · {verdictCounts.bad} poor
-                                </>
-                            }
-                        />
-                        <p className="flex flex-wrap items-baseline gap-x-4 gap-y-1 pt-1 text-[14px] text-[var(--gh-muted)]">
+                    <DayCalendar days={days} byDay={byDay} reduced={reduced}>
+                        <p
+                            data-testid="insights-summary"
+                            className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-[14px] text-[var(--gh-muted)]"
+                        >
                             <span>
                                 <span className="text-[16px] font-normal text-[var(--gh-fg)]">{total}</span> runs
+                            </span>
+                            <span>
+                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
+                                covered
                             </span>
                             <span>
                                 <span className="text-[16px] font-normal text-[var(--gh-fg)]">
@@ -224,19 +252,20 @@ export default function RunsInsights({
                                 </span>{" "}
                                 avg score
                             </span>
-                            <span>
-                                <span className="text-[16px] font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
-                            </span>
                         </p>
-                    </div>
+                        <p className="text-[13px] text-[var(--gh-muted)]">
+                            Hover a day for its runs and the stocks they covered.
+                        </p>
+                    </DayCalendar>
                 )}
             </div>
 
             {/* The four charts fill the panel's width: two columns at lg —
-                the time chart beside the stocks, the knowledge beside the
+                the day line beside the stocks, the knowledge beside the
                 models. Below lg they stack in reading order. */}
             <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
-                {/* Runs over time — column chart */}
+                {/* Runs over time — a point a day, down to zero on the days
+                    nobody ran */}
                 <div className="flex min-w-0 flex-col gap-2">
                     <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Runs over time</h3>
                     {empty ? (
@@ -247,10 +276,7 @@ export default function RunsInsights({
                                 <span className="text-[22px] font-normal text-[var(--gh-fg)]">{total}</span> runs ·{" "}
                                 {failed} failed
                             </p>
-                            <ColumnChart
-                                data={days.map((d) => ({ label: dayFmt(d), value: perDay.get(dayKey(d)) || 0 }))}
-                                yTitle="Runs"
-                            />
+                            <RunsLine days={days} counts={perDay} reduced={reduced} />
                         </>
                     )}
                 </div>
@@ -258,55 +284,16 @@ export default function RunsInsights({
                 {/* Top stocks */}
                 <div className="flex min-w-0 flex-col gap-2">
                     <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top stocks</h3>
-                    {topStocks.length === 0 ? (
-                        <InsightEmpty />
-                    ) : (
-                        <div className="flex flex-col gap-1.5">
-                            {topStocks.map((s) => {
-                                const avg = s.scores.length
-                                    ? Math.round(s.scores.reduce((a, b) => a + b, 0) / s.scores.length)
-                                    : null;
-                                return (
-                                    <TopRow
-                                        key={s.label}
-                                        logo={<TickerLogo symbol={s.symbol} size={18} />}
-                                        name={s.symbol || s.label}
-                                        title={s.label}
-                                        meta={`${s.count} run${s.count === 1 ? "" : "s"}${avg != null ? ` · avg ${avg}` : ""}`}
-                                        pct={topStocks[0].count ? (s.count / topStocks[0].count) * 100 : 0}
-                                    />
-                                );
-                            })}
-                        </div>
-                    )}
+                    {topStocks.length === 0 ? <InsightEmpty /> : <StockBars stocks={topStocks} reduced={reduced} />}
                 </div>
 
-                {/* Top knowledge */}
+                {/* Top knowledge — every graded run as one dot, by score */}
                 <div className="flex min-w-0 flex-col gap-2">
                     <h3 className="text-[17px] leading-none font-normal text-[var(--gh-fg)]">Top knowledge</h3>
                     {topPlugins.length === 0 ? (
                         <InsightEmpty />
                     ) : (
-                        <div className="flex flex-col gap-1">
-                            {topPlugins.map((a) => {
-                                const avg = a.scores.length
-                                    ? Math.round(a.scores.reduce((x, y) => x + y, 0) / a.scores.length)
-                                    : null;
-                                return (
-                                    <div key={a.name} className="flex items-center gap-3 py-1">
-                                        <PluginAvatar plugin={a.seed} size={18} />
-                                        <div className="min-w-0 flex-1">
-                                            <div className="truncate text-[14px] text-[var(--gh-fg)]">{a.name}</div>
-                                            <div className="text-[13px] text-[var(--gh-muted)]">
-                                                {a.count} run{a.count === 1 ? "" : "s"}
-                                                {avg != null ? ` · avg ${avg}` : ""}
-                                            </div>
-                                        </div>
-                                        {a.scores.length > 0 && <Sparkbars scores={a.scores} />}
-                                    </div>
-                                );
-                            })}
-                        </div>
+                        <KnowledgeSwarm plugins={topPlugins} reduced={reduced} />
                     )}
                 </div>
 
@@ -316,17 +303,7 @@ export default function RunsInsights({
                     {topModels.length === 0 ? (
                         <InsightEmpty />
                     ) : (
-                        <div className="flex flex-col gap-1.5">
-                            {topModels.map((m) => (
-                                <TopRow
-                                    key={m.model}
-                                    logo={<ModelLogo model={m.model} size={15} />}
-                                    name={m.model}
-                                    meta={`${m.count} run${m.count === 1 ? "" : "s"}`}
-                                    pct={topModels[0].count ? (m.count / topModels[0].count) * 100 : 0}
-                                />
-                            ))}
-                        </div>
+                        <ModelTreemap models={topModels} reduced={reduced} />
                     )}
                 </div>
             </div>
@@ -375,173 +352,469 @@ function InsightEmpty() {
     );
 }
 
-/* ── Chart primitives (hand-rolled SVG, Primer colours) ─────────────────── */
+/* ── nivo plots ─────────────────────────────────────────────────────────── */
 
-/** Segmented strip + inline count label — GitHub Pulse's overview bars. */
-function BarLine({ parts, label }: { parts: { name: string; value: number; color: string }[]; label: ReactNode }) {
-    const total = parts.reduce((s, p) => s + p.value, 0) || 1;
-    return (
-        <div className="flex flex-col gap-1.5">
-            <svg
-                className="h-2 w-full overflow-hidden rounded-full"
-                viewBox={`0 0 ${total} 8`}
-                preserveAspectRatio="none"
-                role="img"
-                aria-label={parts.map((p) => `${p.name} ${p.value}`).join(", ")}
-            >
-                {parts.map((p, i) =>
-                    p.value > 0 ? (
-                        <rect
-                            key={p.name}
-                            x={parts.slice(0, i).reduce((s, q) => s + q.value, 0)}
-                            width={p.value}
-                            height={8}
-                            fill={p.color}
-                        >
-                            <title>{`${p.name} · ${p.value}`}</title>
-                        </rect>
-                    ) : null
-                )}
-            </svg>
-            <span className="text-[14px] font-normal whitespace-nowrap text-[var(--gh-muted)]">{label}</span>
-        </div>
-    );
+/**
+ * Every plot measures its own box rather than leaning on nivo's responsive
+ * wrapper: the wrapper's AutoSizer never resolves in a DOM without layout,
+ * and it only re-reads on window resize, so a card that re-flows when the
+ * list changes would keep a stale width. Nothing draws until the box has
+ * been measured — a plot that mounted small and grew would have to animate
+ * every mark to catch up. A DOM with no layout at all (tests) still gets a
+ * floor so the chart renders something.
+ */
+function useBoxWidth<T extends HTMLElement>() {
+    const ref = useRef<T>(null);
+    const [width, setWidth] = useState(0);
+    useLayoutEffect(() => {
+        const el = ref.current;
+        if (el) setWidth(el.clientWidth > 0 ? el.clientWidth : 320);
+    });
+    useEffect(() => {
+        const el = ref.current;
+        if (!el) return;
+        const read = () => setWidth(el.clientWidth > 0 ? el.clientWidth : 320);
+        if (typeof ResizeObserver === "undefined") {
+            window.addEventListener("resize", read);
+            return () => window.removeEventListener("resize", read);
+        }
+        const ro = new ResizeObserver(read);
+        ro.observe(el);
+        return () => ro.disconnect();
+    }, []);
+    return [ref, width] as const;
 }
 
-/** Column chart with dashed gridlines, tick labels and a rotated y-axis title. */
-function ColumnChart({ data, yTitle }: { data: { label: string; value: number }[]; yTitle: string }) {
-    const W = 380;
-    const H = 120;
-    const padL = 44;
-    const padR = 6;
-    const padT = 4;
-    const padB = 22;
-    const plotW = W - padL - padR;
-    const plotH = H - padT - padB;
-    const max = Math.max(1, ...data.map((d) => d.value));
-    const step = Math.max(1, Math.ceil(max / 3));
-    const top = step * 3;
-    const ticks = [0, step, step * 2, step * 3];
-    const n = Math.max(1, data.length);
-    const slot = plotW / n;
-    const bw = Math.max(3, Math.min(22, slot * 0.6));
-    const labelEvery = Math.max(1, Math.ceil(n / 5));
-
+/** The near-black pill every nivo tooltip wears, so hover reads the same
+ *  across all six plots. */
+function Tip({ title, rows }: { title: ReactNode; rows: { label: string; value: string; color?: string }[] }) {
     return (
-        <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="w-full"
-            role="img"
-            aria-label={`${yTitle} per day: ${data.map((d) => `${d.label} ${d.value}`).join(", ")}`}
+        <div
+            style={{
+                background: "var(--surface-inverse)",
+                color: "var(--ink-inverse-primary)",
+                fontSize: 11.5,
+                lineHeight: 1.45,
+                padding: "6px 8px",
+                borderRadius: 4,
+                minWidth: 104,
+            }}
         >
-            {ticks.map((t) => {
-                const y = padT + plotH - (t / top) * plotH;
-                return (
-                    <g key={t}>
-                        <line
-                            x1={padL}
-                            x2={W - padR}
-                            y1={y}
-                            y2={y}
-                            stroke="var(--gh-muted)"
-                            strokeOpacity="0.35"
-                            strokeWidth="1"
-                            strokeDasharray={t === 0 ? undefined : "3 3"}
-                        />
-                        <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="11" fill="var(--gh-muted)">
-                            {t}
-                        </text>
-                    </g>
-                );
-            })}
-            <text
-                transform={`translate(12 ${padT + plotH / 2}) rotate(-90)`}
-                textAnchor="middle"
-                fontSize="11"
-                fill="var(--gh-muted)"
-            >
-                {yTitle}
-            </text>
-            {data.map((d, i) => {
-                if (d.value <= 0) return null;
-                const h = (d.value / top) * plotH;
-                return (
-                    <rect
-                        key={`${d.label}-${i}`}
-                        x={padL + i * slot + (slot - bw) / 2}
-                        y={padT + plotH - h}
-                        width={bw}
-                        height={h}
-                        fill="var(--gh-blue)"
-                    >
-                        <title>{`${d.label} · ${d.value} run${d.value === 1 ? "" : "s"}`}</title>
-                    </rect>
-                );
-            })}
-            {data.map((d, i) =>
-                i % labelEvery === 0 ? (
-                    <text
-                        key={`x-${d.label}-${i}`}
-                        x={padL + i * slot + slot / 2}
-                        y={H - 6}
-                        textAnchor="middle"
-                        fontSize="11"
-                        fill="var(--gh-muted)"
-                    >
-                        {d.label}
-                    </text>
-                ) : null
-            )}
-        </svg>
-    );
-}
-
-/** Recent run scores, oldest → newest, tinted by the 70/40 bands. */
-function Sparkbars({ scores }: { scores: number[] }) {
-    const pts = scores.slice(-8);
-    const w = 5;
-    const gap = 2;
-    const H = 16;
-    return (
-        <svg viewBox={`0 0 ${pts.length * (w + gap) - gap} ${H}`} className="h-4 shrink-0" aria-hidden="true">
-            {pts.map((s, i) => {
-                const h = Math.max(2, Math.min(H, Math.round((s / 100) * H)));
-                return <rect key={i} x={i * (w + gap)} y={H - h} width={w} height={h} rx="1" fill={tone(s)} />;
-            })}
-        </svg>
-    );
-}
-
-/** One ranked row: mark, name, count, share bar (SVG). */
-function TopRow({
-    logo,
-    name,
-    title,
-    meta,
-    pct,
-}: {
-    logo: ReactNode;
-    name: string;
-    title?: string;
-    meta: string;
-    pct: number;
-}) {
-    return (
-        <div className="min-w-0">
-            <div className="flex min-w-0 items-center gap-2">
-                {logo}
-                <span
-                    className={cn("min-w-0 flex-1 truncate text-[14px] text-[var(--gh-fg)]")}
-                    title={title || name}
-                >
-                    {name}
-                </span>
-                <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">{meta}</span>
-            </div>
-            <svg viewBox="0 0 100 4" preserveAspectRatio="none" className="mt-1 h-[3px] w-full" aria-hidden="true">
-                <rect width="100" height="4" fill="var(--gh-muted)" fillOpacity="0.25" />
-                <rect width={Math.max(pct, 0)} height="4" fill="var(--gh-blue)" />
-            </svg>
+            <div style={{ fontWeight: 500 }}>{title}</div>
+            {rows.map((r) => (
+                <div key={r.label} style={{ display: "flex", alignItems: "center", gap: 6, marginTop: 2 }}>
+                    {r.color ? (
+                        <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: r.color }} />
+                    ) : null}
+                    <span style={{ opacity: 0.75 }}>{r.label}</span>
+                    <span style={{ marginLeft: "auto", paddingLeft: 12, fontVariantNumeric: "tabular-nums" }}>
+                        {r.value}
+                    </span>
+                </div>
+            ))}
         </div>
     );
+}
+
+/** Overview: the period's days as one nivo calendar — a cell a day,
+ *  shaded by how many runs landed on it, weeks across and weekdays down.
+ *  The grid is sized so its cells stay square whatever the period spans,
+ *  and the headline numbers sit beside it. */
+function DayCalendar({
+    days,
+    byDay,
+    reduced,
+    children,
+}: {
+    days: Date[];
+    byDay: Map<string, { runs: number; stocks: Set<string> }>;
+    reduced: boolean;
+    children?: ReactNode;
+}) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const CELL = 15;
+    const GAP = 2;
+    const LEGEND = 34; // the weekday gutter nivo reserves inside the width
+    const TOP = 22; // room above the grid for the month labels
+    const BOTTOM = 4;
+    const RIGHT = 4;
+    // Whole weeks, Sunday first, so every column holds one complete week.
+    const from = startOfWeek(days[0]);
+    const to = addDays(days[days.length - 1], 1); // exclusive
+    const weeks = Math.max(1, Math.ceil((+to - +from) / 604800000));
+    // Widen only as far as the weeks need — a short period stays a compact
+    // strip instead of stretching its cells across the panel.
+    const chartW = Math.min(width, LEGEND + RIGHT + GAP * (weeks + 1) + CELL * weeks);
+    const H = TOP + 7 * (CELL + GAP) + GAP + BOTTOM;
+    const maxRuns = Math.max(1, ...days.map((d) => byDay.get(dayKey(d))?.runs ?? 0));
+    // Every day of the period, quiet ones included, so each one answers on
+    // hover; days outside it stay unmarked.
+    const data = days.map((d) => ({ day: dayKey(d), value: byDay.get(dayKey(d))?.runs ?? 0 }));
+    const colorScale = Object.assign(
+        (v: number) =>
+            v <= 0
+                ? DAY_EMPTY
+                : DAY_RAMP[Math.min(DAY_RAMP.length - 1, Math.floor(((v - 1) / maxRuns) * DAY_RAMP.length))],
+        { ticks: () => [] as number[] }
+    );
+    const runDays = data.filter((d) => d.value > 0).length;
+    const runTotal = data.reduce((s, d) => s + d.value, 0);
+
+    return (
+        <div ref={ref} className="flex flex-wrap items-start gap-x-10 gap-y-5">
+            <div
+                style={{ width: chartW, height: H }}
+                className="shrink-0"
+                role="img"
+                aria-label={`Calendar of ${days.length} days — ${runDays} with runs, ${runTotal} in total`}
+            >
+                {width > 0 && (
+                    <TimeRange
+                        width={chartW}
+                        height={H}
+                        data={data}
+                        from={dayKey(from)}
+                        to={dayKey(to)}
+                        firstWeekday="sunday"
+                        weekdays={["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]}
+                        weekdayTicks={[1, 3, 5]}
+                        weekdayLegendOffset={LEGEND}
+                        daySpacing={GAP}
+                        square
+                        dayBorderWidth={0}
+                        colorScale={colorScale}
+                        emptyColor={DAY_EMPTY}
+                        margin={{ top: TOP, right: RIGHT, bottom: BOTTOM, left: 0 }}
+                        theme={NIVO_THEME}
+                        animate={!reduced}
+                        tooltip={({
+                            day,
+                            value,
+                            color,
+                        }: {
+                            day: string;
+                            value: string | number;
+                            color: string;
+                        }) => {
+                            const n = Number(value) || 0;
+                            const stocks = byDay.get(day)?.stocks.size ?? 0;
+                            return (
+                                <Tip
+                                    title={dayFmt(parseDay(day))}
+                                    rows={[
+                                        {
+                                            label: n === 1 ? "run" : "runs",
+                                            value: String(n),
+                                            color: n > 0 ? color : undefined,
+                                        },
+                                        ...(stocks
+                                            ? [{ label: stocks === 1 ? "stock" : "stocks", value: String(stocks) }]
+                                            : []),
+                                    ]}
+                                />
+                            );
+                        }}
+                    />
+                )}
+            </div>
+            <div className="flex min-w-[220px] flex-1 flex-col gap-2 pt-0.5">{children}</div>
+        </div>
+    );
+}
+
+
+/** Runs over time: a point a day across the whole period, the line
+ *  dropping to zero on the days nobody ran — hover anywhere and the day
+ *  names itself. */
+function RunsLine({ days, counts, reduced }: { days: Date[]; counts: Map<string, number>; reduced: boolean }) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const H = 152;
+    const series = [
+        {
+            id: "runs",
+            data: days.map((d) => {
+                const k = dayKey(d);
+                return { x: k, y: counts.get(k) || 0 };
+            }),
+        },
+    ];
+    const maxY = Math.max(1, ...series[0].data.map((d) => d.y));
+    const dots = days.length <= 45;
+    const runTotal = series[0].data.reduce((s, d) => s + d.y, 0);
+    // A day every few, so seven days label every one and a year labels six.
+    const tickStep = Math.max(1, Math.ceil(days.length / 6));
+    const tickValues = days.filter((_, i) => i % tickStep === 0).map((d) => dayKey(d));
+    const yTicks = roundTicks(maxY, 4);
+
+    return (
+        <div ref={ref} style={{ height: H }} className="min-w-0">
+            {width > 0 && (
+                <Line
+                    width={width}
+                    height={H}
+                    data={series}
+                    xScale={{ type: "point" }}
+                    yScale={{ type: "linear", min: 0, max: maxY, nice: true }}
+                    margin={{ top: 14, right: 26, bottom: 30, left: 42 }}
+                    colors={["var(--gh-blue)"]}
+                    enableArea
+                    areaOpacity={0.12}
+                    lineWidth={2}
+                    enablePoints={dots}
+                    pointSize={4}
+                    pointColor="var(--gh-blue)"
+                    pointBorderWidth={2}
+                    pointBorderColor="var(--surface-floating)"
+                    enableGridX={false}
+                    enableGridY
+                    gridYValues={yTicks}
+                    axisBottom={{
+                        tickValues,
+                        tickSize: 0,
+                        tickPadding: 8,
+                        format: (v) => dayFmt(parseDay(String(v))),
+                    }}
+                    axisLeft={{ tickValues: yTicks, tickSize: 0, tickPadding: 6 }}
+                    useMesh
+                    enableSlices="x"
+                    enableCrosshair
+                    crosshairType="x"
+                    theme={NIVO_THEME}
+                    animate={!reduced}
+                    role="img"
+                    ariaLabel={`${runTotal} runs across ${days.length} days`}
+                    sliceTooltip={({ slice }: { slice: { points: { data: { x: string; y: number } }[] } }) => {
+                        const p = slice.points[0];
+                        return (
+                            <Tip
+                                title={dayFmt(parseDay(String(p.data.x)))}
+                                rows={[{ label: "runs", value: String(p.data.y), color: "var(--gh-blue)" }]}
+                            />
+                        );
+                    }}
+                    tooltip={({ point }: { point: { data: { x: string; y: number } } }) => (
+                        <Tip
+                            title={dayFmt(parseDay(String(point.data.x)))}
+                            rows={[{ label: "runs", value: String(point.data.y), color: "var(--gh-blue)" }]}
+                        />
+                    )}
+                />
+            )}
+        </div>
+    );
+}
+
+/** Top stocks: ranked bars, the count written above each one, tinted by
+ *  the run's 70/40 band so a well-scored stock reads green before you
+ *  hover it. */
+function StockBars({ stocks, reduced }: { stocks: any[]; reduced: boolean }) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const H = 172;
+    // Two rows can carry the same symbol; merge them so the band scale
+    // never gets two bars fighting over one slot.
+    const merged = new Map<string, { key: string; name: string; runs: number; scores: number[] }>();
+    stocks.forEach((s) => {
+        const key = String(s.symbol || s.label);
+        const e = merged.get(key) ?? { key, name: String(s.label), runs: 0, scores: [] as number[] };
+        e.runs += Number(s.count) || 0;
+        if (Array.isArray(s.scores)) e.scores.push(...s.scores);
+        merged.set(key, e);
+    });
+    const data = Array.from(merged.values())
+        .sort((a, b) => b.runs - a.runs)
+        .slice(0, 5)
+        .map((e) => ({
+            key: e.key,
+            name: e.name,
+            runs: e.runs,
+            avg: e.scores.length ? Math.round(e.scores.reduce((a, b) => a + b, 0) / e.scores.length) : -1,
+        }));
+    const maxRuns = Math.max(1, ...data.map((d) => d.runs));
+    const yTicks = roundTicks(maxRuns, 4);
+
+    return (
+        <div ref={ref} style={{ height: H }} className="min-w-0">
+            {width > 0 && (
+                <Bar
+                    width={width}
+                    height={H}
+                    data={data}
+                    keys={["runs"]}
+                    indexBy="key"
+                    layout="vertical"
+                    padding={0.34}
+                    borderRadius={0}
+                    margin={{ top: 28, right: 10, bottom: 32, left: 34 }}
+                    enableGridX={false}
+                    enableGridY
+                    gridYValues={yTicks}
+                    colors={(d) => (d.data.avg >= 0 ? tone(d.data.avg) : "var(--gh-blue)")}
+                    /* The count rides just above its own bar — never inside
+                       one, where the band colour would fight the digits. */
+                    labelPosition="end"
+                    labelOffset={12}
+                    labelTextColor="var(--gh-muted)"
+                    axisBottom={{ tickSize: 0, tickPadding: 8 }}
+                    axisLeft={{ tickValues: yTicks, tickSize: 0, tickPadding: 6 }}
+                    theme={NIVO_THEME}
+                    animate={!reduced}
+                    role="img"
+                    ariaLabel={`Runs per stock: ${data.map((d) => `${d.key} ${d.runs}`).join(", ")}`}
+                    tooltip={({
+                        data: d,
+                        value,
+                        color,
+                    }: {
+                        data: { name: string; runs: number; avg: number };
+                        value: number;
+                        color: string;
+                    }) => (
+                        <Tip
+                            title={d.name}
+                            rows={[
+                                { label: "runs", value: String(value), color },
+                                ...(d.avg >= 0 ? [{ label: "avg score", value: String(d.avg) }] : []),
+                            ]}
+                        />
+                    )}
+                />
+            )}
+        </div>
+    );
+}
+
+/** Top knowledge: every graded run of every source as one dot on the
+ *  score axis — the spread says more than an average, and the dots wear
+ *  the same 70/40 bands the runs table grades with. */
+function KnowledgeSwarm({ plugins, reduced }: { plugins: any[]; reduced: boolean }) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const H = 176;
+    const groups = plugins.map((p) => p.name);
+    const data = plugins.flatMap((p, i) => p.scores.map((s: number, j: number) => ({ id: `${i}-${j}`, group: p.name, score: s })));
+
+    if (data.length === 0) {
+        return (
+            <p className="py-3 text-[14px] text-[var(--gh-muted)]">
+                No scored runs yet — scores land here as they come in.
+            </p>
+        );
+    }
+
+    return (
+        <div
+            ref={ref}
+            style={{ height: H }}
+            className="min-w-0"
+            role="img"
+            aria-label={`Scores per knowledge source: ${groups.join(", ")}`}
+        >
+            {width > 0 && (
+                <SwarmPlot
+                    width={width}
+                    height={H}
+                    data={data}
+                    groups={groups}
+                    id="id"
+                    value="score"
+                    groupBy="group"
+                    valueScale={{ type: "linear", min: 0, max: 100 }}
+                    size={11}
+                    spacing={2}
+                    layout="vertical"
+                    colors={(d) => tone(Number(d.value))}
+                    borderWidth={1}
+                    borderColor="var(--surface-floating)"
+                    enableGridX={false}
+                    enableGridY
+                    gridYValues={[0, 50, 100]}
+                    axisBottom={{ tickSize: 0, tickPadding: 8, tickRotation: -18 }}
+                    axisLeft={{ tickSize: 0, tickPadding: 6 }}
+                    margin={{ top: 12, right: 14, bottom: 48, left: 30 }}
+                    theme={NIVO_THEME}
+                    animate={!reduced}
+                    tooltip={({
+                        group,
+                        formattedValue,
+                        color,
+                    }: {
+                        group: string;
+                        formattedValue: string;
+                        color: string;
+                    }) => <Tip title={group} rows={[{ label: "score", value: formattedValue, color }]} />}
+                />
+            )}
+        </div>
+    );
+}
+
+/** Most used models: the run share as blocks — area is the count, so the
+ *  model that carries the period is the block you cannot miss. */
+function ModelTreemap({ models, reduced }: { models: any[]; reduced: boolean }) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const H = 160;
+    const share = models.reduce((s, m) => s + m.count, 0) || 1;
+
+    return (
+        <div ref={ref} style={{ height: H }} className="min-w-0">
+            {width > 0 && (
+                <TreeMap
+                    width={width}
+                    height={H}
+                    data={{ id: "models", children: models.map((m) => ({ id: m.model, value: m.count })) }}
+                    identity="id"
+                    value="value"
+                    leavesOnly
+                    innerPadding={3}
+                    outerPadding={2}
+                    colors={() => "var(--gh-blue)"}
+                    nodeOpacity={0.95}
+                    borderWidth={0}
+                    enableParentLabel={false}
+                    enableLabel
+                    label="id"
+                    labelSkipSize={30}
+                    /* The accent runs dark in the light theme and bright in the
+                       dark one, so the canvas ink holds contrast on it either way. */
+                    labelTextColor="var(--surface-canvas)"
+                    theme={NIVO_THEME}
+                    animate={!reduced}
+                    role="img"
+                    ariaLabel={`Runs per model: ${models.map((m) => `${m.model} ${m.count}`).join(", ")}`}
+                    tooltip={({ node }: { node: { id: string; value: number } }) => (
+                        <Tip
+                            title={node.id}
+                            rows={[
+                                { label: "runs", value: String(node.value) },
+                                { label: "share", value: `${Math.round((node.value / share) * 100)}%` },
+                            ]}
+                        />
+                    )}
+                />
+            )}
+        </div>
+    );
+}
+
+/* ── Motion ─────────────────────────────────────────────────────────────── */
+
+/** nivo springs every mark in; under `prefers-reduced-motion` it all lands
+ *  in place instead. */
+function useReducedMotion() {
+    const [reduced, setReduced] = useState(() =>
+        typeof window !== "undefined" && typeof window.matchMedia === "function"
+            ? window.matchMedia("(prefers-reduced-motion: reduce)").matches
+            : false
+    );
+    useEffect(() => {
+        if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+        const mq = window.matchMedia("(prefers-reduced-motion: reduce)");
+        const read = () => setReduced(mq.matches);
+        read();
+        if (mq.addEventListener) {
+            mq.addEventListener("change", read);
+            return () => mq.removeEventListener("change", read);
+        }
+        return undefined;
+    }, []);
+    return reduced;
 }

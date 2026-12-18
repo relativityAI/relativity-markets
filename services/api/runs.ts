@@ -20,7 +20,7 @@ import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
 import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
-import type { AgentCard } from "../harness/agents/schema.js";
+import { formatRunInputs, validateRunInputs, type AgentCard } from "../harness/agents/schema.js";
 import { insertRunRow, updateRunRow, getRunRow } from "../db/repo.js";
 import {
   getPlugin,
@@ -179,6 +179,9 @@ interface RunHarnessOptions {
   budgetOverride?: { maxSteps?: number };
   /** The agent card this run rides — resolved by startAnalysisRun. */
   agentCard?: AgentCard;
+  /** The run's per-type inputs (already validated by startAnalysisRun) —
+   *  appended to the prompt so the agent knows what it was handed. */
+  inputs?: Record<string, string> | null;
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
@@ -393,13 +396,16 @@ export async function runHarnessSymbol(
         instructions: cardInputs?.instructions,
         symbol,
         source,
+        // The prompt the agent opens with: the entity, plus whatever the form
+        // handed this type (screen criteria, region, portfolio, investor…).
         prompt:
           o.promptOverride ||
           (group
             ? `Analyze the ${group.level.replace(/_/g, " ")} "${group.name}" (${source}, ${group.count} constituents). ` +
               `First call resolve_group with key "${group.key}" for the constituent list, then use the tools to gather the evidence a rigorous sector research report needs for ${group.name}, ` +
               `then write the report to report.md in your workspace.`
-            : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`),
+            : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`) +
+            formatRunInputs(o.agentCard?.type, o.inputs),
         budget,
         // Agent-card knobs — absent fields keep deepagents' own defaults.
         ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
@@ -683,9 +689,15 @@ export interface StartAnalysisRunOpts {
   model?: string;
   systemPrompt?: string;
   prompt?: string;
+  /** The New Run form's per-type inputs, keyed by the spec's `key`. Absent =
+   *  nothing to validate (the scheduler's payload carries none); null = the
+   *  caller already stored a validated set. */
+  inputs?: Record<string, unknown> | null;
   budget?: { maxSteps?: number };
   /** The agent card to ride — absent = the built-in default agent. */
   agentId?: string;
+  /** Watchlist batch this run belongs to — drives the batch progress bars. */
+  batchId?: string;
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;
@@ -702,6 +714,10 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
   // first so a card-shipped repo skill exists before plugin derivation.
   const card = await resolveAgentCardForRun(o.userId, o.agentId);
   const cardInputs = cardToRunInputs(card);
+  // Request inputs are checked against the card's own type (unknown keys
+  // dropped, a missing required value throws INVALID_RUN_INPUTS → the API
+  // answers 400). Callers with no inputs — the scheduler — skip the check.
+  const inputs = o.inputs == null ? null : validateRunInputs(card.type, o.inputs);
   // Skill-only callers (no pluginIds) — derive their plugins here so those
   // runs keep loading the right skills. Explicit selection beats the card's.
   const requested = o.skillIds?.length ? o.skillIds : cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
@@ -720,12 +736,14 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     share_name: o.shareName || o.symbol,
     agent_name: label,
     agent_id: card.id,
+    batch_id: o.batchId ?? null,
     model: o.model || cardInputs.model || null,
     source: o.source,
     skill_ids: skillIds.length ? skillIds : (o.skillIds ?? null),
     plugin_ids: pluginIds,
     mcp_enabled: o.mcpEnabled ?? null,
     system_prompt: o.systemPrompt ?? null,
+    inputs,
     started_at: new Date().toISOString(),
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
@@ -738,7 +756,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card },
+    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card, inputs },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);
@@ -785,6 +803,7 @@ export async function retryFailedRun(
       skillIds: row.skill_ids ?? undefined,
       mcpEnabled: row.mcp_enabled ?? undefined,
       agentCard: card,
+      inputs: (row.inputs as Record<string, string> | null) ?? null,
       ...(priorError ? { priorError } : {}),
     },
   ).then((result) => {
@@ -822,6 +841,7 @@ export async function rerunRun(
     model: (row.model as string) || undefined,
     systemPrompt: (row.system_prompt as string | null) ?? undefined,
     agentId: row.agent_id ? String(row.agent_id) : undefined,
+    inputs: row.inputs ?? null,
     onDone: opts.onDone,
   });
   return { id };

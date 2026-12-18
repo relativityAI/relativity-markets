@@ -1,7 +1,8 @@
 import { useEffect, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnalysisService, PluginService, runPluginLabel, type PluginSummary } from "@/db";
+import { AnalysisService, AgentService, PluginService, runPluginLabel, type AgentCardSummary, type PluginSummary } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
+import AgentIcon from "@/components/shared/AgentIcon";
 import RunsInsights from "@/components/RunsInsights";
 import { listSystemPrompts } from "@/lib/systemPrompts";
 import { ModelLogo } from "@/lib/modelLogos";
@@ -29,6 +30,7 @@ import { ClockIcon } from "@/components/icons/clock";
 import { BrainIcon } from "@/components/icons/brain";
 import { RailTab } from "@/components/shared/PageDesk";
 import StatusTag from "@/components/shared/StatusTag";
+import VerdictStars from "@/components/VerdictStars";
 import { NewRunPanel } from "./Analysis";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
@@ -307,9 +309,35 @@ export default function AnalysisList() {
             .catch(() => {});
     }, []);
 
+    // The agent's own cards — the name and the icon a row wears. Runs carry
+    // agent_id/agent_name; the plugin/skill label is only for rows that
+    // predate agent cards.
+    const [agentCards, setAgentCards] = useState<AgentCardSummary[]>([]);
+    useEffect(() => {
+        let alive = true;
+        AgentService.list()
+            .then((all) => { if (alive && Array.isArray(all)) setAgentCards(all); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, []);
+    /** The card a run rides: agent_id first, then the stored agent name. */
+    const cardFor = (a: any): AgentCardSummary | undefined =>
+        (a?.agent_id && agentCards.find((c) => c.id === a.agent_id)) ||
+        (a?.agent_name && agentCards.find((c) => c.name === a.agent_name)) ||
+        undefined;
+    /** The agent's mark — its card's icon, else a chip seeded from the label. */
+    const agentMark = (label: string, size: number) => {
+        const card = agentCards.find((c) => c.name === label);
+        return card
+            ? <AgentIcon name={card.name} icon={card.icon} size={size} className="shrink-0" />
+            : <PluginAvatar plugin={label} size={size} />;
+    };
+
     // Legacy rows keep their stored label (agent era); plugin runs resolve
-    // their plugin_ids to display names below.
-    const agentName = (raw: string | undefined) => raw || "";
+    // their plugin_ids to display names below. A UUID in agent_name is an
+    // unresolved legacy id — never a display name.
+    const agentName = (raw: string | undefined) =>
+        raw && !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(raw) ? raw : "";
 
     // Named system prompts (agent.yaml prompts.*) the runs read — the New Run
     // page's "Agent" pick, persisted on the row as system_prompt.
@@ -388,9 +416,12 @@ export default function AnalysisList() {
         }
     };
 
-    /** A run's plugin as the meta line shows it — also the filter's value. */
+    /** A run's agent as the meta line shows it — also the filter's value.
+     *  The agent leads: its card's name, then the stored agent label. The
+     *  plugin list and the prompt name only for rows that predate agents —
+     *  a run's skills are not its name. */
     const runAgentLabel = (a: any) =>
-        runPluginLabel(a.plugin_ids, plugins, null) || agentName(a.agent_name || a.agent) || promptName(a.system_prompt);
+        cardFor(a)?.name || agentName(a.agent_name || a.agent) || runPluginLabel(a.plugin_ids, plugins, null) || promptName(a.system_prompt);
 
     // Kill switch — the same control as the result page's: cancel the run,
     // toast the copy, stay disabled until the poll reflects the stop.
@@ -699,8 +730,8 @@ export default function AnalysisList() {
                                     <colgroup>
                                         <col />
                                         <col className="w-[96px]" />
-                                        <col className="w-[104px]" />
-                                        <col className="w-[176px]" />
+                                        <col className="w-[140px]" />
+                                        <col className="w-[148px]" />
                                         <col className="w-[84px]" />
                                     </colgroup>
                                     <motion.tbody variants={stagger} initial="initial" animate="animate">
@@ -770,7 +801,7 @@ export default function AnalysisList() {
                                                             key={`h-${sec.key}`}
                                                             avatar={
                                                                 viewMode === "agent" ? (
-                                                                    <PluginAvatar plugin={sec.key} size={24} />
+                                                                    agentMark(sec.key, 24)
                                                                 ) : viewMode === "model" ? (
                                                                     <ModelLogo model={sec.key} size={14} />
 ) : viewMode === "stock" ? (
@@ -814,8 +845,11 @@ export default function AnalysisList() {
                                                                 +new Date(item.created_at)) /
                                                             1000
                                                           : null;
-                                                // The run's plugin (legacy rows: stored label, then prompt name).
+                                                // The run's agent: the card's
+                                                // name, then the stored label,
+                                                // then the plugins/prompt.
                                                 const agentLabel = runAgentLabel(item);
+                                                const agentCard = cardFor(item);
 
                                                 return (
                                                     <motion.tr
@@ -867,14 +901,23 @@ export default function AnalysisList() {
                                                             </div>
                                                             {agentLabel && agentLabel !== "—" && (
                                                                 <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-[var(--gh-muted)]">
-                                                                    <PluginAvatar
-                                                                        plugin={
-                                                                            item.plugin_ids?.[0] ||
-                                                                            item.agent_name ||
-                                                                            item.system_prompt
-                                                                        }
-                                                                        size={16}
-                                                                    />
+                                                                    {agentCard ? (
+                                                                        <AgentIcon
+                                                                            name={agentCard.name}
+                                                                            icon={agentCard.icon}
+                                                                            size={16}
+                                                                            className="shrink-0"
+                                                                        />
+                                                                    ) : (
+                                                                        <PluginAvatar
+                                                                            plugin={
+                                                                                item.plugin_ids?.[0] ||
+                                                                                item.agent_name ||
+                                                                                item.system_prompt
+                                                                            }
+                                                                            size={16}
+                                                                        />
+                                                                    )}
                                                                     <span className="truncate" title={agentLabel}>
                                                                         {agentLabel}
                                                                     </span>
@@ -916,12 +959,21 @@ export default function AnalysisList() {
                                                                     Generating verdict…
                                                                 </span>
                                                             ) : verdict ? (
-                                                                <span
-                                                                    className="gh-chip text-[15px]"
-                                                                    data-tone={verdict.tone}
-                                                                >
-                                                                    {verdict.label}
-                                                                </span>
+                                                                // Word over stars when the column is
+                                                                // tight — the two never collide, and
+                                                                // the pair always fits the cell.
+                                                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                                                                    <span
+                                                                        className="gh-chip text-[15px]"
+                                                                        data-tone={verdict.tone}
+                                                                    >
+                                                                        {verdict.label}
+                                                                    </span>
+                                                                    <VerdictStars
+                                                                        label={verdict.label}
+                                                                        size={13}
+                                                                    />
+                                                                </div>
                                                             ) : (
                                                                 <span className="text-[15px] font-normal text-[var(--gh-muted)]">
                                                                     —

@@ -1,6 +1,6 @@
 import { useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ChevronRight, Newspaper } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import { ClockIcon } from "@/components/icons/clock";
 import { PlayIcon } from "@/components/icons/play";
 import { useIconHover } from "@/components/icons/useIconHover";
@@ -11,19 +11,21 @@ import ComingSoonBadge from "@/components/ComingSoonBadge";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 
 import AgentIcon from "@/components/shared/AgentIcon";
+import VerdictStars from "@/components/VerdictStars";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { badgeAge, verdictTone } from "@/lib/analysisFormat";
 
 /** Shared card shell: the inbox, the opportunities bar, the market
- *  overview and every watchlist on home. */
-const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
+ *  overview and every watchlist on home. Top rule only — the panel reads
+ *  as a ruled section, not a boxed card. */
+const CARD_CLS = "rounded-[8px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]";
 
 /** Big borderless pill shown under an empty section. */
 function BigGhost({ to, icon: Icon, children }: { to: string; icon: ComponentType<{ size?: number }>; children: ReactNode }) {
     return (
         <Link
             to={to}
-            className="mt-3 flex h-12 w-full items-center justify-center gap-2.5 rounded-[10px] border-0 bg-[var(--surface-raised)] font-app-body text-[14px] font-normal text-[var(--ink-secondary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
+            className="mt-3 flex h-11 w-full items-center justify-center gap-2 rounded-[8px] border-0 bg-[var(--surface-raised)] font-app-body text-[13.5px] font-normal text-[var(--ink-secondary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)]"
         >
             <Icon size={16} />
             {children}
@@ -157,12 +159,14 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
 
     return (
         <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} p-3`}>
-            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-1 pb-2">
+            {/* Header shares the rows' 8px inset (p-3 + px-2 = 20px), so
+                the title, the list and the Manage link read on one edge. */}
+            <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 px-2 pb-2">
                 <div className="min-w-0">
-                    <h2 className="font-app-body text-[14px] font-medium leading-tight text-[var(--ink-primary)]">
+                    <h2 className="font-app-body text-[14px] font-medium leading-[1.3] text-[var(--ink-primary)]">
                         Scheduled agents
                     </h2>
-                    <p className="mt-0.5 font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">
+                    <p className="mt-0.5 font-app-body text-[11.5px] font-normal leading-[1.3] text-[var(--ink-tertiary)]">
                         {groups.length ? `${groups.length} agent${groups.length === 1 ? "" : "s"}` : "No schedules yet"}
                     </p>
                 </div>
@@ -178,7 +182,10 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
             {groups.length > 0 ? (
                 <ul className="flex flex-col gap-2">
                     {groups.map((g) => (
-                        <li key={g.key} className="rounded-[8px] px-2 py-2 hover:[background-color:var(--surface-raised-hover)]">
+                        <li
+                            key={g.key}
+                            className="rounded-[10px] border border-[var(--hairline)] px-2 py-2 transition-colors hover:border-[var(--grid-line)]"
+                        >
                             <div className="flex items-center gap-2.5">
                                 <Link to={g.agentHref} aria-label={`${g.agentName} — manage`} className={`shrink-0 rounded-full ${focusCls}`}>
                                     <AgentIcon name={g.agentName} icon={g.card?.icon} size={28} />
@@ -190,19 +197,19 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                     {g.agentName}
                                 </Link>
                                 {g.items.length > 1 && (
-                                    <span className="shrink-0 rounded-[6px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                    <span className="shrink-0 rounded-[6px] border border-[var(--hairline)] px-1.5 py-0.5 font-app-body text-[11px] text-[var(--ink-tertiary)]">
                                         {g.items.length} symbols
                                     </span>
                                 )}
                             </div>
-                            <ul className="mt-2 flex flex-col gap-2 pl-[38px]">
+                            <ul className="mt-2 flex flex-col gap-2 pl-[34px]">
                                 {g.items.map((it) => (
                                     <li key={it.job.id} className="flex items-start gap-3" title={it.job.state?.lastError || undefined}>
                                         {it.symbol ? (
                                             <Link
                                                 to={it.runHref}
                                                 aria-label={`${it.symbol} — open run`}
-                                                className={`flex shrink-0 items-center gap-1.5 rounded-[6px] px-1.5 py-0.5 hover:[background-color:var(--surface-raised)] ${focusCls}`}
+                                                className={`flex shrink-0 items-center gap-1.5 rounded-[6px] px-1 py-0.5 hover:[background-color:var(--surface-raised)] ${focusCls}`}
                                             >
                                                 <TickerLogo symbol={it.symbol} size={16} />
                                                 <span className="font-app-body text-[12px] font-normal text-[var(--ink-secondary)]">{it.symbol}</span>
@@ -217,8 +224,12 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                             >
                                                 {it.when}
                                             </span>
+                                            {/* The running state is already the
+                                                chip above — never a second
+                                                "Running" under it. */}
                                             {it.verdictWord && it.verdictWord !== "Running" ? (
-                                                <span className="font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                                <span className="flex flex-wrap items-center gap-x-1 font-app-body text-[11px] text-[var(--ink-tertiary)]">
+                                                    <VerdictStars label={it.verdictWord} size={9} />
                                                     <Link to={it.runHref} className={`hover:text-[var(--ink-secondary)] ${focusCls}`} style={{ color: it.chip.color }}>
                                                         {it.verdictWord}
                                                     </Link>
@@ -229,8 +240,6 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
                                                         </Link>
                                                     ) : null}
                                                 </span>
-                                            ) : it.verdictWord === "Running" ? (
-                                                <span className="font-app-body text-[11px] text-[var(--ink-tertiary)]">Running</span>
                                             ) : null}
                                         </div>
                                     </li>
@@ -248,27 +257,20 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
     );
 }
 
-/** Opportunities — the news feed that hasn't launched, flattened to a bar
- *  that sits inline with the run actions. Same card shell, one line of
- *  copy and the app's one "Coming soon" mark. */
-function OpportunitiesBar() {
+/** Opportunities — the news feed that hasn't launched, as plain text at
+ *  the row's right edge: no card, no fill, just the word and its badge,
+ *  underlined the moment the pointer is on it. */
+function OpportunitiesLink() {
     return (
         <Link
             to="/opportunities"
             data-testid="opportunities"
             aria-label="Opportunities — coming soon"
-            className={`${CARD_CLS} flex h-9 min-w-0 flex-1 items-center gap-2 px-3.5 transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40`}
+            className="group ml-auto flex shrink-0 cursor-pointer items-center gap-2 font-app-body text-[13px] font-normal text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
         >
-            <Newspaper size={14} className="shrink-0 text-[var(--ink-tertiary)]" aria-hidden="true" />
-            <span className="shrink-0 font-app-body text-[13px] font-normal text-[var(--ink-secondary)]">
-                Opportunities
-            </span>
-            <span className="min-w-0 flex-1 truncate font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
-                Market opportunities, surfaced daily by your agents.
-            </span>
-            <span className="ml-auto shrink-0">
-                <ComingSoonBadge />
-            </span>
+            {/* The rule is on the word alone — the badge never picks it up. */}
+            <span className="group-hover:underline">Opportunities</span>
+            <ComingSoonBadge />
         </Link>
     );
 }
@@ -295,9 +297,9 @@ const REGIONS: Record<"us" | "in", { indices: { symbol: string; name: string }[]
  *  `TvWidget` re-injects on theme change. */
 function MarketOverview({ region }: { region: "us" | "in" }) {
     return (
-        <div data-testid="market-overview" className="flex flex-col gap-2.5">
+        <div data-testid="market-overview" className="flex flex-col gap-4">
             {REGIONS[region].indices.map((idx) => (
-                <div key={idx.symbol} role="img" aria-label={idx.name} className="h-[132px]">
+                <div key={idx.symbol} role="img" aria-label={idx.name} className={`${CARD_CLS} h-[132px] overflow-hidden`}>
                     <TvWidget
                         src={EMBED("mini-symbol-overview")}
                         config={{
@@ -306,7 +308,7 @@ function MarketOverview({ region }: { region: "us" | "in" }) {
                             chartOnly: false,
                             noTimeScale: true,
                         }}
-                        className="h-full w-full rounded-[8px]"
+                        className="h-full w-full"
                     />
                 </div>
             ))}
@@ -319,9 +321,14 @@ function MarketOverview({ region }: { region: "us" | "in" }) {
  *  its surface from `colorTheme` so it follows the app's theme. The height
  *  lives on the wrapper because the embed overwrites its own container with
  *  height:100%. */
+/** One TradingView embed in the same panel shell as the mini-charts —
+ *  hairline edge, flush fill, the card's own radius. The embed paints
+ *  its surface from `colorTheme` so it follows the app's theme. The
+ *  height lives on the wrapper because the embed overwrites its own
+ *  container with height:100%. */
 function WidgetCard({ name, config, testId }: { name: string; config: Record<string, unknown>; testId: string }) {
     return (
-        <div className={`${CARD_CLS} h-[360px] overflow-hidden p-1.5`} data-testid={testId}>
+        <div className={`${CARD_CLS} h-[360px] overflow-hidden`} data-testid={testId}>
             <TvWidget
                 src={EMBED(name)}
                 config={config}
@@ -359,13 +366,15 @@ export default function HomePage() {
     const runHover = useIconHover();
     const navigate = useNavigate();
 
-    // The CTA's "N" hint has to be true: press N anywhere outside a field.
+    // The CTAs' "N" / "S" hints have to be true: press N or S anywhere
+    // outside a field. N runs a new run, S opens the schedule drawer.
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key.toLowerCase() !== "n" || e.metaKey || e.ctrlKey || e.altKey) return;
+            const key = e.key.toLowerCase();
+            if ((key !== "n" && key !== "s") || e.metaKey || e.ctrlKey || e.altKey) return;
             const t = e.target as HTMLElement | null;
             if (t && (t.tagName === "INPUT" || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
-            navigate("/new-run");
+            navigate(key === "n" ? "/new-run" : "/workspace/agents?tab=schedule");
         };
         window.addEventListener("keydown", onKey);
         return () => window.removeEventListener("keydown", onKey);
@@ -389,18 +398,20 @@ export default function HomePage() {
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-            <div className="pb-12 pt-2">
+            {/* One gutter: the page's 24px side inset, kept between the
+                navbar and the first row (navbar pad 12 + pt-3 12). */}
+            <div className="pb-12">
                 {/* Three columns over one row: the scheduled-agents inbox on
                     the left, the watchlist in the middle at 60% (1 : 3 : 1),
                     the market's own column on the right — tape, index
                     mini-charts, heatmap. `items-start` keeps each column at
                     its own height instead of stretching the short ones to the
-                    tallest. */}
-                <div className="grid gap-y-4 gap-x-5 pb-2 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)] lg:items-start lg:gap-y-5">
+                    tallest. One 16px gutter on both axes. */}
+                <div className="grid gap-4 pt-3 lg:grid-cols-[minmax(0,1fr)_minmax(0,3fr)_minmax(0,1fr)] lg:items-start">
                     {/* Run actions and the opportunities bar share one line.
                         Each pill wears the scheduled agents' time badge's own
                         treatment — a translucent wash of its hue, the hue as
-                        ink, the cards' shadow — so the row reads as objects
+                        ink, no elevation — so the row reads as objects
                         rather than one loud one. Hover via .cta-pill: the
                         global kill-switch strips every hover:bg utility. */}
                     <div className="flex flex-wrap items-center gap-2.5 lg:col-span-3">
@@ -411,8 +422,15 @@ export default function HomePage() {
                             className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                             style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
                         >
-                            <ClockIcon ref={scheduleHover.ref} size={24} className="shrink-0" aria-hidden="true" />
-                            Schedule agent
+                            <ClockIcon ref={scheduleHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                            Create schedule
+                            <kbd
+                                aria-hidden="true"
+                                className="ml-0.5 hidden rounded-[4px] px-1.5 py-0.5 font-app-body text-[10.5px] font-normal leading-none md:block"
+                                style={{ background: "color-mix(in srgb, var(--signal-positive) 22%, transparent)" }}
+                            >
+                                S
+                            </kbd>
                         </Link>
                         <Link
                             to="/new-run"
@@ -421,7 +439,7 @@ export default function HomePage() {
                             className="cta-pill flex h-9 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-[13.5px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                             style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
                         >
-                            <PlayIcon ref={runHover.ref} size={24} className="shrink-0" aria-hidden="true" />
+                            <PlayIcon ref={runHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                             Run agent
                             <kbd
                                 aria-hidden="true"
@@ -431,7 +449,7 @@ export default function HomePage() {
                                 N
                             </kbd>
                         </Link>
-                        <OpportunitiesBar />
+                        <OpportunitiesLink />
                     </div>
 
                     {/* Scheduled agents — the inbox, left of the watchlist */}

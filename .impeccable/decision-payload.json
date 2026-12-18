@@ -1,0 +1,83 @@
+{
+  "title": "Structure for the agent page",
+  "question": "Three ways to restructure the agent profile panel — all in Relativity's existing identity (paper canvas, Inter, harbor cyan), all border-minimal: separation by tint, spacing and type instead of boxes. Lock one, add a steer, or re-roll.",
+  "options": [
+    {
+      "id": "stat-sheet",
+      "label": "Stat-Sheet Hero + Asymmetric Field",
+      "kicker": "THE ROLL",
+      "lineage": "annual-report openers and editorial stat sheets",
+      "thesis": "Identity and the headline numbers share one wide hero at the top; below it, sections sit directly on the canvas in an asymmetric two-column field — no card ever wraps a section.",
+      "palette": ["#F4F4F2", "#FFFFFF", "#191918", "#0E7490", "#ECECEA"],
+      "materials": ["tinted surfaces", "type-led hierarchy", "whitespace as structure"],
+      "viewport": "Hero: 120px portrait left, agent name + Built-in badge + description, stat rail right (stocks analyzed, schedules, verdict dots). Below: wide Insights column left; Schedules and Details stacked right — all on bare canvas.",
+      "risk": "A hero this strong can outshout the verdicts it exists to frame.",
+      "comp": ".impeccable/mocks/decision/stat-sheet.png",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "nav", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "title bar", "x": 0, "y": 1, "w": 12, "h": 1 },
+          { "label": "rail", "x": 0, "y": 2, "w": 2, "h": 8 },
+          { "label": "hero + stat rail", "x": 2, "y": 2, "w": 10, "h": 3, "accent": true },
+          { "label": "insights", "x": 2, "y": 5, "w": 6, "h": 5 },
+          { "label": "schedules", "x": 8, "y": 5, "w": 4, "h": 2 },
+          { "label": "details", "x": 8, "y": 7, "w": 4, "h": 3 }
+        ]
+      }
+    },
+    {
+      "id": "spine",
+      "label": "The Spine",
+      "lineage": "transit diagrams and process spines",
+      "thesis": "One continuous vertical spine runs the panel; identity sits at its head and insights, schedules and details hang off it as stations — the order you confirmed becomes visible structure.",
+      "palette": ["#F4F4F2", "#FFFFFF", "#191918", "#0E7490", "#ECECEA"],
+      "materials": ["one continuous rule", "node markers", "tinted station blocks"],
+      "viewport": "Spine down the left edge of the panel: identity block at the top station, then Insights (verdict dots ride its station), Schedules, Details — each station a node marker + heading, content unboxed beside it.",
+      "risk": "A literal rail reads decorative unless the nodes carry real state.",
+      "comp": ".impeccable/mocks/decision/spine.png",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "nav", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "title bar", "x": 0, "y": 1, "w": 12, "h": 1 },
+          { "label": "rail", "x": 0, "y": 2, "w": 2, "h": 8 },
+          { "label": "spine", "x": 2, "y": 2, "w": 1, "h": 8, "accent": true },
+          { "label": "identity", "x": 3, "y": 2, "w": 9, "h": 2 },
+          { "label": "insights", "x": 3, "y": 4, "w": 9, "h": 3 },
+          { "label": "schedules", "x": 3, "y": 7, "w": 9, "h": 1 },
+          { "label": "details", "x": 3, "y": 8, "w": 9, "h": 2 }
+        ]
+      }
+    },
+    {
+      "id": "column",
+      "label": "Single Reading Column",
+      "lineage": "dossiers and spec sheets",
+      "thesis": "One narrow centered column with zero containers: sections are typographic chapters separated by air and a hanging label; the page reads top to bottom like a document.",
+      "palette": ["#F4F4F2", "#FFFFFF", "#191918", "#0E7490", "#ECECEA"],
+      "materials": ["hanging labels", "definition lists", "air as separation"],
+      "viewport": "A ~760px column inside the panel: masthead identity, one oversized insights number, the stock row, schedules as plain rows, details as a definition list — no box anywhere.",
+      "risk": "Maximum quiet — on a wide desk the column can feel underfilled.",
+      "comp": ".impeccable/mocks/decision/column.png",
+      "wireframe": {
+        "cols": 12,
+        "rows": 10,
+        "regions": [
+          { "label": "nav", "x": 0, "y": 0, "w": 12, "h": 1 },
+          { "label": "title bar", "x": 0, "y": 1, "w": 12, "h": 1 },
+          { "label": "rail", "x": 0, "y": 2, "w": 2, "h": 8 },
+          { "label": "masthead", "x": 4, "y": 2, "w": 6, "h": 2, "accent": true },
+          { "label": "insights", "x": 4, "y": 4, "w": 6, "h": 2 },
+          { "label": "schedules", "x": 4, "y": 6, "w": 6, "h": 1 },
+          { "label": "details", "x": 4, "y": 7, "w": 6, "h": 3 }
+        ]
+      }
+    }
+  ],
+  "reroll": { "registers": ["safer", "bolder"] },
+  "steer": true,
+  "buildPath": { "value": "code", "toggle": false }
+}

@@ -4,13 +4,16 @@ import { motion } from "motion/react";
 import { Radar, type GridLabelProps } from "@nivo/radar";
 import { Avatar, Style } from "@dicebear/core";
 import discoDefinition from "@dicebear/styles/disco.json";
-import { ArrowUpRight, CalendarCheck, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Plus, RotateCw, Search, X } from "lucide-react";
-import { AnalysisService, AgentService, API_BASE, WatchlistService, runPluginLabel, scheduleLabel, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
+import { ArrowUpRight, Bot, CalendarCheck, CalendarClock, ChevronDown, Loader2, MoreHorizontal, Play, Plus, RotateCw, Search, X } from "lucide-react";
+import { AnalysisService, AgentService, API_BASE, WatchlistBatchService, WatchlistService, runPluginLabel, scheduleLabel, type AgentCardSummary, type BatchProgress, type BatchRunEntry, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
+import { WaffleHtml } from "@nivo/waffle";
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { formatSeconds } from "@/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { currencyForSource, verdictBandIndex, verdictInk, verdictTone } from "@/lib/analysisFormat";
+import { badgeFill, currencyForSource, verdictBandIndex, verdictInk, verdictStars, verdictTone } from "@/lib/analysisFormat";
 import AgentIcon from "@/components/shared/AgentIcon";
+import VerdictStars from "@/components/VerdictStars";
+import WatchlistScheduleDialog from "@/components/schedule/WatchlistScheduleDialog";
 import { DropdownItem } from "@/pages/shared/AnalysisControls";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
@@ -30,6 +33,15 @@ const ICON_BTN_MUTED =
 
 /** Both menus in this panel: same rounded shell and rounded rows. */
 const MENU_CLS = "rounded-[12px] [&_[data-slot=dropdown-menu-item]]:rounded-[8px]";
+
+/** The app's card shell — top rule only, no shadow — so the page-mode
+ *  card matches the homepage's. */
+const CARD_CLS = "rounded-[8px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]";
+
+/** Row remove control: a fixed 28px box, so the icon sits on the row's
+ *  own action edge instead of floating at its glyph's width. */
+const ROW_X =
+    "ml-auto flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:[background-color:var(--surface-recessed)] hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100";
 
 const disco = new Style(discoDefinition);
 
@@ -196,13 +208,16 @@ function VerdictBadge({ agent, showAgent = true }: { agent: Agent; showAgent?: b
                     // ancestor its containing block is the body, so it
                     // escapes main's clip and adds dead scroll past the page
                     // end that shoves the navbar up.
-                    className="relative verdict-badge flex max-w-full shrink-0 items-center gap-2 overflow-hidden rounded-[6px] px-2 py-1.5 transition-colors hover:[background-color:var(--surface-raised-hover)]"
+                    className="relative verdict-badge flex max-w-full shrink-0 flex-wrap items-center gap-x-2 gap-y-1 overflow-hidden rounded-[6px] px-2 py-1.5 transition-colors hover:[background-color:var(--surface-raised-hover)]"
                     data-tone={tone}
                 >
                     <span aria-hidden="true" className="size-[6px] shrink-0 rounded-full" style={{ background: dot }} />
                     <span className="shrink-0 whitespace-nowrap text-[13.5px] leading-none font-normal" style={{ color: ink }}>
                         {agent.verdict || "Run"}
                     </span>
+                    {/* The word, then its five stars — the count is the
+                        rating, the ink is the band. */}
+                    <VerdictStars label={agent.verdict} size={12} className="shrink-0" />
                     {showAgent && (
                         <span className="min-w-0 truncate text-[12.5px] leading-none font-normal text-[var(--ink-tertiary)]">
                             {agent.agent || "Knowledge"}
@@ -239,6 +254,208 @@ const SCHEDULE_FREQS = [
     ["biweekly", "Biweekly"],
     ["monthly", "Monthly"],
 ] as const;
+
+/** The quick-set cadence as a ScheduleSpec: daily/weekly/monthly are cron
+ *  expressions at 9:00 local; biweekly has no cron shape, so it rides an
+ *  anchored 14-day interval. */
+const scheduleAt9 = (freq: string): ScheduleSpec => {
+    const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    const today = new Date();
+    if (freq === "weekly") return { kind: "cron", expression: `0 9 * * ${today.getDay()}`, timezone: tz };
+    if (freq === "monthly") return { kind: "cron", expression: `0 9 ${today.getDate()} * *`, timezone: tz };
+    if (freq === "biweekly") return { kind: "every", intervalMs: 14 * 86_400_000 };
+    return { kind: "cron", expression: "0 9 * * *", timezone: tz };
+};
+
+/** Run-state buckets for one (stock × agent) pair — mirrors
+ *  client/src/lib/runStatus.ts: anything unknown is still running. */
+const runState = (status: string | null | undefined): "done" | "failed" | "running" => {
+    const key = String(status || "").trim().toLowerCase();
+    if (key === "completed" || key === "complete" || key === "success") return "done";
+    if (["error", "failed", "canceled", "cancelled", "timeout", "budget_exhausted"].includes(key)) return "failed";
+    return "running";
+};
+
+/** The cell ink for a strip cell: done cells wear the verdict's band, so the
+ *  strip doubles as a mini verdict matrix; running pulses amber, failed is
+ *  red, pending is an empty ghost. */
+function agentCellColor(state: "done" | "failed" | "running" | "pending", verdict?: string | null): string | undefined {
+    if (state === "running") return "var(--signal-caution)";
+    if (state === "failed") return "var(--signal-negative)";
+    if (state === "pending") return undefined;
+    const tone = verdictTone(verdict ?? undefined);
+    if (tone === "good") return "var(--signal-positive-text)";
+    if (tone === "bad") return "var(--signal-negative-text)";
+    if (tone === "caution") return "var(--signal-caution-text)";
+    return "var(--ink-tertiary)";
+}
+
+const STATE_LABEL = { done: "Completed", running: "Running", failed: "Failed", pending: "Pending" } as const;
+
+/** Shared empty roster for a stock the batch never touched. */
+const EMPTY_ENTRIES = new Map<string, BatchRunEntry>();
+
+/** The stock's agent roster as a mini-waffle: one cell per linked agent at
+ *  the card's bottom-left, colored by that agent's run on THIS stock.
+ *  One hover shows the whole roster — who's done, who's pending, verdicts —
+ *  and a cell with a run is a link straight to it. */
+function AgentStrip({ symbol, agents, entries }: {
+    symbol: string;
+    agents: AgentCardSummary[];
+    /** agent_id → this stock's run in the latest batch. */
+    entries: Map<string, BatchRunEntry>;
+}) {
+    return (
+        <Tooltip.Root>
+            <Tooltip.Trigger asChild>
+                <span
+                    role="img"
+                    aria-label={`Agent status for ${symbol}: ${agents
+                        .map((a) => `${a.name} ${STATE_LABEL[entries.has(a.id) ? runState(entries.get(a.id)?.status) : "pending"]}`)
+                        .join(", ")}`}
+                    className="flex shrink-0 items-center gap-1"
+                >
+                    {agents.map((a) => {
+                        const entry = entries.get(a.id);
+                        const state: "done" | "failed" | "running" | "pending" = entry ? runState(entry.status) : "pending";
+                        const cell = (
+                            <span
+                                aria-hidden="true"
+                                className={`block size-3.5 rounded-[3px] transition-colors ${state === "running" ? "animate-pulse" : ""}`}
+                                style={
+                                    state === "pending"
+                                        ? { background: "var(--surface-raised)", boxShadow: "inset 0 0 0 1px var(--hairline)" }
+                                        : { background: agentCellColor(state, entry?.verdict) }
+                                }
+                            />
+                        );
+                        return entry?.run_id ? (
+                            <Link
+                                key={a.id}
+                                to={`/runs/${encodeURIComponent(entry.run_id)}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                aria-label={`${a.name} — ${STATE_LABEL[state]}${entry.verdict ? ` · ${entry.verdict}` : ""} — open run`}
+                                className="rounded-[3px] transition-transform hover:scale-110"
+                            >
+                                {cell}
+                            </Link>
+                        ) : (
+                            <span key={a.id} className="rounded-[3px]">{cell}</span>
+                        );
+                    })}
+                </span>
+            </Tooltip.Trigger>
+            <Tooltip.Portal>
+                <Tooltip.Content
+                    sideOffset={6}
+                    style={{
+                        background: "var(--surface-inverse)",
+                        color: "var(--ink-inverse-primary)",
+                        fontSize: "11.5px",
+                        padding: "6px 9px",
+                        borderRadius: 6,
+                        maxWidth: 260,
+                        zIndex: 60,
+                    }}
+                >
+                    <span className="flex flex-col gap-1">
+                        {agents.map((a) => {
+                            const entry = entries.get(a.id);
+                            const state: "done" | "failed" | "running" | "pending" = entry ? runState(entry.status) : "pending";
+                            return (
+                                <span key={a.id} className="flex items-center gap-1.5 whitespace-nowrap">
+                                    <span
+                                        aria-hidden="true"
+                                        className="block size-2 shrink-0 rounded-[2px]"
+                                        style={
+                                            state === "pending"
+                                                ? { boxShadow: "inset 0 0 0 1px rgba(255,255,255,.4)" }
+                                                : { background: agentCellColor(state, entry?.verdict) }
+                                        }
+                                    />
+                                    <span>{a.name}</span>
+                                    <span style={{ opacity: 0.7 }}>
+                                        — {STATE_LABEL[state]}
+                                        {entry?.verdict ? ` · ${entry.verdict}` : ""}
+                                    </span>
+                                </span>
+                            );
+                        })}
+                    </span>
+                </Tooltip.Content>
+            </Tooltip.Portal>
+        </Tooltip.Root>
+    );
+}
+
+/** Coverage — the whole list's batch as one nivo waffle: every (stock ×
+ *  agent) run is a cell, filled row-major (Completed → Running → Failed),
+ *  empty cells are pending. Hovering a band names its count; the sweep
+ *  crawls while runs are live. Grid pitch is fixed so cells stay square. */
+function Coverage({ batch }: { batch: BatchProgress }) {
+    const [ref, boxWidth] = useBoxWidth<HTMLDivElement>();
+    const PITCH = 11; // cell + gap, px
+    const maxCols = Math.max(1, Math.floor(boxWidth / PITCH));
+    // Prefer a divisor of total so the grid holds exactly the pairs (no
+    // ghost cells reading as pending); fall back to a near-fit.
+    let cols = Math.min(batch.total, maxCols);
+    for (let c = cols; c > Math.ceil(batch.total / 8); c--) {
+        if (batch.total % c === 0) { cols = c; break; }
+    }
+    const rows = Math.ceil(batch.total / cols);
+    const grid = cols * rows;
+    const data = [
+        { id: "Completed", label: "Completed", value: batch.completed },
+        { id: "Running", label: "Running", value: batch.ongoing },
+        { id: "Failed", label: "Failed", value: batch.failed },
+    ].filter((d) => d.value > 0);
+    const INK = {
+        Completed: "var(--signal-positive)",
+        Running: "var(--signal-caution)",
+        Failed: "var(--signal-negative)",
+    } as const;
+    return (
+        <div
+            ref={ref}
+            className={`relative w-full overflow-hidden rounded-[4px]${batch.ongoing > 0 ? " batch-live" : ""}`}
+        >
+            <WaffleHtml
+                width={cols * PITCH}
+                height={rows * PITCH}
+                data={data}
+                total={grid}
+                rows={rows}
+                columns={cols}
+                fillDirection="bottom"
+                padding={1}
+                borderRadius={2}
+                motionStagger={8}
+                colors={(d) => INK[d.id as keyof typeof INK] ?? "var(--ink-tertiary)"}
+                emptyColor="var(--ink-tertiary)"
+                emptyOpacity={0.22}
+                ariaLabel={`Batch coverage: ${batch.completed} of ${batch.total} runs completed`}
+                tooltip={({ data: d }: { data: { label: string; value: number; color: string } }) => (
+                    <div
+                        style={{
+                            background: "var(--surface-inverse)",
+                            color: "var(--ink-inverse-primary)",
+                            fontSize: "11.5px",
+                            padding: "5px 8px",
+                            borderRadius: 4,
+                            display: "flex",
+                            alignItems: "center",
+                            gap: 6,
+                        }}
+                    >
+                        <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: 2, background: d.color }} />
+                        {d.label} — {d.value} run{d.value === 1 ? "" : "s"}
+                    </div>
+                )}
+            />
+        </div>
+    );
+}
 
 const ACTION_BTN =
     "flex h-7 w-7 shrink-0 items-center justify-center rounded-[6px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)] focus-visible:text-[var(--ink-primary)] disabled:opacity-50";
@@ -281,17 +498,8 @@ function AgentActions({ row, agent, job, onScheduled }: {
         }
     };
 
-    /** The quick-set cadence as a ScheduleSpec: daily/weekly/monthly are cron
-     *  expressions at 9:00 local; biweekly has no cron shape, so it rides an
-     *  anchored14-day interval. */
-    const scheduleFor = (freq: string): ScheduleSpec => {
-        const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        const today = new Date();
-        if (freq === "weekly") return { kind: "cron", expression: `0 9 * * ${today.getDay()}`, timezone: tz };
-        if (freq === "monthly") return { kind: "cron", expression: `0 9 ${today.getDate()} * *`, timezone: tz };
-        if (freq === "biweekly") return { kind: "every", intervalMs: 14 * 86_400_000 };
-        return { kind: "cron", expression: "0 9 * * *", timezone: tz };
-    };
+    /** The quick-set cadence — shared with the watchlist-level scheduler. */
+    const scheduleFor = scheduleAt9;
 
     const schedule = async (freq: string) => {
         try {
@@ -403,14 +611,25 @@ function useBoxWidth<T extends HTMLElement>() {
 /** The radar view's plot — nivo's radar, one axis per agent that ran on
  *  this symbol and never a padded one, so a single agent is a single
  *  variable. The verdict's band (1 worst … 5 best) sets that axis's level
- *  and the area is tinted by the row's average band. Every axis wears its
- *  agent's mark and name; hovering a slice names the verdict, which is the
- *  whole reason to hover. */
-function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record<string, string> }) {
+ *  and the area is tinted by the row's average band. Each axis is also
+ *  inked in its OWN verdict's colour — the vertex dot and the ring around
+ *  the mark run green through amber to red — so a poor axis reads poor
+ *  before any hover. The names sit hidden until the plot (or a mark) is
+ *  hovered; hovering a slice names the verdict, coloured the same way,
+ *  which is the whole reason to hover. */
+export function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record<string, string> }) {
     const real = agents.slice(0, 8);
     const clipId = useId().replace(/[^A-Za-z0-9]/g, "");
     const navigate = useNavigate();
     const [boxRef, chartWidth] = useBoxWidth<HTMLSpanElement>();
+    /* The box hugs the plot: exactly the radius plus the ring the agent
+       marks wear around it (28px out for the mark, 76px above and 72px
+       below for the name that appears on hover). A fixed 320px box left a
+       tall empty margin under a small radius on a narrow card — this
+       height follows the width instead, capped so one card can't tower
+       over its row. */
+    const inner = Math.min(Math.max(chartWidth - 112, 140), 208);
+    const chartH = inner + 148;
     if (!real.length) {
         // No runs yet: the scaffold still draws, so the card reads as a
         // radar with nothing on it rather than a hole in the layout.
@@ -418,7 +637,7 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
         const C = S / 2;
         const R = S / 2 - 6;
         return (
-            <span ref={boxRef} className="flex h-[320px] w-full min-w-0 flex-col items-center justify-center gap-4">
+            <span ref={boxRef} style={{ height: chartH }} className="flex w-full min-w-0 flex-col items-center justify-center gap-4">
                 <svg
                     viewBox={`0 0 ${S} ${S}`}
                     className="h-[190px] w-[190px]"
@@ -456,6 +675,15 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
     const nameOf = (a: Agent) => a.agent || "Knowledge";
     const data = real.map((a) => ({ agent: nameOf(a), level: level(a) }));
     const verdictOf = (name: string) => real.find((a) => nameOf(a) === name)?.verdict || "no verdict";
+    /** The verdict's own colour for one axis — the five bands in their
+     *  BRIGHT twins (badgeFill's pastels are tuned for pale badges and go
+     *  muddy on the plot's dark fill), so a red ring reads red and a green
+     *  dot reads green at a glance: 1 worst … 5 best. */
+    const BRIGHT_BAND = ["#FF1744", "#FF5252", "#FFD740", "#69F0AE", "#00E676"];
+    const bandColorOf = (name: string) => {
+        const stars = verdictStars(verdictOf(name));
+        return stars ? BRIGHT_BAND[stars - 1] : "#9AA0A6";
+    };
     const mean = data.reduce((s, d) => s + d.level, 0) / data.length;
     const hue =
         mean >= 0.625 ? "var(--signal-positive)" : mean >= 0.375 ? "var(--signal-caution)" : "var(--signal-negative)";
@@ -476,26 +704,43 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                 maxWidth: 240,
             }}
         >
-            {String(index)} — {verdictOf(String(index))}
+            {String(index)} —{" "}
+            {/* The verdict carries its band's colour — the badgeFill ramp
+                is bright enough to hold on the near-black tooltip in both
+                themes, so good reads green and poor reads red here too. */}
+            <span style={{ color: badgeFill(verdictOf(String(index))), fontWeight: 600 }}>
+                {verdictOf(String(index))}
+            </span>
             <span style={{ opacity: 0.6, marginLeft: 6 }}>{pts[0]?.formattedValue}</span>
         </div>
     );
 
     return (
-        <span ref={boxRef} className="block h-[320px] w-full min-w-0">
+        /* `group/radar` — the axis names below are hidden until this plot
+           (or a mark on it) is hovered, so the shape reads first and the
+           words arrive on demand. Named, so the card's own `group` (which
+           reveals its remove button) doesn't leak the names out. */
+        <span ref={boxRef} className="group/radar block w-full min-w-0">
             <Radar
                 width={chartWidth}
-                height={320}
+                height={chartH}
                 data={data}
                 keys={["level"]}
                 indexBy="agent"
                 maxValue={1}
-                margin={{ top: 40, right: 48, bottom: 40, left: 48 }}
+                /* The label ring sits 28px outside the outer grid line —
+                    clear of it, so the 48px marks never land on a ring. */
+                margin={{ top: 76, right: 56, bottom: 72, left: 56 }}
                 gridLevels={4}
                 gridShape="circular"
-                gridLabelOffset={16}
+                gridLabelOffset={28}
                 enableDots
-                dotSize={6}
+                dotSize={8}
+                /* Each vertex dot takes its own axis's verdict colour — the
+                    one place on the plot where a poor call can read red and
+                    a strong one green at a glance. */
+                dotColor={(d) => bandColorOf(String(d.index))}
+                dotBorderWidth={2}
                 dotBorderColor="var(--surface-floating)"
                 fillOpacity={0.28}
                 borderWidth={2}
@@ -507,7 +752,8 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                 role="img"
                 ariaLabel={`Radar of agent verdicts — ${label}`}
                 /* The agent, at the head of its own axis: its mark in a
-                   disc, its name under it. */
+                   disc ringed by its verdict's colour, its name on the
+                   outward side of the disc — revealed on hover. */
                 gridLabel={({ id, x, y }: GridLabelProps) => {
                     const name = String(id);
                     const icon = agentIcons[name];
@@ -525,6 +771,12 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                     // head clear of the left edge.
                     const w = name.length * 8;
                     const shift = Math.max(0, boxL + w / 2);
+                    // The name rides on the OUTWARD side of the mark: above
+                    // it on the upper axes — below would drop it inside the
+                    // plot — and below it everywhere else.
+                    const up = y < -Math.abs(x) * 0.4;
+                    const nameY = up ? -32 : 36;
+                    const maskY = nameY - 13;
                     return (
                         <g
                             data-axis={name}
@@ -553,24 +805,33 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                                     id={`m${key}`}
                                     maskUnits="userSpaceOnUse"
                                     x={boxL}
-                                    y={18}
+                                    y={maskY}
                                     width={Math.max(1, boxR - boxL)}
                                     height={18}
                                 >
-                                    <rect x={boxL} y={18} width={Math.max(1, boxR - boxL)} height={18} fill={`url(#f${key})`} />
+                                    <rect x={boxL} y={maskY} width={Math.max(1, boxR - boxL)} height={18} fill={`url(#f${key})`} />
                                 </mask>
                                 <clipPath id={`c${key}`}>
-                                    <circle r={15} />
+                                    <circle r={23} />
                                 </clipPath>
                             </defs>
-                            <circle r={16} fill="var(--surface-raised)" />
+                            {/* The mark at the size it wears on the agents
+                                page, ringed in this axis's verdict colour —
+                                green through amber to red, so the ring
+                                alone says how good this call was. */}
+                            <circle
+                                r={24}
+                                fill="var(--surface-raised)"
+                                stroke={bandColorOf(name)}
+                                strokeWidth={2.5}
+                            />
                             {icon ? (
                                 <image
                                     href={icon}
-                                    x={-15}
-                                    y={-15}
-                                    width={30}
-                                    height={30}
+                                    x={-23}
+                                    y={-23}
+                                    width={46}
+                                    height={46}
                                     clipPath={`url(#c${key})`}
                                     preserveAspectRatio="xMidYMid slice"
                                 />
@@ -578,21 +839,26 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
                                 <text
                                     textAnchor="middle"
                                     dy="0.35em"
-                                    fontSize={17}
+                                    fontSize={26}
                                     fontWeight={500}
                                     fill="var(--ink-primary)"
                                 >
                                     {name.charAt(0).toUpperCase() || "?"}
                                 </text>
                             )}
+                            {/* The name is drawn whole but stays out of the
+                                way until the plot or this mark is hovered;
+                                when it runs past the canvas its right end
+                                dissolves, so the start always reads. */}
                             <text
-                                y={31}
+                                y={nameY}
                                 x={shift}
                                 textAnchor="middle"
                                 style={{ fontSize: 14 }}
                                 fontSize={14}
                                 fill="var(--ink-tertiary)"
                                 mask={`url(#m${key})`}
+                                className="opacity-0 transition-opacity duration-150 group-hover/radar:opacity-100"
                             >
                                 {name}
                             </text>
@@ -604,12 +870,17 @@ function RadarCell({ agents, agentIcons }: { agents: Agent[]; agentIcons: Record
     );
 }
 
-/** Table or radar — the one control that picks the watchlist's format. */
-function ViewToggle({ view, onView }: { view: "table" | "radar"; onView: (v: "table" | "radar") => void }) {
+/** Table or radar — the one control that picks a list's format. Shared with
+ *  the stock page's agent runs rail. */
+export function ViewToggle({ view, onView, label = "Watchlist view" }: {
+    view: "table" | "radar";
+    onView: (v: "table" | "radar") => void;
+    label?: string;
+}) {
     return (
         <div
             role="group"
-            aria-label="Watchlist view"
+            aria-label={label}
             className="inline-flex shrink-0 items-center gap-0.5 rounded-full bg-[var(--surface-recessed)] p-0.5"
         >
             {(["table", "radar"] as const).map((v) => (
@@ -620,8 +891,8 @@ function ViewToggle({ view, onView }: { view: "table" | "radar"; onView: (v: "ta
                     onClick={() => onView(v)}
                     className={`h-7 cursor-pointer rounded-full px-3 font-app-body text-[12.5px] capitalize transition-colors ${
                         view === v
-                            ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[0_1px_3px_rgba(0,0,0,0.12)]"
-                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
+                            ? "bg-[var(--surface-floating)] font-medium text-[var(--ink-primary)] shadow-[inset_0_0_0_1px_var(--hairline)]"
+                            : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)] hover:[background-color:var(--surface-raised-hover)]"
                     }`}
                 >
                     {v}
@@ -660,6 +931,17 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     const [cursor, setCursor] = useState(-1);
     /** Cron jobs — so a scheduled cell shows its check instead of re-asking. */
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
+    /** Agents linked to the active list — what "Run all" fans out over. */
+    const [linkedAgents, setLinkedAgents] = useState<AgentCardSummary[]>([]);
+    /** Every card the user owns — the pool the link menu offers. */
+    const [allAgents, setAllAgents] = useState<AgentCardSummary[]>([]);
+    /** Latest batch progress for the active list — feeds every progress bar. */
+    const [batch, setBatch] = useState<BatchProgress | null>(null);
+    /** Bump to refetch progress immediately (right after starting a batch). */
+    const [batchNonce, setBatchNonce] = useState(0);
+    const [runAllBusy, setRunAllBusy] = useState(false);
+    /** The watchlist schedule dialog — opened by its own header button. */
+    const [scheduleOpen, setScheduleOpen] = useState(false);
     /** Skill id → name: agent columns read as skills, not plugins. */
     const skillIdx = useSkillIndex();
     const searchRef = useRef<HTMLDivElement>(null);
@@ -685,9 +967,58 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 const map: Record<string, string> = {};
                 for (const a of list) map[a.name] = a.icon || "";
                 setAgentIcons(map);
+                setAllAgents(list);
             })
             .catch(() => {});
     }, []);
+
+    // Linked agents for the active list — refetched on switch and after edits.
+    useEffect(() => {
+        if (!activeId) return;
+        let alive = true;
+        setBatch(null); // never show the previous list's bars on switch
+        WatchlistBatchService.agents(activeId)
+            .then((a) => { if (alive) setLinkedAgents(a); })
+            .catch(() => {});
+        return () => { alive = false; };
+    }, [activeId]);
+
+    // Batch progress: initial fetch + poll — 2.5s while runs are live (the
+    // navbar badge's cadence), 10s at idle so a scheduled fire still lands.
+    useEffect(() => {
+        if (!activeId) return;
+        let alive = true;
+        let timer: ReturnType<typeof setTimeout>;
+        const poll = async () => {
+            let delay = 10_000;
+            try {
+                const p = await WatchlistBatchService.progress(activeId);
+                if (alive) {
+                    setBatch(p);
+                    if (p && p.ongoing > 0) delay = 2_500;
+                }
+            } catch { /* transient — retry on the next tick */ }
+            if (alive) timer = setTimeout(poll, delay);
+        };
+        void poll();
+        return () => { alive = false; clearTimeout(timer); };
+    }, [activeId, batchNonce]);
+
+    /** symbol → (agent_id → run): one pass over the batch's run rows, so
+     *  each stock's strip reads its own roster without re-scanning. */
+    const entriesBySymbol = useMemo(() => {
+        const out = new Map<string, Map<string, BatchRunEntry>>();
+        for (const r of batch?.runs ?? []) {
+            if (!r.agent_id) continue;
+            let m = out.get(r.symbol);
+            if (!m) {
+                m = new Map();
+                out.set(r.symbol, m);
+            }
+            m.set(r.agent_id, r);
+        }
+        return out;
+    }, [batch]);
 
     useEffect(() => {
         if (bootstrapped.current) return;
@@ -831,6 +1162,47 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
         }
     };
 
+    // ── Batch runs: link/unlink agents and run all ───────────────────────────
+    const refreshAgents = (id: string) =>
+        WatchlistBatchService.agents(id).then(setLinkedAgents).catch(() => {});
+
+    const agentErr = (e: any, title: string) =>
+        toaster.create({ title, description: e?.response?.data?.error || e?.message, type: "error" });
+
+    const linkAgent = async (agentId: string) => {
+        if (!active) return;
+        try {
+            await WatchlistBatchService.linkAgent(active.id, agentId);
+            await refreshAgents(active.id);
+        } catch (e) { agentErr(e, "Couldn't link the agent"); }
+    };
+
+    const unlinkAgent = async (agentId: string) => {
+        if (!active) return;
+        try {
+            await WatchlistBatchService.unlinkAgent(active.id, agentId);
+            await refreshAgents(active.id);
+        } catch (e) { agentErr(e, "Couldn't unlink the agent"); }
+    };
+
+    const runAll = async () => {
+        if (!active || runAllBusy) return;
+        setRunAllBusy(true);
+        try {
+            const out = await WatchlistBatchService.start(active.id);
+            toaster.create({
+                title: "Batch started",
+                description: `${out.total} runs queued across ${linkedAgents.length} agent${linkedAgents.length === 1 ? "" : "s"}`,
+                type: "success",
+            });
+            setBatchNonce((n) => n + 1);
+        } catch (e) { agentErr(e, "Couldn't start the batch"); }
+        finally { setRunAllBusy(false); }
+    };
+
+    /** The active list's own watchlistBatch cron job, when it has one. */
+    const listJob = jobs.find((j) => j.payload.kind === "watchlistBatch" && j.payload.watchlist_id === active?.id);
+
     // Drag to reorder — native HTML5 DnD, no dependency. rowsFor() is
     // items.map(), so the render index IS the items index.
     const dragFrom = useRef<number | null>(null);
@@ -960,6 +1332,9 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     const showFirstHint = !loading && !loadError && !editor && !adding && !!active && rows.length === 0;
 
     return (
+        // One provider for every hover readout in the panel — verdict badges
+        // and the batch progress bars.
+        <Tooltip.Provider delayDuration={150}>
         <section aria-label="Watchlist" className="pb-12">
             {/* Page masthead — same shape as the Runs page's. */}
             {page && (
@@ -987,7 +1362,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             {/* Page mode sits the whole list on one card — the shell every
                 other page's table lives in. The homepage rail already sits
                 in a card, so it stays bare. */}
-            <div className={page ? "card-shadow rounded-[8px] bg-[var(--surface-floating)] p-3" : undefined}>
+            <div className={page ? `${CARD_CLS} p-3` : undefined}>
             {/* Header — list switcher left, then the icon row (+ / open /
                 export / rename / delete), with the empty-list nudge
                 tucked in front of the + when the list is still empty. */}
@@ -1068,10 +1443,86 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                     </DropdownMenu>
                 )}
 
-                <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-1 gap-y-2">
+                {/* `pr-2` puts the action cluster on the table's own right
+                    edge (20px in), so the header and every row end together. */}
+                <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-1 gap-y-2 pr-2">
                     {/* The format switch sits with the actions — it changes
                         what the rows below render, so it lives on the list. */}
                     {active && rows.length > 0 && <ViewToggle view={view} onView={setView} />}
+                    {/* Run every linked agent on every stock — one batch. */}
+                    {active && linkedAgents.length > 0 && rows.length > 0 && (
+                        <button
+                            type="button"
+                            onClick={() => void runAll()}
+                            disabled={runAllBusy || (batch?.ongoing ?? 0) > 0}
+                            title={`Run ${linkedAgents.length} agent${linkedAgents.length === 1 ? "" : "s"} on ${rows.length} stocks`}
+                            className="flex h-7 cursor-pointer items-center gap-1.5 rounded-full bg-[var(--accent-primary)] px-3 font-app-body text-[12.5px] font-medium text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)] disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                            <Play size={13} aria-hidden="true" /> Run all
+                        </button>
+                    )}
+                    {/* Agents linked to this list + its schedule — the CRUD
+                        surface for "agents for that watchlist". */}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                aria-label="Watchlist agents and schedules"
+                                title="Agents & schedules"
+                                className={ICON_BTN_MUTED}
+                            >
+                                <Bot size={16} />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className={`min-w-[250px] ${MENU_CLS}`}>
+                            <div className="px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                Agents · {linkedAgents.length} linked
+                            </div>
+                            {linkedAgents.length === 0 && (
+                                <div className="px-2.5 py-1.5 font-app-body text-[12.5px] font-normal text-[var(--ink-tertiary)]">
+                                    None linked yet — add one below.
+                                </div>
+                            )}
+                            {linkedAgents.map((a) => (
+                                <DropdownMenuItem key={a.id} onSelect={() => void unlinkAgent(a.id)} className="justify-between gap-2">
+                                    <span className="min-w-0 truncate font-normal">{a.name}</span>
+                                    <X size={12} className="shrink-0 text-[var(--ink-tertiary)]" aria-hidden="true" />
+                                </DropdownMenuItem>
+                            ))}
+                            {allAgents.filter((a) => !linkedAgents.some((l) => l.id === a.id)).length > 0 && (
+                                <>
+                                    <div className="mt-1 border-t border-[var(--hairline)] px-2.5 py-1.5 font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">
+                                        Link an agent
+                                    </div>
+                                    {allAgents
+                                        .filter((a) => !linkedAgents.some((l) => l.id === a.id))
+                                        .map((a) => (
+                                            <DropdownMenuItem key={a.id} onSelect={() => void linkAgent(a.id)} className="gap-2">
+                                                <Plus size={12} className="shrink-0" aria-hidden="true" />
+                                                <span className="min-w-0 truncate font-normal">{a.name}</span>
+                                            </DropdownMenuItem>
+                                        ))}
+                                </>
+                            )}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                    {/* The list's schedule — one icon with its state on the
+                        face: calendar-check when live, clock when unset or
+                        paused. Opens the cadence dialog (chips + preview +
+                        next run + pause/delete, all in place). */}
+                    <button
+                        type="button"
+                        onClick={() => setScheduleOpen(true)}
+                        aria-label="Schedule this list"
+                        title={
+                            listJob
+                                ? `Scheduled — ${scheduleLabel(listJob.schedule)}${listJob.enabled ? "" : " · paused"}`
+                                : "Schedule this list"
+                        }
+                        className={ICON_BTN_MUTED}
+                    >
+                        {listJob?.enabled ? <CalendarCheck size={16} aria-hidden /> : <CalendarClock size={16} aria-hidden />}
+                    </button>
                     {/* Empty-list nudge — the arrow's head sits right
                         against the + it is pointing at. */}
                     {showFirstHint && (
@@ -1131,6 +1582,48 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 </div>
             </div>
 
+            {/* Coverage — the batch as one nivo waffle: each (stock × agent)
+                run is a cell, filled row-major; empty cells are pending.
+                Hover a band for its count; the sweep crawls while live. */}
+            {active && batch && batch.total > 0 && (
+                <div className="mt-3">
+                    <div className="mb-1.5 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span className="flex items-center gap-1.5 font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
+                            Coverage
+                            <span className="font-app-body text-[12px] tracking-normal text-[var(--ink-primary)] tabular-nums">
+                                {batch.completed}/{batch.total}
+                            </span>
+                            {batch.ongoing > 0 && (
+                                <Loader2 size={11} className="animate-spin text-[var(--accent-primary)]" aria-hidden="true" />
+                            )}
+                        </span>
+                        <span className="ml-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 font-app-body text-[11.5px] text-[var(--ink-tertiary)] tabular-nums">
+                            <span className="flex items-center gap-1">
+                                <span className="block size-2 rounded-[2px]" style={{ background: "var(--signal-positive)" }} aria-hidden="true" />
+                                {batch.completed} completed
+                            </span>
+                            <span className="flex items-center gap-1">
+                                <span className="block size-2 rounded-[2px]" style={{ background: "var(--signal-caution)" }} aria-hidden="true" />
+                                {batch.ongoing} running
+                            </span>
+                            {batch.failed > 0 && (
+                                <span className="flex items-center gap-1">
+                                    <span className="block size-2 rounded-[2px]" style={{ background: "var(--signal-negative)" }} aria-hidden="true" />
+                                    {batch.failed} failed
+                                </span>
+                            )}
+                            {batch.pending > 0 && (
+                                <span className="flex items-center gap-1">
+                                    <span className="block size-2 rounded-[2px]" style={{ background: "var(--ink-tertiary)", opacity: 0.35 }} aria-hidden="true" />
+                                    {batch.pending} pending
+                                </span>
+                            )}
+                        </span>
+                    </div>
+                    <Coverage batch={batch} />
+                </div>
+            )}
+
             {loadError && !loading && (
                 <p role="alert" className="mt-2 font-app-body text-[13px] text-[var(--signal-negative-text)]">
                     Couldn't load your watchlists. Refresh to retry.
@@ -1165,7 +1658,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         className="h-9 w-full rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-recessed)] pl-8 pr-2.5 font-[family-name:var(--font-body)] text-[13px] text-[var(--ink-primary)] outline-none focus:border-[var(--ink-tertiary)]"
                     />
                     {query.trim() !== "" && (
-                        <div id="watchlist-stock-listbox" role="listbox" aria-label="Stock results" className="listbox-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-[280px] w-full overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-canvas)] py-1 shadow-[0_8px_24px_rgba(0,0,0,0.12)]">
+                        <div id="watchlist-stock-listbox" role="listbox" aria-label="Stock results" className="listbox-panel absolute left-0 top-[calc(100%+6px)] z-50 max-h-[280px] w-full overflow-y-auto rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-1">
                             {searching && (
                                 <div className="px-3 py-2.5 font-[family-name:var(--font-body)] text-xs font-normal text-[var(--ink-primary)]">Searching…</div>
                             )}
@@ -1207,6 +1700,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-testid="watchlist-radar">
                             {rows.map((row, i) => {
                                 const q = quoteOf(row);
+                                const bc = batch?.by_symbol?.[row.symbol];
                                 return (
                                     <div
                                         key={`${row.symbol}-${row.source || ""}`}
@@ -1246,7 +1740,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                 aria-label={`Remove ${row.symbol} from watchlist`}
                                                 title="Remove from watchlist"
                                                 onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
-                                                className="ml-auto shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+                                                className={ROW_X}
                                             >
                                                 <X size={16} />
                                             </button>
@@ -1254,12 +1748,27 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                         <div className="mt-1">
                                             <RadarCell agents={row.agents} agentIcons={agentIcons} />
                                         </div>
+                                        {/* Bottom-left: this stock's agent
+                                            roster — one cell per linked
+                                            agent, hover for verdicts. */}
+                                        {batch && linkedAgents.length > 0 && (
+                                            <div className="mt-2 flex items-center gap-2">
+                                                <AgentStrip
+                                                    symbol={row.symbol}
+                                                    agents={linkedAgents}
+                                                    entries={entriesBySymbol.get(row.symbol) ?? EMPTY_ENTRIES}
+                                                />
+                                                <span className="shrink-0 font-app-body text-[11px] text-[var(--ink-tertiary)] tabular-nums">
+                                                    {bc?.completed ?? 0}/{linkedAgents.length}
+                                                </span>
+                                            </div>
+                                        )}
                                     </div>
                                 );
                             })}
                         </div>
                     ) : (
-                    <Tooltip.Provider delayDuration={0}>
+                    <>
                     {/* Fixed layout: the table can never exceed the card, so
                         nothing pokes past the edge and no column squeezes its
                         neighbour — every track truncates inside itself. No
@@ -1299,14 +1808,15 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         <tbody>
                             {rows.map((row, i) => {
                                 const q = quoteOf(row);
+                                const bc = batch?.by_symbol?.[row.symbol];
                                 return (
-                                    <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group transition-colors hover:bg-[var(--surface-recessed)]">
+                                    <tr key={`${row.symbol}-${row.source || ""}`} {...dragProps(i)} className="group transition-colors hover:[background-color:var(--surface-recessed)]">
                                         {/* Symbol cell — the whole quote block:
                                             a logo tall enough to sit against
                                             both lines, the ticker over the
                                             price and the day's change in the
                                             instrument's own currency. */}
-                                        <th scope="row" className="py-3 px-2 text-left align-middle font-normal">
+                                        <th scope="row" className="py-2.5 px-2 text-left align-middle font-normal">
                                             <div className="flex items-center gap-2.5">
                                                 {/* The logo is a link too — same
                                                     target as the ticker, so any
@@ -1338,20 +1848,34 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                                                             <span style={{ color: changeColor(q.pct) }}>{fmtPct(q.pct)}</span>
                                                         )}
                                                     </span>
+                                                    {/* Bottom-left roster: one
+                                                        cell per linked agent. */}
+                                                    {batch && linkedAgents.length > 0 && (
+                                                        <span className="mt-1 flex items-center gap-1.5">
+                                                            <AgentStrip
+                                                                symbol={row.symbol}
+                                                                agents={linkedAgents}
+                                                                entries={entriesBySymbol.get(row.symbol) ?? EMPTY_ENTRIES}
+                                                            />
+                                                            <span className="font-app-body text-[11px] text-[var(--ink-tertiary)] tabular-nums">
+                                                                {bc?.completed ?? 0}/{linkedAgents.length}
+                                                            </span>
+                                                        </span>
+                                                    )}
                                                 </div>
                                                 <button
                                                     type="button"
                                                     aria-label={`Remove ${row.symbol} from watchlist`}
                                                     title="Remove from watchlist"
                                                     onClick={() => void saveItems(active.items.filter((it) => it.symbol !== row.symbol))}
-                                                    className="ml-auto shrink-0 text-[var(--ink-tertiary)] opacity-0 transition-opacity hover:text-[var(--ink-primary)] focus-visible:opacity-100 group-hover:opacity-100"
+                                                    className={ROW_X}
                                                 >
                                                     <X size={15} />
                                                 </button>
                                             </div>
                                         </th>
                                         {page && (
-                                            <td className="py-3 px-2 align-middle">
+                                            <td className="py-2.5 px-2 align-middle">
                                                 <div className="flex justify-center">
                                                     {q ? <SparkSvg pts={q.pts} color={q.color} /> : <span className="block h-6 w-14" aria-hidden="true" />}
                                                 </div>
@@ -1403,7 +1927,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                             })}
                         </tbody>
                     </table>
-                    </Tooltip.Provider>
+                    </>
                     )}
                 </div>
             ) : null}
@@ -1419,7 +1943,21 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 onCancel={() => setConfirmDelete(false)}
                 onConfirm={() => void removeList()}
             />
+
+            {/* The schedule dialog mounts per open, so its cadence draft
+                always starts from this list's saved schedule. */}
+            {scheduleOpen && active && (
+                <WatchlistScheduleDialog
+                    open
+                    onOpenChange={setScheduleOpen}
+                    watchlist={{ id: active.id, name: active.name, stocks: rows.length, agents: linkedAgents.length }}
+                    job={listJob}
+                    onSaved={(j) => setJobs((prev) => [...prev.filter((x) => x.id !== j.id), j])}
+                    onRemoved={(id) => setJobs((prev) => prev.filter((x) => x.id !== id))}
+                />
+            )}
         </section>
+        </Tooltip.Provider>
     );
 }
 

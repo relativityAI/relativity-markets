@@ -1,0 +1,657 @@
+/**
+ * Analytics tab — the measurement deck: Trailing returns (XIRR / TWRR /
+ * absolute / gain for 1Y and since start), Returns by year (FY rows with
+ * absolute bars), Asset allocation, Equity by market cap (real market caps
+ * from /stocks/:symbol/overview), and the six chart cards (value, net
+ * profit, unrealised, daily unrealised, charges) behind chart-type / layout
+ * / timeframe controls. Every number derives from the grid or real feeds.
+ */
+
+import { useEffect, useMemo, useState } from "react";
+import type { ColumnDef } from "@tanstack/react-table";
+import { LayoutGrid, Rows3 } from "lucide-react";
+import DataTable, { SortTh } from "../DataTable";
+import { Chips, EmptyState, InfoTip, Loading, Section } from "../ui";
+import { cssVar } from "@/lib/portfolio/theme";
+import { TIMEFRAMES, windowFrom } from "../tabs";
+import Echart from "@/components/shared/Echart";
+import { API_BASE } from "@/db";
+import { allocationBy, bestWorstDay, windowReturn, xirr } from "@/lib/portfolio/math";
+import type { ECOption } from "@/lib/echarts";
+import type { DailyPoint, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
+import { fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtPct, fmtWeight } from "@/lib/portfolio/format";
+
+/* ── window helpers ───────────────────────────────────────────────────────── */
+
+const tradeFlows = (trades: PortfolioData["trades"], from: string, to: string) =>
+  trades
+    .filter((t) => t.date >= from && t.date <= to)
+    .reduce(
+      (a, t) => a + (t.side === "buy" ? t.qty * t.price + (t.charges ?? 0) : -(t.qty * t.price - (t.charges ?? 0))),
+      0,
+    );
+
+/**
+ * Absolute gain over a window: Δvalue − net capital added + realised booked
+ * in it (a sale's value drop is its cost basis, the gain is already realised).
+ */
+function windowGain(grid: DailyPoint[], trades: PortfolioData["trades"], from: string, to: string): number | null {
+  const pts = grid.filter((d) => d.date >= from && d.date <= to);
+  if (pts.length < 2) return null;
+  const realisedDelta =
+    (grid.find((d) => d.date >= to)?.realized ?? 0) - (pts[0].realized - (grid.find((d) => d.date < from)?.realized ?? 0));
+  return pts[pts.length - 1].value - pts[0].value - tradeFlows(trades, from, to) + realisedDelta;
+}
+
+/* ── chart option builders ────────────────────────────────────────────────── */
+
+const palette = () => ({
+  c: cssVar("--c", "#3A5BD0"),
+  ink: cssVar("--ink-secondary", "#5B5B57"),
+  dim: cssVar("--ink-tertiary", "#75756F"),
+  line: cssVar("--grid-line", "#C7C7C2"),
+  panel: cssVar("--surface-panel", "#FFFFFF"),
+  pos: cssVar("--signal-positive", "#4C8B6B"),
+  neg: cssVar("--signal-negative", "#B85C5C"),
+  inverse: cssVar("--surface-inverse", "#101215"),
+  inverseInk: cssVar("--ink-inverse-primary", "#EDEDEC"),
+});
+
+function timeAxis(dim: string, line: string) {
+  return {
+    type: "time" as const,
+    axisLine: { lineStyle: { color: line } },
+    axisLabel: { color: dim, fontSize: 10, formatter: (v: number) => fmtMonth(new Date(v).toISOString().slice(0, 10)) },
+    splitLine: { show: false },
+  };
+}
+
+function valueAxis(line: string, dim: string, suffix = "") {
+  return {
+    type: "value" as const,
+    axisLabel: { color: dim, fontSize: 10, formatter: (v: number) => `${v}${suffix}` },
+    splitLine: { lineStyle: { color: line } },
+  };
+}
+
+function tipColors(p: ReturnType<typeof palette>) {
+  return {
+    trigger: "axis" as const,
+    backgroundColor: p.inverse,
+    borderColor: "transparent",
+    textStyle: { color: p.inverseInk, fontSize: 11 },
+  };
+}
+
+/* ── card shell ───────────────────────────────────────────────────────────── */
+
+function ChartCard({
+  title,
+  sub,
+  stat,
+  statLabel,
+  option,
+  height = 240,
+  ariaLabel,
+  note,
+}: {
+  title: string;
+  sub: string;
+  stat?: React.ReactNode;
+  statLabel?: string;
+  option: ECOption;
+  height?: number;
+  ariaLabel: string;
+  note?: React.ReactNode;
+}) {
+  return (
+    <div className="pf-panel pf-panel-pad">
+      <div className="pf-viz">
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", alignItems: "baseline" }}>
+          <div>
+            <h3 className="pf-viz-title">{title}</h3>
+            <p className="pf-viz-sub">{sub}</p>
+          </div>
+          {stat ? (
+            <div style={{ textAlign: "right" }}>
+              {statLabel ? <div className="pf-kicker" style={{ fontSize: "0.58rem" }}>{statLabel}</div> : null}
+              <div className="pf-nums" style={{ fontSize: "1.25rem" }}>{stat}</div>
+            </div>
+          ) : null}
+        </div>
+        <div style={{ marginTop: 8 }}>
+          <Echart option={option} height={height} ariaLabel={ariaLabel} />
+        </div>
+        {note ? <div className="pf-viz-foot">{note}</div> : null}
+      </div>
+    </div>
+  );
+}
+
+/* ── market-cap hook (real caps from the overview endpoint) ───────────────── */
+
+const capCache = new Map<string, number | null>();
+
+function useMarketCaps(symbols: string[]) {
+  const [caps, setCaps] = useState<Record<string, number | null>>({});
+  const key = symbols.join(",");
+  useEffect(() => {
+    const uniq = [...new Set(key.split(",").filter(Boolean))];
+    if (!uniq.length) return;
+    let cancelled = false;
+    Promise.all(
+      uniq.map(async (s) => {
+        if (capCache.has(s)) return [s, capCache.get(s) ?? null] as const;
+        try {
+          const res = await fetch(`${API_BASE}/stocks/${encodeURIComponent(s)}/overview`);
+          const json = res.ok ? await res.json() : {};
+          const cap = typeof json.market_cap === "number" ? json.market_cap : null;
+          capCache.set(s, cap);
+          return [s, cap] as const;
+        } catch {
+          capCache.set(s, null);
+          return [s, null] as const;
+        }
+      }),
+    ).then((entries) => {
+      if (!cancelled) setCaps(Object.fromEntries(entries));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+  return caps;
+}
+
+/** Indian cap buckets: ≥₹20,000cr large, ≥₹5,000cr mid, else small. */
+const capBucket = (cap: number | null): string =>
+  cap == null ? "Unknown" : cap >= 2e11 ? "Large cap" : cap >= 5e10 ? "Mid cap" : "Small cap";
+
+/* ── tab ──────────────────────────────────────────────────────────────────── */
+
+type ChartFilter = "all" | "value" | "pnl";
+
+export default function AnalyticsTab({
+  summary,
+  data,
+  loading = false,
+}: {
+  summary: PortfolioSummary;
+  data: PortfolioData;
+  loading?: boolean;
+}) {
+  const [tf, setTf] = useState("6M");
+  const [custom, setCustom] = useState<{ from?: string; to?: string }>({});
+  const [chartFilter, setChartFilter] = useState<ChartFilter>("all");
+  const [layout, setLayout] = useState<"single" | "grid">("grid");
+
+  const asOf = summary.dateTo ?? new Date().toISOString().slice(0, 10);
+  const gridStart = summary.dateFrom ?? asOf;
+  const win = useMemo(() => windowFrom(tf, asOf, gridStart, custom), [tf, asOf, gridStart, custom]);
+  const gridWin = useMemo(() => summary.grid.filter((d) => d.date >= win.from && d.date <= win.to), [summary.grid, win]);
+
+  const equitySymbols = useMemo(
+    () => summary.holdings.filter((h) => h.kind === "stock").map((h) => h.symbol),
+    [summary.holdings],
+  );
+  const caps = useMarketCaps(equitySymbols);
+
+  /* ── trailing returns (portfolio-level, per period) ── */
+  const trailing = useMemo(() => {
+    const build = (from: string, to: string) => {
+      const pts = summary.grid.filter((d) => d.date >= from && d.date <= to);
+      if (pts.length < 2) return null;
+      const startBefore = [...summary.grid].reverse().find((d) => d.date < from);
+      const valueBefore = startBefore?.value ?? 0;
+      const netFlows = tradeFlows(data.trades, from, to);
+      const endValue = pts[pts.length - 1].value;
+      const gain = endValue - valueBefore - netFlows + (pts[pts.length - 1].realized - (startBefore?.realized ?? 0));
+      const base = valueBefore > 0 ? valueBefore : Math.abs(netFlows) || 1;
+      const flows = data.trades
+        .filter((t) => t.date >= from && t.date <= to)
+        .map((t) =>
+          t.side === "buy"
+            ? { date: t.date, amount: -(t.qty * t.price + (t.charges ?? 0)) }
+            : { date: t.date, amount: t.qty * t.price - (t.charges ?? 0) },
+        );
+      if (valueBefore > 0) flows.push({ date: from, amount: valueBefore });
+      if (endValue > 0) flows.push({ date: to, amount: endValue });
+      return {
+        gain,
+        absolutePct: (gain / base) * 100,
+        xirr: xirr(flows),
+        twrr: windowReturn(summary.grid, data.trades, from, to),
+      };
+    };
+    return {
+      oneYear: build(asOf.slice(0, 4) === gridStart.slice(0, 4) ? gridStart : `${Number(asOf.slice(0, 4)) - 1}${asOf.slice(4)}`, asOf),
+      sinceStart: build(gridStart, asOf),
+    };
+  }, [summary.grid, data.trades, gridStart, asOf]);
+
+  /* ── returns by year ── */
+  const fyRows = useMemo(() => {
+    const rows: { fy: string; gain: number; absolutePct: number }[] = [];
+    const fyOf = (iso: string) => {
+      const d = new Date(`${iso}T00:00:00`);
+      const y = d.getFullYear();
+      const start = d.getMonth() >= 3 ? y : y - 1;
+      return `FY ${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+    };
+    const years = new Set<string>();
+    for (const r of summary.realized) years.add(fyOf(r.sellDate));
+    for (const d of data.dividends) years.add(fyOf(d.recordDate));
+    for (const t of data.trades) years.add(fyOf(t.date));
+    const list = [...years].sort().reverse().slice(0, 5);
+    for (const fy of list) {
+      const inFy = (iso: string) => fyOf(iso) === fy;
+      const gain =
+        summary.realized.filter((r) => inFy(r.sellDate)).reduce((a, r) => a + r.gain, 0) +
+        data.dividends.filter((d) => inFy(d.recordDate)).reduce((a, d) => a + d.shares * d.perShare, 0);
+      const deployed = data.trades.filter((t) => t.side === "buy" && inFy(t.date)).reduce((a, t) => a + t.qty * t.price, 0);
+      rows.push({ fy, gain, absolutePct: deployed > 0 ? (gain / deployed) * 100 : 0 });
+    }
+    return rows;
+  }, [summary.realized, data.dividends, data.trades]);
+
+  /* ── market cap group ── */
+  const capSlices = useMemo(() => {
+    const groups = new Map<string, { value: number; count: number }>();
+    let total = 0;
+    for (const h of summary.holdings) {
+      if (h.kind !== "stock") continue;
+      const key = capBucket(caps[h.symbol] ?? null);
+      const g = groups.get(key) ?? { value: 0, count: 0 };
+      g.value += h.value;
+      g.count += 1;
+      groups.set(key, g);
+      total += h.value;
+    }
+    return [...groups.entries()]
+      .map(([key, g]) => ({ key, value: g.value, count: g.count, weight: total > 0 ? g.value / total : 0 }))
+      .sort((a, b) => b.value - a.value);
+  }, [summary.holdings, caps]);
+
+  const allocSlices = useMemo(() => allocationBy(summary.holdings, "kind"), [summary.holdings]);
+
+  /* ── chart series over the window ── */
+  const p = useMemo(() => palette(), []);
+  const valueSeries = useMemo(
+    () => gridWin.map((d) => [d.date, Math.round(d.value)] as [string, number]),
+    [gridWin],
+  );
+  const investedSeries = useMemo(
+    () => gridWin.map((d) => [d.date, Math.round(d.invested)] as [string, number]),
+    [gridWin],
+  );
+  const netSeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.netProfit)] as [string, number]), [gridWin]);
+  const netBeforeCharges = useMemo(
+    () => gridWin.map((d) => [d.date, Math.round(d.netProfit + d.charges)] as [string, number]),
+    [gridWin],
+  );
+  const unrealSeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.unrealized)] as [string, number]), [gridWin]);
+  const dailyBars = useMemo(
+    () =>
+      gridWin.map((d) => ({
+        value: [d.date, Math.round(d.dailyUnrealized)] as [string, number],
+        itemStyle: { color: d.dailyUnrealized >= 0 ? p.pos : p.neg },
+      })),
+    [gridWin, p],
+  );
+  const chargeSeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.charges)] as [string, number]), [gridWin]);
+
+  const periodGain = useMemo(() => windowGain(summary.grid, data.trades, win.from, win.to), [summary.grid, data.trades, win]);
+  const { best, worst } = useMemo(() => bestWorstDay(gridWin), [gridWin]);
+  const chargeDelta = useMemo(() => {
+    const pts = gridWin;
+    if (pts.length < 2) return 0;
+    return pts[pts.length - 1].charges - pts[0].charges;
+  }, [gridWin]);
+  const endInvested = gridWin.length ? gridWin[gridWin.length - 1].invested : 0;
+
+  const lineCard = (name: string, data1: [string, number][], color: string, fill = false) => ({
+    name,
+    type: "line",
+    data: data1,
+    showSymbol: false,
+    lineStyle: { width: 2, color },
+    itemStyle: { color },
+    areaStyle: fill ? { color, opacity: 0.1 } : undefined,
+    endLabel: { show: true, formatter: name, color, fontSize: 11, distance: 6 },
+  });
+
+  const baseOption = (seriesList: unknown[]): ECOption => ({
+    animation: false,
+    grid: { left: 8, right: 80, top: 14, bottom: 26, containLabel: true },
+    xAxis: timeAxis(p.dim, p.line),
+    yAxis: valueAxis(p.line, p.dim),
+    tooltip: { ...tipColors(p), valueFormatter: (v: number | null) => (v == null ? "—" : fmtINR(v)) },
+    series: seriesList,
+  });
+
+  const barOption = (bars: { value: [string, number]; itemStyle: { color: string } }[]): ECOption => ({
+    animation: false,
+    grid: { left: 8, right: 16, top: 14, bottom: 26, containLabel: true },
+    xAxis: timeAxis(p.dim, p.line),
+    yAxis: valueAxis(p.line, p.dim),
+    tooltip: { ...tipColors(p), valueFormatter: (v: number | null) => (v == null ? "—" : fmtINR(v)) },
+    series: [{ type: "bar", data: bars, barMaxWidth: 14 }],
+  });
+
+  const donutOption = (slices: { key: string; label?: string; weight: number; value: number }[], centerWord: string): ECOption => ({
+    animation: false,
+    series: [
+      {
+        type: "pie",
+        radius: ["60%", "80%"],
+        data: slices.map((s, i) => ({
+          name: s.label ?? s.key,
+          value: Math.round(s.value),
+          itemStyle: { color: [p.c, cssVar("--signal-caution", "#B8935A"), p.pos, p.neg, p.ink][i % 5], borderColor: p.panel, borderWidth: 2 },
+        })),
+        label: {
+          show: true,
+          position: "outside",
+          formatter: (x: { name: string; value: number }) => `${x.name} ${fmtWeight(x.value / Math.max(1, summary.currentValue))}`,
+          fontSize: 10,
+          color: p.ink,
+        },
+        labelLine: { lineStyle: { color: p.line } },
+        labelLayout: { hideOverlap: true },
+      },
+      {
+        type: "pie",
+        radius: ["0%", "46%"],
+        silent: true,
+        label: { show: true, position: "center", formatter: centerWord, fontSize: 13, color: cssVar("--ink-primary", "#191918") },
+        data: [{ value: 1 }],
+      },
+    ],
+  });
+
+  /* ── which cards show under the chart-type filter ── */
+  const showValue = chartFilter === "all" || chartFilter === "value";
+  const showPnl = chartFilter === "all" || chartFilter === "pnl";
+  const gridClass = layout === "grid" ? "pf-grid two" : "pf-grid";
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TanStack's column-value generic; cells narrow with getValue<T>()
+  const trailingTable: ColumnDef<{ period: string; xirr: number | null; twrr: number | null; absolutePct: number; gain: number }, any>[] = [
+    { accessorKey: "period", header: () => <th scope="col">Period</th>, cell: (c) => <th scope="row">{c.getValue()}</th> },
+    {
+      accessorKey: "xirr",
+      header: ({ column }) => <SortTh column={column} num>XIRR</SortTh>,
+      cell: (c) => <td className="num pf-nums">{c.getValue() == null ? "—" : fmtPct(c.getValue() * 100)}</td>,
+    },
+    {
+      accessorKey: "twrr",
+      header: ({ column }) => <SortTh column={column} num>TWRR</SortTh>,
+      cell: (c) => <td className="num pf-nums">{c.getValue() == null ? "—" : fmtPct(c.getValue() * 100)}</td>,
+    },
+    {
+      accessorKey: "absolutePct",
+      header: ({ column }) => <SortTh column={column} num>Absolute</SortTh>,
+      cell: (c) => {
+        const v = c.getValue<number>();
+        return <td className={`num pf-nums ${v === 0 ? "" : v > 0 ? "pos" : "neg"}`}>{fmtPct(v)}</td>;
+      },
+    },
+    {
+      accessorKey: "gain",
+      header: ({ column }) => <SortTh column={column} num>Gain</SortTh>,
+      cell: (c) => {
+        const v = c.getValue<number>();
+        return <td className={`num pf-nums ${v === 0 ? "" : v > 0 ? "pos" : "neg"}`}>{fmtINR(v)}</td>;
+      },
+    },
+  ];
+
+  const trailingRows = [
+    ...(trailing.oneYear ? [{ period: "1Y", ...trailing.oneYear }] : []),
+    ...(trailing.sinceStart ? [{ period: "Since start", ...trailing.sinceStart }] : []),
+  ];
+
+  const tfChips = <Chips ariaLabel="Timeframe" value={tf} onChange={setTf} options={TIMEFRAMES.map((t) => ({ value: t, label: t }))} />;
+
+  return (
+    <div>
+      {/* ── trailing returns ── */}
+      <Section
+        title="Trailing returns"
+        sub={
+          <>
+            Money-weighted and time-weighted, net of capital added
+            <InfoTip label="About trailing returns">
+              XIRR weights each rupee by when it was invested; TWRR neutralises deposits and withdrawals; absolute and
+              gain are plain value change over the window.
+            </InfoTip>
+          </>
+        }
+      >
+        <DataTable
+          ariaLabel="Trailing returns"
+          columns={trailingTable}
+          data={trailingRows}
+          getRowId={(r) => r.period}
+          empty={loading ? <Loading label="Loading prices…" /> : <EmptyState>Not enough history yet.</EmptyState>}
+        />
+      </Section>
+
+      {/* ── returns by year ── */}
+      <Section
+        title="Returns by year"
+        sub={
+          <>
+            Realised gains + dividends against capital deployed that year
+            <InfoTip label="About returns by year">
+              Absolute is the year's gain as a percent of the capital deployed in it; gain is the rupee amount.
+            </InfoTip>
+          </>
+        }
+      >
+        <div className="pf-panel" style={{ overflow: "hidden" }}>
+          <table className="pf-table" aria-label="Returns by financial year">
+            <thead>
+              <tr>
+                <th scope="col">Financial year</th>
+                <th scope="col">Absolute</th>
+                <th scope="col" className="num">Gain</th>
+              </tr>
+            </thead>
+            <tbody>
+              {fyRows.length ? (
+                fyRows.map((r) => (
+                  <tr key={r.fy}>
+                    <th scope="row">{r.fy}</th>
+                    <td style={{ minWidth: 220 }}>
+                      <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
+                        <div
+                          style={{
+                            height: 10,
+                            width: `${Math.min(100, Math.abs(r.absolutePct) * 4)}%`,
+                            minWidth: 2,
+                            background: r.absolutePct >= 0 ? p.pos : p.neg,
+                          }}
+                          aria-hidden="true"
+                        />
+                        <span className={`pf-nums ${r.absolutePct === 0 ? "" : r.absolutePct > 0 ? "pos" : "neg"}`}>
+                          {fmtPct(r.absolutePct)}
+                        </span>
+                      </div>
+                    </td>
+                    <td className={`num pf-nums ${r.gain === 0 ? "" : r.gain > 0 ? "pos" : "neg"}`}>{fmtINR(r.gain)}</td>
+                  </tr>
+                ))
+              ) : (
+                <tr>
+                  <td colSpan={3}>
+                    <EmptyState>No realised activity yet.</EmptyState>
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </Section>
+
+      {/* ── allocation + market cap ── */}
+      <Section title="Allocation" sub="Kind and equity market cap, from live values">
+        <div className="pf-grid two">
+          <div className="pf-panel pf-panel-pad">
+            <span className="pf-kicker">By kind</span>
+            {allocSlices.length ? (
+              <Echart option={donutOption(allocSlices, `${allocSlices.length} kinds`)} height={220} ariaLabel="Allocation by asset kind" />
+            ) : (
+              <EmptyState>Nothing allocated yet.</EmptyState>
+            )}
+          </div>
+          <div className="pf-panel pf-panel-pad">
+            <span className="pf-kicker">Equity by market cap</span>
+            {capSlices.length ? (
+              <>
+                <Echart option={donutOption(capSlices, `${capSlices.length} ${capSlices.length === 1 ? "group" : "groups"}`)} height={200} ariaLabel="Equity by market capitalisation" />
+                <table className="pf-table dense" aria-label="Equity by market cap" style={{ marginTop: 6 }}>
+                  <thead>
+                    <tr>
+                      <th scope="col">Cap size</th>
+                      <th scope="col" className="num">Weight</th>
+                      <th scope="col" className="num">Value</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {capSlices.map((s) => (
+                      <tr key={s.key}>
+                        <th scope="row">{s.key}</th>
+                        <td className="num pf-nums">{fmtWeight(s.weight)}</td>
+                        <td className="num pf-nums">{fmtINR(s.value)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            ) : (
+              <EmptyState>No equity holdings to bucket.</EmptyState>
+            )}
+          </div>
+        </div>
+      </Section>
+
+      {/* ── charts ── */}
+      <Section
+        title="Charts"
+        sub={`${fmtDate(win.from)} - ${fmtDate(win.to)}`}
+        right={
+          <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
+            <select className="pf-select" aria-label="Chart type" value={chartFilter} onChange={(e) => setChartFilter(e.target.value as ChartFilter)}>
+              <option value="all">Charts · All</option>
+              <option value="value">Charts · Value</option>
+              <option value="pnl">Charts · P&amp;L</option>
+            </select>
+            <div className="pf-chips" role="group" aria-label="Layout">
+              <button type="button" className="pf-chip" aria-pressed={layout === "single"} aria-label="Single column" onClick={() => setLayout("single")}>
+                <Rows3 size={13} aria-hidden="true" />
+              </button>
+              <button type="button" className="pf-chip" aria-pressed={layout === "grid"} aria-label="Grid layout" onClick={() => setLayout("grid")}>
+                <LayoutGrid size={13} aria-hidden="true" />
+              </button>
+            </div>
+            {tfChips}
+          </div>
+        }
+      >
+        {tf === "Custom" ? (
+          <div style={{ display: "flex", gap: 10, margin: "0 0 14px", flexWrap: "wrap" }}>
+            <label style={{ display: "grid", gap: 4 }}>
+              <span className="pf-kicker" style={{ fontSize: "0.6rem" }}>From</span>
+              <input type="date" className="pf-select" value={custom.from ?? gridStart} min={gridStart} max={asOf} onChange={(e) => setCustom((c) => ({ ...c, from: e.target.value }))} />
+            </label>
+            <label style={{ display: "grid", gap: 4 }}>
+              <span className="pf-kicker" style={{ fontSize: "0.6rem" }}>To</span>
+              <input type="date" className="pf-select" value={custom.to ?? asOf} min={gridStart} max={asOf} onChange={(e) => setCustom((c) => ({ ...c, to: e.target.value }))} />
+            </label>
+          </div>
+        ) : null}
+
+        {gridWin.length < 2 ? (
+          loading ? <Loading label="Loading prices…" /> : <EmptyState>Not enough history for this window yet.</EmptyState>
+        ) : (
+          <div className={gridClass}>
+            {showValue ? (
+              <ChartCard
+                title="Portfolio value"
+                sub="Market value against capital deployed"
+                statLabel={`Over ${tf === "Custom" ? "custom window" : tf}`}
+                stat={<span className={periodGain == null || periodGain === 0 ? "" : periodGain > 0 ? "pos" : "neg"}>{periodGain == null ? "—" : fmtINR(periodGain)}</span>}
+                option={baseOption([lineCard("Value", valueSeries, p.c, true), lineCard("Invested", investedSeries, p.ink)])}
+                ariaLabel="Portfolio value versus invested over the selected window"
+                note={
+                  <>
+                    <span>
+                      <b>How to read it:</b> value above invested is unrealised profit.
+                    </span>
+                    <span className="pf-nums">On {fmtINRCompact(endInvested)} invested</span>
+                  </>
+                }
+              />
+            ) : null}
+
+            {showPnl ? (
+              <>
+                <ChartCard
+                  title="Net profit"
+                  sub="Cumulative realised + unrealised, and before charges"
+                  statLabel="Net profit"
+                  stat={<span className={summary.totalPnl >= 0 ? "pos" : "neg"}>{fmtINR(summary.totalPnl)}</span>}
+                  option={baseOption([lineCard("Net P&L", netSeries, p.c, true), lineCard("Before charges", netBeforeCharges, p.ink)])}
+                  ariaLabel="Cumulative net profit versus profit before charges"
+                  note={
+                    <span>
+                      <b>Before charges:</b> {fmtINR(summary.totalPnl + summary.chargesTotal)} with {fmtINR(summary.chargesTotal)} charges added back
+                    </span>
+                  }
+                />
+                <ChartCard
+                  title="Unrealised P&L"
+                  sub="Value minus cost of open positions"
+                  statLabel="Unrealised"
+                  stat={<span className={summary.unrealized >= 0 ? "pos" : "neg"}>{fmtINR(summary.unrealized)}</span>}
+                  option={baseOption([lineCard("Unrealised", unrealSeries, p.c, true)])}
+                  ariaLabel="Unrealised profit and loss over the selected window"
+                  note={<span className="pf-nums">On {fmtINRCompact(endInvested)} invested</span>}
+                />
+                <ChartCard
+                  title="Daily unrealised P&L"
+                  sub="Day-over-day change in unrealised profit"
+                  statLabel="Best / worst day"
+                  stat={
+                    <span className="pf-nums" style={{ fontSize: "0.95rem" }}>
+                      <span className="pos">{best ? fmtINR(best.dailyUnrealized) : "—"}</span>
+                      {" / "}
+                      <span className="neg">{worst ? fmtINR(worst.dailyUnrealized) : "—"}</span>
+                    </span>
+                  }
+                  option={barOption(dailyBars)}
+                  ariaLabel="Daily change in unrealised profit and loss"
+                  note={
+                    <>
+                      {best ? <span>Best · {fmtDate(best.date)}</span> : null}
+                      {worst ? <span>Worst · {fmtDate(worst.date)}</span> : null}
+                    </>
+                  }
+                />
+                <ChartCard
+                  title="Charges & interest"
+                  sub="Cumulative brokerage, taxes and interest paid"
+                  statLabel={`In ${tf === "Custom" ? "window" : tf}`}
+                  stat={<span className="pf-nums">{fmtINR(chargeDelta)}</span>}
+                  option={baseOption([lineCard("Charges", chargeSeries, p.ink)])}
+                  ariaLabel="Cumulative charges and interest over the selected window"
+                  note={<span>Total all-time · {fmtINR(summary.chargesTotal)}</span>}
+                />
+              </>
+            ) : null}
+          </div>
+        )}
+      </Section>
+    </div>
+  );
+}

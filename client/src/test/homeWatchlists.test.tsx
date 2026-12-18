@@ -90,6 +90,15 @@ vi.mock("@/db", () => ({
       state.lists = state.lists.filter((l) => l.id !== id);
     }),
   },
+  // Batch runs: no list has linked agents or a batch in these tests, so the
+  // panel's bars and Run-all stay unrendered behind these nulls.
+  WatchlistBatchService: {
+    agents: vi.fn(async () => []),
+    linkAgent: vi.fn(async () => ({ ok: true })),
+    unlinkAgent: vi.fn(async () => ({ ok: true })),
+    start: vi.fn(async () => ({ id: "b1", total: 0 })),
+    progress: vi.fn(async () => null),
+  },
 }));
 
 import HomePage from "@/pages/HomePage";

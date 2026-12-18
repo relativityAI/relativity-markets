@@ -39,7 +39,9 @@ vi.mock("@/db", () => ({
       provider: "", ready: true, autoDetect: ["tavily"], providers: [],
     })),
   },
-  PluginService: { list: vi.fn(async () => []) },
+  PluginService: { list: vi.fn(async () => []),
+  },
+  AgentService: { list: vi.fn(async () => []) },
   SkillService: { listSkills: vi.fn(async () => []) },
   TaxonomyService: {
     search: vi.fn(async () => []),

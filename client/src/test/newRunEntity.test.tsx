@@ -71,8 +71,23 @@ const USER_CARD = {
   built_in: false,
 };
 
+/** Two more cards, each a different type — the form shows that type's own
+ *  inputs, not the entity picker. */
+const MACRO_CARD = { ...DEFAULT_CARD, id: "macro-scout", name: "Macro Scout", type: "macro-analyst", built_in: false };
+const SCREENER_CARD = {
+  ...DEFAULT_CARD,
+  id: "market-screener",
+  name: "Market Screener",
+  type: "screener",
+  built_in: false,
+};
+
 vi.mock("@/db", () => ({
   API_BASE: "/api",
+  // The type lanes group by — the same six the real db.ts exports.
+  AGENT_TYPE_IDS: ["screener", "equity-analyst", "macro-analyst", "sector-analyst", "portfolio-manager", "investor-clone"],
+  agentTypeLabel: (id: string) =>
+    id.split("-").map((w) => w[0].toUpperCase() + w.slice(1)).join(" "),
   TaxonomyService: {
     search: vi.fn(async () => []),
     group: vi.fn(async () => GROUP),
@@ -80,7 +95,62 @@ vi.mock("@/db", () => ({
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
   AgentService: {
-    list: vi.fn(async () => [DEFAULT_CARD, USER_CARD]),
+    list: vi.fn(async () => [DEFAULT_CARD, USER_CARD, MACRO_CARD, SCREENER_CARD]),
+  },
+  // GET /agent-types: the six types' own inputs — the same specs the agent
+  // schema declares. The form renders whichever the picked card's type names.
+  listAgentTypes: vi.fn(async () => [
+    {
+      id: "screener",
+      description: "Screen / filter stocks",
+      inputs: [
+        { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"], required: true },
+        { key: "criteria", kind: "text", label: "Screen criteria", required: true },
+      ],
+    },
+    {
+      id: "equity-analyst",
+      description: "Analyses publicly traded companies",
+      inputs: [
+        { key: "entity", kind: "entity", label: "Company", required: true },
+        { key: "focus", kind: "text", label: "Focus" },
+      ],
+    },
+    {
+      id: "macro-analyst",
+      description: "Studies economies, interest rates and global markets",
+      inputs: [
+        { key: "region", kind: "text", label: "Country / region", required: true },
+        { key: "topic", kind: "text", label: "Topic" },
+      ],
+    },
+    {
+      id: "sector-analyst",
+      description: "Specialises in a particular industry",
+      inputs: [
+        { key: "entity", kind: "entity", label: "Sector / industry", required: true },
+        { key: "focus", kind: "text", label: "Focus" },
+      ],
+    },
+    {
+      id: "portfolio-manager",
+      description: "Portfolio constructions, allocation, rebalancing",
+      inputs: [
+        { key: "portfolio", kind: "portfolio", label: "Portfolio", required: true },
+        { key: "objective", kind: "text", label: "Objective" },
+      ],
+    },
+    {
+      id: "investor-clone",
+      description: "Modelled after famous investors",
+      inputs: [
+        { key: "investor", kind: "text", label: "Investor", required: true },
+        { key: "entity", kind: "entity", label: "Company" },
+      ],
+    },
+  ]),
+  PortfolioService: {
+    list: vi.fn(async () => [{ id: "p1", name: "Growth Portfolio", data: {} }]),
   },
   PluginService: {
     list: vi.fn(async () => []),
@@ -120,7 +190,9 @@ beforeEach(() => {
   localStorage.clear();
 });
 
-describe("new run form", () => {
+// The whole suite runs on a shared worker that is also importing the lazy
+// form chunks; the default 5s per test is not enough under full-suite load.
+describe("new run form", { timeout: 30000 }, () => {
   it("no skill picker: the agent bar defaults to the built-in card", async () => {
     renderForm();
     expect(screen.queryByTestId("skill-picker")).not.toBeInTheDocument();
@@ -128,10 +200,14 @@ describe("new run form", () => {
     // The config panel is gone: the card's details live on the agents page.
     expect(screen.queryByTestId("agent-config")).not.toBeInTheDocument();
 
-    // The closed bar shows the picked card's name — the pick lands with the
-    // agent list (the form falls back to the first card once it arrives).
-    const input = await screen.findByPlaceholderText("Search agents…");
-    await vi.waitFor(() => expect(input).toHaveValue("Buffett Agent"));
+    // The search field leads the pane; the pick lands with the agent list
+    // (the form falls back to the first card once it arrives) and shows as
+    // the cell's own pressed state. A card can be listed twice — Frequently
+    // used and its own type lane — so every lookup takes the first match.
+    await screen.findByPlaceholderText("Search agents…");
+    await vi.waitFor(() =>
+      expect(screen.getAllByTestId("agent-cell-buffett-agent")[0]).toHaveAttribute("aria-pressed", "true"),
+    );
 
     // More agents opens the agents page in a new tab.
     const more = screen.getByTestId("more-agents-link");
@@ -139,25 +215,26 @@ describe("new run form", () => {
     expect(more).toHaveAttribute("target", "_blank");
   });
 
-  it("picks a card from the searchable dropdown", async () => {
+  it("picks a card from the searchable list", async () => {
     const user = userEvent.setup();
     renderForm();
 
-    const input = await screen.findByPlaceholderText("Search agents…");
-    await user.click(input);
-    // In place: the bar becomes the search box, both cards are listed.
-    expect(screen.getByRole("listbox")).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Buffett/ })).toBeInTheDocument();
-    expect(screen.getByRole("option", { name: /Value Investor/ })).toBeInTheDocument();
+    const search = await screen.findByPlaceholderText("Search agents…");
+    // Both cards are listed as cells — icon and name, nothing else.
+    expect(screen.getAllByTestId("agent-cell-buffett-agent").length).toBeGreaterThan(0);
+    expect(screen.getAllByTestId("agent-cell-value-investor").length).toBeGreaterThan(0);
 
-    // Typing filters the list; picking swaps the bar to that card.
-    await user.type(input, "value");
-    expect(screen.queryByRole("option", { name: /Buffett/ })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("option", { name: /Value Investor/ }));
+    // Typing filters every lane; clicking the cell takes the pick, marked
+    // by the cell's own border and tick (its pressed state).
+    await user.type(search, "value");
+    expect(screen.queryAllByTestId("agent-cell-buffett-agent")).toHaveLength(0);
+    await user.click(screen.getAllByTestId("agent-cell-value-investor")[0]);
     await vi.waitFor(
       () => {
-        expect(input).toHaveValue("Value Investor");
-        expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+        for (const cell of screen.getAllByTestId("agent-cell-value-investor")) {
+          expect(cell).toHaveAttribute("aria-pressed", "true");
+        }
+        expect(screen.queryAllByTestId("agent-cell-buffett-agent")).toHaveLength(0);
       },
       { timeout: 3000 },
     );
@@ -175,6 +252,9 @@ describe("new run form", () => {
 
     await screen.findByText("Information Technology");
 
+    // The default card is an investor clone: its own required input first.
+    await user.type(await screen.findByLabelText("Investor"), "Warren Buffett");
+
     // Pick the model (required before the run button enables).
     await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
     await user.click(await screen.findByRole("option", { name: /deepseek/i }));
@@ -191,5 +271,65 @@ describe("new run form", () => {
     // The card owns the skills/tools — the form no longer sends them.
     expect(payload.skills).toBeUndefined();
     expect(payload.plugin_ids).toBeUndefined();
+    // The type's own inputs ride the payload, keyed by the spec.
+    expect(payload.inputs).toEqual({ investor: "Warren Buffett" });
+  });
+
+  /** The model pick every run needs — the button stays disabled without it. */
+  const pickModel = async (user: ReturnType<typeof userEvent.setup>) => {
+    await user.click(document.querySelector('[data-testid="run-model"] [role="button"]') as HTMLElement);
+    await user.click(await screen.findByRole("option", { name: /deepseek/i }));
+  };
+
+  it("renders the picked type's own inputs instead of the entity picker", async () => {
+    const { AnalysisService } = await import("@/db");
+    const user = userEvent.setup();
+    renderForm();
+
+    const bar = await screen.findByPlaceholderText("Search agents…");
+    expect(bar).toBeInTheDocument();
+    await user.click(screen.getAllByTestId("agent-cell-macro-scout")[0]);
+
+    // A macro run asks for a country, never a company.
+    expect(await screen.findByLabelText("Country / region")).toBeInTheDocument();
+    expect(screen.queryByPlaceholderText("Search company, sector, industry…")).not.toBeInTheDocument();
+    expect(await screen.findByText("Country / region is required")).toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("Country / region"), "India");
+    await pickModel(user);
+    await user.click(await screen.findByRole("button", { name: /Start run/i }));
+    await vi.waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalled());
+
+    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload.inputs).toEqual({ region: "India" });
+    // No entity to carry the run's symbol: the type's own value does.
+    expect(payload.symbol).toBe("MACRO-ANALYST:india");
+    expect(payload.share_name).toBe("India");
+  });
+
+  it("gives a screen a market and criteria, and no entity picker", async () => {
+    const { AnalysisService } = await import("@/db");
+    const user = userEvent.setup();
+    renderForm();
+
+    const bar = await screen.findByPlaceholderText("Search agents…");
+    expect(bar).toBeInTheDocument();
+    await user.click(screen.getAllByTestId("agent-cell-market-screener")[0]);
+
+    expect(screen.queryByPlaceholderText("Search company, sector, industry…")).not.toBeInTheDocument();
+    expect(await screen.findByText("Market is required")).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText("Market"), "NSE");
+    await user.type(screen.getByLabelText("Screen criteria"), "ROE > 15%");
+    await pickModel(user);
+    await user.click(await screen.findByRole("button", { name: /Start run/i }));
+    await vi.waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalled());
+
+    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload.inputs).toEqual({ market: "NSE", criteria: "ROE > 15%" });
+    expect(payload.symbol).toBe("SCREENER:nse");
+    expect(payload.share_name).toBe("NSE");
+    // The market select is the run's exchange when no entity carries one.
+    expect(payload.source).toBe("NSE");
   });
 });

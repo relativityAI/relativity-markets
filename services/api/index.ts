@@ -13,6 +13,14 @@ import {
   insertWatchlistRow,
   updateWatchlistRow,
   deleteWatchlistRow,
+  listWatchlistAgentIds,
+  linkWatchlistAgent,
+  unlinkWatchlistAgent,
+  listPortfolioRows,
+  getPortfolioRow,
+  insertPortfolioRow,
+  updatePortfolioRow,
+  deletePortfolioRow,
   listRunRows,
   listRunSummaries,
   getRunRow,
@@ -25,7 +33,7 @@ import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
-import { getAgentTypes } from "./agent-types.js";
+import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
@@ -42,6 +50,9 @@ import { credentialFor, resolvePin, resolveSearchProviders, searchConfigured, ty
 // take the whole server down.
 import type { WorkbookRecipe } from "../harness/artifacts/types.js";
 import { getPreset, listPresets } from "./presets.js";
+import { defaultPortfolioData } from "./portfolioSeed.js";
+import { fetchGoldCandles, fetchMfCandles } from "./altPrices.js";
+import { z } from "zod";
 import {
   listAllSkillsForUser, saveCustomSkill, deleteCustomSkill, loadBuiltinSkills,
   normalizeSkillFiles, getBuiltinSkillFiles, getCustomSkillFiles, fixSkillMarkdown,
@@ -84,6 +95,7 @@ import { laneAcquire, laneRelease } from "../gateway/lanes.js";
 import { publish } from "../gateway/hub.js";
 import { resourceUsage } from "../gateway/health.js";
 import { extractText } from "./upload.js";
+import { startWatchlistBatch, batchProgressFor } from "./batch.js"; // light: repo + lanes, harness loads lazily inside
 import multer from "multer";
 import { requireAuth, resolveUserFromToken, type AuthedRequest } from "./auth.js";
 import { log, paint } from "./logger.js";
@@ -1038,6 +1050,12 @@ app.post("/analysis", requireAuth, async (req, res) => {
     }
     const mcpEnabled = Array.isArray(body.mcp_enabled) ? body.mcp_enabled.map(String).filter(Boolean) : undefined;
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : undefined;
+    // The New Run form's per-type fields, keyed by the agent type's spec —
+    // validated against that spec inside startAnalysisRun.
+    const inputs =
+      body.inputs && typeof body.inputs === "object" && !Array.isArray(body.inputs)
+        ? (body.inputs as Record<string, unknown>)
+        : undefined;
 
     const userId = (req as AuthedRequest).user.id;
 
@@ -1083,6 +1101,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
         model: body.model ? String(body.model) : undefined,
         systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
         prompt,
+        inputs,
         budget: budgetOverride,
         agentId,
         onDone: (err, id) => {
@@ -1101,6 +1120,8 @@ app.post("/analysis", requireAuth, async (req, res) => {
     publish("agent", userId, { event: "started", run_id: runId, symbol, source });
     res.json({ id: runId, status: "RUNNING" });
   } catch (e: any) {
+    // The agent type's own spec rejected the inputs — a 400, not a 503.
+    if (e?.code === RUN_INPUT_ERROR) return res.status(400).json({ error: e.message });
     console.error("POST /analysis ERROR:", e);
     res.status(503).json({ error: e?.message || "Analysis failed" });
   }
@@ -1352,6 +1373,212 @@ app.delete("/watchlists/:id", requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not delete watchlist" });
+  }
+});
+
+// ── Watchlist agents + batch runs ────────────────────────────────────────────
+// A watchlist links the user's global agent cards; "run all" fans one batch
+// (stock × agent) through the manual-run lanes, and batch-progress feeds the
+// watchlist + per-stock progress bars (aggregate read over analysis_runs).
+
+app.get("/watchlists/:id/agents", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    const linked = new Set(listWatchlistAgentIds(id));
+    res.json((await listAgentCards(userId)).filter((c) => linked.has(c.id)));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list agents" });
+  }
+});
+
+app.post("/watchlists/:id/agents", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    const agentId = String(req.body?.agent_id || "");
+    if (!agentId) return res.status(400).json({ error: "agent_id is required" });
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    // The agent must be one this user can ride: a built-in or their own card.
+    const cards = await listAgentCards(userId);
+    if (!cards.some((c) => c.id === agentId)) return res.status(404).json({ error: "Agent not found" });
+    linkWatchlistAgent(userId, id, agentId);
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not link the agent" });
+  }
+});
+
+app.delete("/watchlists/:id/agents/:agentId", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    unlinkWatchlistAgent(userId, id, String(req.params.agentId));
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not unlink the agent" });
+  }
+});
+
+/** Fan out every (stock × agent) pair — 202: the batch runs on its own. */
+app.post("/watchlists/:id/batch-runs", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const agentIds = Array.isArray(req.body?.agent_ids) ? req.body.agent_ids.map(String).filter(Boolean) : undefined;
+    const out = await startWatchlistBatch({ userId, watchlistId: String(req.params.id), agentIds });
+    res.status(202).json(out);
+  } catch (e: any) {
+    res.status(e?.status || 503).json({ error: e?.message || "Could not start the batch" });
+  }
+});
+
+/** Latest batch + completed/ongoing/failed counts, whole-list and per stock. */
+app.get("/watchlists/:id/batch-progress", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    res.json(batchProgressFor(userId, id));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not read batch progress" });
+  }
+});
+
+// ── Portfolios ────────────────────────────────────────────────────────────────
+// Named portfolios of trades/dividends — one JSON payload per row. Holdings,
+// XIRR, P&L and every chart series are computed client-side from that payload
+// (client/src/lib/portfolio/math.ts). A user's first list seeds one default
+// demo portfolio so a new account lands on data, not an empty state.
+
+const zNavPoint = z.object({ date: z.string().min(4).max(32), price: z.number().finite() });
+const zTrade = z.object({
+  id: z.string().min(1).max(80),
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  side: z.enum(["buy", "sell"]),
+  symbol: z.string().min(1).max(32),
+  name: z.string().max(200),
+  kind: z.enum(["stock", "mutual_fund", "etf", "bond", "other"]),
+  source: z.enum(["tradebook", "manual"]),
+  qty: z.number().finite().positive(),
+  price: z.number().finite().nonnegative(),
+  charges: z.number().finite().nonnegative().optional(),
+  industry: z.string().max(100).optional(),
+});
+const zDividend = z.object({
+  id: z.string().min(1).max(80),
+  recordDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "recordDate must be YYYY-MM-DD"),
+  symbol: z.string().min(1).max(32),
+  name: z.string().max(200),
+  type: z.string().max(40),
+  shares: z.number().finite().positive(),
+  perShare: z.number().finite().nonnegative(),
+});
+const zPortfolioData = z.object({
+  trades: z.array(zTrade).max(5000).default([]),
+  dividends: z.array(zDividend).max(5000).default([]),
+  benchmarks: z.array(z.object({ symbol: z.string().min(1).max(32), label: z.string().max(80) })).max(10).default([]),
+  interviews: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        title: z.string().max(300),
+        channel: z.string().max(120),
+        publishedAt: z.string().max(40),
+        symbol: z.string().max(32).optional(),
+        industry: z.string().max(100).optional(),
+        url: z.string().max(500).optional(),
+      }),
+    )
+    .max(2000)
+    .default([]),
+  navSeries: z.record(z.string().max(32), z.array(zNavPoint).max(5000)).default({}),
+  // Non-listed assets point at a real feed: mfapi scheme code, the gold
+  // pair, or a fixed-rate accrual (PPF's notified rate).
+  priceSources: z
+    .record(
+      z.string().max(32),
+      z.object({
+        kind: z.enum(["mf", "gold", "accrual"]),
+        schemeCode: z.number().int().positive().max(10_000_000).optional(),
+        ratePct: z.number().min(-50).max(100).optional(),
+        anchor: z.number().finite().nonnegative().optional(),
+        from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
+      }),
+    )
+    .default({}),
+});
+
+function portfolioBadRequest(e: unknown): string | null {
+  return e instanceof z.ZodError ? e.issues[0]?.message || "invalid portfolio data" : null;
+}
+
+app.get("/portfolios", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    let rows = await listPortfolioRows(userId);
+    if (!rows.length) {
+      await insertPortfolioRow({
+        user_id: userId,
+        name: "My Portfolio",
+        data: defaultPortfolioData() as unknown as Record<string, unknown>,
+      });
+      rows = await listPortfolioRows(userId);
+    }
+    res.json(rows);
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list portfolios" });
+  }
+});
+
+app.post("/portfolios", requireAuth, async (req, res) => {
+  try {
+    const name = String(req.body?.name || "").trim().slice(0, 80);
+    if (!name) return res.status(400).json({ error: "name is required" });
+    let data: Record<string, unknown> = {};
+    if (req.body?.data !== undefined) {
+      const parsed = zPortfolioData.safeParse(req.body.data);
+      if (!parsed.success) return res.status(400).json({ error: portfolioBadRequest(parsed.error) });
+      data = parsed.data as Record<string, unknown>;
+    }
+    res.json(await insertPortfolioRow({ user_id: (req as AuthedRequest).user.id, name, data }));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not create portfolio" });
+  }
+});
+
+app.put("/portfolios/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    const body = req.body || {};
+    const patch: { name?: string; data?: Record<string, unknown> } = {};
+    if (body.name !== undefined) {
+      const name = String(body.name).trim().slice(0, 80);
+      if (!name) return res.status(400).json({ error: "name cannot be empty" });
+      patch.name = name;
+    }
+    if (body.data !== undefined) {
+      const parsed = zPortfolioData.safeParse(body.data);
+      if (!parsed.success) return res.status(400).json({ error: portfolioBadRequest(parsed.error) });
+      patch.data = parsed.data as Record<string, unknown>;
+    }
+    if (!(await getPortfolioRow(userId, id))) return res.status(404).json({ error: "Portfolio not found" });
+    res.json(await updatePortfolioRow(userId, id, patch));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not update portfolio" });
+  }
+});
+
+app.delete("/portfolios/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const removed = await deletePortfolioRow(userId, String(req.params.id));
+    if (!removed) return res.status(404).json({ error: "Portfolio not found" });
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not delete portfolio" });
   }
 });
 
@@ -1756,7 +1983,14 @@ app.get("/stocks/:symbol/overview", async (req, res) => {
     const source = String(req.query.source || "") || undefined;
     const period = String(req.query.period || "1y");
     const yahoo = toYahooSymbol(symbol, source);
-    const [q, h] = await Promise.all([yf.quote(yahoo), getPriceHistory(symbol, period, source)]);
+    // financialData often 404s for non-US listings — degrade to null, never fabricate.
+    const [q, h, qs] = await Promise.all([
+      yf.quote(yahoo),
+      getPriceHistory(symbol, period, source),
+      yf.quoteSummary(yahoo, { modules: ["financialData"] }).catch(() => null),
+    ]);
+    const fd: any = (qs as any)?.financialData;
+    const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
     res.json({
       symbol: q.symbol,
       name: q.longName || q.shortName || "",
@@ -1772,10 +2006,65 @@ app.get("/stocks/:symbol/overview", async (req, res) => {
       fifty_two_week_low: q.fiftyTwoWeekLow ?? null,
       exchange: q.fullExchangeName ?? "",
       ltp_time: q.regularMarketTime ?? null,
+      // Fundamentals for the portfolio's Fundamentals tab (ROCE is not on Yahoo).
+      roe: num(fd?.returnOnEquity),
+      revenue_growth_ttm: num(fd?.revenueGrowth),
+      earnings_growth_ttm: num(fd?.earningsGrowth),
       period,
       candles: h ? h.candles.map((c) => ({ date: c.date, close: c.close })) : [],
       fetched_at: new Date().toISOString(),
     });
+  } catch (e: any) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Daily OHLCV — portfolio valuation series and the technical tab's candlestick
+// chart. Reuses the cached getPriceHistory (Yahoo); range is allowlisted so it
+// cannot be interpolated into the upstream URL. `GOLD` is a synthetic symbol:
+// real COMEX gold × USD/INR rupees-per-gram (SGB valuation).
+const CANDLE_RANGES = new Set(["1d", "5d", "1mo", "3mo", "6mo", "1y", "2y", "5y", "10y", "ytd", "max"]);
+app.get("/stocks/:symbol/candles", async (req, res) => {
+  try {
+    const symbol = String(req.params.symbol || "").trim();
+    const range = String(req.query.range || "2y");
+    if (!CANDLE_RANGES.has(range)) return res.status(400).json({ error: "invalid range" });
+    if (symbol.toUpperCase() === "GOLD") {
+      const candles = await fetchGoldCandles(range);
+      if (!candles) {
+        res.set("Cache-Control", "no-store");
+        return res.status(502).json({ error: "no data" });
+      }
+      return res.json({ symbol: "GOLD", range, candles, fetched_at: new Date().toISOString() });
+    }
+    const source = String(req.query.source || "") || undefined;
+    const h = await getPriceHistory(symbol, range, source);
+    if (!h) {
+      res.set("Cache-Control", "no-store");
+      return res.status(502).json({ error: "no data" });
+    }
+    res.json({
+      symbol,
+      range,
+      candles: h.candles.map((c) => ({ date: c.date, open: c.open, high: c.high, low: c.low, close: c.close, volume: c.volume })),
+      fetched_at: new Date().toISOString(),
+    });
+  } catch (e: any) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Mutual-fund NAVs — mfapi.in (AMFI's daily feed) proxied and cached here.
+app.get("/mutualfunds/:code/candles", async (req, res) => {
+  try {
+    const code = Number(String(req.params.code));
+    if (!Number.isInteger(code) || code <= 0) return res.status(400).json({ error: "invalid scheme code" });
+    const candles = await fetchMfCandles(code);
+    if (!candles) {
+      res.set("Cache-Control", "no-store");
+      return res.status(502).json({ error: "no NAV data" });
+    }
+    res.json({ symbol: `MF:${code}`, range: "max", candles, fetched_at: new Date().toISOString() });
   } catch (e: any) {
     res.status(502).json({ error: String(e?.message || e) });
   }

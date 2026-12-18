@@ -1,8 +1,8 @@
 import { Flex, Text, Spinner, Box } from "@/compat/ui";
-import { useEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
+import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AnalysisService, AgentService, PluginService, TaxonomyService, type AgentCardSummary, type GroupDetail } from "@/db";
+import { AnalysisService, AgentService, PluginService, TaxonomyService, PortfolioService, listAgentTypes, AGENT_TYPE_IDS, agentTypeLabel, type AgentTypeId, type AgentCardSummary, type AgentInputSpec, type GroupDetail } from "@/db";
 import { formatSeconds } from "@/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { type RunStep, runProgressPct } from "./shared/RunStatus";
@@ -13,7 +13,7 @@ import { dur, ease } from "@/lib/motion";
 import { TickerLogo } from "@/lib/sourceLogos";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, Asterisk, Info, SquareArrowOutUpRight } from "lucide-react";
+import { Play, Asterisk, Info, SquareArrowOutUpRight, Check, Search, ChevronLeft, ChevronRight } from "lucide-react";
 import {
     MenuDropdown,
     DropdownItem,
@@ -47,10 +47,45 @@ function FieldLabel({ children }: { children: ReactNode }) {
     return <div className="mb-1.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">{children}</div>;
 }
 
+/** One input spec's label: the words, the required mark, the quiet hint. */
+function InputLabel({ spec }: { spec: AgentInputSpec }) {
+    return (
+        <span className="flex items-center gap-0.5">
+            {spec.label}
+            {spec.required && (
+                <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
+            )}
+            {spec.hint && (
+                <span className="font-app-body text-[11.5px] font-normal text-console-ink-3">{spec.hint}</span>
+            )}
+        </span>
+    );
+}
+
+/** What the form shows before GET /agent-types answers (or if it fails):
+ *  the entity picker alone — the form as it was before types declared
+ *  their inputs. */
+const ENTITY_ONLY: AgentInputSpec[] = [{ key: "entity", kind: "entity", label: "Entity", required: true }];
+
+/** The synthetic symbol's tail: the input's value, safe in a key. */
+const slug = (v: string) =>
+    v
+        .toLowerCase()
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, 40) || "run";
+
 ''/** Form section: whitespace only — spacing does the separating, no rules,
  *  no fills, so the card reads as one flat form. */
 function FormSection({ children }: { children: ReactNode }) {
-    return <Box pt={6}>{children}</Box>;
+    // shrink-0: inside the viewport-capped card only the two panes give
+    // way — the settings and the footer keep their height and the panes
+    // scroll what will not fit.
+    return (
+        <Box pt={6} className="shrink-0">
+            {children}
+        </Box>
+    );
 }
 
 /** One field block: label above, control(s) below — spacing does the rest. */
@@ -85,6 +120,332 @@ function AgentLogo({ agent, size }: { agent: AgentCardSummary; size: number }) {
         >
             {agent.name.charAt(0).toUpperCase()}
         </span>
+    );
+}
+
+/** "Frequently used": how often the form has been run with each card, kept
+ *  in localStorage so the lane means something across sessions. */
+const AGENT_USAGE_KEY = "relativity:agent-usage";
+type AgentUsage = Record<string, number>;
+function readUsage(): AgentUsage {
+    try {
+        return JSON.parse(localStorage.getItem(AGENT_USAGE_KEY) || "{}");
+    } catch {
+        return {};
+    }
+}
+function writeUsage(next: AgentUsage) {
+    try {
+        localStorage.setItem(AGENT_USAGE_KEY, JSON.stringify(next));
+    } catch {
+        /* private mode — the lane just stops ranking */
+    }
+}
+
+/** How close to a lane's edge counts as "at the edge" when measuring which
+ *  fades to show — the agents library's own tolerance. */
+const EDGE_EPS = 8;
+
+/** One lane cell's width — the arrows step two of them. Keep in step with
+ *  the track's `auto-cols-[176px]`. */
+const CELL_W = 176;
+
+/** The lane's scroll arrows: quiet glyphs, no plate, disabled at the edge
+ *  they cannot move to (the agents page's arrow, at the label's size). */
+const LANE_ARROW_CLS =
+    "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--ink-tertiary)] shadow-none transition-[transform,opacity,color] duration-150 ease-out hover:text-[var(--ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:text-[var(--ink-tertiary)]";
+
+/** One section's lane: cells in two rows, scrolled sideways by wheel or
+ *  trackpad. The scrollbar is hidden, so the lane reads as a row of cards
+ *  rather than a widget; the wheel hands back to the page at either end, and
+ *  a soft fade marks where cells continue past the pane — the agents page's
+ *  edge treatment, so both read as the same object. */
+function AgentLane({
+    label,
+    agents,
+    agentId,
+    onPick,
+}: {
+    label: string;
+    agents: AgentCardSummary[];
+    agentId: string;
+    onPick: (a: AgentCardSummary) => void;
+}) {
+    const track = useRef<HTMLDivElement>(null);
+    // Edges as measured, not assumed: a fade only promises a scroll the lane
+    // can actually make, and neither shows until the track says otherwise.
+    const [edges, setEdges] = useState({ left: false, right: false });
+
+    const measure = useCallback(() => {
+        const el = track.current;
+        if (!el) return;
+        const max = el.scrollWidth - el.clientWidth;
+        setEdges({ left: el.scrollLeft > EDGE_EPS, right: el.scrollLeft < max - EDGE_EPS });
+    }, []);
+
+    /** Two cells a nudge — the agents page's own step, honoured here because
+     *  JS smooth-scrolling ignores the stylesheet's reduced-motion override. */
+    const scroll = (dir: 1 | -1) => {
+        const el = track.current;
+        if (!el) return;
+        const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        el.scrollBy({ left: dir * (CELL_W + 8) * 2, behavior: reduce ? "auto" : "smooth" });
+    };
+
+    // Before paint, so a fade never flashes the wrong side; again on resize
+    // and scroll, and once more post-commit in case the ref was not attached
+    // on the first pass.
+    useLayoutEffect(measure, [measure, agents.length]);
+    useEffect(() => {
+        measure();
+        const raf = requestAnimationFrame(measure);
+        window.addEventListener("resize", measure);
+        return () => {
+            cancelAnimationFrame(raf);
+            window.removeEventListener("resize", measure);
+        };
+    }, [measure, agents.length]);
+
+    useEffect(() => {
+        const el = track.current;
+        if (!el) return;
+        // React listens for wheel as passive, so the preventDefault that keeps
+        // the page from scrolling alongside has to be attached here.
+        const onWheel = (e: WheelEvent) => {
+            if (e.ctrlKey || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+            const max = el.scrollWidth - el.clientWidth;
+            if (max <= 1) return;
+            const atStart = el.scrollLeft <= 0;
+            const atEnd = el.scrollLeft >= max - 1;
+            // At either end the lane is done — let the page take the scroll.
+            if ((e.deltaY < 0 && atStart) || (e.deltaY > 0 && atEnd)) return;
+            e.preventDefault();
+            el.scrollLeft += e.deltaY;
+        };
+        el.addEventListener("wheel", onWheel, { passive: false });
+        return () => el.removeEventListener("wheel", onWheel);
+    }, []);
+
+    return (
+        <section aria-label={label}>
+            <div className="flex items-center justify-between gap-2 px-4 pb-2">
+                <div className="flex min-w-0 items-baseline gap-2">
+                    <h3 className="font-app-body text-[11.5px] font-medium tracking-[0.02em] text-[var(--ink-secondary)]">
+                        {label}
+                    </h3>
+                    <span className="font-app-body text-[11px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                        {agents.length}
+                    </span>
+                </div>
+                {/* The arrows are asked for, not assumed: they appear only
+                    while the lane has somewhere to go, and the side it
+                    cannot move to is disabled. */}
+                {(edges.left || edges.right) && (
+                    <div className="flex shrink-0 items-center gap-0.5">
+                        <button
+                            type="button"
+                            aria-label={`Scroll ${label} left`}
+                            disabled={!edges.left}
+                            onClick={() => scroll(-1)}
+                            className={LANE_ARROW_CLS}
+                        >
+                            <ChevronLeft className="size-3.5" />
+                        </button>
+                        <button
+                            type="button"
+                            aria-label={`Scroll ${label} right`}
+                            disabled={!edges.right}
+                            onClick={() => scroll(1)}
+                            className={LANE_ARROW_CLS}
+                        >
+                            <ChevronRight className="size-3.5" />
+                        </button>
+                    </div>
+                )}
+            </div>
+            <div className="relative">
+                {/* Scroll-edge fades: where cells continue past the pane, so
+                    the lane reads as continuing rather than clipped. */}
+                {edges.left && (
+                    <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-0 left-0 z-10 w-7"
+                        style={{ backgroundImage: "linear-gradient(to right, var(--surface-floating), transparent)" }}
+                    />
+                )}
+                {edges.right && (
+                    <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7"
+                        style={{ backgroundImage: "linear-gradient(to left, var(--surface-floating), transparent)" }}
+                    />
+                )}
+                <div
+                    ref={track}
+                    onScroll={measure}
+                    className="grid grid-flow-col grid-rows-2 auto-cols-[176px] gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                >
+                    {agents.map((a) => {
+                        const selected = a.id === agentId;
+                        return (
+                            <button
+                                key={a.id}
+                                type="button"
+                                data-testid={`agent-cell-${a.id}`}
+                                aria-pressed={selected}
+                                onClick={() => onPick(a)}
+                                title={a.name}
+                                className={`flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none ${
+                                    selected
+                                        ? "border-[var(--accent-primary)] bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)]"
+                                        : "border-[var(--hairline)] bg-[var(--surface-floating)] hover:border-[var(--grid-line)]"
+                                }`}
+                            >
+                                <AgentLogo agent={a} size={16} />
+                                <span
+                                    className={`min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-[12px] ${
+                                        selected ? "font-medium text-[var(--ink-primary)]" : "font-normal text-[var(--ink-secondary)]"
+                                    }`}
+                                >
+                                    {a.name}
+                                </span>
+                                {selected && <Check size={13} strokeWidth={2.5} className="shrink-0 text-[var(--accent-primary)]" aria-hidden />}
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+        </section>
+    );
+}
+
+/** Step 1 — the agent pane: search over every card, then one lane per type
+ *  (Frequently used first, the six types after it). The pick is the cell's
+ *  own border and tick; every field below the fold is this card's own. */
+function AgentPicker({
+    agents,
+    loading,
+    error,
+    agentId,
+    query,
+    onQuery,
+    onPick,
+    onRetry,
+}: {
+    agents: AgentCardSummary[];
+    loading: boolean;
+    error: boolean;
+    agentId: string;
+    query: string;
+    onQuery: (v: string) => void;
+    onPick: (a: AgentCardSummary) => void;
+    onRetry: () => void;
+}) {
+    const [usage, setUsage] = useState<AgentUsage>(() => readUsage());
+    const q = query.trim().toLowerCase();
+
+    const sections = useMemo(() => {
+        const match = (a: AgentCardSummary) => !q || `${a.name} ${a.type}`.toLowerCase().includes(q);
+        const out: { id: string; title: string; agents: AgentCardSummary[] }[] = [];
+
+        // Frequently used: the cards this form has been run with most, the
+        // built-ins standing in until there is a history to rank. Skipped
+        // behind a search so a match is never listed twice.
+        if (!q) {
+            const ranked = [...agents]
+                .sort((a, b) => (usage[b.id] ?? 0) - (usage[a.id] ?? 0))
+                .filter((a) => (usage[a.id] ?? 0) > 0 || a.built_in)
+                .slice(0, 6);
+            if (ranked.length) out.push({ id: "frequent", title: "Frequently used", agents: ranked });
+        }
+
+        // One lane per known type; an unrecognised stored type gets its own
+        // lane rather than disappearing (the library's rule, same words).
+        const grouped = new Map<string, AgentCardSummary[]>();
+        for (const a of agents) {
+            if (!match(a)) continue;
+            const key = AGENT_TYPE_IDS.includes(a.type as AgentTypeId) ? a.type : "other";
+            grouped.set(key, [...(grouped.get(key) ?? []), a]);
+        }
+        for (const id of AGENT_TYPE_IDS) {
+            const bucket = grouped.get(id) ?? [];
+            if (bucket.length) out.push({ id, title: agentTypeLabel(id), agents: bucket });
+        }
+        if (grouped.has("other")) out.push({ id: "other", title: "Other", agents: grouped.get("other")! });
+        return out;
+    }, [agents, q, usage]);
+
+    const pick = (a: AgentCardSummary) => {
+        onPick(a);
+        setUsage((prev) => {
+            const next = { ...prev, [a.id]: (prev[a.id] ?? 0) + 1 };
+            writeUsage(next);
+            return next;
+        });
+    };
+
+    return (
+        <div data-testid="run-agent" className="flex flex-col gap-4 px-4 pt-1 pb-6">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                <span className="flex items-center gap-0.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                    Agent
+                    <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
+                </span>
+                <Link
+                    to="/workspace/agents"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="more-agents-link"
+                    className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                >
+                    More agents
+                    <SquareArrowOutUpRight className="size-3" aria-hidden />
+                </Link>
+            </div>
+
+            {/* The search field the image leads with: icon inside a 10px box. */}
+            <div className="relative">
+                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]" aria-hidden />
+                <input
+                    type="text"
+                    value={query}
+                    onChange={(e) => onQuery(e.target.value)}
+                    placeholder="Search agents…"
+                    aria-label="Search agents"
+                    data-testid="agent-search"
+                    className="h-9 w-full min-w-0 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] pr-3 pl-8 font-[family-name:var(--font-body)] text-[13px] font-normal text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                />
+            </div>
+
+            {error ? (
+                <div className="flex flex-col items-start gap-2 px-4">
+                    <p className="font-app-body text-[12px] font-normal text-[var(--signal-negative-text)]">
+                        Couldn&apos;t load agents.
+                    </p>
+                    <button
+                        type="button"
+                        onClick={onRetry}
+                        className="cursor-pointer rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-3 py-1 font-app-body text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                    >
+                        Retry
+                    </button>
+                </div>
+            ) : loading ? (
+                <p className="px-4 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]" role="status">
+                    Loading agents…
+                </p>
+            ) : sections.length ? (
+                <div className="flex flex-col gap-4">
+                    {sections.map((s) => (
+                        <AgentLane key={s.id} label={s.title} agents={s.agents} agentId={agentId} onPick={pick} />
+                    ))}
+                </div>
+            ) : (
+                <p className="px-4 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]" role="status">
+                    {agents.length ? <>No agent matches “{query}”.</> : "No agents available."}
+                </p>
+            )}
+        </div>
     );
 }
 
@@ -127,7 +488,7 @@ function RunFooter({
     const ghost: CSSProperties = { height: "36px", borderRadius: "9999px", fontWeight: 400, border: "none", background: "transparent" };
 
     return (
-        <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px" style={{ borderTop: "1px solid var(--hairline)" }}>
+        <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px" flexShrink={0} style={{ borderTop: "1px solid var(--hairline)" }}>
             <Flex align="center" gap={2} minW={0} flex={1}>
                 {status === "PENDING" && (
                     <>
@@ -227,6 +588,8 @@ type NewRunDraft = {
     /** null = never chosen (fall back to the Settings → MCP defaults);
      *  [] = the user turned every server off. */
     mcp: string[] | null;
+    /** The picked agent type's own input values, keyed by the spec's key. */
+    inputs?: Record<string, string>;
 };
 
 /** The saved draft — null for a loaded run, a first visit, or a payload we
@@ -303,6 +666,14 @@ export function NewRunPanel() {
     // icon line.
     const [pickedGroup, setPickedGroup] = useState<GroupDetail | null>(draft?.pickedGroup ?? null);
 
+    // The picked type's own fields (GET /agent-types): null until answered,
+    // so the form starts as the entity-only one it always was.
+    const [typeInputs, setTypeInputs] = useState<Record<string, AgentInputSpec[]> | null>(null);
+    // Their values, keyed by spec key — persisted with the rest of the draft.
+    const [inputs, setInputs] = useState<Record<string, string>>(draft?.inputs ?? {});
+    // Portfolios, fetched only when the picked type asks for one.
+    const [portfolios, setPortfolios] = useState<{ id: string; name: string }[] | null>(null);
+
     // Default MCP allowlist = every configured server enabled. The toggles UI
     // moved to Settings; the list still seeds what a scheduled run may use.
     const [mcpEnabled, setMcpEnabled] = useState<string[]>(() => draft?.mcp ?? []);
@@ -336,17 +707,50 @@ export function NewRunPanel() {
 
     // The card behind the picker: its mark and name show in the closed trigger.
     const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
-    // The dropdown filters the card list on the search text (name,
-    // type); an empty query shows every card.
-    const filteredAgents = useMemo(() => {
-        const q = agentQuery.trim().toLowerCase();
-        if (!q) return agents;
-        return agents.filter(
-            (a) =>
-                a.name.toLowerCase().includes(q) ||
-                a.type.toLowerCase().includes(q),
-        );
-    }, [agents, agentQuery]);
+
+    // The fields this form shows are the picked card's type's own — declared
+    // in the agent schema and served by GET /agent-types. Until it answers
+    // (or refuses) the form is the entity-only one it always was.
+    useEffect(() => {
+        let alive = true;
+        listAgentTypes()
+            .then((types) => {
+                if (alive) setTypeInputs(Object.fromEntries(types.map((t) => [t.id, t.inputs ?? []])));
+            })
+            .catch(() => {
+                if (alive) setTypeInputs({});
+            });
+        return () => {
+            alive = false;
+        };
+    }, []);
+
+    /** The picked type's specs; a type /agent-types didn't name falls back
+     *  to the entity picker alone. */
+    const specs: AgentInputSpec[] = typeInputs
+        ? (typeInputs[agent?.type ?? ""] ?? ENTITY_ONLY)
+        : ENTITY_ONLY;
+    const hasEntity = specs.some((s) => s.kind === "entity");
+    const entityRequired = specs.some((s) => s.kind === "entity" && s.required);
+    const setInput = (key: string, value: string) => setInputs((prev) => ({ ...prev, [key]: value }));
+
+    // A portfolio field needs the user's portfolios — fetched once, only for
+    // the type that asks for one.
+    const needsPortfolio = specs.some((s) => s.kind === "portfolio");
+    useEffect(() => {
+        if (!needsPortfolio || portfolios) return;
+        let alive = true;
+        PortfolioService.list()
+            .then((rows) => {
+                if (alive) setPortfolios(Array.isArray(rows) ? rows : []);
+            })
+            .catch(() => {
+                if (alive) setPortfolios([]);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [needsPortfolio, portfolios]);
     // A draft may name an agent that no longer exists: fall back to the
     // first built-in card instead of leaving the form with nothing to run.
     useEffect(() => {
@@ -489,6 +893,7 @@ export function NewRunPanel() {
               agent: agentId,
               // Until the server list lands an empty list means "not asked yet".
               mcp: mcpLoaded.current ? mcpEnabled : null,
+              inputs,
           };
     useEffect(() => {
         const payload = draftRef.current;
@@ -504,9 +909,17 @@ export function NewRunPanel() {
         return () => clearTimeout(t);
     });
 
+    // What the run is still waiting on — named in the footer's hint, and the
+    // reason the Start button is disabled. A type with no entity field (a
+    // screen, a macro view) never asks for a company.
+    const missingInput = specs.find(
+        (s) => s.required && s.kind !== "entity" && !(inputs[s.key] ?? "").trim(),
+    );
+    const entityMissing = entityRequired && config.share === "";
+
     const runAnalysis = async () => {
         if (starting || status !== "EMPTY") return;
-        if (!config.share || !agentId) return;
+        if (missingInput || entityMissing || !agentId) return;
 
         setStarting(true);
         setRunError(null);
@@ -514,16 +927,37 @@ export function NewRunPanel() {
             const isValid = await checkModel(model.trim());
             if (!isValid) return;
 
+            // A type with no entity still needs a symbol and a name for the
+            // run lists — both come from its first filled input.
+            // ponytail: synthetic keys (`MACRO-ANALYST:india`) are
+            // display-only — a per-type entity picker is the upgrade path.
+            const first = specs.find((s) => s.kind !== "entity" && (inputs[s.key] ?? "").trim());
+            const primary = !first
+                ? ""
+                : first.kind === "portfolio"
+                  ? portfolios?.find((p) => p.id === inputs.portfolio)?.name || inputs.portfolio || ""
+                  : inputs[first.key] || "";
+            const synthetic = !hasEntity;
+            const symbol = synthetic ? `${(agent?.type ?? "run").toUpperCase()}:${slug(primary)}` : config.share;
+            // The market select is the run's exchange when no entity carries one.
+            const market = inputs.market;
+            const source =
+                synthetic && (market === "NSE" || market === "SEC") ? market : config.source;
+            const filled = Object.fromEntries(
+                Object.entries(inputs).filter(([, v]) => v.trim() !== ""),
+            );
+
             // The agent card carries the skills/tools/prompt; the form only
-            // adds what it owns (entity, model, rounds, MCP).
+            // adds what it owns (entity, inputs, model, rounds, MCP).
             const result = await AnalysisService.runAnalysis({
-                share_name: config.shareName || config.share,
-                symbol: config.share,
+                share_name: synthetic ? primary || symbol : config.shareName || config.share,
+                symbol,
                 model: model.trim(),
-                source: config.source,
+                source,
                 agent_id: agentId,
                 mcp_enabled: mcpEnabled,
                 max_steps: maxSteps ? Number(maxSteps) : undefined,
+                ...(Object.keys(filled).length ? { inputs: filled } : {}),
             });
 
             if (result?.id) {
@@ -624,24 +1058,57 @@ export function NewRunPanel() {
         }
     }, [status, correlationId, navigate]);
 
-    const isConfigComplete = config.share !== "" && !!model.trim();
+    const isConfigComplete = !entityMissing && !missingInput && !!model.trim();
     const canRunAnalysis =
         isConfigComplete &&
         !!agent &&
         !agentsLoading &&
         !agentsError;
-    // One line naming what's still missing while the run button is disabled.
+    // One line naming what's still missing while the run button is disabled —
+    // read top-down, the same order the form asks in: agent → its inputs →
+    // the run's own settings.
     const runHint = canRunAnalysis
         ? ""
-        : !config.share
-            ? "Pick a company, sector or industry first"
-            : !model.trim()
-                ? "Choose a model"
-                : agentsLoading
-                  ? "Loading agents…"
-                  : agentsError
-                    ? "Couldn't load agents — retry above"
-                    : "Choose an agent";
+        : agentsLoading
+            ? "Loading agents…"
+            : agentsError
+                ? "Couldn't load agents — retry above"
+                : !agent
+                    ? "Choose an agent"
+                    : missingInput
+                        ? `${missingInput.label} is required`
+                        : entityMissing
+                            ? "Pick a company, sector or industry first"
+                            : !model.trim()
+                                ? "Choose a model"
+                                : "Check the form";
+
+    // The card is capped to the viewport so the footer and the last lane
+    // never fall below the fold: what sits above it (nav, rail, page head)
+    // differs per host, so it is measured against the page scroller. That
+    // distance is scroll-invariant — measured on mount and resize only,
+    // never while scrolling, where a moving cap would fight the scrollbar.
+    const cardRef = useRef<HTMLDivElement>(null);
+    const [cap, setCap] = useState<number | null>(null);
+    useLayoutEffect(() => {
+        const measure = () => {
+            const el = cardRef.current;
+            const scroller = document.getElementById("main-content");
+            if (!el || !scroller) {
+                setCap(null);
+                return;
+            }
+            const scrollerTop = scroller.getBoundingClientRect().top;
+            const offset = el.getBoundingClientRect().top - scrollerTop + scroller.scrollTop;
+            // The viewport minus the card's own distance from the top, with
+            // a hand's breadth left under it; the floor keeps the form usable
+            // on a short window rather than a sliver.
+            setCap(Math.max(420, Math.round(window.innerHeight - (scrollerTop + offset) - 16)));
+        };
+        measure();
+        window.addEventListener("resize", measure);
+        return () => window.removeEventListener("resize", measure);
+    }, []);
 
     return (
         <>
@@ -685,257 +1152,264 @@ export function NewRunPanel() {
 
                 {/* One flat form in the home card's shell: quiet sections,
                     action bar — spacing only, no rules. */}
-                <Box className={CARD_CLS}>
+                <Box
+                    ref={cardRef}
+                    className={`${CARD_CLS} flex flex-col${cap ? " lg:max-h-[var(--newrun-cap)]" : ""}`}
+                    style={cap ? ({ "--newrun-cap": `${cap}px` } as CSSProperties) : undefined}
+                >
                     {/* Every panel names itself; the schedule that used to
                         live in this form has a door of its own. */}
-                    <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
+                    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
                         <h2 className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
                             New run
                         </h2>
+                        {/* The amber door out of the form: bare amber words
+                            plus an up-right arrow (theme amber — #9a6700
+                            light / #d29922 dark, so the yellow still reads
+                            on a light canvas) — no box, no fill. */}
                         <Link
                             to="/workspace/agents?tab=schedule"
-                            className="rounded-[4px] font-app-body text-[12px] text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                            className="inline-flex items-center gap-1 rounded-[4px] font-app-body text-[12px] font-medium text-[var(--gh-amber)] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--gh-amber)_55%,transparent)]"
                         >
                             Schedule instead
+                            <SquareArrowOutUpRight className="size-3.5 shrink-0" aria-hidden />
                         </Link>
                     </div>
 
-                    <FormSection>
-                        {/* Category is inferred from the picked entity — no select.
-                            A stock runs equity, a sector or industry runs
-                            industry; before any pick the badge has nothing to
-                            say. */}
-                        <FormRow>
-                            <div>
-                                <div className="mb-1.5 flex items-center justify-between">
-                                    <FieldLabel>
-                                        <span className="flex items-center gap-0.5">
-                                            Entity
-                                            <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
-                                        </span>
-                                    </FieldLabel>
-                                </div>
-                                {/* Picker + picked entity: the selection lives
-                                    inside the bar (select vibe) — clicking it
-                                    re-opens the picker to change. */}
-                                <>
-                                    <EntitySearch
-                                        open={pickerOpen}
-                                        onOpenChange={setPickerOpen}
-                                        onPick={pickEntity}
-                                        placeholder={config.share ? "Change company, sector or industry…" : "Search company, sector, industry…"}
-                                        showTabs={false}
-                                        picked={
-                                            config.share ? (
-                                                <span className="flex min-w-0 items-center gap-2">
-                                                    {pickedGroup ? (
-                                                        <GroupMark size={16} />
-                                                    ) : (
-                                                        <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
-                                                    )}
-                                                    <span className="truncate font-[family-name:var(--font-body)] text-[14px] font-normal text-[var(--ink-primary)]">
-                                                        {config.shareName || config.share}
-                                                    </span>
-                                                </span>
-                                            ) : undefined
-                                        }
-                                    />
-                                </>
-                            </div>
-                        </FormRow>
-                    </FormSection>
-
-                    <FormSection>
-                        {/* The agent picker: a searchable dropdown over GET /agents.
-                            The pick lives in the bar (mark + name, like the entity
-                            picker); the card's full config lives on the agents page. */}
-                        <FormRow
-                            label={
-                                <span className="flex items-center gap-2">
-                                    <span className="flex items-center gap-0.5">
-                                        Agent
-                                        <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
-                                    </span>
-                                    <Link
-                                        to="/workspace/agents"
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                        data-testid="more-agents-link"
-                                        className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                    >
-                                        More agents
-                                        <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                    </Link>
-                                </span>
-                            }
-                        >
-                            {agentsError ? (
-                                <div className="flex flex-col items-start gap-2">
-                                    <p className="font-app-body text-[12px] font-normal text-[var(--signal-negative-text)]">
-                                        Couldn&apos;t load agents.
-                                    </p>
-                                    <button
-                                        type="button"
-                                        onClick={loadAgents}
-                                        className="rounded-[6px] border border-[color:var(--hairline)] px-3 py-1 font-app-body text-[12px] text-console-ink hover:text-console-ink focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-console-accent/40"
-                                    >
-                                        Retry
-                                    </button>
-                                </div>
-                            ) : agentsLoading ? (
-                                <p className="font-app-body text-[12px] font-normal text-console-ink-3">Loading agents…</p>
-                            ) : (
-                                <div data-testid="run-agent">
-                                    <MenuDropdown
-                                        value={agent ? agent.name : null}
-                                        placeholder="Search agents…"
-                                        search={{ value: agentQuery, onChange: setAgentQuery, placeholder: "Search agents…" }}
-                                        logo={agent ? <AgentLogo agent={agent} size={16} /> : undefined}
-                                    >
-                                        {(close) => (
-                                            <>
-                                                {agents.length === 0 ? (
-                                                    <p className="px-2.5 py-2 font-app-body text-[12px] font-normal text-console-ink-3" role="status">
-                                                        No agents available.
-                                                    </p>
-                                                ) : filteredAgents.length ? (
-                                                    filteredAgents.map((a) => (
-                                                        <DropdownItem
-                                                            key={a.id}
-                                                            label={a.name}
-                                                            sub={a.type || undefined}
-                                                            tag={a.built_in ? "Built-in" : undefined}
-                                                            logo={<AgentLogo agent={a} size={16} />}
-                                                            selected={a.id === agentId}
-                                                            onClick={() => {
-                                                                setAgentId(a.id);
-                                                                close();
-                                                            }}
-                                                        />
-                                                    ))
-                                                ) : (
-                                                    <p className="px-2.5 py-2 font-app-body text-[12px] font-normal text-console-ink-3" role="status">
-                                                        No agent matches “{agentQuery}”.
-                                                    </p>
-                                                )}
-                                            </>
-                                        )}
-                                    </MenuDropdown>
-                                </div>
-                            )}
-                        </FormRow>
-                    </FormSection>
-
-                    <FormSection>
-                        <FormRow
-                            label={
-                                <span className="flex items-center gap-2">
-                                    Model
-                                    <Link
-                                        to="/settings"
-                                        data-testid="add-models-link"
-                                        className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                    >
-                                        Add models
-                                        <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                    </Link>
-                                </span>
-                            }
-                        >
-                            <div className="flex items-center gap-3">
-                            <div className="min-w-0 flex-1" data-testid="run-model">
-                                <MenuDropdown
-                                    value={model}
-                                    placeholder="Select model…"
-                                    logo={model ? <ModelLogo model={model} size={16} /> : undefined}
-                                >
-                                    {(close) => availableModels.map((m) => (
-                                        <DropdownItem
-                                            key={m}
-                                            label={m}
-                                            sub={providerDisplayName(m)}
-                                            logo={<ModelLogo model={m} size={16} />}
-                                            selected={m === model}
-                                            onClick={() => {
-                                                setModel(m);
-                                                setModelError(null);
-                                                close();
-                                            }}
-                                        />
-                                    ))}
-                                </MenuDropdown>
-                            </div>
-                            </div>
-                            {modelError && (
-                                <Text fontSize="11px" fontWeight={400} fontFamily="var(--font-body)" color="var(--signal-negative)">
-                                    {modelError}
-                                </Text>
-                            )}
-                        </FormRow>
-
-                        <FormRow>
-                            {/* The two limits are peers — one line, two boxes.
-                                Text inputs with numeric keypad: number inputs
-                                can't render the US-thousand separators. Digits
-                                only in state; commas are display sugar.
-                                "Steps" means model rounds (one turn of the LLM,
-                                which may fire several tool calls) — a runaway
-                                backstop, not a schedule. */}
-                            <div className="grid gap-3 sm:grid-cols-2">
-                                <div>
-                                    <FieldLabel>Max model rounds</FieldLabel>
-                                    <Input
-                                        type="text"
-                                        inputMode="numeric"
-                                        value={maxSteps ? Number(maxSteps).toLocaleString("en-US") : ""}
-                                        onChange={(e) => setMaxSteps(e.target.value.replace(/\D/g, ""))}
-                                        placeholder="500"
-                                        aria-label="Max steps"
-                                        data-testid="run-max-steps"
-                                        className={FIELD_INPUT}
-                                    />
-                                </div>
-                            </div>
-                        </FormRow>
-                    </FormSection>
-
-                    {/* Built-in web search: the provider is chosen in Settings
-                        → Web Search (16 backends, pin or auto-detect); the MCP
-                        toggles live in Settings too. Header is two-sided:
-                        title + the Settings shortcut on the left, the search
-                        shortcut on the right. */}
-                    <FormSection>
-                        <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
-                            <div>
-                                <h2 className="m-0 font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
-                                    Agent tools
-                                </h2>
-                                <Link
-                                    to="/settings"
-                                    data-testid="add-tools-link"
-                                    className="mt-2 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                >
-                                    Add tools
-                                    <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                </Link>
-                            </div>
-                            <div className="flex flex-col items-start sm:items-end">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                    <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
-                                    <span className="font-app-body text-[12px] font-normal text-console-ink-3">
-                                        web search provider is chosen in Settings
-                                    </span>
-                                </div>
-                                <Link
-                                    to="/settings?tab=websearch"
-                                    className="mt-1 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
-                                >
-                                    Configure web search
-                                    <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                </Link>
-                            </div>
+                    {/* Two panes over one row: the agent browser owns the
+                        left one end to end — search plus a lane per type —
+                        and everything the picked card asks for sits right.
+                        From lg the row is the card's only flexible band: it
+                        takes the leftover height and each pane scrolls its
+                        own content, so the card never grows past the fold. */}
+                    <div className="grid lg:grid-rows-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:min-h-0 lg:flex-auto lg:overflow-hidden">
+                        {/* Step 1 — the agent: the picker's own pane, full
+                            height, so the lanes can run its whole width. */}
+                        {/* Stacked below lg the panes read as two sections
+                            over one column, so the rule moves under; from lg
+                            it stands between them. */}
+                        <div className="border-b border-[var(--hairline)] lg:min-h-0 lg:overflow-y-auto lg:border-r lg:border-b-0">
+                            <FormSection>
+                                {/* Searchable cards over GET /agents, one lane
+                                    per type. The pick is the cell's border
+                                    and tick; the card's full config lives on
+                                    the agents page. */}
+                                <AgentPicker
+                                    agents={agents}
+                                    loading={agentsLoading}
+                                    error={agentsError}
+                                    agentId={agentId}
+                                    query={agentQuery}
+                                    onQuery={setAgentQuery}
+                                    onPick={(a) => setAgentId(a.id)}
+                                    onRetry={loadAgents}
+                                />
+                            </FormSection>
                         </div>
-                    </FormSection>
+
+                        {/* Steps 2 + 3 — everything to the right of the
+                            agent: the picked card's own inputs, then the
+                            run's own settings. */}
+                        {/* The pane owns its own scroll and closes with the
+                            same air the agent pane ends with, so the last
+                            field never sits flush against the footer. */}
+                        <div className="flex flex-col pb-6 lg:min-h-0 lg:overflow-y-auto">
+                            {/* Step 2 — the picked agent's requirements. */}
+                            <FormSection>
+                                {/* The picked type's own fields — declared in the
+                                    agent schema, served by /agent-types. The entity
+                                    picker is one of them: a type that never asks for
+                                    a company (a screen, a macro view) never shows it. */}
+                                {specs.map((s) =>
+                                    s.kind === "entity" ? (
+                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
+                                            {/* Category is inferred from the picked
+                                                entity — no select. Picker + picked
+                                                entity: the selection lives inside the
+                                                bar (select vibe) — clicking it
+                                                re-opens the picker to change. */}
+                                            <EntitySearch
+                                                open={pickerOpen}
+                                                onOpenChange={setPickerOpen}
+                                                onPick={pickEntity}
+                                                placeholder={config.share ? "Change company, sector or industry…" : "Search company, sector, industry…"}
+                                                showTabs={false}
+                                                picked={
+                                                    config.share ? (
+                                                        <span className="flex min-w-0 items-center gap-2">
+                                                            {pickedGroup ? (
+                                                                <GroupMark size={16} />
+                                                            ) : (
+                                                                <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
+                                                            )}
+                                                            <span className="truncate font-[family-name:var(--font-body)] text-[14px] font-normal text-[var(--ink-primary)]">
+                                                                {config.shareName || config.share}
+                                                            </span>
+                                                        </span>
+                                                    ) : undefined
+                                                }
+                                            />
+                                        </FormRow>
+                                    ) : s.kind === "text" ? (
+                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
+                                            <Input
+                                                type="text"
+                                                value={inputs[s.key] ?? ""}
+                                                onChange={(e) => setInput(s.key, e.target.value)}
+                                                placeholder={s.placeholder}
+                                                aria-label={s.label}
+                                                data-testid={`run-input-${s.key}`}
+                                                className={FIELD_INPUT}
+                                            />
+                                        </FormRow>
+                                    ) : (
+                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
+                                            <select
+                                                value={inputs[s.key] ?? ""}
+                                                onChange={(e) => setInput(s.key, e.target.value)}
+                                                aria-label={s.label}
+                                                data-testid={`run-input-${s.key}`}
+                                                className={`${FIELD_INPUT} cursor-pointer`}
+                                            >
+                                                <option value="">
+                                                    {s.kind === "portfolio" ? "Select a portfolio…" : `Select ${s.label.toLowerCase()}…`}
+                                                </option>
+                                                {s.kind === "portfolio"
+                                                    ? (portfolios ?? []).map((p) => (
+                                                          <option key={p.id} value={p.id}>
+                                                              {p.name}
+                                                          </option>
+                                                      ))
+                                                    : (s.options ?? []).map((o) => (
+                                                          <option key={o} value={o}>
+                                                              {o}
+                                                          </option>
+                                                      ))}
+                                            </select>
+                                            {s.kind === "portfolio" && portfolios?.length === 0 && (
+                                                <p className="font-app-body text-[11.5px] font-normal text-console-ink-3" role="status">
+                                                    No portfolios yet — add one on the Portfolios page.
+                                                </p>
+                                            )}
+                                        </FormRow>
+                                    ),
+                                )}
+                            </FormSection>
+
+                            {/* Step 3 — the run's own settings: model and the
+                                rounds budget, then the tools note. */}
+                            <FormSection>
+                                <div className="grid lg:grid-cols-2">
+                                    <FormRow
+                                        label={
+                                            <span className="flex items-center gap-2">
+                                                Model
+                                                <Link
+                                                    to="/settings"
+                                                    data-testid="add-models-link"
+                                                    className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                                >
+                                                    Add models
+                                                    <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                                </Link>
+                                            </span>
+                                        }
+                                    >
+                                        <div className="flex items-center gap-3">
+                                        <div className="min-w-0 flex-1" data-testid="run-model">
+                                            <MenuDropdown
+                                                value={model}
+                                                placeholder="Select model…"
+                                                logo={model ? <ModelLogo model={model} size={16} /> : undefined}
+                                            >
+                                                {(close) => availableModels.map((m) => (
+                                                    <DropdownItem
+                                                        key={m}
+                                                        label={m}
+                                                        sub={providerDisplayName(m)}
+                                                        logo={<ModelLogo model={m} size={16} />}
+                                                        selected={m === model}
+                                                        onClick={() => {
+                                                            setModel(m);
+                                                            setModelError(null);
+                                                            close();
+                                                        }}
+                                                    />
+                                                ))}
+                                            </MenuDropdown>
+                                        </div>
+                                        </div>
+                                        {modelError && (
+                                            <Text fontSize="11px" fontWeight={400} fontFamily="var(--font-body)" color="var(--signal-negative)">
+                                                {modelError}
+                                            </Text>
+                                        )}
+                                    </FormRow>
+
+                                    <FormRow>
+                                        {/* The two limits are peers — one line, two boxes.
+                                            Text inputs with numeric keypad: number inputs
+                                            can't render the US-thousand separators. Digits
+                                            only in state; commas are display sugar.
+                                            "Steps" means model rounds (one turn of the LLM,
+                                            which may fire several tool calls) — a runaway
+                                            backstop, not a schedule. */}
+                                        <div>
+                                            <FieldLabel>Max model rounds</FieldLabel>
+                                            <Input
+                                                type="text"
+                                                inputMode="numeric"
+                                                value={maxSteps ? Number(maxSteps).toLocaleString("en-US") : ""}
+                                                onChange={(e) => setMaxSteps(e.target.value.replace(/\D/g, ""))}
+                                                placeholder="500"
+                                                aria-label="Max steps"
+                                                data-testid="run-max-steps"
+                                                className={FIELD_INPUT}
+                                            />
+                                        </div>
+                                    </FormRow>
+                                </div>
+                            </FormSection>
+
+                            {/* Built-in web search: the provider is chosen in Settings
+                                → Web Search (16 backends, pin or auto-detect); the MCP
+                                toggles live in Settings too. Header is two-sided:
+                                title + the Settings shortcut on the left, the search
+                                shortcut on the right. */}
+                            <FormSection>
+                                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
+                                    <div>
+                                        <h2 className="m-0 font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
+                                            Agent tools
+                                        </h2>
+                                        <Link
+                                            to="/settings"
+                                            data-testid="add-tools-link"
+                                            className="mt-2 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                        >
+                                            Add tools
+                                            <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                        </Link>
+                                    </div>
+                                    <div className="flex flex-col items-start sm:items-end">
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                            <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
+                                            <span className="font-app-body text-[12px] font-normal text-console-ink-3">
+                                                web search provider is chosen in Settings
+                                            </span>
+                                        </div>
+                                        <Link
+                                            to="/settings?tab=websearch"
+                                            className="mt-1 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                        >
+                                            Configure web search
+                                            <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                        </Link>
+                                    </div>
+                                </div>
+                            </FormSection>
+                        </div>
+                    </div>
 
                     <RunFooter
                         status={status}

@@ -153,3 +153,6 @@ CREATE TABLE IF NOT EXISTS schedules (
   created_at timestamptz DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS schedules_user_idx ON schedules (user_id);
+
+-- ─── 025: the run's per-type inputs (rendered from the agent type's spec) ──
+ALTER TABLE analysis_runs ADD COLUMN IF NOT EXISTS inputs jsonb;

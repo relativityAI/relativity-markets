@@ -314,13 +314,13 @@ function IconEditor({
                 aria-label="Adjust the agent image"
                 aria-expanded={open}
                 onClick={() => setOpen((o) => !o)}
-                className="absolute -right-1 -bottom-1 grid size-5 cursor-pointer place-items-center rounded-full border border-[var(--hairline)] bg-[var(--surface-floating)] text-[var(--ink-tertiary)] shadow-[0_1px_2px_0_rgb(0_0_0/0.18)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                className="absolute -right-1 -bottom-1 grid size-5 cursor-pointer place-items-center rounded-full border border-[var(--hairline)] bg-[var(--surface-floating)] text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
             >
                 <Pencil className="size-3" aria-hidden />
             </button>
 
             {open && (
-                <div className="absolute top-full right-0 z-50 mt-2 w-[244px] rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)] p-3 shadow-[0_16px_40px_-12px_rgb(0_0_0/0.5)]">
+                <div className="absolute top-full right-0 z-50 mt-2 w-[244px] rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-canvas)] p-3">
                     <div
                         onPointerDown={(e) => {
                             if (!geom) return;
@@ -924,7 +924,7 @@ export default function AgentForm() {
                                             className={cn(
                                                 "flex cursor-pointer items-center rounded-[8px] px-3 py-1.5 font-app-body text-[12.5px] font-normal leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
                                                 draft.type === t
-                                                    ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
+                                                    ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                     : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                                             )}
                                         >

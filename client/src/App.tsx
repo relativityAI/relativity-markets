@@ -15,6 +15,7 @@ import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
 import HomePage from "./pages/HomePage";
 import Watchlists from "./pages/Watchlists";
+import Portfolios from "./pages/Portfolios";
 import AnalysisList from "./pages/AnalysisList";
 import Analysis from "./pages/Analysis";
 import AnalysisResult from "./pages/AnalysisResult";
@@ -148,6 +149,7 @@ function AppRoutes() {
       if (path === "/new-run" || path === "/new-analysis" || path === "/analysis") return "New Run";
       if (path === "/runs" || path === "/analysis-list") return "Runs";
       if (path === "/watchlists") return "Watchlist";
+      if (path === "/portfolios") return "Portfolios";
       if (path === "/opportunities" || path === "/explore" || path === "/sectors") return "Opportunities";
       if (path.startsWith("/runs/") || path.startsWith("/analysis-result/")) return "Run Result";
       if (path.startsWith("/plugins/")) return "Knowledge";
@@ -176,6 +178,7 @@ function AppRoutes() {
     locationPath.startsWith("/runs/") ||
     locationPath === "/" ||
     locationPath === "/watchlists" ||
+    locationPath === "/portfolios" ||
     locationPath.startsWith("/agent/");
   const showNav = !isLogin;
   // Remove footer from analysis result page (and analysis-related pages as requested)
@@ -209,6 +212,7 @@ function AppRoutes() {
                     <Route path="/auth/callback" element={<AuthCallback />} />
                     <Route path="/" element={<Home />} />
                     <Route path="/watchlists" element={<Watchlists />} />
+                    <Route path="/portfolios" element={<Portfolios />} />
                     {/* Legacy URLs → their new homes. */}
                     <Route path="/new-analysis" element={<Navigate to="/new-run" replace />} />
                     <Route path="/analysis-list" element={<Navigate to="/runs" replace />} />
