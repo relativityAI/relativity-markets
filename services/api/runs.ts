@@ -686,6 +686,8 @@ export interface StartAnalysisRunOpts {
   budget?: { maxSteps?: number };
   /** The agent card to ride — absent = the built-in default agent. */
   agentId?: string;
+  /** Watchlist batch this run belongs to — drives the batch progress bars. */
+  batchId?: string;
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;
@@ -720,6 +722,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     share_name: o.shareName || o.symbol,
     agent_name: label,
     agent_id: card.id,
+    batch_id: o.batchId ?? null,
     model: o.model || cardInputs.model || null,
     source: o.source,
     skill_ids: skillIds.length ? skillIds : (o.skillIds ?? null),

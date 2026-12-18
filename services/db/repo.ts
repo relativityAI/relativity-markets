@@ -679,6 +679,99 @@ export async function deleteWatchlistRow(userId: string, id: string): Promise<bo
     .run(id, userId).changes > 0;
 }
 
+// ── watchlist agents + batch runs ────────────────────────────────────────────
+// A watchlist links the user's global agent cards (watchlist_agents). Each
+// batch run (batch_runs) fans out one analysis run per stock × agent, tagged
+// analysis_runs.batch_id so progress aggregates read straight off run rows.
+
+export interface BatchRunRow {
+  id: string;
+  user_id: string;
+  watchlist_id: string;
+  agent_ids: string[];
+  total: number;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+function batchRowOut(r: any): BatchRunRow {
+  return { ...r, agent_ids: fromJson<string[]>(r.agent_ids, []) };
+}
+
+export function insertBatchRunRow(row: {
+  id: string;
+  user_id: string;
+  watchlist_id: string;
+  agent_ids: string[];
+  total: number;
+}): BatchRunRow {
+  getSqlite()
+    .prepare(
+      "INSERT INTO batch_runs (id, user_id, watchlist_id, agent_ids, total, status) VALUES (?, ?, ?, ?, ?, 'RUNNING')",
+    )
+    .run(row.id, row.user_id, row.watchlist_id, JSON.stringify(row.agent_ids), row.total);
+  return getBatchRunRow(row.id)!;
+}
+
+export function getBatchRunRow(id: string): BatchRunRow | null {
+  const r = getSqlite().prepare("SELECT * FROM batch_runs WHERE id = ?").get(id) as any;
+  return r ? batchRowOut(r) : null;
+}
+
+/** The watchlist's most recent batch — what the progress bar renders (idle
+ *  bars show the last batch's state, per the Q9 decision). */
+export function getLatestBatchRunRow(userId: string, watchlistId: string): BatchRunRow | null {
+  const r = getSqlite()
+    .prepare("SELECT * FROM batch_runs WHERE user_id = ? AND watchlist_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1")
+    .get(userId, watchlistId) as any;
+  return r ? batchRowOut(r) : null;
+}
+
+export function updateBatchRunStatus(id: string, status: string): void {
+  getSqlite()
+    .prepare("UPDATE batch_runs SET status = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE id = ?")
+    .run(status, id);
+}
+
+/** One row per (symbol, agent) pair the batch dispatched — the raw counts
+ *  the progress aggregate classifies, plus run id + verdict so the UI can
+ *  link each cell to its run. */
+export function batchRunStatusRows(batchId: string): {
+  id: string;
+  symbol: string;
+  agent_id: string | null;
+  status: string | null;
+  verdict: string | null;
+}[] {
+  return getSqlite()
+    .prepare(
+      `SELECT id, symbol, agent_id, status, json_extract(report, '$.verdict') AS verdict
+       FROM analysis_runs WHERE batch_id = ?`,
+    )
+    .all(batchId) as any;
+}
+
+export function listWatchlistAgentIds(watchlistId: string): string[] {
+  return (getSqlite()
+    .prepare("SELECT agent_id FROM watchlist_agents WHERE watchlist_id = ? ORDER BY agent_id")
+    .all(watchlistId) as any[]).map((r) => r.agent_id as string);
+}
+
+export function linkWatchlistAgent(userId: string, watchlistId: string, agentId: string): void {
+  getSqlite()
+    .prepare("INSERT OR IGNORE INTO watchlist_agents (watchlist_id, agent_id, user_id) VALUES (?, ?, ?)")
+    .run(watchlistId, agentId, userId);
+}
+
+export function unlinkWatchlistAgent(userId: string, watchlistId: string, agentId: string): boolean {
+  return (
+    getSqlite()
+      .prepare("DELETE FROM watchlist_agents WHERE watchlist_id = ? AND agent_id = ? AND user_id = ?")
+      .run(watchlistId, agentId, userId).changes > 0
+  );
+}
+
 // ── portfolios ───────────────────────────────────────────────────────────────
 // One JSON payload per portfolio (`data`: trades, dividends, benchmarks,
 // interviews, navSeries). Everything derived — holdings, XIRR, P&L — is

@@ -13,6 +13,9 @@ import {
   insertWatchlistRow,
   updateWatchlistRow,
   deleteWatchlistRow,
+  listWatchlistAgentIds,
+  linkWatchlistAgent,
+  unlinkWatchlistAgent,
   listPortfolioRows,
   getPortfolioRow,
   insertPortfolioRow,
@@ -92,6 +95,7 @@ import { laneAcquire, laneRelease } from "../gateway/lanes.js";
 import { publish } from "../gateway/hub.js";
 import { resourceUsage } from "../gateway/health.js";
 import { extractText } from "./upload.js";
+import { startWatchlistBatch, batchProgressFor } from "./batch.js"; // light: repo + lanes, harness loads lazily inside
 import multer from "multer";
 import { requireAuth, resolveUserFromToken, type AuthedRequest } from "./auth.js";
 import { log, paint } from "./logger.js";
@@ -1360,6 +1364,76 @@ app.delete("/watchlists/:id", requireAuth, async (req, res) => {
     res.json({ ok: true });
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not delete watchlist" });
+  }
+});
+
+// ── Watchlist agents + batch runs ────────────────────────────────────────────
+// A watchlist links the user's global agent cards; "run all" fans one batch
+// (stock × agent) through the manual-run lanes, and batch-progress feeds the
+// watchlist + per-stock progress bars (aggregate read over analysis_runs).
+
+app.get("/watchlists/:id/agents", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    const linked = new Set(listWatchlistAgentIds(id));
+    res.json((await listAgentCards(userId)).filter((c) => linked.has(c.id)));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list agents" });
+  }
+});
+
+app.post("/watchlists/:id/agents", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    const agentId = String(req.body?.agent_id || "");
+    if (!agentId) return res.status(400).json({ error: "agent_id is required" });
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    // The agent must be one this user can ride: a built-in or their own card.
+    const cards = await listAgentCards(userId);
+    if (!cards.some((c) => c.id === agentId)) return res.status(404).json({ error: "Agent not found" });
+    linkWatchlistAgent(userId, id, agentId);
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not link the agent" });
+  }
+});
+
+app.delete("/watchlists/:id/agents/:agentId", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    unlinkWatchlistAgent(userId, id, String(req.params.agentId));
+    res.json({ ok: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not unlink the agent" });
+  }
+});
+
+/** Fan out every (stock × agent) pair — 202: the batch runs on its own. */
+app.post("/watchlists/:id/batch-runs", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const agentIds = Array.isArray(req.body?.agent_ids) ? req.body.agent_ids.map(String).filter(Boolean) : undefined;
+    const out = await startWatchlistBatch({ userId, watchlistId: String(req.params.id), agentIds });
+    res.status(202).json(out);
+  } catch (e: any) {
+    res.status(e?.status || 503).json({ error: e?.message || "Could not start the batch" });
+  }
+});
+
+/** Latest batch + completed/ongoing/failed counts, whole-list and per stock. */
+app.get("/watchlists/:id/batch-progress", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
+    res.json(batchProgressFor(userId, id));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not read batch progress" });
   }
 });
 

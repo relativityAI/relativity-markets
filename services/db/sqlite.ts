@@ -240,6 +240,27 @@ CREATE TABLE IF NOT EXISTS plugins (
   created_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
   updated_at     TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
+CREATE TABLE IF NOT EXISTS watchlist_agents (
+  watchlist_id TEXT NOT NULL,
+  agent_id     TEXT NOT NULL,
+  user_id      TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (watchlist_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS watchlist_agents_user_idx ON watchlist_agents (user_id);
+CREATE TABLE IF NOT EXISTS batch_runs (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  watchlist_id TEXT NOT NULL,
+  agent_ids    TEXT NOT NULL DEFAULT '[]',
+  total        INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL DEFAULT 'RUNNING',
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS batch_runs_watchlist_idx ON batch_runs (watchlist_id, created_at DESC);
+ALTER TABLE analysis_runs ADD COLUMN batch_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_analysis_runs_batch ON analysis_runs(batch_id);
 `;
 
 function ensureSchema(d: DatabaseSync): void {
@@ -261,7 +282,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 10;
+export const SCHEMA_VERSION = 11;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -418,6 +439,33 @@ CREATE TABLE IF NOT EXISTS user_agents (
   updated_at  TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
 );
 CREATE INDEX IF NOT EXISTS user_agents_user_idx ON user_agents (user_id);`,
+  },
+  // v11: watchlist batch runs — a watchlist links global agent cards
+  // (watchlist_agents); each batch (batch_runs) fans out stock × agent runs
+  // tagged analysis_runs.batch_id, which progress aggregates read.
+  {
+    version: 11,
+    sql: `CREATE TABLE IF NOT EXISTS watchlist_agents (
+  watchlist_id TEXT NOT NULL,
+  agent_id     TEXT NOT NULL,
+  user_id      TEXT NOT NULL,
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  PRIMARY KEY (watchlist_id, agent_id)
+);
+CREATE INDEX IF NOT EXISTS watchlist_agents_user_idx ON watchlist_agents (user_id);
+CREATE TABLE IF NOT EXISTS batch_runs (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  watchlist_id TEXT NOT NULL,
+  agent_ids    TEXT NOT NULL DEFAULT '[]',
+  total        INTEGER NOT NULL DEFAULT 0,
+  status       TEXT NOT NULL DEFAULT 'RUNNING',
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS batch_runs_watchlist_idx ON batch_runs (watchlist_id, created_at DESC);
+ALTER TABLE analysis_runs ADD COLUMN batch_id TEXT;
+CREATE INDEX IF NOT EXISTS idx_analysis_runs_batch ON analysis_runs(batch_id);`,
   },
 ];
 

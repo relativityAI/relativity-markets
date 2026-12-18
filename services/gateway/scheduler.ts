@@ -67,7 +67,9 @@ export type Payload =
       /** Agent card to ride — absent = the built-in default agent. */
       agent_id?: string | null;
     }
-  | { kind: "command"; command: string; timeoutMs?: number };
+  | { kind: "command"; command: string; timeoutMs?: number }
+  /** One fire = one batch run over a whole watchlist (stock × linked agent). */
+  | { kind: "watchlistBatch"; watchlist_id: string; agent_ids?: string[] };
 
 export interface CronJob {
   id: string;
@@ -131,6 +133,11 @@ const payloadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("command"),
     command: z.string().min(1).max(4_000),
     timeoutMs: z.number().int().min(1_000).max(3_600_000).optional(),
+  }),
+  z.object({
+    kind: z.literal("watchlistBatch"),
+    watchlist_id: z.string().min(1).max(64),
+    agent_ids: z.array(z.string().max(64)).max(50).optional(),
   }),
 ]);
 
@@ -355,6 +362,19 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
   if (payload.kind === "command") {
     const { ok, error } = await runCommand(payload);
     return { status: ok ? "OK" : "ERROR", error, startedAtMs };
+  }
+  if (payload.kind === "watchlistBatch") {
+    // One fire = launch one batch; the fan-out runs on its own lanes, so this
+    // returns immediately (history records "batch started", not its duration).
+    const { startWatchlistBatch } = await import("../api/batch.js"); // light: repo + lanes only
+    const out = await startWatchlistBatch({
+      userId,
+      watchlistId: payload.watchlist_id,
+      agentIds: payload.agent_ids,
+      lane: "cron",
+    });
+    log.info("[cron]", `watchlist batch ${out.id} started (${out.total} runs)`);
+    return { status: "OK", startedAtMs };
   }
   // Lazy runs.ts loader — the heavy harness graph loads on the first actually
   // due job, not at server boot. One shared import promise so concurrent

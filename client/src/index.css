@@ -839,6 +839,37 @@ html.dark .sectoral-title {
   .rel-hint { animation: none; }
 }
 
+/* Batch progress bars while runs are live: a light sweep crawls the track,
+   so the bar reads as "working" even ahead of the fill. Reduced motion keeps
+   the lit bar, drops the crawl. */
+@keyframes batch-sweep {
+  from { transform: translateX(-110%); }
+  to { transform: translateX(280%); }
+}
+.batch-live::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 45%;
+  border-radius: inherit;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    color-mix(in srgb, var(--accent-primary) 60%, transparent),
+    transparent
+  );
+  animation: batch-sweep 1.2s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .batch-live::after {
+    animation: none;
+    width: 100%;
+    opacity: 0.25;
+  }
+}
+
 /* New Run title: each letter rides the hue cycle on its own delay, so a band
    of colour travels across the word instead of the whole word pulsing in
    lockstep. Every letter is fully opaque ink at the cycle edges. */

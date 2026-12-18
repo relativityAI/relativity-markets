@@ -4,6 +4,8 @@ import { List, MoreHorizontal, Pause, Play, Plus, Search, Trash2, Zap } from "lu
 import {
     AnalysisService,
     AgentService,
+    humanize,
+    payloadName,
     scheduleLabel,
     type AgentCardSummary,
     type CronJobRow,
@@ -103,11 +105,24 @@ export default function ScheduledAgents() {
         return () => clearInterval(t);
     }, []);
 
+    /** The card a job rides — only when the payload names a card this build
+     *  actually ships. A legacy id (`warren-buffett`) must not borrow the
+     *  first card's name: the row spells the id out instead (see `label`). */
     const agentFor = (job: CronJobRow) => {
         if (job.payload.kind !== "agentTurn") return undefined;
         // Bound outside the callbacks: the union only narrows here.
         const id = job.payload.agent_id;
-        return agents.find((a) => a.id === id) ?? agents[0];
+        return agents.find((a) => a.id === id);
+    };
+
+    /** What the row calls its agent: the card when we have one, the stored
+     *  id as words when the job points at an agent no longer listed, else
+     *  the payload's own name (a command, a watchlist batch). */
+    const labelFor = (job: CronJobRow) => {
+        const agent = agentFor(job);
+        if (agent) return agent.name;
+        if (job.payload.kind === "agentTurn" && job.payload.agent_id) return humanize(job.payload.agent_id);
+        return payloadName(job.payload);
     };
 
     const sorted = useMemo(() => {
@@ -121,9 +136,9 @@ export default function ScheduledAgents() {
         if (filter === "active" && !j.enabled) return false;
         if (filter === "paused" && j.enabled) return false;
         if (!lower) return true;
-        const agent = agentFor(j);
-        const name = j.payload.kind === "agentTurn" ? j.payload.share_name || j.payload.symbol : j.payload.command;
-        return `${agent?.name ?? ""} ${name ?? ""} ${scheduleLabel(j.schedule)}`.toLowerCase().includes(lower);
+        const agent = labelFor(j);
+        const stock = payloadName(j.payload);
+        return `${agent} ${stock ?? ""} ${scheduleLabel(j.schedule)}`.toLowerCase().includes(lower);
     });
 
     const toggleJob = async (job: CronJobRow) => {
@@ -143,7 +158,7 @@ export default function ScheduledAgents() {
         setBusyId(job.id);
         try {
             await AnalysisService.runCronJob(job.id);
-            const name = job.payload.kind === "agentTurn" ? job.payload.share_name || job.payload.symbol : job.payload.command;
+            const name = payloadName(job.payload);
             toaster.create({ title: "Run started", description: name, type: "success" });
         } catch (error) {
             toaster.create({
@@ -226,7 +241,7 @@ export default function ScheduledAgents() {
                                         className={cn(
                                             "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
                                             on
-                                                ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] shadow-[0_1px_2px_0_rgb(0_0_0_/_0.10)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
+                                                ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                 : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                                         )}
                                     >
@@ -261,7 +276,7 @@ export default function ScheduledAgents() {
                             const payload = job.payload;
                             const isAgent = payload.kind === "agentTurn";
                             const agent = agentFor(job);
-                            const name = isAgent ? payload.share_name || payload.symbol : payload.command;
+                            const label = labelFor(job);
                             const symbol = isAgent ? payload.symbol : null;
                             const running = job.state?.runningAtMs != null;
                             const paused = !job.enabled;
@@ -299,16 +314,16 @@ export default function ScheduledAgents() {
                                 >
                                     <Link
                                         to={href}
-                                        aria-label={`${agent?.name || name} — ${outcome}`}
+                                        aria-label={`${label} — ${outcome}`}
                                         title={job.state?.lastError || `${outcome} · ${scheduleLabel(job.schedule)}`}
                                         className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
                                     />
-                                    <AgentIcon name={agent?.name || name || "Agent"} icon={agent?.icon} size={40} />
+                                    <AgentIcon name={label || "Agent"} icon={agent?.icon} size={40} />
 
                                     <span className="flex min-w-0 flex-1 flex-col gap-1">
                                         <span className="flex min-w-0 items-baseline gap-2">
                                             <span className="truncate font-app-body text-[14.5px] text-[var(--ink-primary)]">
-                                                {agent?.name || name || "Agent"}
+                                                {label || "Agent"}
                                             </span>
                                             {symbol && (
                                                 <span className="shrink-0 font-app-body text-[12px] text-[var(--ink-tertiary)]">
@@ -351,7 +366,7 @@ export default function ScheduledAgents() {
                                     {/* z-10: the row's stretched link covers the card. */}
                                     <button
                                         type="button"
-                                        aria-label={paused ? `Resume ${name}` : `Pause ${name}`}
+                                        aria-label={paused ? `Resume ${label}` : `Pause ${label}`}
                                         title={paused ? "Resume" : "Pause"}
                                         disabled={busyId === job.id}
                                         aria-busy={busyId === job.id || undefined}
@@ -365,7 +380,7 @@ export default function ScheduledAgents() {
                                         <DropdownMenuTrigger asChild>
                                             <button
                                                 type="button"
-                                                aria-label={`Schedule actions for ${name}`}
+                                                aria-label={`Schedule actions for ${label}`}
                                                 disabled={busyId === job.id}
                                                 className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:pointer-events-none disabled:opacity-50"
                                             >
@@ -419,9 +434,7 @@ export default function ScheduledAgents() {
                 open={!!deleting}
                 title="Delete schedule?"
                 message={`The ${scheduleLabel(deleting?.schedule ?? { kind: "every", intervalMs: 86_400_000 }).toLowerCase()} check for ${
-                    deleting?.payload.kind === "agentTurn"
-                        ? deleting.payload.share_name || deleting.payload.symbol
-                        : deleting?.payload.command || ""
+                    deleting ? payloadName(deleting.payload) : ""
                 } will stop. This can't be undone.`}
                 confirmLabel="Delete"
                 onCancel={() => setDeleting(null)}
