@@ -23,7 +23,7 @@
 ## App screenshots
 
 <p align="center">
-  <img src="assets/homepage-v3.png" alt="Relativity home — scheduled agents, the watchlist radar and the market widgets" width="100%">
+  <img src="assets/homepage.png" alt="Relativity home — scheduled agents, the watchlist radar and the market widgets" width="100%">
 </p>
 <p align="center"><sub>Home — scheduled agents, the watchlist radar and the market widgets</sub></p>
 
@@ -78,9 +78,9 @@ docker compose down                       # stop (raw docker)
 ## Platform Screenshots
 
 <p align="center">
-  <img src="assets/agent_report/agent_report_1-v2.png" alt="Agent report: verdict, thesis and price chart" width="100%">
+  <img src="assets/run_result.png" alt="Run result: verdict, the research report and run metadata" width="100%">
 </p>
-<p align="center"><sub>Agent report: verdict, thesis, chart</sub></p>
+<p align="center"><sub>Run result: verdict, report and run metadata</sub></p>
 
 <div align="center">
 
@@ -89,19 +89,19 @@ docker compose down                       # stop (raw docker)
 </div>
 
 <p align="center">
-  <img src="assets/insights.png" alt="Insights tab: runs over time, top stocks, top knowledge, most used models" width="100%">
+  <img src="assets/portfolio.png" alt="Portfolios: current value, invested, P&amp;L, today's movers and allocation" width="100%">
 </p>
-<p align="center"><sub>/runs Insights: runs, scores, top stocks, models</sub></p>
+<p align="center"><sub>Portfolios: value, P&amp;L, movers and allocation</sub></p>
 
 <p align="center">
-  <img src="assets/workspace-v2.png" alt="Plugin library: shipped and custom plugins" width="100%">
+  <img src="assets/agent_page.png" alt="Agent page: insights, schedules, skills and configuration" width="100%">
 </p>
-<p align="center"><sub>Plugin library</sub></p>
+<p align="center"><sub>Agent page: insights, schedules, skills</sub></p>
 
 <p align="center">
-  <img src="assets/investing-agents.png" alt="Investing Agents: the agent library with Investor Clone, Screener and Sector Analyst lanes" width="100%">
+  <img src="assets/agents.png" alt="Agents: the agent library" width="100%">
 </p>
-<p align="center"><sub>Investing Agents</sub></p>
+<p align="center"><sub>Agents: the agent library</sub></p>
 
 ### Top contributors:
 
