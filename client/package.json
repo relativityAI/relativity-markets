@@ -14,7 +14,7 @@
   "dependencies": {
     "@assistant-ui/ai-sdk": "0.0.19",
     "@assistant-ui/react": "0.15.37",
-    "@assistant-ui/react-markdown": "0.14.26",
+    "@assistant-ui/react-markdown": "0.14.27",
     "@assistant-ui/react-ui": "0.2.1",
     "@dicebear/core": "^10.7.0",
     "@dicebear/styles": "^10.6.0",
