@@ -44,7 +44,7 @@ const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
 /** Field label sitting above its control (label → filled box). */
 /** Field label sitting above its control (label → filled box). */
 function FieldLabel({ children }: { children: ReactNode }) {
-    return <div className="mb-1.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">{children}</div>;
+    return <div className="mb-1.5 font-app-body text-label font-normal text-[var(--ink-tertiary)]">{children}</div>;
 }
 
 /** One input spec's label: the words, the required mark, the quiet hint. */
@@ -53,10 +53,10 @@ function InputLabel({ spec }: { spec: AgentInputSpec }) {
         <span className="flex items-center gap-0.5">
             {spec.label}
             {spec.required && (
-                <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
+                <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
             )}
             {spec.hint && (
-                <span className="font-app-body text-[11.5px] font-normal text-console-ink-3">{spec.hint}</span>
+                <span className="font-app-body text-caption font-normal text-console-ink-3">{spec.hint}</span>
             )}
         </span>
     );
@@ -153,7 +153,7 @@ const CELL_W = 176;
 /** The lane's scroll arrows: quiet glyphs, no plate, disabled at the edge
  *  they cannot move to (the agents page's arrow, at the label's size). */
 const LANE_ARROW_CLS =
-    "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--ink-tertiary)] shadow-none transition-[transform,opacity,color] duration-150 ease-out hover:text-[var(--ink-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:text-[var(--ink-tertiary)]";
+    "flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--ink-tertiary)] shadow-none transition-[transform,opacity,color] duration-150 ease-out hover:text-[var(--ink-primary)] active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none disabled:cursor-default disabled:opacity-30 disabled:hover:text-[var(--ink-tertiary)]";
 
 /** One section's lane: cells in two rows, scrolled sideways by wheel or
  *  trackpad. The scrollbar is hidden, so the lane reads as a row of cards
@@ -230,10 +230,10 @@ function AgentLane({
         <section aria-label={label}>
             <div className="flex items-center justify-between gap-2 px-4 pb-2">
                 <div className="flex min-w-0 items-baseline gap-2">
-                    <h3 className="font-app-body text-[11.5px] font-medium tracking-[0.02em] text-[var(--ink-secondary)]">
+                    <h3 className="font-app-body text-caption font-medium tracking-[0.02em] text-[var(--ink-secondary)]">
                         {label}
                     </h3>
-                    <span className="font-app-body text-[11px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                    <span className="font-app-body text-caption font-normal tabular-nums text-[var(--ink-tertiary)]">
                         {agents.length}
                     </span>
                 </div>
@@ -295,7 +295,7 @@ function AgentLane({
                                 aria-pressed={selected}
                                 onClick={() => onPick(a)}
                                 title={a.name}
-                                className={`flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none ${
+                                className={`flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none ${
                                     selected
                                         ? "border-[var(--accent-primary)] bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)]"
                                         : "border-[var(--hairline)] bg-[var(--surface-floating)] hover:border-[var(--grid-line)]"
@@ -303,7 +303,7 @@ function AgentLane({
                             >
                                 <AgentLogo agent={a} size={16} />
                                 <span
-                                    className={`min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-[12px] ${
+                                    className={`min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-label ${
                                         selected ? "font-medium text-[var(--ink-primary)]" : "font-normal text-[var(--ink-secondary)]"
                                     }`}
                                 >
@@ -387,16 +387,16 @@ function AgentPicker({
     return (
         <div data-testid="run-agent" className="flex flex-col gap-4 px-4 pt-1 pb-6">
             <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <span className="flex items-center gap-0.5 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                <span className="flex items-center gap-0.5 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                     Agent
-                    <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative)]" aria-label="Required" />
+                    <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
                 </span>
                 <Link
                     to="/workspace/agents"
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="more-agents-link"
-                    className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                    className="inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
                     More agents
                     <SquareArrowOutUpRight className="size-3" aria-hidden />
@@ -413,37 +413,39 @@ function AgentPicker({
                     placeholder="Search agents…"
                     aria-label="Search agents"
                     data-testid="agent-search"
-                    className="h-9 w-full min-w-0 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] pr-3 pl-8 font-[family-name:var(--font-body)] text-[13px] font-normal text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                    className="h-9 w-full min-w-0 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] pr-3 pl-8 font-[family-name:var(--font-body)] text-body-sm font-normal text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 />
             </div>
 
             {error ? (
                 <div className="flex flex-col items-start gap-2 px-4">
-                    <p className="font-app-body text-[12px] font-normal text-[var(--signal-negative-text)]">
+                    <p className="font-app-body text-label font-normal text-[var(--signal-negative-text)]">
                         Couldn&apos;t load agents.
                     </p>
                     <button
                         type="button"
                         onClick={onRetry}
-                        className="cursor-pointer rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-3 py-1 font-app-body text-[12px] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                        className="cursor-pointer rounded-[6px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-3 py-1 font-app-body text-label text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                     >
                         Retry
                     </button>
                 </div>
-            ) : loading ? (
-                <p className="px-4 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]" role="status">
-                    Loading agents…
-                </p>
-            ) : sections.length ? (
+            ) : null}
+            <p className="px-4 font-app-body text-label font-normal text-[var(--ink-tertiary)]" role="status">
+                {error || sections.length
+                    ? null
+                    : loading
+                      ? "Loading agents…"
+                      : agents.length
+                        ? <>No agent matches “{query}”.</>
+                        : "No agents available."}
+            </p>
+            {!error && !loading && sections.length > 0 && (
                 <div className="flex flex-col gap-4">
                     {sections.map((s) => (
                         <AgentLane key={s.id} label={s.title} agents={s.agents} agentId={agentId} onPick={pick} />
                     ))}
                 </div>
-            ) : (
-                <p className="px-4 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]" role="status">
-                    {agents.length ? <>No agent matches “{query}”.</> : "No agents available."}
-                </p>
             )}
         </div>
     );
@@ -493,11 +495,11 @@ function RunFooter({
                 {status === "PENDING" && (
                     <>
                         <Spinner size="sm" borderWidth="2px" color="var(--accent-primary)" />
-                        <Text fontSize="13px" fontWeight={400} color="var(--ink-primary)">
+                        <Text fontSize="var(--text-body-sm)" fontWeight={400} color="var(--ink-primary)">
                             {resuming ? "Resuming" : "Running"}
                         </Text>
                         {elapsedTime > 0 && (
-                            <Text fontSize="12px" fontWeight={400} color="var(--ink-tertiary)" fontVariantNumeric="tabular-nums" ml="auto">
+                            <Text fontSize="var(--text-label)" fontWeight={400} color="var(--ink-tertiary)" fontVariantNumeric="tabular-nums" ml="auto">
                                 {formatSeconds(elapsedTime)}
                             </Text>
                         )}
@@ -505,23 +507,23 @@ function RunFooter({
                 )}
                 {status === "COMPLETED" && (
                     <>
-                        <MdCheck size={16} color="var(--signal-positive)" />
-                        <Text fontSize="13px" fontWeight={400} color="var(--ink-primary)">Complete</Text>
+                        <MdCheck size={16} color="var(--signal-positive-text)" />
+                        <Text fontSize="var(--text-body-sm)" fontWeight={400} color="var(--ink-primary)">Complete</Text>
                         {analysisDuration && (
-                            <Text fontSize="12px" fontWeight={400} color="var(--ink-tertiary)" ml="auto">{analysisDuration}</Text>
+                            <Text fontSize="var(--text-label)" fontWeight={400} color="var(--ink-tertiary)" ml="auto">{analysisDuration}</Text>
                         )}
                     </>
                 )}
                 {status === "ERROR" && (
                     <>
-                        <MdClose size={16} color="var(--signal-negative)" />
-                        <Text fontSize="13px" fontWeight={400} color="var(--signal-negative)">Failed</Text>
+                        <MdClose size={16} color="var(--signal-negative-text)" />
+                        <Text fontSize="var(--text-body-sm)" fontWeight={400} color="var(--signal-negative-text)">Failed</Text>
                     </>
                 )}
             </Flex>
             <Flex align="center" gap={2} flexShrink={0}>
                 {status === "EMPTY" && !resuming && !canRun && hint && (
-                    <Text fontSize="11px" fontWeight={400} color="var(--ink-tertiary)" whiteSpace="nowrap">
+                    <Text fontSize="var(--text-caption)" fontWeight={400} color="var(--ink-tertiary)" whiteSpace="nowrap">
                         {hint}
                     </Text>
                 )}
@@ -530,7 +532,7 @@ function RunFooter({
                         <ResumingButton style={action}>
                             <Flex align="center" gap={2}>
                                 <Spinner size="sm" borderWidth="2px" />
-                                <Text fontSize="13px" fontWeight={400}>Resuming analysis…</Text>
+                                <Text fontSize="var(--text-body-sm)" fontWeight={400}>Resuming analysis…</Text>
                             </Flex>
                         </ResumingButton>
                     ) : (
@@ -539,7 +541,7 @@ function RunFooter({
                         </PrimaryButton>
                     ))}
                 {status === "PENDING" && (
-                    <SecondaryButton onClick={onReset} style={ghost}>Run another</SecondaryButton>
+                    <SecondaryButton onClick={onReset} style={ghost}>Start a new run</SecondaryButton>
                 )}
                 {status === "COMPLETED" && (
                     <>
@@ -548,7 +550,7 @@ function RunFooter({
                                 <PrimaryButton style={action}>View report</PrimaryButton>
                             </Link>
                         )}
-                        <SecondaryButton onClick={onReset} style={ghost}>Run again</SecondaryButton>
+                        <SecondaryButton onClick={onReset} style={ghost}>Start a new run</SecondaryButton>
                     </>
                 )}
                 {status === "ERROR" && (
@@ -558,7 +560,7 @@ function RunFooter({
                                 <SecondaryButton style={ghost}>View report</SecondaryButton>
                             </Link>
                         )}
-                        <SecondaryButton onClick={onReset} style={ghost}>Try again</SecondaryButton>
+                        <SecondaryButton onClick={onReset} style={ghost}>Start a new run</SecondaryButton>
                     </>
                 )}
             </Flex>
@@ -593,7 +595,7 @@ type NewRunDraft = {
 };
 
 /** The saved draft — null for a loaded run, a first visit, or a payload we
- *  can't read (an older shape, private mode, corrupt JSON). */
+ *  can’t read (an older shape, private mode, corrupt JSON). */
 function readDraft(id?: string): Partial<NewRunDraft> | null {
     if (id) return null;
     try {
@@ -678,7 +680,7 @@ export function NewRunPanel() {
     // moved to Settings; the list still seeds what a scheduled run may use.
     const [mcpEnabled, setMcpEnabled] = useState<string[]>(() => draft?.mcp ?? []);
     // True once the server list has landed — until then an empty mcpEnabled
-    // means "not asked yet", not "nothing on", so the draft isn't written yet.
+    // means "not asked yet", not "nothing on", so the draft isn’t written yet.
     const mcpLoaded = useRef(false);
 
     const loadAgents = useCallback(() => {
@@ -725,7 +727,7 @@ export function NewRunPanel() {
         };
     }, []);
 
-    /** The picked type's specs; a type /agent-types didn't name falls back
+    /** The picked type's specs; a type /agent-types didn’t name falls back
      *  to the entity picker alone. */
     const specs: AgentInputSpec[] = typeInputs
         ? (typeInputs[agent?.type ?? ""] ?? ENTITY_ONLY)
@@ -1011,8 +1013,8 @@ export function NewRunPanel() {
         } catch (error: any) {
             const code = error?.response?.status;
             failRun(code
-                ? `Couldn't load the run — the server responded ${code}.`
-                : "Couldn't load the run — the server could not be reached.");
+                ? `Couldn’t load the run — the server responded ${code}.`
+                : "Couldn’t load the run — the server could not be reached.");
         } finally {
             setLoading(false);
         }
@@ -1072,7 +1074,7 @@ export function NewRunPanel() {
         : agentsLoading
             ? "Loading agents…"
             : agentsError
-                ? "Couldn't load agents — retry above"
+                ? "Couldn’t load agents — retry above"
                 : !agent
                     ? "Choose an agent"
                     : missingInput
@@ -1125,8 +1127,8 @@ export function NewRunPanel() {
                 >
                     <Flex direction="column" align="center" gap={3}>
                         <Spinner size="lg" borderWidth="2px" color="var(--accent-primary)" />
-                        <Text fontSize="13px" fontFamily="var(--font-body)" color="var(--ink-secondary)">
-                            "Running analysis…"
+                        <Text fontSize="var(--text-body-sm)" fontFamily="var(--font-body)" color="var(--ink-secondary)">
+                            Run in progress…
                         </Text>
                     </Flex>
                 </Box>
@@ -1160,7 +1162,7 @@ export function NewRunPanel() {
                     {/* Every panel names itself; the schedule that used to
                         live in this form has a door of its own. */}
                     <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
-                        <h2 className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                        <h2 className="font-app-body text-body font-normal text-[var(--ink-primary)]">
                             New run
                         </h2>
                         {/* The amber door out of the form: bare amber words
@@ -1169,7 +1171,7 @@ export function NewRunPanel() {
                             on a light canvas) — no box, no fill. */}
                         <Link
                             to="/workspace/agents?tab=schedule"
-                            className="inline-flex items-center gap-1 rounded-[4px] font-app-body text-[12px] font-medium text-[var(--gh-amber)] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--gh-amber)_55%,transparent)]"
+                            className="inline-flex items-center gap-1 rounded-[4px] font-app-body text-label font-medium text-[var(--gh-amber)] transition-colors hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color-mix(in_srgb,var(--gh-amber)_55%,transparent)]"
                         >
                             Schedule instead
                             <SquareArrowOutUpRight className="size-3.5 shrink-0" aria-hidden />
@@ -1242,7 +1244,7 @@ export function NewRunPanel() {
                                                             ) : (
                                                                 <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
                                                             )}
-                                                            <span className="truncate font-[family-name:var(--font-body)] text-[14px] font-normal text-[var(--ink-primary)]">
+                                                            <span className="truncate font-[family-name:var(--font-body)] text-body font-normal text-[var(--ink-primary)]">
                                                                 {config.shareName || config.share}
                                                             </span>
                                                         </span>
@@ -1287,7 +1289,7 @@ export function NewRunPanel() {
                                                       ))}
                                             </select>
                                             {s.kind === "portfolio" && portfolios?.length === 0 && (
-                                                <p className="font-app-body text-[11.5px] font-normal text-console-ink-3" role="status">
+                                                <p className="font-app-body text-caption font-normal text-console-ink-3" role="status">
                                                     No portfolios yet — add one on the Portfolios page.
                                                 </p>
                                             )}
@@ -1307,7 +1309,7 @@ export function NewRunPanel() {
                                                 <Link
                                                     to="/settings"
                                                     data-testid="add-models-link"
-                                                    className="inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                                    className="inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                 >
                                                     Add models
                                                     <SquareArrowOutUpRight className="size-3" aria-hidden />
@@ -1340,7 +1342,7 @@ export function NewRunPanel() {
                                         </div>
                                         </div>
                                         {modelError && (
-                                            <Text fontSize="11px" fontWeight={400} fontFamily="var(--font-body)" color="var(--signal-negative)">
+                                            <Text fontSize="var(--text-caption)" fontWeight={400} fontFamily="var(--font-body)" color="var(--signal-negative-text)">
                                                 {modelError}
                                             </Text>
                                         )}
@@ -1349,7 +1351,7 @@ export function NewRunPanel() {
                                     <FormRow>
                                         {/* The two limits are peers — one line, two boxes.
                                             Text inputs with numeric keypad: number inputs
-                                            can't render the US-thousand separators. Digits
+                                            can’t render the US-thousand separators. Digits
                                             only in state; commas are display sugar.
                                             "Steps" means model rounds (one turn of the LLM,
                                             which may fire several tool calls) — a runaway
@@ -1379,13 +1381,13 @@ export function NewRunPanel() {
                             <FormSection>
                                 <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
                                     <div>
-                                        <h2 className="m-0 font-app-body text-[11px] font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
+                                        <h2 className="m-0 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
                                             Agent tools
                                         </h2>
                                         <Link
                                             to="/settings"
                                             data-testid="add-tools-link"
-                                            className="mt-2 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                            className="mt-2 inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                         >
                                             Add tools
                                             <SquareArrowOutUpRight className="size-3" aria-hidden />
@@ -1394,13 +1396,13 @@ export function NewRunPanel() {
                                     <div className="flex flex-col items-start sm:items-end">
                                         <div className="flex flex-wrap items-center gap-1.5">
                                             <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
-                                            <span className="font-app-body text-[12px] font-normal text-console-ink-3">
+                                            <span className="font-app-body text-label font-normal text-console-ink-3">
                                                 web search provider is chosen in Settings
                                             </span>
                                         </div>
                                         <Link
                                             to="/settings?tab=websearch"
-                                            className="mt-1 inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                                            className="mt-1 inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                         >
                                             Configure web search
                                             <SquareArrowOutUpRight className="size-3" aria-hidden />
@@ -1444,13 +1446,13 @@ export function NewRunPanel() {
                             <Flex justify="space-between" align="center" mb={4}>
                                 <Flex align="center" gap={2.5}>
                                     <Spinner size="sm" borderWidth="2px" color="var(--accent-primary)" />
-                                    <Text fontSize="13px" fontFamily="var(--font-body)" fontWeight={400} color="var(--ink-secondary)" role="status" aria-live="polite">
+                                    <Text fontSize="var(--text-body-sm)" fontFamily="var(--font-body)" fontWeight={400} color="var(--ink-secondary)" role="status" aria-live="polite">
                                         Analysis in progress.
                                     </Text>
                                 </Flex>
                                 {elapsedTime > 0 && (
                                     <Text
-                                        fontSize="12px"
+                                        fontSize="var(--text-label)"
                                         fontFamily="var(--font-body)"
                                         color="var(--ink-tertiary)"
                                         fontVariantNumeric="tabular-nums"
@@ -1481,7 +1483,7 @@ export function NewRunPanel() {
             {loading && (
                 <Flex justify="center" align="center" gap={3} py={16} color="var(--ink-secondary)">
                     <Spinner size="sm" borderWidth="2px" />
-                    <Text fontSize="13px" fontFamily="var(--font-body)">Loading analysis data…</Text>
+                    <Text fontSize="var(--text-body-sm)" fontFamily="var(--font-body)">Loading analysis data…</Text>
                 </Flex>
             )}
         </>

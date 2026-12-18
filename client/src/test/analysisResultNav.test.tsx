@@ -60,7 +60,7 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
         expect(await screen.findByText("Acme Ltd")).toBeTruthy();
 
-        expect(screen.getByRole("link", { name: /back to all runs/i })).toBeTruthy();
+        expect(screen.getByRole("link", { name: /back to runs/i })).toBeTruthy();
         for (const label of ["Report", "Reasoning", "Run Info"]) {
             expect(screen.getByRole("tab", { name: new RegExp(`^${label}`, "i") })).toBeTruthy();
         }
@@ -82,7 +82,7 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
         expect(await screen.findByTestId("report-doc")).toBeTruthy();
 
-        expect(screen.getByRole("link", { name: /back to all runs/i })).toBeTruthy();
+        expect(screen.getByRole("link", { name: /back to runs/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /download as pdf/i })).toBeTruthy();
         // The three tabs are gone: one page, two sections.
         expect(screen.queryByRole("tab")).toBeNull();
@@ -140,7 +140,7 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
 
         expect(await screen.findByText("401 Unauthorized: no provider key")).toBeTruthy();
-        expect(screen.getByText(/check settings → api keys/i)).toBeTruthy();
+        expect(screen.getByRole("link", { name: /settings → model providers/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /^retry$/i })).toBeTruthy();
     });
 
@@ -185,7 +185,7 @@ describe("AnalysisResult navbar", () => {
         // The report is not reachable mid-run; the live feed fills the right.
         expect(screen.queryByTestId("report-doc")).toBeNull();
         expect(screen.queryByRole("tab")).toBeNull();
-        const stop = await screen.findByRole("button", { name: /stop the analysis/i });
+        const stop = await screen.findByRole("button", { name: /stop the run/i });
 
         vi.mocked(AnalysisService.cancelAnalysis).mockResolvedValue({ canceled: true });
         fireEvent.click(stop);
@@ -202,7 +202,7 @@ describe("AnalysisResult navbar", () => {
         render(wrap(<AnalysisResult />));
         await screen.findByTestId("report-doc");
 
-        expect(screen.queryByRole("button", { name: /stop the analysis/i })).toBeNull();
+        expect(screen.queryByRole("button", { name: /stop the run/i })).toBeNull();
         expect(screen.getByRole("button", { name: /run stopped/i })).toBeTruthy();
         expect(screen.queryByRole("button", { name: /report incomplete/i })).toBeNull();
         // The cause is on the page, not behind the chip.

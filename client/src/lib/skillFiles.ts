@@ -101,7 +101,7 @@ export function deletePath(files: SkillFiles, path: string): SkillFiles {
 export function movePath(files: SkillFiles, from: string, to: string): SkillFiles {
   if (!to || from === to) return files;
   const prefix = from.endsWith("/") ? from : from + "/";
-  // A folder can't land inside itself.
+  // A folder can’t land inside itself.
   if (from.endsWith("/") && to.startsWith(prefix)) return files;
   const out: SkillFiles = {};
   for (const [key, content] of Object.entries(files)) {

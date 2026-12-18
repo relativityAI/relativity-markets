@@ -25,7 +25,7 @@ export function InfoTip({ children, label }: { children: ReactNode; label?: stri
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>
-        <button type="button" className="pf-info" aria-label={label ?? "More info"}>
+        <button type="button" className="pf-info" aria-label={`${label ?? "More info"} — info`}>
           i
         </button>
       </Tooltip.Trigger>

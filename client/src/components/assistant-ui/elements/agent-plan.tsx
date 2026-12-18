@@ -43,7 +43,7 @@ export function AgentPlan({
       {...props}
     >
       <div className="flex items-center justify-between">
-        <span className="text-[13.5px] font-medium">{title}</span>
+        <span className="text-body-sm font-medium">{title}</span>
         <span className={cn(mono, "text-muted-foreground tabular-nums")}>
           {completed} of {total}
         </span>
@@ -73,7 +73,7 @@ export function AgentPlan({
             <li
               key={typeof step === "string" ? i : (step.id ?? i)}
               className={cn(
-                "flex gap-2.5 text-[13.5px]",
+                "flex gap-2.5 text-body-sm",
                 active && item.description ? "items-start" : "items-center",
               )}
             >

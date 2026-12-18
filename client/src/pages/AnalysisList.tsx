@@ -4,11 +4,12 @@ import { AnalysisService, AgentService, PluginService, runPluginLabel, type Agen
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentIcon from "@/components/shared/AgentIcon";
 import RunsInsights from "@/components/RunsInsights";
+import ScrollEdge from "@/components/ScrollEdge";
 import { listSystemPrompts } from "@/lib/systemPrompts";
 import { ModelLogo } from "@/lib/modelLogos";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { motion, AnimatePresence } from "motion/react";
-import { dur, ease, stagger, staggerItem } from "@/lib/motion";
+import { dur, ease } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
 import { toaster } from "@/components/ui/toaster";
 import { Button as ChakraButton } from "@/compat/ui";
@@ -108,7 +109,7 @@ const SORTS: { key: string; label: string; k: SortKey; dir: "asc" | "desc" }[] =
 const ALL = "all";
 
 /** Sentinel status value: every run that has not finished yet (the navbar
- *  badge's "N analyses ongoing" deep-links here as ?ongoing=1). */
+ *  badge's "N runs ongoing" deep-links here as ?ongoing=1). */
 const ONGOING = "ongoing";
 
 /** Sorted unique labels for the header filter menus. */
@@ -142,7 +143,7 @@ function MenuButton({
                 <button
                     type="button"
                     className={cn(
-                        "inline-flex items-center gap-1 text-[14px] font-normal transition-colors",
+                        "inline-flex items-center gap-1 text-body font-normal transition-colors",
                         active ? "text-[var(--gh-blue)]" : "text-[var(--gh-fg)] hover:text-[var(--gh-blue)]"
                     )}
                 >
@@ -153,15 +154,15 @@ function MenuButton({
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align={align} className="min-w-[180px]">
-                <DropdownMenuLabel className="text-[12px] text-[var(--gh-muted)]">{label}</DropdownMenuLabel>
+                <DropdownMenuLabel className="text-label text-[var(--gh-muted)]">{label}</DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
                     {showAll && (
-                        <DropdownMenuRadioItem value={ALL} className="text-[14px]">
+                        <DropdownMenuRadioItem value={ALL} className="text-body">
                             All
                         </DropdownMenuRadioItem>
                     )}
                     {items.map((i) => (
-                        <DropdownMenuRadioItem key={i.value} value={i.value} className="text-[14px]">
+                        <DropdownMenuRadioItem key={i.value} value={i.value} className="text-body">
                             {i.label}
                         </DropdownMenuRadioItem>
                     ))}
@@ -221,12 +222,12 @@ function GroupHeaderRow({
                         )}
                     />
                     {avatar}
-                    <span className="truncate text-[15px] font-normal text-[var(--gh-fg)]">{label}</span>
-                    <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">
+                    <span className="truncate text-body-lg font-normal text-[var(--gh-fg)]">{label}</span>
+                    <span className="shrink-0 text-body-sm font-normal text-[var(--gh-muted)] tabular-nums">
                         {count} {count === 1 ? "run" : "runs"}
                     </span>
                     {avg != null && (
-                        <span className="ml-auto shrink-0 text-[13px] font-normal text-[var(--gh-muted)] tabular-nums">
+                        <span className="ml-auto shrink-0 text-body-sm font-normal text-[var(--gh-muted)] tabular-nums">
                             avg {avg.toFixed(0)}%
                         </span>
                     )}
@@ -242,7 +243,7 @@ export default function AnalysisList() {
     // Stock pages deep-link here with ?q=<symbol> so this page's own search box
     // filters the runs to that stock. Typing in the box still works as usual.
     const symbolQuery = searchParams.get("q") || "";
-    // The navbar's "N analyses ongoing" badge lands here with ?ongoing=1 —
+    // The navbar's "N runs ongoing" badge lands here with ?ongoing=1 —
     // the list opens pre-filtered to runs that have not finished yet.
     const ongoingQuery = searchParams.get("ongoing") === "1";
 
@@ -251,7 +252,7 @@ export default function AnalysisList() {
     const [loading, setLoading] = useState(false);
     // Kill switches in flight — run ids currently being stopped. Stays set
     // after a successful stop until the 15s poll flips the row, so a
-    // double-click can't hit the 409 (same behavior as the result page's
+    // double-click can’t hit the 409 (same behavior as the result page's
     // kill switch). A Set so multiple runs can be stopped independently.
     const [stoppingIds, setStoppingIds] = useState<Set<string>>(new Set());
     // Header controls: sort preset + single-select filters (GitHub's table header).
@@ -408,7 +409,7 @@ export default function AnalysisList() {
             const e = error as { response?: { status?: number; data?: { error?: string } }; message?: string };
             const detail = e.response?.data?.error || e.message || "The run could not be deleted.";
             toaster.create({
-                title: "Couldn't delete run",
+                title: "Couldn’t delete run",
                 description: e.response?.status ? `HTTP ${e.response.status} — ${detail}` : detail,
                 type: "error",
             });
@@ -433,7 +434,7 @@ export default function AnalysisList() {
             toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
         } catch (e: any) {
             setStoppingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
-            toaster.create({ title: "Couldn't stop the run", description: e?.message || "Try again.", type: "error" });
+            toaster.create({ title: "Couldn’t stop the run", description: e?.message || "Try again.", type: "error" });
         }
     };
 
@@ -566,6 +567,7 @@ export default function AnalysisList() {
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
+            <h1 className="sr-only">Runs</h1>
             <div className="flex w-full flex-col pt-6">
                 {/*
                  * The desk and its drawers: a sticky rail of tabs on the left,
@@ -609,13 +611,13 @@ export default function AnalysisList() {
                     </div>
 
                     <section className="min-w-0">
-                        <AnimatePresence mode="wait" initial={false}>
+                        <AnimatePresence mode="sync" initial={false}>
                             <motion.div
                                 key={tab}
                                 initial={{ opacity: 0, y: 6 }}
                                 animate={{ opacity: 1, y: 0 }}
-                                exit={{ opacity: 0, y: -4 }}
-                                transition={{ duration: dur.base, ease }}
+                                exit={{ opacity: 0, y: -4, transition: { duration: dur.fast, ease } }}
+                                transition={{ duration: 0.15, ease }}
                             >
                                 {/* New run — the form, embedded whole */}
                                 {tab === "new-run" && <NewRunPanel />}
@@ -634,7 +636,7 @@ export default function AnalysisList() {
                                             the count on the left, every control
                                             on the right — one quiet row. */}
                                         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-[var(--hairline)] px-4 py-2.5">
-                                            <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                                            <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                                                 <div className="w-52 sm:w-60">
                                                     <div className="relative">
                                                         <Search
@@ -651,7 +653,7 @@ export default function AnalysisList() {
                                                         />
                                                     </div>
                                                 </div>
-                                                <span className="shrink-0 text-[14px] font-normal text-[var(--gh-muted)] tabular-nums">
+                                                <span className="shrink-0 text-body font-normal text-[var(--gh-muted)] tabular-nums">
                                                     {sorted.length} run{sorted.length === 1 ? "" : "s"}
                                                 </span>
                                             </div>
@@ -718,11 +720,11 @@ export default function AnalysisList() {
                     {loading && uniqueAnalysis.length === 0 ? (
                         <div className="flex justify-center gap-3 py-16 text-[var(--gh-muted)]">
                             <Spinner />
-                            <span className="text-[15px] font-normal">Loading runs…</span>
+                            <span className="text-body-lg font-normal">Loading runs…</span>
                         </div>
                     ) : (
-                            <div className="overflow-x-auto px-4 pt-1 pb-3">
-                                <table className="w-full min-w-[680px] table-fixed border-collapse text-[15px]">
+                            <ScrollEdge label="runs" className="overflow-x-auto px-4 pt-1 pb-3">
+                                <table className="w-full min-w-[680px] table-fixed border-collapse text-body-lg">
                                     {/* Fixed rhythm: the run column takes the
                                         slack, every other column holds its
                                         width — rows line up no matter what
@@ -734,25 +736,41 @@ export default function AnalysisList() {
                                         <col className="w-[148px]" />
                                         <col className="w-[84px]" />
                                     </colgroup>
-                                    <motion.tbody variants={stagger} initial="initial" animate="animate">
+                                    {/* Header cells live in the tree for association,
+                                        sr-only so the GitHub-style strip above stays
+                                        the visible header. */}
+                                    <thead>
+                                        <tr>
+                                            <th scope="col"><span className="sr-only">Run</span></th>
+                                            <th scope="col"><span className="sr-only">Status</span></th>
+                                            <th scope="col"><span className="sr-only">Verdict</span></th>
+                                            <th scope="col"><span className="sr-only">When</span></th>
+                                            <th scope="col"><span className="sr-only">Actions</span></th>
+                                        </tr>
+                                    </thead>
+                                    <motion.tbody
+                                        variants={{ initial: { opacity: 0 }, animate: { opacity: 1, transition: { duration: dur.fast, ease } } }}
+                                        initial="initial"
+                                        animate="animate"
+                                    >
                                         <AnimatePresence initial={false}>
                                         {loading ? (
-                                            <motion.tr key="loading" variants={staggerItem} exit={{ opacity: 0 }}>
+                                            <motion.tr key="loading" exit={{ opacity: 0 }}>
                                                 <td colSpan={colSpan} className="py-12">
                                                     <div className="flex justify-center gap-3 text-[var(--gh-muted)]">
                                                         <Spinner />
-                                                        <span className="text-[15px] font-normal">Loading runs…</span>
+                                                        <span className="text-body-lg font-normal">Loading runs…</span>
                                                     </div>
                                                 </td>
                                             </motion.tr>
                                         ) : fetchError ? (
-                                            <motion.tr key="error" variants={staggerItem} exit={{ opacity: 0 }}>
+                                            <motion.tr key="error" exit={{ opacity: 0 }}>
                                                 <td colSpan={colSpan} className="py-8">
-                                                    <p className="text-[15px] font-normal text-[var(--gh-fg)]">
+                                                    <p className="text-body-lg font-normal text-[var(--gh-fg)]">
                                                         Failed to fetch runs.
                                                     </p>
-                                                    <p className="mt-1 text-[14px] font-normal text-[var(--gh-muted)]">
-                                                        Check if the backend service is running.
+                                                    <p className="mt-1 text-body font-normal text-[var(--gh-muted)]">
+                                                        This page couldn’t reach the local service — reload in a moment.
                                                     </p>
                                                     <Button
                                                         variant="outline"
@@ -765,10 +783,10 @@ export default function AnalysisList() {
                                                 </td>
                                             </motion.tr>
                                         ) : sorted.length === 0 && !loading ? (
-                                            <motion.tr key="empty" variants={staggerItem} exit={{ opacity: 0 }}>
+                                            <motion.tr key="empty" exit={{ opacity: 0 }}>
                                                 <td
                                                     colSpan={colSpan}
-                                                    className="py-12 text-center text-[15px] font-normal text-[var(--gh-muted)]"
+                                                    className="py-12 text-center text-body-lg font-normal text-[var(--gh-muted)]"
                                                 >
                                                     {uniqueAnalysis.length === 0 ? (
                                                         "No runs yet, start one from New Run."
@@ -853,7 +871,6 @@ export default function AnalysisList() {
 
                                                 return (
                                                     <motion.tr
-                                                        variants={staggerItem}
                                                         exit={{ opacity: 0 }}
                                                         layout={false}
                                                         key={id}
@@ -887,20 +904,20 @@ export default function AnalysisList() {
                                                                 <TickerLogo symbol={item.symbol} size={18} />
                                                                 <Link
                                                                     to={`/runs/${id}`}
-                                                                    className="truncate text-[16px] font-normal text-[var(--gh-fg)]"
+                                                                    className="truncate text-title font-normal text-[var(--gh-fg)]"
                                                                 >
                                                                     {item.share_name || item.symbol || "—"}
                                                                 </Link>
                                                                 {item.share_name &&
                                                                     item.symbol &&
                                                                     item.share_name !== item.symbol && (
-                                                                        <span className="shrink-0 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                        <span className="shrink-0 text-body-sm font-normal text-[var(--gh-muted)]">
                                                                             {item.symbol}
                                                                         </span>
                                                                     )}
                                                             </div>
                                                             {agentLabel && agentLabel !== "—" && (
-                                                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-body-sm font-normal text-[var(--gh-muted)]">
                                                                     {agentCard ? (
                                                                         <AgentIcon
                                                                             name={agentCard.name}
@@ -924,7 +941,7 @@ export default function AnalysisList() {
                                                                 </div>
                                                             )}
                                                             {item.model && (
-                                                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[13px] font-normal text-[var(--gh-muted)]">
+                                                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-body-sm font-normal text-[var(--gh-muted)]">
                                                                     <ModelLogo model={item.model} size={14} />
                                                                     <span
                                                                         className="truncate"
@@ -949,13 +966,13 @@ export default function AnalysisList() {
                                                             waits on its background grade. */}
                                                         <td className="py-3 pr-4 align-top">
                                                             {isOngoingStatus(itemStatus) ? (
-                                                                <span className="inline-flex items-center gap-2 text-[15px] font-normal text-[var(--gh-muted)]">
-                                                                    <Spinner className="text-[#C49A6C]" />
+                                                                <span className="inline-flex items-center gap-2 text-body-lg font-normal text-[var(--gh-muted)]">
+                                                                    <Spinner className="text-[var(--ink-tertiary)]" />
                                                                     Analyzing…
                                                                 </span>
                                                             ) : verdictPending(item) ? (
-                                                                <span className="inline-flex items-center gap-2 text-[15px] font-normal text-[var(--gh-muted)]">
-                                                                    <Spinner className="text-[#C49A6C]" />
+                                                                <span className="inline-flex items-center gap-2 text-body-lg font-normal text-[var(--gh-muted)]">
+                                                                    <Spinner className="text-[var(--ink-tertiary)]" />
                                                                     Generating verdict…
                                                                 </span>
                                                             ) : verdict ? (
@@ -964,7 +981,7 @@ export default function AnalysisList() {
                                                                 // the pair always fits the cell.
                                                                 <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                                                                     <span
-                                                                        className="gh-chip text-[15px]"
+                                                                        className="gh-chip text-body-lg"
                                                                         data-tone={verdict.tone}
                                                                     >
                                                                         {verdict.label}
@@ -975,7 +992,7 @@ export default function AnalysisList() {
                                                                     />
                                                                 </div>
                                                             ) : (
-                                                                <span className="text-[15px] font-normal text-[var(--gh-muted)]">
+                                                                <span className="text-body-lg font-normal text-[var(--gh-muted)]">
                                                                     —
                                                                 </span>
                                                             )}
@@ -989,7 +1006,7 @@ export default function AnalysisList() {
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
                                                                 <span
-                                                                    className="text-[15px] font-normal whitespace-nowrap text-[var(--gh-fg)]"
+                                                                    className="text-body-lg font-normal whitespace-nowrap text-[var(--gh-fg)]"
                                                                     title={
                                                                         item.created_at
                                                                             ? new Date(
@@ -1006,7 +1023,7 @@ export default function AnalysisList() {
                                                                     aria-hidden
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
-                                                                <span className="text-[15px] font-normal whitespace-nowrap text-[var(--gh-muted)] tabular-nums">
+                                                                <span className="text-body-lg font-normal whitespace-nowrap text-[var(--gh-muted)] tabular-nums">
                                                                     {durSec != null && durSec >= 0
                                                                         ? formatDuration(durSec)
                                                                         : "—"}
@@ -1030,9 +1047,9 @@ export default function AnalysisList() {
                                                                         void stopRun(id);
                                                                     }}
                                                                     disabled={stoppingIds.has(id)}
-                                                                    aria-label="Stop the analysis"
+                                                                    aria-label="Stop the run"
                                                                     style={{
-                                                                        color: "var(--signal-negative)",
+                                                                        color: "var(--signal-negative-text)",
                                                                         background: "color-mix(in srgb, var(--signal-negative) 12%, transparent)",
                                                                         gap: 6,
                                                                     }}
@@ -1048,7 +1065,7 @@ export default function AnalysisList() {
                                                                         e.stopPropagation();
                                                                         setDeleteTarget(item);
                                                                     }}
-                                                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                                                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
                                                                 >
                                                                     <Trash2 aria-hidden className="size-4" />
                                                                 </button>
@@ -1062,7 +1079,7 @@ export default function AnalysisList() {
 </AnimatePresence>
                                     </motion.tbody>
                                 </table>
-                            </div>
+                            </ScrollEdge>
                     )}
                                     </div>
                                 )}
@@ -1085,6 +1102,7 @@ export default function AnalysisList() {
                           } will be permanently removed and cannot be undone.`
                         : ""
                 }
+                confirmLabel="Delete run"
                 onCancel={() => setDeleteTarget(null)}
                 onConfirm={() =>
                     handleDelete(deleteTarget?.analysis_id || deleteTarget?._id || deleteTarget?.id)

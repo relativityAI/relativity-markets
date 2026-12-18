@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Box, Flex } from "@/compat/ui";
+import { Flex } from "@/compat/ui";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import * as db from "@/db";
 
@@ -25,7 +25,7 @@ function loadIndex(): Promise<Map<string, SkillIndexEntry>> {
             try {
                 // Not every test double / offline path defines listSkills — a
                 // missing index degrades to the caller's fallback label.
-                // (Vitest throws on exports a mock doesn't define → guarded.)
+                // (Vitest throws on exports a mock doesn’t define → guarded.)
                 type SkillRow = { id: string; name: string; plugin: { id: string } };
                 let rows: SkillRow[] = [];
                 try {
@@ -67,9 +67,9 @@ export function runSkillIds(run: any): string[] {
     return ids.map(String).filter(Boolean);
 }
 
-/** The link target for one skill: its SKILL.md on the plugin detail page. */
+/** The link target for one skill: its own page in the workspace knowledge. */
 export function skillHref(pluginId: string, skillId: string): string {
-    return `/plugins/${encodeURIComponent(pluginId)}?skill=${encodeURIComponent(skillId)}`;
+    return `/workspace/knowledge/${encodeURIComponent(pluginId)}/${encodeURIComponent(skillId)}`;
 }
 
 /** Joined skill names for ids the index knows; "" when none resolve. */
@@ -95,7 +95,7 @@ export function SkillChips({ ids, size = 20 }: { ids: string[]; size?: number })
                         href={skillHref(entry!.pluginId, id)}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="truncate text-[12px] text-[var(--ink-secondary)] hover:underline"
+                        className="truncate text-label text-[var(--ink-secondary)] hover:underline"
                         title={entry!.name}
                         onClick={(e) => {
                             e.preventDefault();

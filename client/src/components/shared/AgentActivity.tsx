@@ -8,14 +8,14 @@ import { SkillChips } from "@/lib/skillLinks";
 import type { PluginSeedLike } from "@/lib/pluginIdentity";
 import { ToolCall } from "@/components/assistant-ui/elements/tool-call";
 import { GenerationLoader } from "@/components/assistant-ui/elements/loading-state";
-import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
+import { AgentPlan, type AgentPlanStep } from "@/components/assistant-ui/elements/agent-plan";
 import { WebSearch, type WebSearchResult } from "@/components/assistant-ui/elements/web-search";
 import { ToolError } from "@/components/assistant-ui/elements/tool-error";
 
 /* ─── Activity rows ────────────────────────────────────────────────────── */
 
 type ActivityRow =
-    | { kind: "step"; label: string; status: string; duration_ms?: number }
+    | { kind: "step"; label: string; status: string; duration_ms?: number | null }
     | { kind: "thought"; text: string }
     | { kind: "tool"; name: string; toolCallId?: string; args?: unknown; status: "running" | "OK" | "ERR"; duration_ms?: number; result?: string }
     | { kind: "decision"; score?: number; text?: string }
@@ -164,21 +164,21 @@ export interface ContextStats {
  *  peak is the fallback for runs that never reported it. */
 function ContextMeter({ stats }: { stats: ContextStats }) {
     // Real limit first; the heuristic is the last resort for models the
-    // catalog doesn't describe.
+    // catalog doesn’t describe.
     const limit = stats.contextLimit || contextLimitFor(stats.model);
     const current = stats.lastInput || stats.peakInput;
     const fill = Math.max(0, Math.min(1, current / limit));
     const pct = Math.round(fill * 100);
     // No pricing data in the catalog — free-lane runs cost $0.00.
     const cost = "$0.00";
-    const ink = fill >= 0.85 ? "var(--signal-negative)" : fill >= 0.6 ? "var(--signal-caution)" : "var(--signal-positive)";
+    const ink = fill >= 0.85 ? "var(--signal-negative)" : fill >= 0.6 ? "var(--signal-caution-text)" : "var(--signal-positive)";
     const R = 6.5;
     const C = 2 * Math.PI * R;
     const totalMessages = stats.userMessages + stats.agentMessages;
     const row = (label: string, value: string) => (
         <Flex key={label} justify="space-between" gap={6}>
-            <Text fontSize="11.5px" color="var(--ink-tertiary)">{label}</Text>
-            <Text fontSize="11.5px" color="var(--ink-primary)">{value}</Text>
+            <Text fontSize="var(--text-caption)" color="var(--ink-tertiary)">{label}</Text>
+            <Text fontSize="var(--text-caption)" color="var(--ink-primary)">{value}</Text>
         </Flex>
     );
     return (
@@ -194,7 +194,7 @@ function ContextMeter({ stats }: { stats: ContextStats }) {
                         style={{ transition: "stroke-dasharray 0.4s, stroke 0.4s" }}
                     />
                 </svg>
-                <Text fontSize="12px" color="var(--ink-tertiary)" whiteSpace="nowrap">
+                <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" whiteSpace="nowrap">
                     {fmtTokens(current)} · {cost}
                 </Text>
                 <Info size={12} aria-hidden="true" style={{ color: "var(--ink-tertiary)" }} />
@@ -302,7 +302,7 @@ function toolArgsSummary(args: unknown): string {
 const SEARCHY = /search|news|web/i;
 
 /**
- * (args, result) → WebSearch element data, or null when it isn't a search payload.
+ * (args, result) → WebSearch element data, or null when it isn’t a search payload.
  * The result is parsed whole — capping happens at panel render, not here — so
  * long result lists still show their sources. A search that came back empty
  * carries the tool's own explanation in `emptyMessage`; the caller renders it
@@ -369,7 +369,7 @@ function statementFor(row: ActivityRow): string {
             return row.label;
         case "thought": {
             // The final message is the report JSON — already rendered as the
-            // report; don't dump the whole document into the feed.
+            // report; don’t dump the whole document into the feed.
             const t = row.text.trim();
             if (t.startsWith("{") && t.includes('"schema"')) return "";
             return t.length > 600 ? `${t.slice(0, 600)}…` : t;
@@ -407,7 +407,7 @@ function Row({
         case "step":
             return (
                 <Flex align="flex-start" gap={2} py={0.5} minW={0}>
-                    <Text fontSize="12px" lineHeight="1.5" color={row.status === "running" ? "var(--ink-primary)" : "var(--ink-secondary)"} minW={0}>
+                    <Text fontSize="var(--text-label)" lineHeight="1.5" color={row.status === "running" ? "var(--ink-primary)" : "var(--ink-secondary)"} minW={0}>
                         {row.label}
                         {typeof row.duration_ms === "number" && row.status !== "running"
                             ? `  ·  ${(row.duration_ms / 1000).toFixed(1)}s`
@@ -419,7 +419,7 @@ function Row({
             return (
                 <Flex align="flex-start" py={0.5} minW={0}>
                     <Text
-                        fontSize="11.5px"
+                        fontSize="var(--text-caption)"
                         lineHeight="1.5"
                         color="var(--ink-secondary)"
                         fontStyle="italic"
@@ -522,20 +522,20 @@ function Row({
         case "decision":
             return (
                 <Flex align="center" gap={2} py={0.5}>
-                    <Text fontSize="11px" fontWeight={600} fontFamily="var(--font-mono)" color="var(--ink-primary)">
+                    <Text fontSize="var(--text-caption)" fontWeight={600} fontFamily="var(--font-mono)" color="var(--ink-primary)">
                         Decision
                     </Text>
                     {row.score != null && (
-                        <Text fontSize="11px" fontFamily="var(--font-tabular)" color="var(--ink-primary)">
+                        <Text fontSize="var(--text-caption)" fontFamily="var(--font-tabular)" color="var(--ink-primary)">
                             {Number(row.score).toFixed(1)}
                         </Text>
                     )}
-                    {row.text && <Text fontSize="11px" color="var(--signal-caution)">{row.text}</Text>}
+                    {row.text && <Text fontSize="var(--text-caption)" color="var(--signal-caution-text)">{row.text}</Text>}
                 </Flex>
             );
         default:
             return (
-                <Text fontSize="10.5px" color="var(--ink-tertiary)" py={0.5}>
+                <Text fontSize="var(--text-micro)" color="var(--ink-tertiary)" py={0.5}>
                     {row.text}
                 </Text>
             );
@@ -611,7 +611,8 @@ export interface AgentStep {
     key?: string;
     label?: string;
     status?: string;
-    duration_ms?: number;
+    /** null = a step that never finished timing (matches RunStep's shape). */
+    duration_ms?: number | null;
 }
 
 /** The agent's plan — the latest write_todos call in the trace, rendered as
@@ -622,7 +623,7 @@ export interface AgentStep {
 export function planFromTrace(
     events: TraceEvent[],
     steps: AgentStep[] = [],
-): { steps: (string | { label: string; status?: string })[]; activeIndex: number } | null {
+): { steps: (string | AgentPlanStep)[]; activeIndex: number } | null {
     const rows = buildRows(steps, events);
     for (let i = rows.length - 1; i >= 0; i--) {
         const r = rows[i];
@@ -636,7 +637,7 @@ export function planFromTrace(
                         const status = t?.status === "completed" || t?.status === "in_progress" ? t.status : "pending";
                         return { label, status };
                     })
-                    .filter(Boolean) as { label: string; status: string }[];
+                    .filter(Boolean) as { label: string; status: "completed" | "in_progress" | "pending" }[];
                 const firstOpen = planSteps.findIndex((t) => t.status !== "completed");
                 return { steps: planSteps, activeIndex: Math.max(0, firstOpen === -1 ? planSteps.length : firstOpen) };
             }
@@ -758,7 +759,7 @@ export default function AgentActivity({
                             <Flex flexShrink={0} align="center" mt="2px">
                                 <PluginAvatar plugin={agent} size={20} />
                             </Flex>
-                            <FadeLine fontSize="14px" lineHeight="1.65" color="var(--ink-secondary)" minW={0}>
+                            <FadeLine fontSize="var(--text-body)" lineHeight="1.65" color="var(--ink-secondary)" minW={0}>
                                 {statementFor(row)}
                             </FadeLine>
                         </Flex>
@@ -767,7 +768,7 @@ export default function AgentActivity({
                 {feed.length === 0 && (
                     <Flex align="center" gap={2.5}>
                         <PluginAvatar plugin={agent} size={20} />
-                        <Text fontSize="13px" color="var(--ink-tertiary)">
+                        <Text fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">
                             {connected ? "Starting…" : "Connecting…"}
                         </Text>
                     </Flex>
@@ -807,16 +808,16 @@ export default function AgentActivity({
                 <Flex align="center" gap={3} minW={0}>
                     <PluginAvatar plugin={agent} size={112} label={agentName} />
                     <Flex direction="column" minW={0} gap={1.5}>
-                        <Text fontSize="16px" fontWeight={300} lineHeight="1.2" color="var(--ink-primary)" truncate>
+                        <Text fontSize="var(--text-title)" fontWeight={300} lineHeight="1.2" color="var(--ink-primary)" truncate>
                             {nameNode || title}
                         </Text>
                         {title && agentName && title !== agentName && (
-                            <Text fontSize="12px" color="var(--ink-secondary)" truncate>
+                            <Text fontSize="var(--text-label)" color="var(--ink-secondary)" truncate>
                                 {title}
                             </Text>
                         )}
                         {subtitle && (
-                            <Text fontSize="12px" color="var(--ink-tertiary)" truncate>
+                            <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" truncate>
                                 {subtitle}
                             </Text>
                         )}
@@ -824,12 +825,12 @@ export default function AgentActivity({
                         {active ? (
                             <Flex align="center" gap={2.5} pt={0.5}>
                                 <GenerationLoader label={liveLabel} tick={tick} className="flex-row items-center gap-2" />
-                                <Text fontSize="12px" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" whiteSpace="nowrap">
+                                <Text fontSize="var(--text-label)" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" whiteSpace="nowrap">
                                     {mmss(elapsed)}
                                 </Text>
                             </Flex>
                         ) : rows.length > 0 ? (
-                            <Text fontSize="12px" color="var(--ink-tertiary)">
+                            <Text fontSize="var(--text-label)" color="var(--ink-tertiary)">
                                 Finished
                             </Text>
                         ) : null}
@@ -853,16 +854,16 @@ export default function AgentActivity({
                 flex={1}
                 minW={0}
                 w="full"
-                className={showIdentity ? "rounded-xl border-[0.5px] border-[color:var(--hairline)] p-5" : undefined}
+                className={showIdentity ? "rounded-[10px] border border-[color:var(--hairline)] p-5" : undefined}
             >
                 <Flex align="center" gap={3}>
                     {showIdentity && (
-                        <Text className="min-w-0 font-app-body text-[20px] leading-none font-light tracking-tight text-console-ink">
+                        <Text className="min-w-0 font-app-body text-[20px] leading-none font-normal tracking-tight text-console-ink">
                             Reasoning
                         </Text>
                     )}
                     {active && (
-                        <Text fontSize="12px" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" flexShrink={0} whiteSpace="nowrap">
+                        <Text fontSize="var(--text-label)" fontFamily="var(--font-tabular)" fontVariantNumeric="tabular-nums" color="var(--ink-tertiary)" flexShrink={0} whiteSpace="nowrap">
                             {mmss(elapsed)}
                         </Text>
                     )}
@@ -888,7 +889,7 @@ export default function AgentActivity({
                         <Row key={`${row.kind}-${i}`} row={row} index={i} openRows={openRows} setOpenRows={setOpenRows} />
                     ))}
                     {rows.length === 0 && !active && (
-                        <Text fontSize="12px" color="var(--ink-tertiary)" py={2}>
+                        <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" py={2}>
                             No activity recorded.
                         </Text>
                     )}

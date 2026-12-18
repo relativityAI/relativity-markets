@@ -149,6 +149,7 @@ export default function PortfolioWorkspace() {
     <div className="pf">
       <header className="pf-head">
         <div>
+          <h1 className="sr-only">Portfolios</h1>
           <span className="pf-kicker">Portfolio</span>
           <div>
             <DropdownMenu>
@@ -199,7 +200,7 @@ export default function PortfolioWorkspace() {
         </div>
 
         <div className="pf-controls">
-          <span className="pf-date" aria-label="Date range">
+          <span className="pf-date">
             {datePill}
           </span>
 
@@ -225,8 +226,8 @@ export default function PortfolioWorkspace() {
 
           <a className="pf-btn ghost" href="/workspace" aria-label="Ask AI">
             <Sparkles size={14} aria-hidden="true" /> Ask AI
-            <InfoTip label="About Ask AI">Opens the Workspace, where agents answer questions about your holdings.</InfoTip>
           </a>
+          <InfoTip label="About Ask AI">Opens the Workspace, where agents answer questions about your holdings.</InfoTip>
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>

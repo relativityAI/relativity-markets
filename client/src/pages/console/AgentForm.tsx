@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Children, Fragment, cloneElement, isValidElement, useId, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams, Link } from "react-router-dom";
 import { ChevronRight, Pencil, SquareArrowOutUpRight, User, X, ZoomIn } from "lucide-react";
 import {
@@ -20,7 +20,7 @@ import { ModelLogo, modelProvider, providerDisplayName } from "@/lib/modelLogos"
 import { MenuDropdown, DropdownItem } from "@/pages/shared/AnalysisControls";
 import { Switch, toaster } from "@/compat/ui";
 import { Button } from "@/components/ui/button";
-import { cn } from "@/lib/utils";
+import { cn, errorCopy } from "@/lib/utils";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 
@@ -39,13 +39,13 @@ const FIELD_BAR =
     "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
 const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
 const AREA_CLS =
-    "min-h-[80px] w-full rounded-[8px] border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! px-3 py-2 font-app-body text-[13px] leading-[1.5] text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
-const LABEL_CLS = "font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]";
-const HINT_CLS = "font-app-body text-[11.5px] font-normal text-console-ink-3";
-const COUNT_CLS = "font-app-body text-[11.5px] font-normal tabular-nums text-console-ink-3";
-const QUIET_CLS = "font-app-body text-[11.5px] font-normal text-console-ink-3";
+    "min-h-[80px] w-full rounded-[8px] border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! px-3 py-2 font-app-body text-body-sm leading-[1.5] text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
+const LABEL_CLS = "font-app-body text-label font-normal text-[var(--ink-tertiary)]";
+const HINT_CLS = "font-app-body text-caption font-normal text-console-ink-3";
+const COUNT_CLS = "font-app-body text-caption font-normal tabular-nums text-console-ink-3";
+const QUIET_CLS = "font-app-body text-caption font-normal text-console-ink-3";
 const LINK_CLS =
-    "inline-flex items-center gap-1 font-app-body text-[11px] font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40";
+    "inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
 /** One field: the label (and its quiet hint) above the control, an optional
  *  count or link on the same line. Clicking the words focuses the control. */
@@ -54,14 +54,25 @@ function Field({
     hint,
     htmlFor,
     meta,
+    errorText,
     children,
 }: {
     label: string;
     hint?: string;
     htmlFor?: string;
     meta?: ReactNode;
+    errorText?: string;
     children: ReactNode;
 }) {
+    const errId = useId();
+    // An error marks the control invalid and describes it with the message.
+    const kids = Children.map(children, (c) =>
+        isValidElement(c) && c.type !== Fragment
+            ? cloneElement(c, {
+                  ...(errorText ? { "aria-invalid": true, "aria-describedby": errId } : {}),
+              })
+            : c,
+    );
     const words = (
         <>
             <span className={LABEL_CLS}>{label}</span>
@@ -80,7 +91,12 @@ function Field({
                 )}
                 {meta && <span className="flex shrink-0 items-baseline gap-2">{meta}</span>}
             </div>
-            {children}
+            {kids}
+            {errorText && (
+                <p id={errId} role="alert" className="mt-1 font-app-body text-caption text-[var(--signal-negative-text)]">
+                    {errorText}
+                </p>
+            )}
         </div>
     );
 }
@@ -104,13 +120,13 @@ function Disclosure({
                 type="button"
                 aria-expanded={open}
                 onClick={onToggle}
-                className="flex w-full cursor-pointer items-center gap-1.5 rounded-[6px] py-0.5 text-left font-app-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                className="flex w-full cursor-pointer items-center gap-1.5 rounded-[6px] py-0.5 text-left font-app-body focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
                 <ChevronRight
                     aria-hidden
                     className={cn("size-4 shrink-0 text-[var(--ink-tertiary)] transition-transform", open && "rotate-90")}
                 />
-                <span className="text-[12.5px] font-normal text-[var(--ink-primary)]">{label}</span>
+                <span className="text-label font-normal text-[var(--ink-primary)]">{label}</span>
             </button>
             {open && <div className="mt-3 space-y-3">{children}</div>}
         </div>
@@ -240,7 +256,7 @@ function IconEditor({
         : null;
 
     // Can this picture be baked at all? A host without CORS headers shows
-    // fine but can't be read back into a canvas — say so before they save.
+    // fine but can’t be read back into a canvas — say so before they save.
     const [bakeOk, setBakeOk] = useState<boolean | null>(null);
     useEffect(() => {
         if (!open || !isImg) {
@@ -266,7 +282,7 @@ function IconEditor({
     };
 
     const btn =
-        "cursor-pointer rounded-[7px] px-2 py-1 font-app-body text-[11.5px] font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40";
+        "cursor-pointer rounded-[7px] px-2 py-1 font-app-body text-caption font-normal text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
 
     return (
         <div ref={rootRef} className="relative shrink-0">
@@ -314,7 +330,7 @@ function IconEditor({
                 aria-label="Adjust the agent image"
                 aria-expanded={open}
                 onClick={() => setOpen((o) => !o)}
-                className="absolute -right-1 -bottom-1 grid size-5 cursor-pointer place-items-center rounded-full border border-[var(--hairline)] bg-[var(--surface-floating)] text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                className="absolute -right-1 -bottom-1 grid size-5 cursor-pointer place-items-center rounded-full border border-[var(--hairline)] bg-[var(--surface-floating)] text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
                 <Pencil className="size-3" aria-hidden />
             </button>
@@ -407,14 +423,14 @@ function IconEditor({
                             }
                             className="w-full accent-[var(--accent-primary)]"
                         />
-                        <span className="w-9 shrink-0 text-right font-app-body text-[11px] tabular-nums text-[var(--ink-tertiary)]">
+                        <span className="w-9 shrink-0 text-right font-app-body text-caption tabular-nums text-[var(--ink-tertiary)]">
                             {Math.round(scale * 100)}%
                         </span>
                     </div>
 
                     {bakeOk === false && (
                         <p
-                            className="mt-1.5 font-app-body text-[11px] font-normal text-[var(--signal-negative)]"
+                            className="mt-1.5 font-app-body text-caption font-normal text-[var(--signal-negative-text)]"
                             role="alert"
                         >
                             This host blocks downloads — the framing can&rsquo;t be saved.
@@ -472,7 +488,7 @@ function SkillChip({ name, pluginId, onRemove }: { name: string; pluginId?: stri
     return (
         <span className="inline-flex h-6 items-center gap-1.5 rounded-full bg-[var(--surface-floating)] pr-1 pl-1">
             <PluginAvatar plugin={pluginId || "local"} size={16} animated={false} />
-            <span className="max-w-[190px] truncate font-app-body text-[12px] text-[var(--ink-primary)]">{name}</span>
+            <span className="max-w-[190px] truncate font-app-body text-label text-[var(--ink-primary)]">{name}</span>
             <button
                 type="button"
                 aria-label={`Remove ${name}`}
@@ -480,7 +496,7 @@ function SkillChip({ name, pluginId, onRemove }: { name: string; pluginId?: stri
                     e.stopPropagation();
                     onRemove();
                 }}
-                className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full text-console-ink-3 hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-console-accent/40"
+                className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full text-console-ink-3 hover:text-console-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
                 <X className="size-3" aria-hidden />
             </button>
@@ -510,8 +526,8 @@ function SwitchRow({
             )}
         >
             <span className="min-w-0">
-                <span className="block font-app-body text-[13px] font-normal text-[var(--ink-primary)]">{label}</span>
-                <span className="block font-app-body text-[11.5px] font-normal leading-[1.4] text-console-ink-3">
+                <span className="block font-app-body text-body-sm font-normal text-[var(--ink-primary)]">{label}</span>
+                <span className="block font-app-body text-caption font-normal leading-[1.4] text-console-ink-3">
                     {hint}
                 </span>
             </span>
@@ -658,7 +674,7 @@ export default function AgentForm() {
                 if (!alive) return;
                 const card = all.find((a) => a.id === id);
                 if (!card) {
-                    toaster.create({ title: "Agent not found", type: "error" });
+                    toaster.create({ title: "Agent not found", description: "This agent no longer exists — you’re back on the agent list.", type: "error" });
                     navigate("/workspace/agents", { replace: true });
                 } else if (card.built_in) {
                     toaster.create({ title: "Built-in agents are read-only.", type: "info" });
@@ -668,9 +684,9 @@ export default function AgentForm() {
                     setLoaded(true);
                 }
             })
-            .catch(() => {
+            .catch((e) => {
                 if (!alive) return;
-                toaster.create({ title: "The Workspace could not reach the server.", type: "error" });
+                toaster.create({ title: "The Workspace could not reach the server.", description: errorCopy(e, "The local service isn’t answering — retry in a moment."), type: "error" });
                 navigate("/workspace/agents", { replace: true });
             });
         return () => {
@@ -761,11 +777,15 @@ export default function AgentForm() {
     const displayModel = draft.llm === "default_llm" ? defaultModel : draft.llm;
     const modelDisplay = displayModel || "";
 
+    const [nameErr, setNameErr] = useState<string | null>(null);
     const save = async () => {
         if (!draft.name.trim()) {
+            setNameErr("Name is required.");
+            requestAnimationFrame(() => document.getElementById("agent-name")?.focus());
             toaster.create({ title: "Name is required.", type: "error" });
             return;
         }
+        setNameErr(null);
         const int = (s: string) => (s.trim() === "" ? null : Number.parseInt(s, 10));
         const maxRpm = int(draft.max_rpm);
         const maxRetry = int(draft.max_retry_limit);
@@ -793,8 +813,8 @@ export default function AgentForm() {
                 icon = await bakeIcon(icon, crop);
             } catch {
                 toaster.create({
-                    title: "That image couldn't be adjusted.",
-                    description: "Its host doesn't allow downloads — the original was saved instead.",
+                    title: "That image couldn’t be adjusted.",
+                    description: "Its host doesn’t allow downloads — the original was saved instead.",
                     type: "info",
                 });
             }
@@ -860,7 +880,7 @@ export default function AgentForm() {
                                 below still starts on the same line. */}
                             <div className="flex items-center gap-4">
                                 <div className="min-w-0 flex-1 space-y-3">
-                                    <Field label="Name" htmlFor="agent-name">
+                                    <Field label="Name" htmlFor="agent-name" errorText={nameErr ?? undefined}>
                                         <input
                                             id="agent-name"
                                             value={draft.name}
@@ -922,7 +942,7 @@ export default function AgentForm() {
                                             title={typeDescriptions[t]}
                                             onClick={() => set("type", t)}
                                             className={cn(
-                                                "flex cursor-pointer items-center rounded-[8px] px-3 py-1.5 font-app-body text-[12.5px] font-normal leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                                                "flex cursor-pointer items-center rounded-[8px] px-3 py-1.5 font-app-body text-label font-normal leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                                                 draft.type === t
                                                     ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                     : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -998,15 +1018,13 @@ export default function AgentForm() {
                                                                 }}
                                                             />
                                                         ))}
-                                                        {hits.length === 0 ? (
-                                                            <p className={QUIET_CLS} role="status">
-                                                                No model matches &ldquo;{modelQuery}&rdquo;.
-                                                            </p>
-                                                        ) : hits.length > 40 ? (
-                                                            <p className={QUIET_CLS} role="status">
-                                                                {hits.length - 40} more — keep typing.
-                                                            </p>
-                                                        ) : null}
+                                                        <p className={QUIET_CLS} role="status">
+                                                            {hits.length === 0
+                                                                ? <>No model matches &ldquo;{modelQuery}&rdquo;.</>
+                                                                : hits.length > 40
+                                                                  ? <>{hits.length - 40} more — keep typing.</>
+                                                                  : null}
+                                                        </p>
                                                     </>
                                                 );
                                             }
@@ -1063,11 +1081,9 @@ export default function AgentForm() {
                                                                 ))}
                                                         </Fragment>
                                                     ))}
-                                                    {modelGroups.length === 0 && (
-                                                        <p className={QUIET_CLS} role="status">
-                                                            No models yet — add an API key in Settings.
-                                                        </p>
-                                                    )}
+                                                    <p className={QUIET_CLS} role="status">
+                                                        {modelGroups.length === 0 ? "No models yet — add an API key in Settings." : null}
+                                                    </p>
                                                 </>
                                             );
                                         }}
@@ -1117,7 +1133,8 @@ export default function AgentForm() {
                                             }
                                         >
                                             {() =>
-                                                filteredSkills.length ? (
+                                                <>
+                                                {filteredSkills.length ? (
                                                     filteredSkills.map(([sid, entry]: [string, SkillIndexEntry]) => (
                                                         <DropdownItem
                                                             key={sid}
@@ -1140,11 +1157,11 @@ export default function AgentForm() {
                                                             onClick={() => toggleSkill(sid)}
                                                         />
                                                     ))
-                                                ) : (
-                                                    <p className={QUIET_CLS} role="status">
-                                                        No skill matches &ldquo;{skillQuery}&rdquo;.
-                                                    </p>
-                                                )
+                                                ) : null}
+                                                <p className={QUIET_CLS} role="status">
+                                                    {filteredSkills.length ? null : <>No skill matches &ldquo;{skillQuery}&rdquo;.</>}
+                                                </p>
+                                                </>
                                             }
                                         </MenuDropdown>
                                     </div>
@@ -1152,15 +1169,14 @@ export default function AgentForm() {
                             </Field>
 
                             <Field label="Tools" meta={<span className={COUNT_CLS}>{toolMeta}</span>}>
-                                {catalog === null ? (
-                                    <p className={QUIET_CLS} role="status">
-                                        Loading tools…
-                                    </p>
-                                ) : catalog.length === 0 ? (
-                                    <p className={QUIET_CLS} role="status">
-                                        The tool list didn&rsquo;t load.
-                                    </p>
-                                ) : (
+                                <p className={QUIET_CLS} role="status">
+                                    {catalog === null
+                                        ? "Loading tools…"
+                                        : catalog.length === 0
+                                          ? "The tool list didn’t load."
+                                          : null}
+                                </p>
+                                {catalog === null || catalog.length === 0 ? null : (
                                     /* Columns size themselves to the longest
                                        tool name, so nothing wraps mid-word and
                                        nothing can reach past the card. */
@@ -1187,7 +1203,7 @@ export default function AgentForm() {
                                                 />
                                                 <span
                                                     title={t.name}
-                                                    className="min-w-0 truncate font-app-body text-[12.5px] leading-[1.35] text-[var(--ink-primary)]"
+                                                    className="min-w-0 truncate font-app-body text-label leading-[1.35] text-[var(--ink-primary)]"
                                                 >
                                                     {t.name}
                                                 </span>
@@ -1197,7 +1213,7 @@ export default function AgentForm() {
                                 )}
                                 {toolsNote && (
                                     <p
-                                        className="mt-1 font-app-body text-[11.5px] font-normal text-[var(--signal-negative)]"
+                                        className="mt-1 font-app-body text-caption font-normal text-[var(--signal-negative-text)]"
                                         role="alert"
                                     >
                                         {toolsNote}

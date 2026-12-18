@@ -97,7 +97,7 @@ export function WatchlistScheduleDialog({
             onSaved(out);
             onOpenChange(false);
         } catch (e) {
-            fail(e, "Couldn't save the schedule");
+            fail(e, "Couldn’t save the schedule");
         } finally {
             setBusy(false);
         }
@@ -109,7 +109,7 @@ export function WatchlistScheduleDialog({
         try {
             onSaved(await AnalysisService.setCronJobEnabled(job.id, !job.enabled));
         } catch (e) {
-            fail(e, "Couldn't update the schedule");
+            fail(e, "Couldn’t update the schedule");
         } finally {
             setBusy(false);
         }
@@ -122,7 +122,7 @@ export function WatchlistScheduleDialog({
             onRemoved(job.id);
             onOpenChange(false);
         } catch (e) {
-            fail(e, "Couldn't delete the schedule");
+            fail(e, "Couldn’t delete the schedule");
         }
     };
 
@@ -135,7 +135,7 @@ export function WatchlistScheduleDialog({
                 className="gap-3.5 p-5 sm:max-w-lg"
                 data-testid="watchlist-schedule-dialog"
             >
-                <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
                     <span className="flex size-6 items-center justify-center rounded-[6px] bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)]">
                         <CalendarDays size={14} className="text-[var(--accent-primary)]" aria-hidden />
                     </span>
@@ -144,7 +144,7 @@ export function WatchlistScheduleDialog({
                         type="button"
                         aria-label="Close"
                         onClick={() => onOpenChange(false)}
-                        className="ml-auto rounded-[6px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                        className="ml-auto rounded-[6px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                     >
                         <X size={15} aria-hidden />
                     </button>
@@ -152,7 +152,7 @@ export function WatchlistScheduleDialog({
 
                 {/* Confidence summary — what one fire actually does, before
                     the user commits to a cadence. */}
-                <p className="font-app-body text-[12.5px] leading-relaxed text-[var(--ink-secondary)]">
+                <p className="font-app-body text-label leading-relaxed text-[var(--ink-secondary)]">
                     Each fire runs{" "}
                     <span className="text-[var(--ink-primary)]">
                         {watchlist.agents} linked agent{watchlist.agents === 1 ? "" : "s"}
@@ -164,7 +164,7 @@ export function WatchlistScheduleDialog({
                     — {runs} analysis run{runs === 1 ? "" : "s"}.
                 </p>
                 {(watchlist.agents === 0 || watchlist.stocks === 0) && (
-                    <p role="alert" className="font-app-body text-[12.5px] text-[var(--signal-negative)]">
+                    <p role="alert" className="font-app-body text-label text-[var(--signal-negative-text)]">
                         {watchlist.agents === 0
                             ? "Link at least one agent to this watchlist first."
                             : "Add at least one stock to this watchlist first."}
@@ -176,13 +176,13 @@ export function WatchlistScheduleDialog({
                 {job && (
                     <div className="flex items-center justify-between gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-3 py-2.5">
                         <div className="min-w-0">
-                            <p className="truncate font-app-body text-[13px] font-medium text-[var(--ink-primary)]">
+                            <p className="truncate font-app-body text-body-sm font-medium text-[var(--ink-primary)]">
                                 {scheduleLabel(job.schedule)}
                                 {!job.enabled && (
                                     <span className="ml-1.5 font-normal text-[var(--ink-tertiary)]">· Paused</span>
                                 )}
                             </p>
-                            <p className="font-app-body text-[11.5px] text-[var(--ink-tertiary)]">
+                            <p className="font-app-body text-caption text-[var(--ink-tertiary)]">
                                 {job.state.nextRunAtMs
                                     ? `Next run ${timeUntil(job.state.nextRunAtMs)}`
                                     : job.enabled
@@ -222,7 +222,7 @@ export function WatchlistScheduleDialog({
 
                 {/* Action bar — the live label left, the one action right. */}
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--hairline)] pt-3">
-                    <span className="min-w-0 truncate font-app-body text-[12px] text-[var(--ink-tertiary)]">
+                    <span className="min-w-0 truncate font-app-body text-label text-[var(--ink-tertiary)]">
                         {s.label()}
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
@@ -252,8 +252,9 @@ export function WatchlistScheduleDialog({
             <ConfirmDialog
                 open={confirmDelete}
                 title="Delete schedule?"
-                message={`The ${scheduleLabel(job?.schedule ?? { kind: "every", intervalMs: 86_400_000 }).toLowerCase()} check for ${watchlist.name} will stop. This can't be undone.`}
+                message={`The ${scheduleLabel(job?.schedule ?? { kind: "every", intervalMs: 86_400_000 }).toLowerCase()} check for ${watchlist.name} will stop. This can’t be undone.`}
                 onCancel={() => setConfirmDelete(false)}
+                confirmLabel="Delete schedule"
                 onConfirm={() => {
                     setConfirmDelete(false);
                     void remove();

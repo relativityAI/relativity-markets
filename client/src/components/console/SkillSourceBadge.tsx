@@ -13,10 +13,10 @@ export function SkillSourceBadge({
     return (
         <span
             className={
-                "inline-flex shrink-0 items-center gap-1 rounded-full bg-console-recessed px-2 py-0.5 text-[10px] font-medium text-console-ink-2 " +
+                "inline-flex shrink-0 items-center gap-1 rounded-full bg-console-recessed px-2 py-0.5 text-micro font-medium text-console-ink-2 " +
                 (className || "")
             }
-            title="Your own skill — edits apply everywhere it's used"
+            title="Your own skill — edits apply everywhere it’s used"
         >
             Custom
         </span>

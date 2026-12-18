@@ -18,7 +18,7 @@ import { errorCopy } from "@/lib/utils";
  * run form (raised pills), same accent preview the homepage wears.
  */
 
-const LEGEND = "font-app-body text-[11px] tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
+const LEGEND = "font-app-body text-caption tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
 
 /** A stock or a group, resolved to what the payload needs. */
 type Entity = { share: string; shareName: string; source: string };
@@ -131,7 +131,7 @@ export function ScheduleDialog({
         } catch (error) {
             console.error("Schedule error:", error);
             toaster.create({
-                title: "Couldn't set the schedule",
+                title: "Couldn’t set the schedule",
                 description: errorCopy(error, "The schedule could not be created."),
                 type: "error",
             });
@@ -147,7 +147,7 @@ export function ScheduleDialog({
                 className="gap-3.5 p-5 sm:max-w-2xl"
                 data-testid="schedule-dialog"
             >
-                <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-[15px] font-normal text-[var(--ink-primary)]">
+                <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
                     <span className="flex size-6 items-center justify-center rounded-[6px] bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)]">
                         <CalendarDays size={14} className="text-[var(--accent-primary)]" aria-hidden />
                     </span>
@@ -156,7 +156,7 @@ export function ScheduleDialog({
                         type="button"
                         aria-label="Close"
                         onClick={() => onOpenChange(false)}
-                        className="ml-auto rounded-[6px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50"
+                        className="ml-auto rounded-[6px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                     >
                         <X size={15} aria-hidden />
                     </button>
@@ -166,7 +166,7 @@ export function ScheduleDialog({
                     under the bar the same way it does on the run form. */}
                 <div className="flex flex-col gap-1.5">
                     <span className={LEGEND}>
-                        Entity <span className="text-[var(--signal-negative)]">*</span>
+                        Entity <span className="text-[var(--signal-negative-text)]">*</span>
                     </span>
                     <EntitySearch
                         open={pickerOpen}
@@ -176,14 +176,14 @@ export function ScheduleDialog({
                         showTabs={false}
                         picked={
                             entity ? (
-                                <span className="truncate font-[family-name:var(--font-body)] text-[14px] text-[var(--ink-primary)]">
+                                <span className="truncate font-[family-name:var(--font-body)] text-body text-[var(--ink-primary)]">
                                     {entity.shareName}
                                 </span>
                             ) : undefined
                         }
                     />
                     {pickedGroup && (
-                        <span className="font-app-body text-[11.5px] text-[var(--ink-tertiary)]">
+                        <span className="font-app-body text-caption text-[var(--ink-tertiary)]">
                             {pickedGroup.name} · runs the whole group
                         </span>
                     )}
@@ -218,11 +218,10 @@ export function ScheduleDialog({
                                                     }}
                                                 />
                                             ))
-                                        ) : (
-                                            <p className="px-2.5 py-2 font-app-body text-[12px] text-[var(--ink-tertiary)]" role="status">
-                                                No agent matches “{agentQuery}”.
-                                            </p>
-                                        )}
+                                        ) : null}
+                                        <p className="px-2.5 py-2 font-app-body text-label text-[var(--ink-tertiary)]" role="status">
+                                            {filteredAgents.length ? null : <>No agent matches “{agentQuery}”.</>}
+                                        </p>
                                     </>
                                 )}
                             </MenuDropdown>
@@ -286,7 +285,7 @@ export function ScheduleDialog({
                 {/* Action bar — status left, the one action right, same
                     proportions as the run form's footer. */}
                 <div className="flex items-center justify-between gap-3 border-t border-[var(--hairline)] pt-3">
-                    <span className="min-w-0 truncate font-app-body text-[12px] text-[var(--ink-tertiary)]">
+                    <span id="sched-status" role="status" className="min-w-0 truncate font-app-body text-label text-[var(--ink-tertiary)]">
                         {entity ? `${entity.shareName} · ${s.label()}` : "Pick an entity to schedule"}
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
@@ -297,6 +296,7 @@ export function ScheduleDialog({
                             size="sm"
                             className="gap-1.5 px-4"
                             disabled={!canSave}
+                            aria-describedby={entity ? undefined : "sched-status"}
                             onClick={save}
                             data-testid="schedule-save"
                         >

@@ -29,10 +29,10 @@ export default function ConfirmDialog({
     return (
         <Dialog open={open} onOpenChange={(o) => { if (!o) onCancel(); }}>
             <DialogContent showCloseButton={false} className="sm:max-w-xl">
-                <DialogTitle className="font-app-body text-[14px] font-normal text-console-ink">
+                <DialogTitle className="font-app-body text-body font-normal text-console-ink">
                     {title}
                 </DialogTitle>
-                <DialogDescription className="font-app-body text-[13px] leading-relaxed font-normal text-console-ink-2">
+                <DialogDescription className="font-app-body text-body-sm leading-relaxed font-normal text-console-ink-2">
                     {message}
                 </DialogDescription>
                 <div className="flex items-center justify-end gap-2 pt-2">

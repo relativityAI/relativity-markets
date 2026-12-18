@@ -2,10 +2,10 @@ import { Star } from "lucide-react";
 import { verdictInk, verdictStars } from "@/lib/analysisFormat";
 
 /** Five stars for a five-band verdict — all five always drawn, the rating
- *  filling them (1 = worst … 5 = best; a word the scale doesn't know leaves
+ *  filling them (1 = worst … 5 = best; a word the scale doesn’t know leaves
  *  every star empty). The ink is the verdict's own signal colour, so a row
  *  reads green through amber to red before a single word is read, and the
- *  count alone carries the rating for anyone who doesn't read colour. */
+ *  count alone carries the rating for anyone who doesn’t read colour. */
 export function VerdictStars({
     label,
     size = 12,
@@ -33,6 +33,7 @@ export function VerdictStars({
                         key={star}
                         size={size}
                         strokeWidth={1.75}
+                        absoluteStrokeWidth
                         fill={on ? "currentColor" : "none"}
                         opacity={on ? 1 : 0.35}
                         aria-hidden

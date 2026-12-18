@@ -4,7 +4,7 @@
  * each triggers a browser download of the whole figure. Rendered SVG keeps
  * its interactive hover readouts (they ship inside the markup).
  */
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { render, screen, fireEvent } from "@testing-library/react";
 import { ChartFigure } from "../components/report/ChartFigure";
 

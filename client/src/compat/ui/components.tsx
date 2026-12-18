@@ -5,10 +5,10 @@
  * call sites keep compiling unchanged.
  */
 import {
-    Children, cloneElement, createContext, useContext, useEffect, useId,
+    Children, cloneElement, createContext, useContext, Fragment, useId,
     useRef, useState, type ReactNode, type CSSProperties, isValidElement,
 } from "react";
-import { Dialog as RDialog, DropdownMenu as RMenu, Popover as RPopover, Slider as RSlider, Switch as RSwitch, Slot as RSlot } from "radix-ui";
+import { Dialog as RDialog, DropdownMenu as RMenu, Popover as RPopover, Slot as RSlot } from "radix-ui";
 import { createPortal } from "react-dom";
 import { pseudoProps, Spinner } from "./primitives";
 
@@ -25,7 +25,7 @@ type Variant = "solid" | "subtle" | "surface" | "outline" | "ghost" | "plain" | 
 
 const BTN_PALETTE: Record<string, string> = {
     blue: "var(--accent-primary)",
-    red: "var(--signal-negative)",
+    red: "var(--signal-negative-text)",
     teal: "var(--signal-positive)",
     green: "var(--signal-positive)",
     gray: "var(--ink-secondary)",
@@ -33,7 +33,7 @@ const BTN_PALETTE: Record<string, string> = {
     orange: "var(--signal-caution)",
 };
 
-function btnStyles(variant: Variant = "subtle", colorPalette?: string, disabled?: boolean): CSSProperties {
+function btnStyles(variant: Variant = "subtle", colorPalette?: string, _disabled?: boolean): CSSProperties {
     const accent = colorPalette ? BTN_PALETTE[colorPalette] || "var(--accent-primary)" : "var(--accent-primary)";
     switch (variant) {
         case "solid":
@@ -61,10 +61,10 @@ export const Button = function Button(props: AnyProps) {
         asChild, as, color, bg, ...raw
     } = props;
     const rest = pseudoProps(raw);
-    const pad = size === "xs" ? { padding: "4px 8px", fontSize: "11px" }
-        : size === "sm" ? { padding: "6px 12px", fontSize: "12.5px" }
-        : size === "lg" ? { padding: "10px 20px", fontSize: "15px" }
-        : { padding: "8px 16px", fontSize: "13.5px" };
+    const pad = size === "xs" ? { padding: "4px 8px", fontSize: "var(--text-caption)" }
+        : size === "sm" ? { padding: "6px 12px", fontSize: "var(--text-label)" }
+        : size === "lg" ? { padding: "10px 20px", fontSize: "var(--text-body-lg)" }
+        : { padding: "8px 16px", fontSize: "var(--text-body-sm)" };
     const style: CSSProperties = {
         display: "inline-flex", alignItems: "center", justifyContent: "center", gap: 6,
         borderRadius: "var(--radius-box)",
@@ -151,7 +151,7 @@ export const Textarea = function Textarea(props: AnyProps) {
             {...rest}
             style={{
                 padding: "8px 12px",
-                fontSize: "13.5px",
+                fontSize: "var(--text-body-sm)",
                 background: "var(--surface-panel)",
                 color: "var(--ink-primary)",
                 border: "var(--hairline-w) solid var(--hairline)",
@@ -165,26 +165,37 @@ export const Textarea = function Textarea(props: AnyProps) {
     );
 };
 
-export function Field(props: { label?: ReactNode; children?: ReactNode; required?: boolean; helperText?: ReactNode; errorText?: ReactNode; [k: string]: unknown }) {
-    const { label, children, helperText, errorText } = props;
+export function Field(props: { label?: ReactNode; children?: ReactNode; required?: boolean; helperText?: ReactNode; errorText?: ReactNode; htmlFor?: string; [k: string]: unknown }) {
+    const { label, children, helperText, errorText, htmlFor } = props;
+    const errId = useId();
+    // Wire the invalid state onto the control itself: the label associates
+    // via htmlFor, and an error marks the control invalid and describes it.
+    const kids = Children.map(children, (c) =>
+        isValidElement(c) && c.type !== Fragment
+            ? cloneElement(c, {
+                  ...(htmlFor && !(c.props as { id?: string })?.id ? { id: htmlFor } : {}),
+                  ...(errorText ? { "aria-invalid": true, "aria-describedby": errId } : {}),
+              })
+            : c,
+    );
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>
-            {label && <label style={{ fontSize: "12px", fontWeight: 500, color: "var(--ink-secondary)" }}>{label}</label>}
-            {children}
-            {helperText && <span style={{ fontSize: "11px", color: "var(--ink-tertiary)" }}>{helperText}</span>}
-            {errorText && <span style={{ fontSize: "11px", color: "var(--signal-negative)" }}>{errorText}</span>}
+            {label && <label htmlFor={htmlFor} style={{ fontSize: "var(--text-label)", fontWeight: 500, color: "var(--ink-secondary)" }}>{label}</label>}
+            {kids}
+            {helperText && <span style={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)" }}>{helperText}</span>}
+            {errorText && <span id={errId} style={{ fontSize: "var(--text-caption)", color: "var(--signal-negative-text)" }}>{errorText}</span>}
         </div>
     );
 }
 Field.Root = function FieldRoot(props: AnyProps) { return <Field {...props} />; };
 Field.Label = function FieldLabel(props: AnyProps) {
-    return <label {...props} style={{ fontSize: "12px", fontWeight: 500, color: "var(--ink-secondary)", ...(props.style || {}) }} />;
+    return <label {...props} style={{ fontSize: "var(--text-label)", fontWeight: 500, color: "var(--ink-secondary)", ...(props.style || {}) }} />;
 };
 Field.HelperText = function FieldHelper(props: AnyProps) {
-    return <span {...props} style={{ fontSize: "11px", color: "var(--ink-tertiary)", ...(props.style || {}) }} />;
+    return <span {...props} style={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)", ...(props.style || {}) }} />;
 };
 Field.ErrorText = function FieldError(props: AnyProps) {
-    return <span {...props} style={{ fontSize: "11px", color: "var(--signal-negative)", ...(props.style || {}) }} />;
+    return <span {...props} style={{ fontSize: "var(--text-caption)", color: "var(--signal-negative-text)", ...(props.style || {}) }} />;
 };
 
 /* ── Badge / Tag ────────────────────────────────────────────────────────── */
@@ -194,7 +205,7 @@ export function Badge(props: AnyProps) {
     const accent = colorPalette ? BTN_PALETTE[colorPalette] || "var(--accent-primary)" : "var(--ink-secondary)";
     const style: CSSProperties = {
         display: "inline-flex", alignItems: "center", gap: 4,
-        padding: "2px 8px", borderRadius: 999, fontSize: "11px", fontWeight: 500,
+        padding: "2px 8px", borderRadius: 999, fontSize: "var(--text-caption)", fontWeight: 500,
         ...(variant === "solid"
             ? { background: accent, color: "#fff" }
             : { background: `color-mix(in srgb, ${accent} 12%, transparent)`, color: accent }),
@@ -331,7 +342,7 @@ export function RadioGroup(props: AnyProps) {
 }
 RadioGroup.Root = RadioGroup;
 RadioGroup.Item = function RadioItem(props: AnyProps) {
-    const { value, children, __groupValue, __onValueChange, ...rest } = props;
+    const { value, children, __groupValue, __onValueChange } = props;
     const checked = __groupValue === value;
     return (
         <label style={{ display: "inline-flex", alignItems: "center", gap: 8, cursor: "pointer" }}>
@@ -353,7 +364,7 @@ const TableRoot = function TableRoot(props: AnyProps) {
     return (
         <TableCtx.Provider value={{ line: variant === "line" }}>
             <div style={{ overflowX: "auto", width: "100%" }}>
-                <table {...rest} style={{ width: "100%", borderCollapse: "collapse", fontSize: "12.5px", ...(rest.style || {}) }} />
+                <table {...rest} style={{ width: "100%", borderCollapse: "collapse", fontSize: "var(--text-label)", ...(rest.style || {}) }} />
             </div>
         </TableCtx.Provider>
     );
@@ -384,7 +395,7 @@ Table.Root = TableRoot;
 /* ── Dialog (compound over Radix) ───────────────────────────────────────── */
 
 const DialogRoot = function DialogRoot(props: AnyProps) {
-    const { open, onOpenChange, defaultOpen, children, ...rest } = props;
+    const { open, onOpenChange, defaultOpen, children } = props;
     return (
         <RDialog.Root open={open} onOpenChange={onOpenChange} defaultOpen={defaultOpen}>
             {children}
@@ -432,10 +443,10 @@ DialogRoot.Content = function DialogContent(props: AnyProps) {
 };
 DialogRoot.Header = function DialogHeader(props: AnyProps) { return <div {...props} style={{ marginBottom: 12, ...(props.style || {}) }} />; };
 DialogRoot.Title = function DialogTitle(props: AnyProps) {
-    return <RDialog.Title {...props} style={{ fontSize: "16px", fontWeight: 600, margin: 0, ...(props.style || {}) }} />;
+    return <RDialog.Title {...props} style={{ fontSize: "var(--text-title)", fontWeight: 600, margin: 0, ...(props.style || {}) }} />;
 };
 DialogRoot.Description = function DialogDescription(props: AnyProps) {
-    return <RDialog.Description {...props} style={{ fontSize: "12.5px", color: "var(--ink-secondary)", marginTop: 4, ...(props.style || {}) }} />;
+    return <RDialog.Description {...props} style={{ fontSize: "var(--text-label)", color: "var(--ink-secondary)", marginTop: 4, ...(props.style || {}) }} />;
 };
 DialogRoot.Body = function DialogBody(props: AnyProps) { return <div {...props} style={{ display: "flex", flexDirection: "column", gap: 12, ...(props.style || {}) }} />; };
 DialogRoot.Footer = function DialogFooter(props: AnyProps) { return <div {...props} style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 16 }} />; };
@@ -444,7 +455,7 @@ export const Dialog = DialogRoot;
 /* ── Drawer (compound over Radix Dialog; slides from a side) ────────────── */
 
 const DrawerRoot = function DrawerRoot(props: AnyProps) {
-    const { open, onOpenChange, children, ...rest } = props;
+    const { open, onOpenChange, children } = props;
     return <RDialog.Root open={open} onOpenChange={onOpenChange}>{children}</RDialog.Root>;
 };
 DrawerRoot.Trigger = function DrawerTrigger(props: AnyProps) { return <RDialog.Trigger asChild {...props} />; };
@@ -543,9 +554,8 @@ MenuRoot.Item = function MenuItem(props: AnyProps) {
             className="compat-menu-item"
             style={{
                 display: "flex", alignItems: "center", gap: 8,
-                padding: "6px 10px", fontSize: "12.5px", borderRadius: 4,
+                padding: "6px 10px", fontSize: "var(--text-label)", borderRadius: 5,
                 cursor: "pointer", color: props.color || "var(--ink-primary)",
-                outline: "none",
                 ...(rest.style || {}),
             }}
         />
@@ -553,7 +563,7 @@ MenuRoot.Item = function MenuItem(props: AnyProps) {
 };
 MenuRoot.ItemGroup = function MenuItemGroup(props: AnyProps) { return <div {...props} />; };
 MenuRoot.ItemGroupLabel = function MenuItemGroupLabel(props: AnyProps) {
-    return <div {...props} style={{ fontSize: "10.5px", fontWeight: 600, color: "var(--ink-tertiary)", padding: "6px 10px 2px", ...(props.style || {}) }} />;
+    return <div {...props} style={{ fontSize: "var(--text-micro)", fontWeight: 600, color: "var(--ink-tertiary)", padding: "6px 10px 2px", ...(props.style || {}) }} />;
 };
 MenuRoot.Separator = function MenuSeparator() {
     return <RMenu.Separator style={{ height: "var(--hairline-w)", background: "var(--hairline)", margin: "4px 0" }} />;
@@ -564,7 +574,7 @@ Menu.Root = MenuRoot;
 /* ── Popover (compound over Radix) ──────────────────────────────────────── */
 
 const PopoverRoot = function PopoverRoot(props: AnyProps) {
-    const { open, onOpenChange, children, ...rest } = props;
+    const { open, onOpenChange, children } = props;
     return <RPopover.Root open={open} onOpenChange={onOpenChange}>{children}</RPopover.Root>;
 };
 PopoverRoot.Trigger = function PopoverTrigger(props: AnyProps) { return <RPopover.Trigger asChild {...props} />; };
@@ -573,11 +583,10 @@ PopoverRoot.Positioner = function PopoverPositioner(props: AnyProps) {
     return <RPopover.Portal><RPopover.Content sideOffset={6} {...rest}>{children}</RPopover.Content></RPopover.Portal>;
 };
 PopoverRoot.Content = function PopoverContent(props: AnyProps) { return <div {...props} />; };
-PopoverRoot.Header = function PopoverHeader(props: AnyProps) { return <div {...props} style={{ fontWeight: 600, fontSize: "13px", marginBottom: 8 }} />; };
+PopoverRoot.Header = function PopoverHeader(props: AnyProps) { return <div {...props} style={{ fontWeight: 600, fontSize: "var(--text-body-sm)", marginBottom: 8 }} />; };
 PopoverRoot.Body = function PopoverBody(props: AnyProps) { return <div {...props} />; };
 PopoverRoot.CloseTrigger = function PopoverCloseTrigger(props: AnyProps) { return <RPopover.Close asChild {...props} />; };
 PopoverRoot.Arrow = function PopoverArrow(props: AnyProps) { return <RPopover.Arrow {...props} />; };
-PopoverRoot.ArrowTip = function PopoverArrowTip(props: AnyProps) { return <RPopover.ArrowTip {...props} />; };
 PopoverRoot.Anchor = function PopoverAnchor(props: AnyProps) { return <RPopover.Anchor asChild {...props} />; };
 export const Popover: typeof PopoverRoot & Record<string, any> = PopoverRoot;
 Popover.Root = PopoverRoot;
@@ -666,7 +675,7 @@ TabsRoot.Trigger = function TabsTrigger(props: AnyProps) {
             onClick={() => ctx?.setValue(value)}
             {...rest}
             style={{
-                padding: "8px 12px", fontSize: "13px", fontWeight: 500, cursor: "pointer",
+                padding: "8px 12px", fontSize: "var(--text-body-sm)", fontWeight: 500, cursor: "pointer",
                 border: "none", background: "transparent",
                 color: ctx?.value === value ? "var(--ink-primary)" : "var(--ink-tertiary)",
                 borderBottom: ctx?.value === value ? "2px solid var(--accent-primary)" : "2px solid transparent",
@@ -711,7 +720,7 @@ const SelectRoot = function SelectRoot(props: AnyProps) {
             flat.push(child);
         }
     });
-    const collected = collect(children);
+    collect(children);
     return (
         <SelectCtx.Provider value={{ value: current, setValue, items: itemsRef.current }}>
             <div data-compat-select style={{ position: "relative", display: "inline-flex", width: "100%", ...rest.style }}>
@@ -722,7 +731,7 @@ const SelectRoot = function SelectRoot(props: AnyProps) {
                     style={{
                         appearance: "none",
                         padding: "8px 28px 8px 12px",
-                        fontSize: "13px",
+                        fontSize: "var(--text-body-sm)",
                         background: "var(--surface-panel)",
                         color: current ? "var(--ink-primary)" : "var(--ink-tertiary)",
                         border: "var(--hairline-w) solid var(--hairline)",
@@ -744,7 +753,7 @@ const SelectRoot = function SelectRoot(props: AnyProps) {
                     invisibly so the structure stays, but the native select is the
                     real control. Positioner/Content render their children only
                     through the open state, which we keep "closed" for chrome. */}
-                <div style={{ display: "none" }}>{collected}</div>
+                <div style={{ display: "none" }} />
             </div>
         </SelectCtx.Provider>
     );
@@ -802,7 +811,7 @@ const AvatarRoot = function AvatarRoot(props: AnyProps) {
     );
 };
 AvatarRoot.Image = function AvatarImage(props: AnyProps) { return <img {...props} style={{ width: "100%", height: "100%", objectFit: "cover", ...(props.style || {}) }} />; };
-AvatarRoot.Fallback = function AvatarFallback(props: AnyProps) { return <span {...props} style={{ fontSize: "12px", fontWeight: 600, color: "var(--ink-secondary)", ...(props.style || {}) }} />; };
+AvatarRoot.Fallback = function AvatarFallback(props: AnyProps) { return <span {...props} style={{ fontSize: "var(--text-label)", fontWeight: 600, color: "var(--ink-secondary)", ...(props.style || {}) }} />; };
 export const Avatar: typeof AvatarRoot & Record<string, any> = AvatarRoot;
 Avatar.Root = AvatarRoot;
 
@@ -812,7 +821,7 @@ const ALERT_TONE: Record<string, { bg: string; border: string; icon: string }> =
     info: { bg: "color-mix(in srgb, var(--accent-primary) 8%, transparent)", border: "var(--accent-primary)", icon: "var(--accent-primary)" },
     warning: { bg: "color-mix(in srgb, var(--signal-caution) 8%, transparent)", border: "var(--signal-caution)", icon: "var(--signal-caution)" },
     success: { bg: "color-mix(in srgb, var(--signal-positive) 8%, transparent)", border: "var(--signal-positive)", icon: "var(--signal-positive)" },
-    error: { bg: "color-mix(in srgb, var(--signal-negative) 8%, transparent)", border: "var(--signal-negative)", icon: "var(--signal-negative)" },
+    error: { bg: "color-mix(in srgb, var(--signal-negative) 8%, transparent)", border: "var(--signal-negative-text)", icon: "var(--signal-negative-text)" },
 };
 
 const AlertRoot = function AlertRoot(props: AnyProps) {
@@ -843,17 +852,17 @@ AlertRoot.Indicator = function AlertIndicator(props: AnyProps) {
     return <span {...props} style={{ color: t.icon, flexShrink: 0, marginTop: 1, display: "inline-flex", ...(props.style || {}) }} />;
 };
 AlertRoot.Content = function AlertContent(props: AnyProps) { return <div {...props} style={{ minWidth: 0, flex: 1 }} />; };
-AlertRoot.Title = function AlertTitle(props: AnyProps) { return <div {...props} style={{ fontSize: "13px", fontWeight: 600, color: "var(--ink-primary)", ...(props.style || {}) }} />; };
-AlertRoot.Description = function AlertDescription(props: AnyProps) { return <div {...props} style={{ fontSize: "12.5px", color: "var(--ink-secondary)", marginTop: 2, ...(props.style || {}) }} />; };
+AlertRoot.Title = function AlertTitle(props: AnyProps) { return <div {...props} style={{ fontSize: "var(--text-body-sm)", fontWeight: 600, color: "var(--ink-primary)", ...(props.style || {}) }} />; };
+AlertRoot.Description = function AlertDescription(props: AnyProps) { return <div {...props} style={{ fontSize: "var(--text-label)", color: "var(--ink-secondary)", marginTop: 2, ...(props.style || {}) }} />; };
 export const Alert = AlertRoot;
 
 /* ── Stat (compound) ────────────────────────────────────────────────────── */
 
 const StatRoot = function StatRoot(props: AnyProps) { return <div {...props} />; };
 StatRoot.Root = StatRoot;
-StatRoot.Label = function StatLabel(props: AnyProps) { return <div {...props} style={{ fontSize: "11px", fontWeight: 500, color: "var(--ink-tertiary)", ...(props.style || {}) }} />; };
+StatRoot.Label = function StatLabel(props: AnyProps) { return <div {...props} style={{ fontSize: "var(--text-caption)", fontWeight: 500, color: "var(--ink-tertiary)", ...(props.style || {}) }} />; };
 StatRoot.ValueText = function StatValueText(props: AnyProps) { return <div {...props} style={{ fontSize: "22px", fontWeight: 700, color: "var(--ink-primary)", fontFamily: "var(--font-tabular)", ...(props.style || {}) }} />; };
-StatRoot.HelperText = function StatHelperText(props: AnyProps) { return <div {...props} style={{ fontSize: "11px", color: "var(--ink-tertiary)", ...(props.style || {}) }} />; };
+StatRoot.HelperText = function StatHelperText(props: AnyProps) { return <div {...props} style={{ fontSize: "var(--text-caption)", color: "var(--ink-tertiary)", ...(props.style || {}) }} />; };
 export const Stat = StatRoot;
 
 /* ── Progress (compound) ────────────────────────────────────────────────── */
@@ -881,10 +890,10 @@ export const Progress = ProgressRoot;
 const TooltipRoot = function TooltipRoot(props: AnyProps) {
     const { content, children, showArrow, positioning, openDelay = 200, closeDelay = 100, ...rest } = props;
     return (
-        <RPopover.Root openDelay={openDelay} closeDelay={closeDelay}>
+        <RPopover.Root>
             <RPopover.Trigger asChild>{children}</RPopover.Trigger>
             <RPopover.Portal>
-                <RPopover.Content sideOffset={6} {...rest} style={{ background: "var(--surface-inverse)", color: "var(--ink-inverse-primary)", fontSize: "11.5px", padding: "5px 8px", borderRadius: 4, maxWidth: 260, zIndex: 60 }}>
+                <RPopover.Content sideOffset={6} {...rest} style={{ background: "var(--surface-inverse)", color: "var(--ink-inverse-primary)", fontSize: "var(--text-caption)", padding: "5px 8px", borderRadius: 10, maxWidth: 260, zIndex: 60 }}>
                     {content}
                 </RPopover.Content>
             </RPopover.Portal>
@@ -900,7 +909,7 @@ export const Code = function Code(props: AnyProps) {
 };
 
 export const Kbd = function Kbd(props: AnyProps) {
-    return <kbd {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "11px", background: "var(--surface-recessed)", border: "var(--hairline-w) solid var(--hairline)", borderRadius: 3, padding: "1px 5px", ...(props.style || {}) }} />;
+    return <kbd {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-caption)", background: "var(--surface-recessed)", border: "var(--hairline-w) solid var(--hairline)", borderRadius: 3, padding: "1px 5px", ...(props.style || {}) }} />;
 };
 
 export const List = function List(props: AnyProps) { return <ul {...props} style={{ margin: 0, padding: 0, listStyle: "none", ...(props.style || {}) }} />; };
@@ -924,7 +933,7 @@ const CardRoot = function CardRoot(props: AnyProps) {
 };
 CardRoot.Root = CardRoot;
 CardRoot.Header = function CardHeader(props: AnyProps) { return <div {...props} style={{ padding: "14px 16px 0" }} />; };
-CardRoot.Title = function CardTitle(props: AnyProps) { return <div {...props} style={{ fontSize: "14px", fontWeight: 600, ...(props.style || {}) }} />; };
+CardRoot.Title = function CardTitle(props: AnyProps) { return <div {...props} style={{ fontSize: "var(--text-body)", fontWeight: 600, ...(props.style || {}) }} />; };
 CardRoot.Body = function CardBody(props: AnyProps) { return <div {...props} style={{ padding: 16 }} />; };
 CardRoot.Footer = function CardFooter(props: AnyProps) { return <div {...props} style={{ padding: "0 16px 14px" }} />; };
 export const Card = CardRoot;

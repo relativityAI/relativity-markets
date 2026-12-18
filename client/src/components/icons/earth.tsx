@@ -1,7 +1,7 @@
 "use client";
 
 import type { Transition, Variants } from "motion/react";
-import { motion, useAnimation } from "motion/react";
+import { motion, useAnimation, useReducedMotion } from "motion/react";
 import type { HTMLAttributes } from "react";
 import { forwardRef, useCallback, useImperativeHandle, useRef } from "react";
 
@@ -36,14 +36,17 @@ const CIRCLE_VARIANTS: Variants = {
 const EarthIcon = forwardRef<EarthIconHandle, EarthIconProps>(
   ({ onMouseEnter, onMouseLeave, className, size = 28, ...props }, ref) => {
     const controls = useAnimation();
+    // pathLength/d draw-ins are positional values MotionConfig's
+    // reducedMotion="user" never gates — branch here instead.
+    const reduce = useReducedMotion();
     const isControlledRef = useRef(false);
 
     useImperativeHandle(ref, () => {
       isControlledRef.current = true;
 
       return {
-        startAnimation: () => controls.start("animate"),
-        stopAnimation: () => controls.start("normal"),
+        startAnimation: () => { if (!reduce) controls.start("animate"); },
+        stopAnimation: () => { if (!reduce) controls.start("normal"); },
       };
     });
 
@@ -52,10 +55,10 @@ const EarthIcon = forwardRef<EarthIconHandle, EarthIconProps>(
         if (isControlledRef.current) {
           onMouseEnter?.(e);
         } else {
-          controls.start("animate");
+          if (!reduce) controls.start("animate");
         }
       },
-      [controls, onMouseEnter]
+      [controls, onMouseEnter, reduce]
     );
 
     const handleMouseLeave = useCallback(
@@ -63,10 +66,10 @@ const EarthIcon = forwardRef<EarthIconHandle, EarthIconProps>(
         if (isControlledRef.current) {
           onMouseLeave?.(e);
         } else {
-          controls.start("normal");
+          if (!reduce) controls.start("normal");
         }
       },
-      [controls, onMouseLeave]
+      [controls, onMouseLeave, reduce]
     );
 
     return (

@@ -40,7 +40,7 @@ export default function Login() {
         // Both failures used to vanish: no credential = a click that did
         // nothing, a rejected sign-in = an unhandled rejection.
         if (!res.credential) {
-          setAuthError("Google didn't return a sign-in credential. Try again.");
+          setAuthError("Google didn’t return a sign-in credential. Try again.");
           return;
         }
         try {
@@ -65,7 +65,7 @@ export default function Login() {
       </Helmet>
 
       <header className="px-4 md:px-8 py-4">
-        <div className="max-w-[1500px] mx-auto flex items-center justify-between">
+        <div className="max-w-[var(--page-w)] mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
               to="/"
@@ -78,7 +78,7 @@ export default function Login() {
         </div>
       </header>
 
-      <section className="max-w-[1500px] mx-auto px-4 md:px-8 pt-12 md:pt-20 pb-12 flex flex-col items-center text-center gap-6">
+      <section className="max-w-[var(--page-w)] mx-auto px-4 md:px-8 pt-12 md:pt-20 pb-12 flex flex-col items-center text-center gap-6">
         <h1 className="text-[clamp(1.8rem,3.4vw,3rem)] leading-[1.1] font-light tracking-[-0.02em] max-w-[22ch] text-[var(--ink-primary)]">
           Agents watch the market, you watch the agents.
         </h1>
@@ -87,12 +87,12 @@ export default function Login() {
           {clientId ? (
             <Box ref={gsiRef} />
           ) : (
-            <Text fontSize="sm" color="var(--signal-negative)" role="alert">
+            <Text fontSize="sm" color="var(--signal-negative-text)" role="alert">
               Google sign-in isn&apos;t configured on this deployment.
             </Text>
           )}
           {authError && (
-            <Text fontSize="sm" color="var(--signal-negative)" role="alert">
+            <Text fontSize="sm" color="var(--signal-negative-text)" role="alert">
               {authError}
             </Text>
           )}

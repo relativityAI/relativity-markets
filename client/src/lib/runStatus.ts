@@ -19,7 +19,7 @@ export function isOngoingStatus(status: unknown): boolean {
     return key !== "" && !TERMINAL.has(key);
 }
 
-/** "1 analysis ongoing" / "3 analyses ongoing" — the badge's label. */
+/** "1 run ongoing" / "3 runs ongoing" — the badge's label. */
 export function ongoingLabel(count: number): string {
-    return `${count} ${count === 1 ? "analysis" : "analyses"} ongoing`;
+    return `${count} ${count === 1 ? "run" : "runs"} ongoing`;
 }

@@ -50,7 +50,7 @@ function IconTip({ label, trigger }: { label: string; trigger: ReactNode }) {
                     style={{
                         background: "var(--surface-inverse)",
                         color: "var(--ink-inverse-primary)",
-                        fontSize: "11.5px",
+                        fontSize: "var(--text-caption)",
                         padding: "5px 8px",
                         borderRadius: 4,
                         zIndex: 60,
@@ -164,7 +164,7 @@ export default function Stock() {
         } catch (e) {
             const err = e as { message?: string; response?: { data?: { error?: string } } };
             toaster.create({
-                title: "Couldn't start the run",
+                title: "Couldn’t start the run",
                 description: err?.response?.data?.error || err?.message,
                 type: "error",
             });
@@ -177,7 +177,7 @@ export default function Stock() {
     // NSE/BSE get their exchange prefix.
     const src = source.toUpperCase();
     const detailSym = src === "NSE" || src === "BSE" ? `${src}:${symbol}` : symbol;
-    // ponytail: TradingView doesn't license NSE chart data to widgets (the
+    // ponytail: TradingView doesn’t license NSE chart data to widgets (the
     // "only available on TradingView" ghost) — BSE mirrors the same companies.
     // Ceiling: NSE-only listings get no chart; flip to NSE if TV opens rights.
     const chartSym = src === "NSE" ? `BSE:${symbol}` : detailSym;
@@ -240,7 +240,7 @@ export default function Stock() {
                     {/* Left: only real runs from the analysis DB, stacked. */}
                     <aside className="min-w-0 lg:col-start-1 lg:row-start-1">
                         {/* One provider for every icon popup on this rail
-                            (header actions + each card's "Run again"). */}
+                            (header actions + each card's "Start a new run"). */}
                         <Tooltip.Provider delayDuration={0}>
                         {/* One panel for the whole rail, as tall as its
                             column: the header (count chip + the three
@@ -248,11 +248,11 @@ export default function Stock() {
                             not filled yet — no void beside the widgets. */}
                         <div className="card-shadow flex h-full flex-col rounded-[8px] bg-[var(--surface-floating)] p-3">
                         <div className="flex items-center justify-between gap-3 px-1">
-                            <h2 className="flex min-w-0 items-center gap-2 font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                            <h2 className="flex min-w-0 items-center gap-2 font-app-body text-body font-normal text-[var(--ink-primary)]">
                                 Agent runs
                                 <span
                                     aria-hidden="true"
-                                    className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-[10px] font-light tabular-nums text-[var(--accent-primary)]"
+                                    className="inline-flex size-[18px] shrink-0 items-center justify-center rounded-full bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] font-app-body text-micro font-normal tabular-nums text-[var(--accent-primary)]"
                                 >
                                     {visibleRuns.length}
                                 </span>
@@ -296,7 +296,7 @@ export default function Stock() {
 
                         <div className="mt-2 flex flex-col gap-1">
                             {visibleRuns.length === 0 ? (
-                                <p className="px-1 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                                <p className="px-1 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                                     {runs == null ? "" : `No runs for ${symbol} yet.`}
                                 </p>
                             ) : view === "radar" ? (
@@ -315,9 +315,9 @@ export default function Stock() {
                                 </colgroup>
                                 <thead>
                                     <tr>
-                                        <th scope="col" className="py-1.5 pl-2 pr-1 text-left font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Agent</th>
-                                        <th scope="col" className="py-1.5 px-1 text-left font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Verdict</th>
-                                        <th scope="col" className="py-1.5 px-1 text-right font-app-body text-[11.5px] font-normal text-[var(--ink-tertiary)]">Last run</th>
+                                        <th scope="col" className="py-1.5 pl-2 pr-1 text-left font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Agent</th>
+                                        <th scope="col" className="py-1.5 px-1 text-left font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Verdict</th>
+                                        <th scope="col" className="py-1.5 px-1 text-right font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Last run</th>
                                         <th scope="col" className="py-1.5 pr-1"><span className="sr-only">Actions</span></th>
                                     </tr>
                                 </thead>
@@ -356,7 +356,7 @@ export default function Stock() {
                                                         ) : (
                                                             <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={26} />
                                                         )}
-                                                        <span className="min-w-0 truncate font-[family-name:var(--font-body)] text-[13.5px] font-normal text-[var(--ink-primary)]">
+                                                        <span className="min-w-0 truncate font-[family-name:var(--font-body)] text-body-sm font-normal text-[var(--ink-primary)]">
                                                             {agent}
                                                         </span>
                                                     </Link>
@@ -367,14 +367,14 @@ export default function Stock() {
                                                     <span
                                                         role="img"
                                                         aria-label={`Verdict: ${verdict}`}
-                                                        className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-[14px] font-medium"
+                                                        className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium"
                                                         style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
                                                     >
                                                         <span className="min-w-0 truncate">{verdict}</span>
                                                         <VerdictStars label={verdict} size={14} />
                                                     </span>
                                                 </td>
-                                                <td className="py-2 px-1 text-right align-middle font-[family-name:var(--font-body)] text-[12px] font-normal whitespace-nowrap tabular-nums text-[var(--ink-tertiary)]">
+                                                <td className="py-2 px-1 text-right align-middle font-[family-name:var(--font-body)] text-label font-normal whitespace-nowrap tabular-nums text-[var(--ink-tertiary)]">
                                                     {timeAgo(r.created_at)}
                                                 </td>
                                                 {/* Re-fire this run's config —
@@ -383,7 +383,7 @@ export default function Stock() {
                                                 <td className="py-2 pr-1 text-right align-middle">
                                                     {pluginIds.length > 0 && (
                                                         <IconTip
-                                                            label="Run again"
+                                                            label="Start a new run"
                                                             trigger={
                                                                 <button
                                                                     type="button"
@@ -401,7 +401,7 @@ export default function Stock() {
                                                                         <RotateCw
                                                                             size={14}
                                                                             aria-hidden
-                                                                            className="transition-transform duration-500 ease-out group-hover:rotate-180"
+                                                                            className="transition-transform duration-150 ease-out group-hover:rotate-180"
                                                                         />
                                                                     )}
                                                                 </button>

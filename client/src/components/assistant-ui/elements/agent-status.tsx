@@ -80,7 +80,7 @@ export function AgentStatus({
             onClick={onRetry}
             title="Retry run"
             aria-label="Retry run"
-            className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-[var(--signal-negative)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+            className="flex size-6 cursor-pointer items-center justify-center rounded-full text-muted-foreground transition-colors hover:text-[var(--signal-negative-text)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
           >
             <RotateCcwIcon className="size-3" />
           </button>

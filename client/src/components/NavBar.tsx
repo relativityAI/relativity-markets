@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Menu, Search } from "lucide-react";
 import { MoonIcon } from "@/components/icons/moon";
@@ -10,6 +10,7 @@ import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
+import ScrollEdge from "@/components/ScrollEdge";
 import { FlagLogo } from "@/lib/sourceLogos";
 import { useMarketRegion, type MarketRegion } from "@/lib/marketRegion";
 import { AnalysisService, API_BASE, SettingsService } from "@/db";
@@ -135,10 +136,42 @@ export default function NavBar() {
   // over the page (opened from an icon) below lg.
   const [searchOpen, setSearchOpen] = useState(false);
   const [mobileSearch, setMobileSearch] = useState(false);
+  const searchTriggerRef = useRef<HTMLButtonElement>(null);
   const onSearchOpenChange = (open: boolean) => {
     setSearchOpen(open);
-    if (!open) setMobileSearch(false);
+    if (!open) {
+      setMobileSearch(false);
+      // Focus went into the overlay; give it back to the trigger.
+      searchTriggerRef.current?.focus();
+    }
   };
+  // While the search overlay owns the screen, everything behind it is inert:
+  // the scrim blocks the pointer, inert blocks the keyboard.
+  useEffect(() => {
+    if (!mobileSearch) return;
+    const restore: Array<[Element, string | null]> = [];
+    const inert = (el: Element | null) => {
+      if (!el) return;
+      restore.push([el, el.getAttribute("inert")]);
+      el.setAttribute("inert", "");
+    };
+    inert(document.getElementById("main-content"));
+    document.querySelectorAll("footer").forEach(inert);
+    const root = document.querySelector("[data-navbar-root]");
+    const host = root?.querySelector("[data-search-host]");
+    if (root && host) {
+      root.querySelectorAll("*").forEach((el) => {
+        if (el === host || host.contains(el) || el.contains(host)) return;
+        inert(el);
+      });
+    }
+    return () => {
+      for (const [el, prev] of restore) {
+        if (prev === null) el.removeAttribute("inert");
+        else el.setAttribute("inert", prev);
+      }
+    };
+  }, [mobileSearch]);
   // Widening past lg puts the field back in the bar — drop the overlay so
   // the two never both claim the screen.
   useEffect(() => {
@@ -222,16 +255,16 @@ export default function NavBar() {
           ) : (
             <span
               aria-hidden="true"
-              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-[10px] font-medium text-[var(--ink-secondary)]"
+              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-micro font-medium text-[var(--ink-secondary)]"
             >
               {s.name.slice(0, 1).toUpperCase()}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate font-app-body text-[13px] font-normal text-[var(--ink-primary)]">
+          <span className="min-w-0 flex-1 truncate font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
             {s.name}
           </span>
           <span
-            className="flex shrink-0 items-center gap-1.5 font-app-body text-[11.5px] font-normal"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 font-app-body text-caption font-normal"
             style={{ color: status.color }}
           >
             <span aria-hidden="true" className="size-[6px] rounded-full" style={{ background: status.color }} />
@@ -244,7 +277,7 @@ export default function NavBar() {
   };
 
   return (
-    <nav className="p-3">
+    <nav className="p-3" data-navbar-root>
       {/* The bar itself — full width, floating on the canvas like the
           reference: its own raised surface, rounded, no divider line under
           it. A 1fr/auto/1fr grid keeps the search centred on the whole bar.
@@ -256,14 +289,14 @@ export default function NavBar() {
           absorbs whatever remains (centred in it) — labels never clip. */}
       <div className="rounded-[10px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]">
         {/* One line at every width, never two. Below lg the five links
-            don't fit beside the brand and the controls (~800px), and below
+            don’t fit beside the brand and the controls (~800px), and below
             sm the global touch rule (index.css) gives every button 44px, so
             the controls alone are ~330px — the links move into the menu,
             and below sm Settings, the theme switch and the data-source
             panel move in too. The brand is the only thing allowed to give
             ground: it truncates instead of overlapping the controls.
             lg is the grid: brand+links | search | controls. */}
-        <div className="flex min-h-14 min-w-0 flex-nowrap items-center gap-x-2 px-2.5 sm:gap-x-4 sm:px-4 lg:h-14 lg:grid lg:grid-cols-[auto_1fr_auto] lg:gap-x-0">
+        <div className="flex min-h-14 min-w-0 flex-nowrap items-center gap-x-2 px-2.5 sm:gap-x-4 sm:px-4 lg:h-14 lg:grid lg:grid-cols-[auto_minmax(240px,1fr)_auto] lg:gap-x-0">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <Link
               to="/"
@@ -274,7 +307,7 @@ export default function NavBar() {
             </Link>
 
             {/* Below lg: the burger, right beside the title — the nav lives
-                here rather than in a row it can't fit on, and below sm the
+                here rather than in a row it can’t fit on, and below sm the
                 market switch and the data-source panel live here too. */}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -282,13 +315,13 @@ export default function NavBar() {
                   type="button"
                   aria-label={ongoingCount ? `Menu — ${ongoingLabel(ongoingCount)}` : "Menu"}
                   title="Menu"
-                  className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] lg:hidden"
+                  className="relative flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] xl:hidden"
                 >
                   <Menu size={18} strokeWidth={2} aria-hidden="true" />
                   {ongoingCount > 0 && (
                     <span
                       aria-hidden="true"
-                      className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-[var(--signal-live)] px-1 text-[10px] leading-4 font-medium text-white tabular-nums sm:hidden"
+                      className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-[var(--signal-live-text)] px-1 text-micro leading-4 font-medium text-white tabular-nums sm:hidden"
                     >
                       {ongoingCount}
                     </span>
@@ -298,7 +331,7 @@ export default function NavBar() {
               <DropdownMenuContent
                 align="start"
                 sideOffset={8}
-                className="min-w-[216px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-[14px] [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
+                className="min-w-[216px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-body [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
               >
                 {NAV_LINKS.map((item) => (
                   <DropdownMenuItem key={item.to} asChild>
@@ -322,7 +355,7 @@ export default function NavBar() {
                 {/* The market switch — out of the bar below lg (the burger
                     owns that row), so it reads as a labelled choice here. */}
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-[11.5px] font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
+                <DropdownMenuLabel className="text-caption font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
                   Market
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
@@ -337,10 +370,10 @@ export default function NavBar() {
                   ))}
                 </DropdownMenuRadioGroup>
 
-                {/* Below sm only: the controls the bar can't hold once every
+                {/* Below sm only: the controls the bar can’t hold once every
                     button is a 44px touch target. */}
                 <DropdownMenuSeparator className="sm:hidden" />
-                <DropdownMenuLabel className="sm:hidden text-[11.5px] font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
+                <DropdownMenuLabel className="sm:hidden text-caption font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
                   Data sources
                 </DropdownMenuLabel>
                 {dataSources.map((s) => {
@@ -371,7 +404,7 @@ export default function NavBar() {
             {/* Nav links — text only; the active page carries the accent tab
                 under the row. From lg, where the grid gives them a column.
                 Scrollable, scrollbar hidden, if the labels ever outgrow it. */}
-            <div className="hidden min-w-0 items-center self-stretch overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden lg:flex">
+            <ScrollEdge rootClassName="hidden min-w-0 self-stretch xl:block" className="flex min-w-0 items-center overflow-x-auto [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden" label="navigation">
               {NAV_LINKS.map((item) => (
                 <NavLink
                   key={item.to}
@@ -379,7 +412,7 @@ export default function NavBar() {
                   end={item.to === "/"}
                   className={({ isActive }) =>
                     cn(
-                      "relative flex h-10 shrink-0 cursor-pointer items-center px-2.5 font-app-body text-[13.5px] transition-colors sm:h-14",
+                      "relative flex h-10 shrink-0 cursor-pointer items-center px-2.5 font-app-body text-body-sm transition-colors sm:h-14",
                       isActive ? "font-medium text-[var(--ink-primary)]" : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
                     )
                   }
@@ -404,14 +437,14 @@ export default function NavBar() {
                   )}
                 </NavLink>
               ))}
-            </div>
+            </ScrollEdge>
           </div>
 
           {/* The centre: the global search. Below lg the field is out of
               the row too (the column collapses to nothing) — it then floats
               over the page from its icon; between lg and xl the field keeps
               the column to itself so it never shrinks past being usable. */}
-          <div className="flex min-w-0 items-center justify-center gap-2.5 lg:px-4">
+          <div className="flex min-w-0 items-center justify-center gap-2.5 lg:px-4" data-search-host>
             {mobileSearch && (
               <div
                 aria-hidden="true"
@@ -452,6 +485,7 @@ export default function NavBar() {
                 no room for it in the bar. */}
             <button
               type="button"
+              ref={searchTriggerRef}
               aria-label="Search"
               title="Search"
               onClick={() => {
@@ -475,7 +509,7 @@ export default function NavBar() {
                   title="About data"
                   onMouseEnter={aboutHover.onMouseEnter}
                   onMouseLeave={aboutHover.onMouseLeave}
-                  className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-[12.5px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] sm:flex"
+                  className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-label text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] sm:flex"
                 >
                   <EarthIcon ref={aboutHover.ref} size={14} className="shrink-0" aria-hidden="true" />
                   <span className="hidden md:inline">About data</span>
@@ -486,8 +520,8 @@ export default function NavBar() {
                 sideOffset={8}
                 className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4"
               >
-                <p className="font-app-body text-[14px] font-normal text-[var(--ink-primary)]">Data sources</p>
-                <p className="mt-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)]">
+                <p className="font-app-body text-body font-normal text-[var(--ink-primary)]">Data sources</p>
+                <p className="mt-1 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                   Where Relativity's agents get their data.
                 </p>
                 <ul className="mt-3 flex flex-col gap-0.5" role="group" aria-label="Data sources">
@@ -513,7 +547,7 @@ export default function NavBar() {
               </PopoverContent>
             </Popover>
 
-            {/* Ongoing analyses — only while something is in flight. Click
+            {/* Ongoing runs — only while something is in flight. Click
                 jumps to the runs list pre-filtered to just those runs. */}
             {ongoingCount > 0 && (
               <button
@@ -521,11 +555,11 @@ export default function NavBar() {
                 onClick={() => navigate("/runs?ongoing=1")}
                 title={ongoingLabel(ongoingCount)}
                 aria-label={`${ongoingLabel(ongoingCount)} — open runs`}
-                className="hidden h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-[12px] font-medium text-[var(--ink-primary)] transition-opacity hover:opacity-70 sm:inline-flex"
+                className="hidden h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-label font-medium text-[var(--ink-primary)] transition-opacity hover:opacity-70 sm:inline-flex"
               >
                 <span
                   aria-hidden="true"
-                  className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--signal-live)]"
+                  className="inline-block size-3.5 animate-spin rounded-full border-2 border-current border-t-transparent text-[var(--signal-live-text)]"
                 />
                 <span className="hidden whitespace-nowrap lg:inline">{ongoingLabel(ongoingCount)}</span>
                 <span aria-hidden="true" className="whitespace-nowrap tabular-nums lg:hidden">

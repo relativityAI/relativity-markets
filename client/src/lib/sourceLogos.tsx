@@ -10,6 +10,8 @@ import youtubeLogo from "@/assets/youtube_logo.png";
 import redditLogo from "@/assets/reddit_logo.png";
 
 export type SourceKey = "sec" | "nse" | "voyager" | "yahoo" | "youtube" | "reddit" | "news" | "web" | "tradingview";
+/** Tool-level placeholder: resolved to the run's exchange (SEC or NSE) at render time. */
+export type ToolSourceKey = SourceKey | "exchange";
 
 type SourceDef = { image?: string; icon?: IconType; label: string; full: string };
 
@@ -190,7 +192,7 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
     }
     return (
         // Plate lives on the WRAPPER: `filter: invert(1)` (dark mode, black
-        // glyphs) inverts everything on the element it's set on — background
+        // glyphs) inverts everything on the element it’s set on — background
         // included — so the plate must never sit on the filtered <img>.
         <span
             style={{
@@ -243,7 +245,7 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
 
 // Maps an agent tool name to the real data sources it pulls from. "exchange"
 // is a placeholder resolved to the run's exchange (SEC or NSE) at render time.
-const TOOL_SOURCES: Record<string, SourceKey[]> = {
+const TOOL_SOURCES: Record<string, ToolSourceKey[]> = {
     get_financial_metrics: ["exchange", "voyager"],
     get_financials: ["exchange", "voyager"],
     get_income_statements: ["exchange", "voyager"],
@@ -316,8 +318,8 @@ export function sourceForTool(tool: string | undefined): SourceKey {
 }
 
 // Unique, ordered list of sources really used by a parameter's tool calls.
-export function sourcesUsedForParam(calls: { tool_name?: string }[] | undefined): SourceKey[] {
-    const out: SourceKey[] = [];
+export function sourcesUsedForParam(calls: { tool_name?: string }[] | undefined): ToolSourceKey[] {
+    const out: ToolSourceKey[] = [];
     for (const c of calls || []) {
         const name = String(c?.tool_name || "");
         const keys = TOOL_SOURCES[name] || [];

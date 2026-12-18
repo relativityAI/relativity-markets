@@ -22,7 +22,7 @@ const TONES: Record<StatusBadgeTone, { background: string; color: string }> = {
 export function StatusBadge({ tone = "quiet", children }: { tone?: StatusBadgeTone; children: ReactNode }) {
     return (
         <span
-            className="card-shadow inline-flex shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal whitespace-nowrap"
+            className="card-shadow inline-flex shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal whitespace-nowrap"
             style={TONES[tone]}
         >
             {children}

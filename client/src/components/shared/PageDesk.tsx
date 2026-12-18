@@ -53,7 +53,7 @@ export function RailTab({
             onMouseEnter={glyph.onMouseEnter}
             onMouseLeave={glyph.onMouseLeave}
             className={cn(
-                "flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2 text-left font-app-body text-[13.5px] font-normal transition-colors",
+                "flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2 text-left font-app-body text-body-sm font-normal transition-colors",
                 active
                     ? "cursor-pointer bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)] text-[var(--accent-primary)]"
                     : disabled
@@ -64,12 +64,12 @@ export function RailTab({
             <Icon ref={glyph.ref} size={15} aria-hidden className="shrink-0" />
             <span className="min-w-0 flex-1 truncate">{label}</span>
             {note && (
-                <span className="shrink-0 rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-[10px] leading-none text-[var(--ink-tertiary)]">
+                <span className="shrink-0 rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-micro leading-none text-[var(--ink-tertiary)]">
                     {note}
                 </span>
             )}
             {count != null && count > 0 && (
-                <span className="shrink-0 font-app-body text-[11px] tabular-nums text-[var(--ink-tertiary)]">{count}</span>
+                <span className="shrink-0 font-app-body text-caption tabular-nums text-[var(--ink-tertiary)]">{count}</span>
             )}
         </button>
     );
@@ -103,7 +103,7 @@ export function PageDesk({
                     it (its top offset is the bar's own height plus the gap),
                     so the two never trade places. */}
                 <div className="card-shadow sticky top-6 z-20 flex items-center justify-between gap-3 rounded-[10px] bg-[var(--surface-floating)] px-4 py-3">
-                    <h1 className="min-w-0 truncate font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                    <h1 title={title} className="min-w-0 truncate font-app-body text-[28px] leading-tight font-normal text-[var(--ink-primary)]">
                         {title}
                     </h1>
                     {actions}
@@ -171,12 +171,12 @@ export function DeskPanel({
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
                     <div className="flex min-w-0 items-baseline gap-2">
                         {heading && (
-                            <h2 className="min-w-0 truncate font-app-body text-[14px] font-normal text-[var(--ink-primary)]">
+                            <h2 title={typeof heading === "string" ? heading : undefined} className="min-w-0 truncate font-app-body text-title leading-snug font-normal text-[var(--ink-primary)]">
                                 {heading}
                             </h2>
                         )}
                         {count != null && (
-                            <span className="shrink-0 font-app-body text-[12px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                            <span className="shrink-0 font-app-body text-label font-normal tabular-nums text-[var(--ink-tertiary)]">
                                 {count}
                             </span>
                         )}

@@ -24,7 +24,7 @@ import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import ScheduleDialog from "./ScheduleDialog";
 import { toaster } from "@/compat/ui";
-import { cn } from "@/lib/utils";
+import { cn, errorCopy } from "@/lib/utils";
 
 /**
  * Schedule — every scheduled agent at full width: the homepage inbox's row
@@ -52,8 +52,8 @@ const SEARCH_CLS =
 function whenTone(job: CronJobRow) {
     const running = job.state?.runningAtMs != null;
     if (!job.enabled) return { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" };
-    if (running) return { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live)" };
-    return { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+    if (running) return { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live-text)" };
+    return { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-ink-strong)" };
 }
 
 export default function ScheduledAgents() {
@@ -145,8 +145,8 @@ export default function ScheduledAgents() {
         setBusyId(job.id);
         try {
             await AnalysisService.setCronJobEnabled(job.id, !job.enabled);
-        } catch {
-            toaster.create({ title: "Couldn't update the schedule", type: "error" });
+        } catch (e) {
+            toaster.create({ title: "Couldn’t update the schedule", description: errorCopy(e, "The schedule change didn’t save — try again."), type: "error" });
         } finally {
             setBusyId(null);
         }
@@ -162,7 +162,7 @@ export default function ScheduledAgents() {
             toaster.create({ title: "Run started", description: name, type: "success" });
         } catch (error) {
             toaster.create({
-                title: "Couldn't run it now",
+                title: "Couldn’t run it now",
                 description:
                     (error as { response?: { data?: { error?: string } } })?.response?.data?.error ||
                     (error as Error)?.message,
@@ -200,7 +200,7 @@ export default function ScheduledAgents() {
                 }
                 strip={
                     <>
-                        <div className="flex min-w-0 shrink-0 items-center gap-x-4">
+                        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
                             <div className="relative w-52 sm:w-60">
                                 <Search
                                     aria-hidden
@@ -217,7 +217,7 @@ export default function ScheduledAgents() {
                                 />
                             </div>
                             {jobsLoaded && (
-                                <span className="shrink-0 font-app-body text-[14px] tabular-nums text-[var(--ink-tertiary)]">
+                                <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
                                     {rows.length} schedule{rows.length === 1 ? "" : "s"}
                                 </span>
                             )}
@@ -239,7 +239,7 @@ export default function ScheduledAgents() {
                                         onClick={() => setFilter(value)}
                                         data-testid={`schedule-filter-${value}`}
                                         className={cn(
-                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                                            "flex size-7 cursor-pointer items-center justify-center rounded-[8px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                                             on
                                                 ? "bg-[var(--surface-floating)] text-[var(--ink-primary)] ring-1 ring-black/[0.06] dark:bg-[var(--surface-raised-hover)] dark:shadow-none dark:ring-white/[0.07]"
                                                 : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
@@ -256,12 +256,12 @@ export default function ScheduledAgents() {
             >
                 {rows.length === 0 ? (
                     <div className="m-4 flex flex-col items-center justify-center rounded-[10px] border border-dashed border-[color:var(--hairline)] px-5 py-12 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                             {lower || filter !== "all" ? "No schedules match that search." : "Nothing scheduled yet."}
                         </p>
                         {!lower && filter === "all" && (
                             <>
-                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                     Point an agent at a company and a cadence — it runs on its own and lands in Past runs.
                                 </p>
                                 <Button className="mt-4" size="sm" onClick={() => setDialogOpen(true)}>
@@ -316,17 +316,17 @@ export default function ScheduledAgents() {
                                         to={href}
                                         aria-label={`${label} — ${outcome}`}
                                         title={job.state?.lastError || `${outcome} · ${scheduleLabel(job.schedule)}`}
-                                        className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40"
+                                        className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                     />
                                     <AgentIcon name={label || "Agent"} icon={agent?.icon} size={40} />
 
                                     <span className="flex min-w-0 flex-1 flex-col gap-1">
                                         <span className="flex min-w-0 items-baseline gap-2">
-                                            <span className="truncate font-app-body text-[14.5px] text-[var(--ink-primary)]">
+                                            <span className="truncate font-app-body text-body text-[var(--ink-primary)]">
                                                 {label || "Agent"}
                                             </span>
                                             {symbol && (
-                                                <span className="shrink-0 font-app-body text-[12px] text-[var(--ink-tertiary)]">
+                                                <span className="shrink-0 font-app-body text-label text-[var(--ink-tertiary)]">
                                                     {symbol}
                                                 </span>
                                             )}
@@ -334,11 +334,11 @@ export default function ScheduledAgents() {
                                                 <span
                                                     aria-hidden
                                                     className="size-[6px] shrink-0 animate-pulse rounded-full"
-                                                    style={{ background: "var(--signal-live)" }}
+                                                    style={{ background: "var(--signal-live-text)" }}
                                                 />
                                             )}
                                         </span>
-                                        <span className="truncate font-app-body text-[12.5px] text-[var(--ink-tertiary)]">
+                                        <span className="truncate font-app-body text-label text-[var(--ink-tertiary)]">
                                             {outcome}
                                             {/* The cadence is the line's live part — it wears the accent. */}
                                             <span className="text-[var(--accent-primary)]">
@@ -347,7 +347,7 @@ export default function ScheduledAgents() {
                                         </span>
                                         {job.state.consecutiveErrors >= 2 && (
                                             <span
-                                                className="truncate font-app-body text-[12px] text-[var(--signal-negative-text)]"
+                                                className="truncate font-app-body text-label text-[var(--signal-negative-text)]"
                                                 title={job.state.lastError ?? undefined}
                                             >
                                                 {job.state.consecutiveErrors} consecutive failures —{" "}
@@ -357,7 +357,7 @@ export default function ScheduledAgents() {
                                     </span>
 
                                     <span
-                                        className="card-shadow shrink-0 rounded-[6px] px-1.5 py-0.5 font-app-body text-[11.5px] tabular-nums"
+                                        className="card-shadow shrink-0 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption tabular-nums"
                                         style={{ background: tone.bg, color: tone.color }}
                                     >
                                         {when}
@@ -371,7 +371,7 @@ export default function ScheduledAgents() {
                                         disabled={busyId === job.id}
                                         aria-busy={busyId === job.id || undefined}
                                         onClick={() => void toggleJob(job)}
-                                        className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:pointer-events-none disabled:opacity-50"
+                                        className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:pointer-events-none disabled:opacity-50"
                                     >
                                         {paused ? <Play size={15} aria-hidden /> : <Pause size={15} aria-hidden />}
                                     </button>
@@ -382,7 +382,7 @@ export default function ScheduledAgents() {
                                                 type="button"
                                                 aria-label={`Schedule actions for ${label}`}
                                                 disabled={busyId === job.id}
-                                                className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50 disabled:pointer-events-none disabled:opacity-50"
+                                                className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:pointer-events-none disabled:opacity-50"
                                             >
                                                 <MoreHorizontal size={16} aria-hidden />
                                             </button>
@@ -392,7 +392,7 @@ export default function ScheduledAgents() {
                                             className="min-w-[190px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
                                         >
                                             <DropdownMenuItem
-                                                className="gap-2.5 text-[14px]"
+                                                className="gap-2.5 text-body"
                                                 disabled={running}
                                                 onSelect={(e) => {
                                                     e.preventDefault();
@@ -403,7 +403,7 @@ export default function ScheduledAgents() {
                                             </DropdownMenuItem>
                                             <DropdownMenuItem
                                                 variant="destructive"
-                                                className="gap-2.5 text-[14px]"
+                                                className="gap-2.5 text-body"
                                                 onSelect={(e) => {
                                                     e.preventDefault();
                                                     setDeleting(job);
@@ -435,15 +435,15 @@ export default function ScheduledAgents() {
                 title="Delete schedule?"
                 message={`The ${scheduleLabel(deleting?.schedule ?? { kind: "every", intervalMs: 86_400_000 }).toLowerCase()} check for ${
                     deleting ? payloadName(deleting.payload) : ""
-                } will stop. This can't be undone.`}
-                confirmLabel="Delete"
+                } will stop. This can’t be undone.`}
+                confirmLabel="Delete schedule"
                 onCancel={() => setDeleting(null)}
                 onConfirm={() => {
                     const target = deleting;
                     setDeleting(null);
                     if (!target) return;
-                    AnalysisService.deleteCronJob(target.id).catch(() =>
-                        toaster.create({ title: "Couldn't delete the schedule", type: "error" }),
+                    AnalysisService.deleteCronJob(target.id).catch((e) =>
+                        toaster.create({ title: "Couldn’t delete the schedule", description: errorCopy(e, "The schedule didn’t delete — try again."), type: "error" }),
                     );
                 }}
             />

@@ -130,7 +130,7 @@ const FIELD_BAR =
 const FIELD_INPUT = `${FIELD_BAR} w-full px-3.5`;
 const SELECT_CLS = `${FIELD_BAR} w-full cursor-pointer appearance-none pl-3.5 pr-8 [option]:bg-[var(--surface-raised)] [option]:text-[var(--ink-primary)]`;
 /** Field label sitting above its control. */
-const LEGEND = "font-app-body text-[11px] tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
+const LEGEND = "font-app-body text-caption tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
 
 /** One preset chip: a button bar of two states — the picked cadence wears
  *  the accent, the rest sit quiet on the raised shade. */
@@ -152,7 +152,7 @@ function CadenceChip({
             onClick={onClick}
             data-testid={testid}
             className={cn(
-                "cursor-pointer rounded-full px-2.5 py-1 font-app-body text-[12px] leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/50",
+                "cursor-pointer rounded-full px-2.5 py-1 font-app-body text-label leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                 selected
                     ? "bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] text-[var(--accent-primary)]"
                     : "bg-[var(--surface-raised)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
@@ -279,7 +279,7 @@ export function ScheduleFields({ s }: { s: ScheduleControls }) {
 
             {/* Plain-English preview — the cadence is the live part, so it
                 wears the accent, exactly like the homepage's rows. */}
-            <p className="flex items-center gap-1.5 font-app-body text-[12px] text-[var(--accent-primary)]">
+            <p className="flex items-center gap-1.5 font-app-body text-label text-[var(--accent-primary)]">
                 <Clock size={13} aria-hidden />
                 <span data-testid="schedule-preview">{s.label()}</span>
             </p>

@@ -44,7 +44,7 @@ export default function MarketRegionToggle({ className }: { className?: string }
                     aria-label={`${REGIONS[r].hint} market`}
                     onClick={() => setRegion(r)}
                     className={cn(
-                        "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity duration-200 ease-[cubic-bezier(0.32,0.72,0,1)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-primary)] motion-reduce:transition-none",
+                        "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full transition-opacity duration-200 ease-[var(--ease-out)] focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--accent-primary)] motion-reduce:transition-none",
                         region === r ? "opacity-100" : "opacity-40 hover:opacity-80",
                     )}
                 >

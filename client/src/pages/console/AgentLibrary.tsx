@@ -35,12 +35,12 @@ import { toaster } from "@/compat/ui";
  *  keeps the app's global ring; it used to be switched off, which left the
  *  field with no visible focus at all. */
 const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus:outline-2 focus:outline-[var(--accent-primary)] focus:outline-offset-2";
+    "h-8 w-full min-w-0 rounded-[6px] border-0 bg-[var(--surface-raised)] pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus:outline-2 focus:outline-[var(--accent-primary)] focus:outline-offset-2";
 
 /** The count that leads the search strip and sits by each lane title. The
  *  caution *text* twin rather than the raw signal yellow: the raw value is
  *  ~1.9:1 on the light panel, so it washed out in light mode. */
-const COUNT_CLS = "shrink-0 font-app-body text-[13px] font-semibold text-[var(--signal-caution-text)]";
+const COUNT_CLS = "shrink-0 font-app-body text-body-sm font-semibold text-[var(--signal-caution-text)]";
 
 /** Fixed card width keeps the icon large and the lane scannable. */
 const CARD_W = 176;
@@ -126,10 +126,10 @@ function AgentCard({
      *  number worth printing. */
     const row = (label: string, value: number | undefined) => (
         <div key={label} className="flex items-baseline justify-between gap-2">
-            <dt className="truncate font-app-body text-[10px] font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
+            <dt className="truncate font-app-body text-micro font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
                 {label}
             </dt>
-            <dd className="shrink-0 font-app-body text-[12px] font-semibold text-[var(--signal-caution-text)]">
+            <dd className="shrink-0 font-app-body text-label font-semibold text-[var(--signal-caution-text)]">
                 {value === undefined || value === 0 ? "—" : value}
             </dd>
         </div>
@@ -142,7 +142,7 @@ function AgentCard({
         >
             <Link
                 to={href}
-                className="flex min-w-0 flex-1 flex-col px-3.5 pt-3.5 pb-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-primary)]/50 focus-visible:outline-none"
+                className="flex min-w-0 flex-1 flex-col px-3.5 pt-3.5 pb-3 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
             >
                 {/* Identity — mark first, then the name it belongs to. The
                     raised plate behind it keeps a transparent logo from
@@ -155,13 +155,13 @@ function AgentCard({
                         className="!size-full !rounded-full object-cover"
                     />
                 </span>
-                <span className="mt-2.5 w-full text-center font-app-body text-[13.5px] leading-[1.3] font-medium tracking-[-0.005em] text-[var(--ink-primary)]">
+                <span className="mt-2.5 w-full text-center font-app-body text-body-sm leading-[1.3] font-medium tracking-[-0.005em] text-[var(--ink-primary)]">
                     {agent.name}
                 </span>
                 {agent.description && (
                     <span
                         title={agent.description}
-                        className="mt-1 line-clamp-2 w-full text-center font-app-body text-[11px] leading-[1.4] tracking-[0.01em] text-[var(--ink-tertiary)]"
+                        className="mt-1 line-clamp-2 w-full text-center font-app-body text-caption leading-[1.4] tracking-[0.01em] text-[var(--ink-tertiary)]"
                     >
                         {agent.description}
                     </span>
@@ -180,7 +180,7 @@ function AgentCard({
                         to={`${href}/edit`}
                         aria-label={`Edit ${agent.name}`}
                         title={`Edit ${agent.name}`}
-                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                     >
                         <Pencil className="size-3.5" />
                     </Link>
@@ -189,7 +189,7 @@ function AgentCard({
                         aria-label={`Delete ${agent.name}`}
                         title={`Delete ${agent.name}`}
                         onClick={() => onDelete(agent)}
-                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--signal-negative)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                        className="flex size-7 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-floating)] hover:text-[var(--signal-negative-text)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                     >
                         <Trash2 className="size-3.5" />
                     </button>
@@ -209,7 +209,7 @@ function LaneInfo({ title, description }: { title: string; description: string }
                 <button
                     type="button"
                     aria-label={`About ${title}`}
-                    className="flex shrink-0 cursor-pointer items-center justify-center rounded-full p-1 text-[var(--ink-tertiary)] transition-colors hover:text-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                    className="flex shrink-0 cursor-pointer items-center justify-center rounded-full p-1 text-[var(--ink-tertiary)] transition-colors hover:text-[var(--accent-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
                 >
                     <Info className="size-3.5" aria-hidden />
                 </button>
@@ -220,7 +220,7 @@ function LaneInfo({ title, description }: { title: string; description: string }
                     style={{
                         background: "var(--surface-inverse)",
                         color: "var(--ink-inverse-primary)",
-                        fontSize: "11.5px",
+                        fontSize: "var(--text-caption)",
                         lineHeight: 1.45,
                         padding: "6px 9px",
                         borderRadius: 6,
@@ -254,7 +254,7 @@ function AgentLane({
     statOf: (a: AgentCardSummary) => RunStat | null;
     onDelete: (a: AgentCardSummary) => void;
 }) {
-    const track = useRef<HTMLDivElement>(null);
+    const track = useRef<HTMLUListElement>(null);
     // Edges as measured, not assumed: start closed so no arrow promises a
     // scroll that is not there, then open the ones the track can reach.
     const [edges, setEdges] = useState({ left: false, right: false });
@@ -293,7 +293,7 @@ function AgentLane({
     };
 
     const edgeBtn =
-        "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--ink-primary)] shadow-none transition-[transform,opacity,color] duration-150 ease-out hover:text-[var(--accent-primary)] active:scale-90 focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none disabled:cursor-default disabled:opacity-25 disabled:hover:text-[var(--ink-primary)]";
+        "flex size-9 shrink-0 cursor-pointer items-center justify-center rounded-full border-0 bg-transparent p-0 text-[var(--ink-primary)] shadow-none transition-[transform,opacity,color] duration-150 ease-out hover:text-[var(--accent-primary)] active:scale-[0.96] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none disabled:cursor-default disabled:opacity-25 disabled:hover:text-[var(--ink-primary)]";
 
     return (
         <section
@@ -305,9 +305,9 @@ function AgentLane({
                     <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5">
                         {/* Display type gets negative tracking as it grows —
                             size-specific, not one value for every size. */}
-                        <h3 className="font-app-body text-[19px] leading-[1.15] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
+                        <h2 className="font-app-body text-[19px] leading-[1.15] font-semibold tracking-[-0.015em] text-[var(--ink-primary)]">
                             {title}
-                        </h3>
+                        </h2>
                         <span className={COUNT_CLS}>
                             {agents.length} agent{agents.length === 1 ? "" : "s"}
                         </span>
@@ -358,7 +358,7 @@ function AgentLane({
                         }}
                     />
                 )}
-                <div
+                <ul
                     ref={track}
                     onScroll={measure}
                     className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pt-1 pb-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
@@ -366,7 +366,7 @@ function AgentLane({
                     {agents.map((a) => (
                         <AgentCard key={a.id} agent={a} stat={statOf(a)} onDelete={onDelete} />
                     ))}
-                </div>
+                </ul>
             </div>
         </section>
     );
@@ -500,8 +500,8 @@ export default function AgentLibrary() {
             onClick={() => setScope(key)}
             className={
                 scope === key
-                    ? "cursor-pointer rounded-full bg-[var(--surface-floating)] px-2.5 py-1 font-app-body text-[12px] font-medium text-[var(--ink-primary)] shadow-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
-                    : "cursor-pointer rounded-full bg-transparent px-2.5 py-1 font-app-body text-[12px] font-normal text-[var(--ink-tertiary)] shadow-none transition-colors hover:text-[var(--ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]/40 focus-visible:outline-none"
+                    ? "cursor-pointer rounded-[6px] bg-[var(--surface-floating)] px-2.5 py-1 font-app-body text-label font-medium text-[var(--ink-primary)] shadow-none transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
+                    : "cursor-pointer rounded-[6px] bg-transparent px-2.5 py-1 font-app-body text-label font-normal text-[var(--ink-tertiary)] shadow-none transition-colors hover:text-[var(--ink-primary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none"
             }
         >
             {label}
@@ -575,7 +575,7 @@ export default function AgentLibrary() {
                     </div>
                 ) : fetchError ? (
                     <div className="flex flex-col items-center justify-center px-5 py-14 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                             The Workspace could not reach the server.
                         </p>
                         <Button className="mt-4" variant="outline" size="sm" onClick={loadAgents}>
@@ -584,7 +584,7 @@ export default function AgentLibrary() {
                     </div>
                 ) : rows.length === 0 ? (
                     <div className="m-4 flex flex-col items-center justify-center rounded-[10px] bg-[var(--surface-recessed)] px-5 py-14 text-center">
-                        <p className="font-app-body text-[15px] text-[var(--ink-primary)]">
+                        <p className="font-app-body text-body-lg text-[var(--ink-primary)]">
                             {scope === "mine"
                                 ? "You haven't created any agents yet."
                                 : lower
@@ -593,7 +593,7 @@ export default function AgentLibrary() {
                         </p>
                         {(scope === "mine" || !lower) && (
                             <>
-                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-[13px] text-[var(--ink-tertiary)]">
+                                <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                     Create one: pick skills, a model and a prompt, then run it from the run
                                     form.
                                 </p>
@@ -624,8 +624,8 @@ export default function AgentLibrary() {
             <ConfirmDialog
                 open={!!deleting}
                 title={deleting ? `Delete ${deleting.name}?` : ""}
-                message="Runs that used it keep their saved agent name; new runs fall back to the default agent."
-                confirmLabel="Delete"
+                message="Runs that used it keep their saved agent name; new runs fall back to the default agent. This can’t be undone."
+                confirmLabel="Delete agent"
                 onCancel={() => setDeleting(null)}
                 onConfirm={removeAgent}
             />

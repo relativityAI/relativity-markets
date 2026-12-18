@@ -15,7 +15,9 @@ export interface AnimatedIconHandle {
  */
 export function useIconHover() {
     const ref = useRef<AnimatedIconHandle>(null);
-    const onMouseEnter = useCallback(() => ref.current?.startAnimation(), []);
-    const onMouseLeave = useCallback(() => ref.current?.stopAnimation(), []);
+    // ?. on the method too: callers may attach a static (lucide) icon whose
+    // ref is the SVG node — no handle, no animation, no crash.
+    const onMouseEnter = useCallback(() => ref.current?.startAnimation?.(), []);
+    const onMouseLeave = useCallback(() => ref.current?.stopAnimation?.(), []);
     return { ref, onMouseEnter, onMouseLeave };
 }

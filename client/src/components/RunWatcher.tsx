@@ -8,7 +8,7 @@ import { toaster } from "@/components/ui/toaster";
 const TERMINAL = new Set(["completed", "complete", "success", "error", "failed", "canceled", "cancelled", "timeout", "budget_exhausted"]);
 
 /**
- * Tells you when a run finishes while you're somewhere else. Polls the runs
+ * Tells you when a run finishes while you’re somewhere else. Polls the runs
  * list every 10s while the tab is visible; the first response is the baseline
  * (anything already finished counts as seen, not as news) and every later
  * transition into a terminal status fires exactly one toast.
@@ -42,14 +42,14 @@ export default function RunWatcher() {
                     const prev = seen.get(id);
                     seen.set(id, status);
                     if (prev === status || !TERMINAL.has(status)) continue;
-                    // The run you're looking at reports for itself.
+                    // The run you’re looking at reports for itself.
                     if (location.pathname.includes(id)) continue;
                     const name = r.share_name || r.symbol || "Run";
                     const failed = status === "error" || status === "failed";
                     toaster.create({
                         type: failed ? "error" : "success",
                         title: failed ? `${name} — run failed` : `${name} — run finished`,
-                        description: failed ? "Open the run for the cause, or check Settings → keys." : undefined,
+                        description: failed ? "Open the run for the cause, or add a key in Settings → Model Providers." : undefined,
                         action: { label: "Open", onClick: () => navigate(`/runs/${encodeURIComponent(id)}`) },
                     });
                 }

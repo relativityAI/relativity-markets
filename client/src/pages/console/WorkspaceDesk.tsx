@@ -6,7 +6,7 @@ import { PageDesk, type DeskTab } from "@/components/shared/PageDesk";
 /**
  * The Workspace's desk: one rail for the whole workspace — Create (the agent
  * form), Manage (the agents table), Schedule (every scheduled agent) and
- * Plugins & Skills (the knowledge table, which is also its route). Both
+ * Knowledge (the skills table, which is also its route). Both
  * sections render this shell, so the rail never moves and the title bar names
  * where you are.
  */
@@ -31,7 +31,7 @@ export function workspaceTabs(counts?: { schedule?: number }): DeskTab[] {
             count: counts?.schedule,
             testid: "workspace-tab-schedule",
         },
-        { key: "knowledge", label: "Plugins & Skills", icon: BookOpen, testid: "workspace-tab-knowledge" },
+        { key: "knowledge", label: "Knowledge", icon: BookOpen, testid: "workspace-tab-knowledge" },
     ];
 }
 

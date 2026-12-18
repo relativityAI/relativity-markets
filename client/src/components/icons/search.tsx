@@ -67,8 +67,8 @@ const SearchIcon = forwardRef<SearchIconHandle, SearchIconProps>(
           strokeLinejoin="round"
           strokeWidth="2"
           transition={{
-            duration: 1,
-            bounce: 0.3,
+            duration: 0.3,
+            bounce: 0,
           }}
           variants={{
             normal: { x: 0, y: 0 },

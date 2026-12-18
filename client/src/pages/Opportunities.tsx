@@ -5,10 +5,9 @@
  * "Coming soon" mark in the header, and the cards themselves sketched at
  * their real shape (image, headline, standfirst, the agent behind it and
  * when it surfaced). Each card is a link to the run that produced it — the
- * run doesn't exist yet, which is exactly what the mark says.
+ * run doesn’t exist yet, which is exactly what the mark says.
  */
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
 import { Image as ImageIcon } from "lucide-react";
 import { AgentService, type AgentCardSummary } from "@/db";
 import AgentIcon from "@/components/shared/AgentIcon";
@@ -75,11 +74,9 @@ const FEED: Opportunity[] = [
 function OpportunityCard({ item, agent }: { item: Opportunity; agent?: AgentCardSummary }) {
     const agentName = agent?.name || "Agent";
     return (
-        <Link
-            to={`/runs/${encodeURIComponent(item.id)}`}
+        <div
             data-testid={`opportunity-${item.id}`}
-            className={`group/card flex min-w-0 flex-col overflow-hidden ${CARD_CLS} transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]`}
-            style={{ textDecoration: "none" }}
+            className={`flex min-w-0 flex-col overflow-hidden ${CARD_CLS}`}
         >
             {/* The image slot: gray art, because there is no image yet —
                 an empty state, not an illustration. A band, not a box: at
@@ -92,25 +89,25 @@ function OpportunityCard({ item, agent }: { item: Opportunity; agent?: AgentCard
                 <ImageIcon size={22} strokeWidth={1.75} className="text-[var(--ink-secondary)] opacity-60" />
             </span>
             <span className="flex min-w-0 flex-1 flex-col p-3">
-                <span className="font-app-body text-[14.5px] leading-[1.35] font-medium text-[var(--ink-primary)]">
+                <span className="font-app-body text-body leading-[1.35] font-medium text-[var(--ink-primary)]">
                     {item.headline}
                 </span>
-                <span className="mt-1.5 line-clamp-2 font-app-body text-[12.5px] leading-[1.5] font-normal text-[var(--ink-tertiary)]">
+                <span className="mt-1.5 line-clamp-2 font-app-body text-label leading-[1.5] font-normal text-[var(--ink-tertiary)]">
                     {item.standfirst}
                 </span>
                 {/* One line: the agent, then the time. No bar under a real
                     name — the row is the row. */}
                 <span className="mt-auto flex min-w-0 items-center gap-2 pt-3">
                     <AgentIcon name={agentName} icon={agent?.icon} size={20} />
-                    <span className="min-w-0 flex-1 truncate font-app-body text-[12px] font-normal text-[var(--ink-secondary)]">
+                    <span className="min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-secondary)]">
                         {agentName}
                     </span>
-                    <span className="shrink-0 font-app-body text-[11.5px] font-normal tabular-nums text-[var(--ink-tertiary)]">
+                    <span className="shrink-0 font-app-body text-caption font-normal tabular-nums text-[var(--ink-tertiary)]">
                         {item.when}
                     </span>
                 </span>
             </span>
-        </Link>
+        </div>
     );
 }
 
@@ -135,12 +132,12 @@ export default function Opportunities() {
             {/* Header — one title, the mark, one line of what this is. */}
             <div className="pt-8 pb-1">
                 <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="font-app-body text-[30px] leading-none font-light tracking-tight">
+                    <h1 className="font-app-display text-[30px] leading-none font-light tracking-tight">
                         Opportunities
                     </h1>
-                    <ComingSoonBadge className="px-2.5 py-1 text-[11px]" />
+                    <ComingSoonBadge className="px-2.5 py-1 text-caption" />
                 </div>
-                <p className="mt-2.5 font-app-body text-[13px] font-normal text-[var(--ink-tertiary)]">
+                <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                     Market opportunities, surfaced daily by your agents.
                 </p>
             </div>

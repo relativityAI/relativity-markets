@@ -7,7 +7,7 @@
  * Research note (search-first): no maintained, well-starred npm package
  * covers this surface — XIRR candidates are either stale CJS-only
  * (`financejs`), lack XIRR entirely (`financial` = numpy-financial port),
- * or have 4 stars (`xirr`); FIFO/STCG-LTCG/TWRR packages don't exist.
+ * or have 4 stars (`xirr`); FIFO/STCG-LTCG/TWRR packages don’t exist.
  * So the money math is built here and pinned by unit tests in
  * `test/portfolioMath.test.ts`.
  *
@@ -668,7 +668,7 @@ export function bestWorstDay(grid: DailyPoint[]): { best: DailyPoint | null; wor
 /**
  * Portfolio return over a window: chain of daily returns with each day's
  * external flow neutralised — r = (value − flow) / previous value — so a
- * mid-window buy or sale doesn't read as gain or loss. null = window shorter
+ * mid-window buy or sale doesn’t read as gain or loss. null = window shorter
  * than two grid points.
  */
 export function windowReturn(grid: DailyPoint[], trades: Trade[], from: string, to: string): number | null {

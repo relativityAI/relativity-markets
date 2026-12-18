@@ -271,7 +271,7 @@ describe("home watchlists", () => {
 
     press(await screen.findByRole("button", { name: /more options/i }));
     fireEvent.click(await screen.findByRole("menuitem", { name: /delete/i }));
-    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Delete watchlist" }));
     await waitFor(() => expect(WatchlistService.delete).toHaveBeenCalled());
     await waitFor(() =>
       expect((screen.getByRole("button", { name: /switch watchlist/i })).textContent).toContain("Watchlist"),
@@ -321,7 +321,7 @@ describe("home watchlists", () => {
     vi.mocked(WatchlistService.list).mockRejectedValueOnce(new Error("offline"));
     render(wrap(<HomePage />));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn't load your watchlists/i);
+    expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t load your watchlists/i);
     expect(WatchlistService.create).not.toHaveBeenCalled();
   });
 

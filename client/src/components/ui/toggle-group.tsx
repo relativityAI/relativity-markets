@@ -10,7 +10,7 @@ function ToggleGroup({
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
       className={cn(
-        "inline-flex h-9 items-center gap-1 rounded-md border bg-muted p-1 text-muted-foreground",
+        "inline-flex h-9 items-center gap-1 rounded-[10px] border bg-muted p-1 text-muted-foreground",
         className
       )}
       {...props}

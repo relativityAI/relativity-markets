@@ -83,7 +83,7 @@ export function CostMeter({
             key={line.model}
             className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5"
           >
-            <span className="text-foreground/75 min-w-0 grow truncate text-[13px]">
+            <span className="text-foreground/75 min-w-0 grow truncate text-body-sm">
               {line.model}
             </span>
             <span className="ms-auto flex min-w-0 items-baseline gap-2">

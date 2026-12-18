@@ -37,7 +37,7 @@ export function statusTone(status: string | null | undefined): {
     return {
         label: "Running",
         bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)",
-        color: "var(--signal-live)",
+        color: "var(--signal-live-text)",
     };
 }
 
@@ -52,7 +52,7 @@ export default function StatusTag({
     return (
         <span
             className={cn(
-                "card-shadow inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-[11px] font-normal leading-none whitespace-nowrap",
+                "card-shadow inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal leading-none whitespace-nowrap",
                 className,
             )}
             style={{ background: tone.bg, color: tone.color }}

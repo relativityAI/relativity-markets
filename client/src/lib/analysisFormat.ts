@@ -65,12 +65,12 @@ export function bandForScore(score: number | null | undefined): BandStyle {
   }
   const bucket = actionBucket(score);
   if (bucket === "shortlist") {
-    return { color: "var(--signal-positive)", bg: "transparent", label: "Shortlist" };
+    return { color: "var(--signal-positive-text)", bg: "transparent", label: "Shortlist" };
   }
   if (bucket === "watch") {
-    return { color: "var(--signal-caution)", bg: "transparent", label: "Watch" };
+    return { color: "var(--signal-caution-text)", bg: "transparent", label: "Watch" };
   }
-  return { color: "var(--signal-negative)", bg: "transparent", label: "Pass" };
+  return { color: "var(--signal-negative-text)", bg: "transparent", label: "Pass" };
 }
 
 /**

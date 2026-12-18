@@ -8,7 +8,7 @@
  */
 import type { ChartSpec } from "./reportContract";
 
-/** Fixed light palette — figure-kit's own var() fallbacks. */
+/** Fixed light palette — figure-kit’s own var() fallbacks. */
 const LIGHT = {
   bg: "#FAFAF9",
   ink: "#16181B",
@@ -102,7 +102,7 @@ export function composeFigure(svg: string, ctx: FigureContext = {}): { body: str
     `<rect x="0" y="0" width="${W}" height="${H}" fill="${LIGHT.bg}"/>`,
   ];
   let y = padX;
-  titleLines.forEach((line, i) => {
+  titleLines.forEach((line) => {
     g.push(
       `<text x="${padX}" y="${y + titleSize}" text-anchor="start" style="font-family:${SANS};font-size:${titleSize}px;font-weight:300;fill:${LIGHT.ink};letter-spacing:-0.01em">${esc(line)}</text>`,
     );

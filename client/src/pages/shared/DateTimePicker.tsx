@@ -32,10 +32,10 @@ function fromDateKey(key: string): Date {
     return new Date(y, m - 1, d);
 }
 
-const CARD = "rounded-xl border-[0.5px] border-[color:var(--hairline)] bg-white dark:bg-[var(--surface-panel)] p-4";
-const BOXED = "inline-flex size-7 items-center justify-center rounded-lg border-[0.5px] border-[color:var(--hairline)] bg-white transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
-const OK_BTN = "h-9 flex-1 rounded-lg bg-[#2563EB] text-[13px] font-medium text-white shadow-none transition-colors hover:bg-[#1d4fd8] cursor-pointer";
-const CANCEL_BTN = "h-9 flex-1 rounded-lg border-[0.5px] border-[color:var(--hairline)] bg-white text-[13px] font-medium text-[var(--ink-primary)] shadow-none transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer";
+const CARD = "rounded-[10px] border border-[color:var(--hairline)] bg-white dark:bg-[var(--surface-panel)] p-4";
+const BOXED = "inline-flex size-7 items-center justify-center rounded-lg border border-[color:var(--hairline)] bg-white transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed";
+const OK_BTN = "h-9 flex-1 rounded-lg bg-[var(--accent-primary)] text-body-sm font-medium text-white shadow-none transition-colors hover:bg-[var(--accent-ink-strong)] cursor-pointer";
+const CANCEL_BTN = "h-9 flex-1 rounded-lg border border-[color:var(--hairline)] bg-white text-body-sm font-medium text-[var(--ink-primary)] shadow-none transition-colors hover:bg-[var(--surface-recessed)] dark:bg-transparent cursor-pointer";
 
 /** Six week-rows (42 cells) covering the visible month, first cell = Sunday. */
 function monthGrid(year: number, month: number): { day: Date; inMonth: boolean }[] {
@@ -112,7 +112,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                 >
                     <Calendar className="size-4 shrink-0 text-[var(--ink-tertiary)]" aria-hidden />
                     <span className="min-w-0 flex-1 truncate text-left">{summary}</span>
-                    <span className="shrink-0 font-app-body text-[11px] text-[var(--ink-tertiary)]">Change</span>
+                    <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">Change</span>
                 </button>
             </PopoverTrigger>
             <PopoverContent align="start" sideOffset={6} className="w-auto max-w-[calc(100vw-2rem)] border-none bg-transparent p-0 shadow-none">
@@ -123,7 +123,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                             <button type="button" aria-label="Previous month" className={BOXED} onClick={() => setView(new Date(view.getFullYear(), view.getMonth() - 1, 1))}>
                                 <ChevronLeft className="size-4" />
                             </button>
-                            <p className="font-app-body text-[14px] font-medium text-[var(--ink-primary)]">
+                            <p className="font-app-body text-body font-medium text-[var(--ink-primary)]">
                                 {MONTHS[view.getMonth()]} {view.getFullYear()}
                             </p>
                             <button type="button" aria-label="Next month" className={BOXED} onClick={() => setView(new Date(view.getFullYear(), view.getMonth() + 1, 1))}>
@@ -132,7 +132,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                         </div>
                         <div className="mt-3 grid grid-cols-7 gap-1 text-center">
                             {WEEKDAYS.map((w) => (
-                                <span key={w} className="font-app-body text-[11px] font-normal text-[var(--ink-tertiary)]">{w}</span>
+                                <span key={w} className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">{w}</span>
                             ))}
                             {grid.map(({ day, inMonth }, i) => {
                                 const key = toDateKey(day);
@@ -147,9 +147,9 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                                         aria-pressed={selected}
                                         aria-label={key}
                                         className={cn(
-                                            "mx-auto flex size-7 cursor-pointer items-center justify-center rounded-lg text-[12px] transition-colors",
+                                            "mx-auto flex size-7 cursor-pointer items-center justify-center rounded-lg text-label transition-colors",
                                             selected
-                                                ? "bg-[#2563EB] font-medium text-white"
+                                                ? "bg-[var(--accent-primary)] font-medium text-white"
                                                 : disabled
                                                     ? "cursor-not-allowed text-[var(--ink-tertiary)] opacity-40"
                                                     : cn("text-[var(--ink-primary)] hover:bg-[var(--surface-recessed)]", !inMonth && "text-[var(--ink-tertiary)] opacity-50"),
@@ -168,7 +168,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
 
                     {/* ── Time card ── */}
                     <div className={CARD} data-testid="schedule-time">
-                        <p className="text-center font-app-body text-[14px] font-medium text-[var(--ink-primary)]">Time</p>
+                        <p className="text-center font-app-body text-body font-medium text-[var(--ink-primary)]">Time</p>
                         <div className="mt-3 flex items-start justify-center gap-5">
                             {([
                                 { label: "hour", value: hour12, up: () => setTime((hours24 + 1) % 24, minutes), down: () => setTime((hours24 + 23) % 24, minutes) },
@@ -176,16 +176,16 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                             ] as const).map((f) => (
                                 <div key={f.label} className="flex flex-col items-center gap-1">
                                     <button type="button" aria-label={`Increase ${f.label}`} className={BOXED} onClick={f.up}><ChevronUp className="size-4" /></button>
-                                    <span className="font-app-body text-[22px] font-light leading-none text-[var(--ink-primary)]" style={{ fontVariantNumeric: "tabular-nums" }}>
+                                    <span className="font-app-body text-[22px] font-normal leading-none text-[var(--ink-primary)]" style={{ fontVariantNumeric: "tabular-nums" }}>
                                         {pad2(f.value)}
                                     </span>
-                                    <span className="font-app-body text-[11px] text-[var(--ink-tertiary)]">{f.label}</span>
+                                    <span className="font-app-body text-caption text-[var(--ink-tertiary)]">{f.label}</span>
                                     <button type="button" aria-label={`Decrease ${f.label}`} className={BOXED} onClick={f.down}><ChevronDown className="size-4" /></button>
                                 </div>
                             ))}
                         </div>
                         <div className="mt-4 flex justify-center">
-                            <div className="flex overflow-hidden rounded-lg border-[0.5px] border-[color:var(--hairline)]">
+                            <div className="flex overflow-hidden rounded-lg border border-[color:var(--hairline)]">
                                 {(["AM", "PM"] as const).map((m) => {
                                     const on = pm === (m === "PM");
                                     return (
@@ -195,7 +195,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                                             aria-pressed={on}
                                             onClick={() => { setPm(m === "PM"); setDraft((d) => ({ ...d, time: `${pad2(m === "PM" ? (hour12 % 12) + 12 : hour12 % 12)}:${pad2(minutes)}` })); }}
                                             className={cn(
-                                                "px-4 py-1.5 text-[12px] font-medium transition-colors cursor-pointer",
+                                                "px-4 py-1.5 text-label font-medium transition-colors cursor-pointer",
                                                 on ? "bg-[var(--surface-recessed)] text-[var(--ink-primary)]" : "bg-white text-[var(--ink-tertiary)] hover:bg-[var(--surface-recessed)] dark:bg-transparent",
                                             )}
                                         >
@@ -205,7 +205,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                                 })}
                             </div>
                         </div>
-                        <p className="mt-3 text-center font-app-body text-[12px] text-[var(--ink-tertiary)]">
+                        <p className="mt-3 text-center font-app-body text-label text-[var(--ink-tertiary)]">
                             {(() => { const h = hours24 % 12 === 0 ? 12 : hours24 % 12; return `${h}:${pad2(minutes)} ${pm ? "PM" : "AM"}`; })()}
                         </p>
                     </div>

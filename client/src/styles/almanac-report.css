@@ -19,7 +19,7 @@
   --paper: var(--surface-recessed);
   font-family: var(--font-body);
   color: var(--ink-secondary);
-  font-size: 0.94rem;
+  font-size: 1rem;
   font-weight: 400;
 }
 
@@ -349,11 +349,11 @@ html.dark .almanac-report.dom-economy {
 
 /* colour on data (rule 3): tone is a data meaning, so it may carry ink */
 .almanac-report .ledger .num[data-tone="positive"] {
-  color: var(--signal-positive);
+  color: var(--signal-positive-text);
 }
 
 .almanac-report .ledger .num[data-tone="negative"] {
-  color: var(--signal-negative);
+  color: var(--signal-negative-text);
 }
 
 .almanac-report .ledger .delta {
@@ -377,12 +377,12 @@ html.dark .almanac-report.dom-economy {
 }
 
 .almanac-report .chip[data-tone="positive"] {
-  color: var(--signal-positive);
+  color: var(--signal-positive-text);
   border-color: currentColor;
 }
 
 .almanac-report .chip[data-tone="negative"] {
-  color: var(--signal-negative);
+  color: var(--signal-negative-text);
   border-color: currentColor;
 }
 
