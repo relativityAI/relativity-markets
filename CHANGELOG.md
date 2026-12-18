@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.24.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.23.0...relativity-markets-v0.24.0) (2026-12-18)
+
+
+### Features
+
+* **client:** better-interface pass — a11y, layout, type, motion, copy ([#274](https://github.com/relativityAI/relativity-markets/issues/274)) ([49ddf7e](https://github.com/relativityAI/relativity-markets/commit/49ddf7ebc767b47bb10d10604cdecd61b10d50d6))
+
 ## [0.23.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.22.0...relativity-markets-v0.23.0) (2026-12-18)
 
 
