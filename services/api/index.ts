@@ -1050,6 +1050,9 @@ app.post("/analysis", requireAuth, async (req, res) => {
     }
     const mcpEnabled = Array.isArray(body.mcp_enabled) ? body.mcp_enabled.map(String).filter(Boolean) : undefined;
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : undefined;
+    // Prior turns of a portfolio chat — plain text, capped (runs.ts appends
+    // it to the prompt after the portfolio block).
+    const history = typeof body.history === "string" && body.history.trim() ? body.history.slice(0, 8000) : undefined;
     // The New Run form's per-type fields, keyed by the agent type's spec —
     // validated against that spec inside startAnalysisRun.
     const inputs =
@@ -1102,6 +1105,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
         systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
         prompt,
         inputs,
+        history,
         budget: budgetOverride,
         agentId,
         onDone: (err, id) => {
@@ -1459,12 +1463,26 @@ const zTrade = z.object({
   side: z.enum(["buy", "sell"]),
   symbol: z.string().min(1).max(32),
   name: z.string().max(200),
-  kind: z.enum(["stock", "mutual_fund", "etf", "bond", "other"]),
+  kind: z.enum(["stock", "mutual_fund", "etf", "bond", "other", "option"]),
   source: z.enum(["tradebook", "manual"]),
   qty: z.number().finite().positive(),
   price: z.number().finite().nonnegative(),
   charges: z.number().finite().nonnegative().optional(),
   industry: z.string().max(100).optional(),
+  upload: z.string().min(1).max(80).optional(),
+  // Instrument currency when it differs from the portfolio's (mixed IN/US books).
+  currency: z.enum(["INR", "USD"]).optional(),
+  // Option contract terms (kind === "option").
+  strike: z.number().finite().positive().optional(),
+  expiry: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "expiry must be YYYY-MM-DD").optional(),
+  optionSide: z.enum(["call", "put"]).optional(),
+  multiplier: z.number().finite().positive().max(10_000).optional(),
+  underlying: z.string().min(1).max(32).optional(),
+});
+const zCashflow = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  amount: z.number().finite(),
+  note: z.string().max(200).optional(),
 });
 const zDividend = z.object({
   id: z.string().min(1).max(80),
@@ -1478,6 +1496,22 @@ const zDividend = z.object({
 const zPortfolioData = z.object({
   trades: z.array(zTrade).max(5000).default([]),
   dividends: z.array(zDividend).max(5000).default([]),
+  // Account deposits (+) / withdrawals (−) — powers cash & buying power.
+  cashflows: z.array(zCashflow).max(2000).default([]),
+  // Display + price-feed currency for imported portfolios; absent = INR.
+  currency: z.enum(["INR", "USD"]).optional(),
+  uploads: z
+    .array(
+      z.object({
+        id: z.string().min(1).max(80),
+        file: z.string().min(1).max(200),
+        broker: z.string().min(1).max(80),
+        at: z.string().max(40),
+        rows: z.number().int().nonnegative().max(5000),
+      }),
+    )
+    .max(200)
+    .optional(),
   benchmarks: z.array(z.object({ symbol: z.string().min(1).max(32), label: z.string().max(80) })).max(10).default([]),
   interviews: z
     .array(
@@ -1924,7 +1958,7 @@ app.get("/market/quotes", async (req, res) => {
 // Yahoo interval rules bind interval to range, so both come from the caller.
 // Open on purpose: public market data, like /stocks/search. Index symbols
 // (^NSEI, ^NDX) pass through raw — no exchange-suffix mapping.
-const sparkCache = new Map<string, { at: number; closes: number[]; prevClose: number | null }>();
+const sparkCache = new Map<string, { at: number; closes: number[]; times: number[]; prevClose: number | null }>();
 const SPARK_TTL_MS = 60_000;
 
 app.get("/market/chart/:symbol", async (req, res) => {
@@ -1937,7 +1971,7 @@ app.get("/market/chart/:symbol", async (req, res) => {
   const key = `${yahoo}:${range}:${interval}`;
   const hit = sparkCache.get(key);
   if (hit && Date.now() - hit.at < SPARK_TTL_MS) {
-    res.json({ symbol, closes: hit.closes, previous_close: hit.prevClose });
+    res.json({ symbol, closes: hit.closes, timestamps: hit.times, previous_close: hit.prevClose });
     return;
   }
   try {
@@ -1960,15 +1994,85 @@ app.get("/market/chart/:symbol", async (req, res) => {
       res.status(502).json({ error: "no data" });
       return;
     }
-    const clean = ts.map((_, i) => closes[i]).filter((c): c is number => c != null);
+    // Keep timestamps aligned with the surviving closes (nulls dropped).
+    const clean: number[] = [];
+    const cleanTs: number[] = [];
+    for (let i = 0; i < ts.length; i++) {
+      if (closes[i] != null) {
+        clean.push(closes[i] as number);
+        cleanTs.push(ts[i]);
+      }
+    }
     if (clean.length < 2) {
       res.set("Cache-Control", "no-store");
       res.status(502).json({ error: "not enough points" });
       return;
     }
-    sparkCache.set(key, { at: Date.now(), closes: clean, prevClose: Number(result.meta?.previousClose ?? result.meta?.chartPreviousClose) || null });
+    sparkCache.set(key, { at: Date.now(), closes: clean, times: cleanTs, prevClose: Number(result.meta?.previousClose ?? result.meta?.chartPreviousClose) || null });
     res.set("Cache-Control", "no-store");
-    res.json({ symbol: result.meta?.symbol ?? symbol, closes: clean, previous_close: Number(result.meta?.previousClose ?? result.meta?.chartPreviousClose) || null });
+    res.json({ symbol: result.meta?.symbol ?? symbol, closes: clean, timestamps: cleanTs, previous_close: Number(result.meta?.previousClose ?? result.meta?.chartPreviousClose) || null });
+  } catch (e: any) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// Options chain for a symbol — proxied server-side because Yahoo requires a
+// cookie+crumb handshake and sends no CORS headers. Chains are not tick data:
+// cached 15 min. Contract-level Greeks are computed client-side from the IV
+// here (options-greeks), never fabricated when a field is missing.
+const optionsCache = new Map<string, { at: number; data: unknown }>();
+const OPTIONS_TTL_MS = 15 * 60_000;
+
+app.get("/options/:symbol", async (req, res) => {
+  const raw = String(req.params.symbol || "").trim();
+  if (!/^[A-Za-z0-9.^=-]{1,20}$/.test(raw)) {
+    res.status(400).json({ error: "bad symbol" });
+    return;
+  }
+  const yahoo = toYahooSymbol(raw, String(req.query.source || "") || undefined);
+  const dateRaw = String(req.query.date || "");
+  const dateSecs = /^\d{9,11}$/.test(dateRaw) ? Number(dateRaw) : null;
+  const key = `${yahoo}:${dateSecs ?? "nearest"}`;
+  const hit = optionsCache.get(key);
+  if (hit && Date.now() - hit.at < OPTIONS_TTL_MS) {
+    res.json(hit.data);
+    return;
+  }
+  try {
+    const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
+    const out: any = dateSecs
+      ? await yf.options(yahoo, { date: new Date(dateSecs * 1000) })
+      : await yf.options(yahoo);
+    const expirations: number[] = (out?.expirationDates ?? []).map((d: any) =>
+      typeof d === "number" ? d : Math.floor(new Date(d).getTime() / 1000),
+    );
+    const bucket = out?.options?.[0];
+    const expiryIso = bucket?.expirationDate
+      ? new Date(bucket.expirationDate).toISOString().slice(0, 10)
+      : null;
+    const map = (arr: any[], side: "call" | "put") =>
+      (arr ?? []).map((c: any) => ({
+        expiry: expiryIso,
+        side,
+        strike: c.strike,
+        last: c.lastPrice ?? null,
+        bid: c.bid ?? null,
+        ask: c.ask ?? null,
+        change: c.change ?? null,
+        volume: c.volume ?? null,
+        openInterest: c.openInterest ?? null,
+        iv: c.impliedVolatility ?? null,
+        contract: c.contractSymbol ?? null,
+        lastTradeDate: c.lastTradeDate ? new Date(c.lastTradeDate).toISOString() : null,
+      }));
+    const data = {
+      symbol: out?.underlyingSymbol ?? yahoo,
+      expirationDates: expirations,
+      expiry: expiryIso,
+      contracts: [...map(bucket?.calls ?? [], "call"), ...map(bucket?.puts ?? [], "put")],
+    };
+    optionsCache.set(key, { at: Date.now(), data });
+    res.json(data);
   } catch (e: any) {
     res.status(502).json({ error: String(e?.message || e) });
   }

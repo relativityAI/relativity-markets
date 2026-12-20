@@ -74,7 +74,7 @@ export default function AddDividendDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
-      <DialogContent className="sm:max-w-[440px]">
+      <DialogContent className="sm:max-w-[440px] pf-dialog">
         <DialogHeader>
           <DialogTitle>{editing ? "Edit dividend" : "Add dividend"}</DialogTitle>
           <DialogDescription>Estimated from amount per share × shares held on the record date.</DialogDescription>

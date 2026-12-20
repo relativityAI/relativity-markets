@@ -1,6 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- in-memory service doubles */
 import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 // Same module instance the app's hooks come from — react-router-dom and
 // react-router v7 keep separate contexts.
 import { MemoryRouter } from "react-router";
@@ -32,9 +33,14 @@ const state = vi.hoisted(() => ({
   nextId: 1,
 }));
 
-vi.mock("@/db", () => ({
-  API_BASE: "/api",
-  PortfolioService: {
+vi.mock("@/db", async (importOriginal) => {
+  // Partial mock: the real helpers (scheduleLabel, labels, types) stay;
+  // only the services the page talks to are replaced.
+  const actual = await importOriginal<typeof import("@/db")>();
+  return {
+    ...actual,
+    API_BASE: "/api",
+    PortfolioService: {
     list: vi.fn(async () => state.rows.map((r) => ({ ...r }))),
     create: vi.fn(async (name: string, data: any) => {
       const row = {
@@ -53,7 +59,24 @@ vi.mock("@/db", () => ({
       state.rows = state.rows.filter((r) => r.id !== id);
     }),
   },
-}));
+  // The portfolio manager section reads agent cards and schedules from here.
+  AgentService: {
+    list: vi.fn(async () => [
+      { id: "portfolio-review-agent", name: "Portfolio Review Agent", type: "portfolio-manager", icon: "", built_in: true },
+      { id: "position-sizing-agent", name: "Position Sizing", type: "portfolio-manager", icon: "", built_in: true },
+      { id: "buffett-agent", name: "Buffett Agent", type: "investor-clone", icon: "", built_in: true },
+    ]),
+  },
+  AnalysisService: {
+    listAnalyses: vi.fn(async () => []),
+    runAnalysis: vi.fn(async () => ({ id: "run42", status: "RUNNING" })),
+    listCronJobs: vi.fn(async () => []),
+    createCronJob: vi.fn(async (cfg: any) => ({ id: "job1", enabled: true, ...cfg, state: {}, created_at: "2026-01-01T00:00:00Z" })),
+    updateCronJob: vi.fn(async (id: string, patch: any) => ({ id, enabled: true, ...patch, state: {}, created_at: "2026-01-01T00:00:00Z" })),
+    deleteCronJob: vi.fn(async () => ({ ok: true })),
+  },
+  };
+});
 
 import Portfolios from "@/pages/Portfolios";
 
@@ -85,6 +108,7 @@ const fakeCloses = (from: number) =>
 const wrap = (n: React.ReactNode) => <MemoryRouter initialEntries={["/portfolios"]}>{n}</MemoryRouter>;
 
 beforeEach(() => {
+  vi.clearAllMocks();
   state.rows = [seedRow()];
   state.nextId = 1;
   localStorage.clear();
@@ -99,10 +123,10 @@ describe("Portfolios workspace shell", () => {
     render(wrap(<Portfolios />));
 
     // Switcher carries the active portfolio's name.
-    expect(await screen.findByRole("button", { name: /switch portfolio/i })).toHaveTextContent("My Portfolio");
+    expect(await screen.findByRole("button", { name: /switch portfolio/i }, { timeout: 15000 })).toHaveTextContent("My Portfolio");
 
     // KPI summary bar.
-    const kpis = await screen.findByRole("region", { name: /portfolio summary/i });
+    const kpis = await screen.findByRole("region", { name: /portfolio summary/i }, { timeout: 15000 });
     expect(kpis).toHaveTextContent("Current value");
     expect(kpis).toHaveTextContent("Invested");
     expect(kpis).toHaveTextContent("Total P&L");
@@ -111,12 +135,12 @@ describe("Portfolios workspace shell", () => {
     expect(kpis.textContent).toMatch(/₹/);
 
     // Nine tabs, Overview selected by default.
-    const tabs = screen.getAllByRole("tab");
+    const tabs = await screen.findAllByRole("tab", {}, { timeout: 15000 });
     expect(tabs.map((t) => t.textContent?.replace(/\s+/g, " ").trim())).toEqual([
-      "Overview", "Holdings", "Analytics", "Fundamentals", "Technical", "Interviews", "P&L", "Dividends", "Trades",
+      "Overview", "Holdings", "Analytics", "Fundamentals", "Technical", "Manager runs", "P&L", "Dividends", "Trades",
     ]);
     expect(tabs[0]).toHaveAttribute("aria-selected", "true");
-  });
+  }, 45000);
 
   // The whole test gets a generous ceiling: the per-call timeouts below are
   // each 5s, and a full-suite worker importing the lazy tab chunks (echarts,
@@ -139,4 +163,68 @@ describe("Portfolios workspace shell", () => {
     expect(await screen.findByRole("button", { name: /new portfolio/i })).toBeInTheDocument();
     expect(screen.getByText(/create your first portfolio/i)).toBeInTheDocument();
   });
+
+  it("runs the picked portfolio manager with this portfolio as input", async () => {
+    const { AnalysisService } = await import("@/db");
+    const user = userEvent.setup();
+    render(wrap(<Portfolios />));
+
+    // The section names the agent, defaults the pick to the first
+    // Portfolio Manager card, and offers its four analyses.
+    await screen.findByRole("region", { name: /portfolio manager/i }, { timeout: 15000 });
+    const pick = await screen.findByRole("button", { name: /change portfolio manager/i }, { timeout: 15000 });
+    await vi.waitFor(() => expect(pick).toHaveTextContent("Portfolio Review Agent"));
+
+    const analyse = await screen.findByRole("button", { name: /start an analysis/i }, { timeout: 15000 });
+    await vi.waitFor(() => expect(analyse).toBeEnabled());
+    await user.click(analyse);
+    await user.click(await screen.findByRole("menuitem", { name: /analyse overall health/i }, { timeout: 15000 }));
+    await waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(1), { timeout: 15000 });
+
+    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(payload.agent_id).toBe("portfolio-review-agent");
+    expect(payload.symbol).toBe("PORTFOLIO-MANAGER:my-portfolio");
+    expect(payload.share_name).toBe("My Portfolio");
+    expect(payload.inputs).toEqual({ portfolio: "p1", objective: "Overall health" });
+    // The server appends the full portfolio context — nothing ships here.
+    expect(payload.prompt).toBeUndefined();
+  }, 45000);
+
+  it("schedules the manager's runs daily", async () => {
+    const { AnalysisService } = await import("@/db");
+    const user = userEvent.setup();
+    render(wrap(<Portfolios />));
+
+    const sched = await screen.findByRole("button", { name: /schedule portfolio runs/i }, { timeout: 15000 });
+    await vi.waitFor(() => expect(sched).toBeEnabled());
+    await user.click(sched);
+    await user.click(await screen.findByRole("menuitem", { name: /^Daily/ }, { timeout: 15000 }));
+
+    await vi.waitFor(() => expect(AnalysisService.createCronJob).toHaveBeenCalledTimes(1), { timeout: 15000 });
+    const cfg = (AnalysisService.createCronJob as ReturnType<typeof vi.fn>).mock.calls[0][0];
+    expect(cfg.schedule).toEqual({ kind: "cron", expression: "0 9 * * *" });
+    expect(cfg.payload.kind).toBe("agentTurn");
+    expect(cfg.payload.agent_id).toBe("portfolio-review-agent");
+    expect(cfg.payload.inputs).toEqual({ portfolio: "p1", objective: "Overall health" });
+    // The row prints no schedule state line any more — the cadence is read
+    // back from the Schedule menu's current marker, so the call above is
+    // the observable effect.
+  }, 45000);
+
+  it("lists this portfolio's manager runs in its own tab", async () => {
+    const { AnalysisService } = await import("@/db");
+    (AnalysisService.listAnalyses as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { id: "r1", symbol: "PORTFOLIO-MANAGER:my-portfolio", share_name: "My Portfolio", agent_name: "Portfolio Review Agent", status: "COMPLETE", inputs: { portfolio: "p1", objective: "Overall health" }, created_at: "2026-12-01T09:00:00Z" },
+      { id: "r2", symbol: "RELIANCE", share_name: "Reliance", agent_name: "Buffett Agent", status: "RUNNING", inputs: null, created_at: "2026-12-02T09:00:00Z" },
+    ]);
+    render(wrap(<Portfolios />));
+
+    fireEvent.click(await screen.findByRole("tab", { name: /manager runs/i }, { timeout: 15000 }));
+    expect(
+      await screen.findByRole("rowheader", { name: "Portfolio Review Agent" }, { timeout: 15000 }),
+    ).toBeInTheDocument();
+    expect(screen.getByText("Overall health")).toBeInTheDocument();
+    // A stock run never lands in this portfolio's tab.
+    expect(screen.queryByText("Buffett Agent")).not.toBeInTheDocument();
+  }, 45000);
 });

@@ -8,16 +8,21 @@ describe("agent type inputs", () => {
       topic: "rates",
     });
 
+    // The screener asks for nothing: its market and criteria are both optional.
+    expect(validateRunInputs("screener", { market: "NSE" })).toEqual({ market: "NSE" });
+    expect(validateRunInputs("screener", {})).toEqual({});
+
+    expect(() => validateRunInputs("screener", { criteria: "ROE > 15%", market: "ASX" })).toThrow(/must be one of/);
+
+    // A required field still rejects when it is missing — portfolio keeps its own.
     let err: any;
     try {
-      validateRunInputs("screener", { market: "NSE" });
+      validateRunInputs("portfolio-manager", { objective: "income" });
     } catch (e) {
       err = e;
     }
     expect(err?.code).toBe(RUN_INPUT_ERROR);
-    expect(err?.message).toMatch(/Screen criteria is required/);
-
-    expect(() => validateRunInputs("screener", { criteria: "ROE > 15%", market: "ASX" })).toThrow(/must be one of/);
+    expect(err?.message).toMatch(/Portfolio is required/);
 
     // An unknown type declares no inputs, so nothing is required of it.
     expect(getAgentInputs("crypto")).toEqual([]);

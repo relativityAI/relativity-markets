@@ -6,7 +6,7 @@
 
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import DataTable, { SortTh } from "../DataTable";
+import DataTable, { RowHead, SortTh } from "../DataTable";
 import { EmptyState, FySelect, InfoTip } from "../ui";
 import type { Dividend, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
 import { fmtDate, fmtINR, fmtQty, fyLabelsBack } from "@/lib/portfolio/format";
@@ -56,12 +56,7 @@ export default function DividendsTab({
       {
         accessorKey: "name",
         header: () => <th scope="col">Holding</th>,
-        cell: ({ row }) => (
-          <th scope="row">
-            {row.original.name}
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-tertiary)", fontWeight: 400 }}>{row.original.symbol}</div>
-          </th>
-        ),
+        cell: ({ row }) => <RowHead row={row} name={row.original.name} sub={row.original.symbol} />,
       },
       {
         accessorKey: "recordDate",

@@ -39,6 +39,7 @@
     "mermaid": "^12.3.0",
     "motion": "^14.14.0",
     "next-themes": "^0.4.6",
+    "options-greeks": "^1.0.0",
     "radix-ui": "^1.6.7",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
@@ -53,6 +54,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.1",
     "temporal-polyfill": "^1.0.8",
+    "xlsx": "https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz",
     "zod": "^4.6.5",
     "zustand": "^5.0.15"
   },

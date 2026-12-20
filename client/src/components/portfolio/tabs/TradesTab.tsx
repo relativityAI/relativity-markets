@@ -7,12 +7,13 @@
 import { useCallback, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
 import { Pencil, Trash2 } from "lucide-react";
-import DataTable, { SortTh } from "../DataTable";
+import DataTable, { RowHead, SortTh } from "../DataTable";
 import { Chips, EmptyState, FySelect } from "../ui";
 import AddTradeDialog from "../AddTradeDialog";
 import { ASSET_PILLS, assetMatches } from "../tabs";
 import type { PortfolioData, PortfolioSummary, Trade } from "@/lib/portfolio/types";
 import { fmtDate, fmtINR, fmtQty, fyLabelsBack } from "@/lib/portfolio/format";
+import { contractLabel } from "@/lib/portfolio/options";
 
 const SIDES = [
   { value: "all", label: "All" },
@@ -95,12 +96,11 @@ export default function TradesTab({
       {
         accessorKey: "name",
         header: () => <th scope="col">Holding</th>,
-        cell: ({ row }) => (
-          <th scope="row">
-            {row.original.name}
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-tertiary)", fontWeight: 400 }}>{row.original.symbol}</div>
-          </th>
-        ),
+        cell: ({ row }) => {
+          const t = row.original;
+          const terms = t.kind === "option" ? contractLabel(t) : null;
+          return <RowHead row={row} name={t.name} sub={terms ? `${t.symbol} · ${terms}` : t.symbol} expandable />;
+        },
       },
       {
         accessorKey: "side",
@@ -112,12 +112,23 @@ export default function TradesTab({
         ),
       },
       { accessorKey: "qty", header: ({ column }) => <SortTh column={column} num>Qty</SortTh>, cell: (c) => <td className="num pf-nums">{fmtQty(c.getValue())}</td> },
-      { accessorKey: "price", header: ({ column }) => <SortTh column={column} num>Price</SortTh>, cell: (c) => <td className="num pf-nums">{fmtINR(c.getValue())}</td> },
+      {
+        accessorKey: "price",
+        header: ({ column }) => <SortTh column={column} num>Price</SortTh>,
+        // Raw trade money carries the instrument currency + trade date (mixed books).
+        cell: ({ row }) => {
+          const t = row.original;
+          return <td className="num pf-nums">{fmtINR(t.price, t.currency ?? data.currency ?? "INR", t.date)}</td>;
+        },
+      },
       {
         id: "value",
         accessorFn: (t) => t.qty * t.price,
         header: ({ column }) => <SortTh column={column} num>Value</SortTh>,
-        cell: (c) => <td className="num pf-nums">{fmtINR(c.getValue())}</td>,
+        cell: ({ row }) => {
+          const t = row.original;
+          return <td className="num pf-nums">{fmtINR(t.qty * t.price, t.currency ?? data.currency ?? "INR", t.date)}</td>;
+        },
       },
       {
         accessorKey: "source",
@@ -161,7 +172,7 @@ export default function TradesTab({
         ),
       },
     ],
-    [remove],
+    [remove, data],
   );
 
   return (
@@ -211,8 +222,14 @@ export default function TradesTab({
             </div>
             <div>
               <div className="pf-kicker" style={{ fontSize: "0.6rem" }}>Charges</div>
-              <div className="pf-nums" style={{ marginTop: 3, fontSize: "0.85rem" }}>{fmtINR(t.charges ?? 0)}</div>
+              <div className="pf-nums" style={{ marginTop: 3, fontSize: "0.85rem" }}>{fmtINR(t.charges ?? 0, t.currency ?? data.currency ?? "INR", t.date)}</div>
             </div>
+            {t.kind === "option" ? (
+              <div>
+                <div className="pf-kicker" style={{ fontSize: "0.6rem" }}>Contract</div>
+                <div className="pf-nums" style={{ marginTop: 3, fontSize: "0.85rem" }}>{contractLabel(t) ?? "—"}</div>
+              </div>
+            ) : null}
             <div>
               <div className="pf-kicker" style={{ fontSize: "0.6rem" }}>Industry</div>
               <div className="pf-nums" style={{ marginTop: 3, fontSize: "0.85rem" }}>{t.industry ?? "—"}</div>

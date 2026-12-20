@@ -7,8 +7,8 @@
  * INR amounts, Apr–Mar financial years, FIFO lots, equity >12 months = LTCG.
  */
 
-/** The five asset kinds the allocation donut counts (5 kinds in the spec). */
-export type AssetKind = "stock" | "mutual_fund" | "etf" | "bond" | "other";
+/** The asset kinds the allocation donut counts (incl. option contracts). */
+export type AssetKind = "stock" | "mutual_fund" | "etf" | "bond" | "other" | "option";
 
 export type TradeSide = "buy" | "sell";
 export type TradeSource = "tradebook" | "manual";
@@ -30,6 +30,22 @@ export interface Trade {
   charges?: number;
   /** Industry for "By industry" allocation (stocks only). */
   industry?: string;
+  /** The import this row came from (`uploads[].id`) — removes the file's
+   *  trades as a group. Absent for hand-entered rows. */
+  upload?: string;
+  /** Instrument currency when it differs from the portfolio's — a US stock
+   *  in an INR portfolio is priced in USD and converted at display time.
+   *  Absent = the portfolio currency. */
+  currency?: "INR" | "USD";
+  /** Option contract terms (kind === "option"). */
+  strike?: number;
+  /** YYYY-MM-DD expiry. */
+  expiry?: string;
+  optionSide?: "call" | "put";
+  /** Contract multiplier (US = 100, Indian lot sizes vary). Default 1. */
+  multiplier?: number;
+  /** The traded underlying (AAPL for an AAPL call) — chain lookups. */
+  underlying?: string;
 }
 
 export interface Dividend {
@@ -75,11 +91,35 @@ export type PriceSource =
   | { kind: "gold" }
   | { kind: "accrual"; ratePct: number; anchor: number; from: string };
 
+/** One file imported into this portfolio — powers "Previous uploads". */
+export interface UploadRef {
+  id: string;
+  /** The file as the user named it. */
+  file: string;
+  /** Broker label from detection ("Zerodha", "Robinhood", …). */
+  broker: string;
+  /** ISO timestamp. */
+  at: string;
+  /** Trades committed with this upload. */
+  rows: number;
+}
+
 export interface PortfolioData {
   trades: Trade[];
   dividends: Dividend[];
   benchmarks: Benchmark[];
   interviews: Interview[];
+  /** Display + price-feed currency. Absent = INR (the model's default). */
+  currency?: "INR" | "USD";
+  /** Account deposits (+) and withdrawals (−) — the cash side of the book.
+   *  Absent = no flows recorded yet (cash reads 0 until the first entry). */
+  cashflows?: Cashflow[];
+  /** Imports applied to this portfolio, newest first. */
+  uploads?: UploadRef[];
+  /** The agent card (type `portfolio-manager`) that manages this portfolio —
+   *  the portfolio page's manager section runs and schedules it. Absent =
+   *  the first listed Portfolio Manager card. */
+  managerAgentId?: string;
   /**
    * Hand-entered price series for assets with no feed (manual valuations).
    * The seed does not use this — seeded holdings price from real feeds.
@@ -104,6 +144,14 @@ export interface Holding {
   name: string;
   kind: AssetKind;
   industry?: string;
+  /** Instrument's native currency (price feed currency). */
+  currency?: "INR" | "USD";
+  /** Option terms when kind === "option". */
+  strike?: number;
+  expiry?: string;
+  optionSide?: "call" | "put";
+  multiplier?: number;
+  underlying?: string;
   qty: number;
   /** Average cost per unit including allocated charges, INR. */
   avgCost: number;
@@ -155,12 +203,14 @@ export interface Cashflow {
   date: string;
   /** Positive = money in (sale, value), negative = money out (buy). */
   amount: number;
+  /** Memo for account flows ("Initial deposit", "Withdrawal"). */
+  note?: string;
 }
 
 /** One point of the portfolio's daily valuation grid. */
 export interface DailyPoint {
   date: string;
-  /** Market value at that day's close, INR. */
+  /** Market value of holdings at that day's close, INR. */
   value: number;
   /** Cumulative capital deployed (cost basis of open + sold), INR. */
   invested: number;
@@ -174,15 +224,31 @@ export interface DailyPoint {
   netProfit: number;
   /** Day-over-day change of unrealized, INR. */
   dailyUnrealized: number;
+  /** Free cash balance at close: deposits − buys + sells + dividends. */
+  cash: number;
+  /** value + cash — what the whole account is worth at close. */
+  equity: number;
+}
+
+/** One holding's daily market value (for chart filters and period movers). */
+export interface HoldingPoint {
+  date: string;
+  value: number;
 }
 
 export interface PortfolioSummary {
   holdings: Holding[];
   realized: RealizedRecord[];
-  /** Daily grid from first trade to as-of date. */
+  /** Daily grid from first flow to as-of date. */
   grid: DailyPoint[];
   invested: number;
   currentValue: number;
+  /** Free cash balance (deposits − buys + sells + dividends). */
+  cash: number;
+  /** currentValue + cash — the whole account. */
+  equity: number;
+  /** Sum of recorded deposits minus withdrawals. */
+  netDeposits: number;
   /** Realized + unrealized, INR. */
   totalPnl: number;
   totalPnlPct: number;
@@ -195,7 +261,17 @@ export interface PortfolioSummary {
   dividendsTotal: number;
   /** Realized + dividends booked in the current financial year, INR. */
   bookedCurrentFY: number;
-  /** First trade date, null when empty. */
+  /** Worst peak-to-trough fall of the flow-adjusted index, percent (≥ 0). */
+  maxDrawdown: number;
+  maxDrawdownFrom: string | null;
+  maxDrawdownTo: string | null;
+  /** Highest cumulative return ever reached, percent. */
+  bestAllTime: number | null;
+  /** Annualised Sharpe of daily flow-adjusted returns (rf = 0), null if underdetermined. */
+  sharpe: number | null;
+  /** Per-holding daily value series — chart filters and period movers. */
+  holdingSeries: Record<string, HoldingPoint[]>;
+  /** First flow date, null when empty. */
   dateFrom: string | null;
   /** Last grid date, null when empty. */
   dateTo: string | null;

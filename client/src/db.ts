@@ -57,6 +57,9 @@ export type PayloadSpec =
           mcp_enabled?: string[];
           /** Agent card this schedule rides — absent = the built-in default. */
           agent_id?: string;
+          /** The agent type's own inputs (a portfolio run carries the
+           *  portfolio id and its objective here). */
+          inputs?: Record<string, string>;
       }
     | { kind: "command"; command: string; timeoutMs?: number }
     /** One fire = one batch run over a whole watchlist (stock × linked agent). */
@@ -769,9 +772,15 @@ export const AnalysisService = {
         max_steps?: number;
         /** Named system prompt (agent.yaml prompts.<name>); omitted = default. */
         system_prompt?: string;
+        /** Full prompt override — replaces the composed "Analyze <symbol>"
+         *  prompt (the portfolio page ships its snapshot this way). */
+        prompt?: string;
         /** The agent type's own inputs, keyed by the spec's `key` — the
          *  server validates them against that same spec. */
         inputs?: Record<string, string>;
+        /** Prior turns of a portfolio chat (pre-formatted text, ≤8 KB) —
+         *  the server appends it to the prompt as a thread. */
+        history?: string;
     }) {
         const response = await axios.post(`${API_BASE}/analysis`, config);
         return response.data as {

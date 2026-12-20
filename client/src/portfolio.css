@@ -10,8 +10,8 @@
  *
  * Radius scale — two tiers, applied everywhere without exception:
  *   surfaces (panels, cards, table wraps)  10px
- *   controls (buttons, inputs, selects)    var(--radius-box) = 6px
- *   status marks and filter chips          999px
+ *   controls, chips, badges, readout pills 6px — normal rounded, never a
+ *   fully-rounded stadium shape
  *
  * Colour: one accent (--c, the domain ink) carries the headline figure, the
  * active tab, the focus ring and the primary button's hover. The P&L signal
@@ -20,7 +20,12 @@
  * Tokens map onto the app theme vars (html.dark flips them).
  */
 
-.pf {
+/* Tokens also cover the portaled surfaces: a custom property only inherits
+ * within its own subtree, and radix renders dialogs and menus on <body>,
+ * outside .pf — without this their radius, accent and focus ring go dead. */
+.pf,
+.pf-dialog,
+.pf-add-menu {
     --c: #3a5bd0; /* domain ink — money/economy; the page's only accent */
     --c-ink: #2a45a8;
     --on-c: #ffffff;
@@ -30,8 +35,10 @@
 
     --pf-r-surface: 10px;
     --pf-r-control: var(--radius-box, 6px);
-    --pf-r-pill: 999px;
+    --pf-r-chip: 6px;
+}
 
+.pf {
     /* Native date pickers and select arrows follow the theme. */
     color-scheme: light;
 
@@ -39,10 +46,15 @@
     font-family: var(--font-ui);
 }
 
-html.dark .pf {
+html.dark .pf,
+html.dark .pf-dialog,
+html.dark .pf-add-menu {
     --c: #7d94ee;
     --c-ink: #a9baf5;
     --on-c: #101215;
+}
+
+html.dark .pf {
     color-scheme: dark;
 }
 
@@ -54,16 +66,16 @@ html.dark .pf {
 
 /* ── type ─────────────────────────────────────────────────────────────── */
 
+/* A quiet label, not a banner: sentence case, regular weight, 12px so it
+   clears the size floor. Hierarchy comes from the value beneath it, so the
+   label stays at 400 — no caps, no tracking to fight the value's spacing. */
 .pf-kicker {
     display: inline-flex;
     align-items: center;
     gap: 0.4em;
-    font: 600 0.66rem/1.3 var(--font-ui);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
-    /* Secondary over tertiary as a weight choice — tertiary (#6A6A64)
-       clears AA on the canvas too; secondary just reads stronger at
-       600-weight uppercase. */
+    font: 400 0.75rem/1.35 var(--font-ui);
+    letter-spacing: 0;
+    text-transform: none;
     color: var(--ink-secondary);
 }
 
@@ -91,10 +103,38 @@ html.dark .pf {
 .pf-head {
     display: flex;
     flex-wrap: wrap;
-    gap: 14px;
-    align-items: flex-end;
+    gap: 14px 24px;
+    align-items: flex-start;
     justify-content: space-between;
     padding: 30px 0 18px;
+}
+
+/* Left: the portfolio title over its date range. Right: the controls with
+   the compact manager card beneath them. */
+.pf-head-id {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.pf-head-actions {
+    display: flex;
+    flex-direction: column;
+    /* 16px between the two control rows, against 8px inside each: the gap
+       between groups is 2× the gap within one, so they read as two rows
+       rather than one scatter of pills. */
+    gap: 16px;
+    align-items: flex-end;
+}
+
+/* The top-right controls sit tight against the title: 28px, not 34. */
+.pf-head-actions .pf-btn {
+    height: 28px;
+    padding: 0 10px;
+    gap: 5px;
+    font-size: 0.76rem;
 }
 
 .pf-switch {
@@ -114,6 +154,37 @@ html.dark .pf {
 
 .pf-switch:hover {
     background: var(--surface-sunken);
+}
+
+/* Inline rename — the title swaps for an input of the same optical size. */
+.pf-rename-input {
+    margin-left: -10px;
+    padding: 5px 10px;
+    font: 500 1.5rem/1.15 var(--font-num);
+    letter-spacing: -0.02em;
+    color: var(--ink-primary);
+    background: var(--surface-sunken);
+    border: 1px solid var(--accent-primary);
+    border-radius: var(--pf-r-control);
+    min-width: 14ch;
+}
+
+.pf-rename-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    color: var(--ink-secondary);
+    background: none;
+    border: 0;
+    border-radius: var(--pf-r-control);
+    cursor: pointer;
+}
+
+.pf-rename-btn:hover {
+    background: var(--surface-sunken);
+    color: var(--ink-primary);
 }
 
 .pf-controls {
@@ -164,6 +235,13 @@ html.dark .pf {
     transform: scale(0.985);
 }
 
+/* One control height for the whole page: every pf button on the canvas is
+   the Reports/+Add button's 28px. Dialogs are portaled outside .pf and keep
+   the 34px form rhythm. */
+.pf .pf-btn {
+    height: 28px;
+}
+
 .pf-btn.primary {
     color: var(--surface-canvas);
     background: var(--ink-primary);
@@ -178,54 +256,61 @@ html.dark .pf {
 .pf-tab:focus-visible,
 .pf-chip:focus-visible,
 .pf-switch:focus-visible,
-.pf-sort:focus-visible,
 .pf-info:focus-visible,
+.pf-fx-src:focus-visible,
 .pf-search:focus-visible,
 .pf-field:focus-visible,
 .pf-select:focus-visible,
-.pf-expander:focus-visible {
-    outline: 2px solid var(--c);
+.pf-expander:focus-visible,
+/* The shared table's sort control: the portfolio's domain ink where the
+   page defines it, the app accent everywhere else. */
+.dt-sort:focus-visible {
+    outline: 2px solid var(--c, var(--accent-primary));
     outline-offset: 2px;
 }
 
-/* Readout, not a control: a raised pill that shares the row's rhythm. */
+/* Readout, not a control: a small raised pill under the portfolio title. */
 .pf-date {
     display: inline-flex;
     align-items: center;
-    gap: 8px;
-    height: 34px;
-    padding: 0 15px;
-    font: 500 0.69rem/1 var(--font-ui);
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
+    gap: 7px;
+    height: 28px;
+    padding: 0 13px;
+    font: 500 0.74rem/1 var(--font-ui);
     color: var(--ink-secondary);
     background: var(--surface-sunken);
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
     white-space: nowrap;
 }
 
 /* Segmented track: a recessed pill with a raised, shadowed active segment.
-   No container rule, no dividers between options. */
+   No container rule, no dividers between options. One control height across
+   the page — 28px, the same as the Reports/+Add buttons: 2px of track over
+   a 24px option (WCAG 2.2's target floor). */
 .pf-chips {
     display: inline-flex;
     flex-wrap: wrap;
     gap: 2px;
-    padding: 3px;
+    min-height: 28px;
+    padding: 2px;
+    align-items: center;
     background: var(--surface-recessed);
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
 }
 
 .pf-chip {
-    padding: 7px 14px;
-    font: 500 0.69rem/1 var(--font-ui);
-    letter-spacing: 0.09em;
-    text-transform: uppercase;
+    display: inline-flex;
+    align-items: center;
+    height: 24px;
+    padding: 0 11px;
+    font: 500 0.75rem/1 var(--font-ui);
+    letter-spacing: 0;
     color: var(--ink-secondary);
     background: var(--surface-recessed);
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
     cursor: pointer;
 }
 
@@ -245,27 +330,71 @@ html.dark .pf {
 
 /* ── KPI ledger ───────────────────────────────────────────────────────── */
 
-/* No outer rule and no cell dividers: four blocks of type on one surface,
-   separated by their own padding. */
+/* The KPI block: the headline leads on the left, the six stats form a
+   compact 3×2 grid hugging the right edge. Cells size to their content
+   with one even gutter, so it reads as a grid of aligned cells instead of
+   a line of floats stretched across the full width. */
 .pf-kpis {
     display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    background: var(--surface-panel);
-    border: 0;
-    border-radius: var(--pf-r-surface);
-    border-top: var(--hairline-w) solid var(--hairline);
+    grid-template-columns: auto minmax(0, max-content);
+    justify-content: space-between;
+    gap: 18px 40px;
+    align-items: start;
+    padding: 10px 2px 4px;
 }
 
-.pf-kpi {
+.pf-kpi-lead {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
     min-width: 0;
-    padding: 19px 26px 21px;
-    border: 0;
+}
+
+.pf-kpi-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, max-content));
+    gap: 16px 40px;
+    align-items: start;
+}
+
+.pf-kpi-stat {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+}
+
+/* The info tip is a 24px button; a label without one measures 16px and
+   drags its value 8px out of line with the rest of the row. One box height
+   keeps every value on the same edge. */
+.pf-kpis .pf-kicker {
+    min-height: 24px;
+}
+
+.pf-kpi-stat-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: baseline;
+}
+
+.pf-kpi-val {
+    font: 500 1.18rem/1.1 var(--font-num);
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.01em;
+    white-space: nowrap;
+}
+
+.pf-kpi-pct {
+    font: 500 0.8rem/1.1 var(--font-num);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
 }
 
 .pf-kpi-num {
     display: block;
     margin-top: 8px;
-    font: 500 var(--t-fig)/1.05 var(--font-display);
+    font: 500 var(--t-fig)/1.05 var(--font-num);
     font-variant-numeric: tabular-nums lining-nums;
     letter-spacing: -0.025em;
     white-space: nowrap;
@@ -279,16 +408,117 @@ html.dark .pf {
     font-variant-numeric: tabular-nums;
 }
 
+/* The FX source: one arrow-out icon beside the currency pair, no text —
+   the same recessed control as the buttons it sits with, its purpose
+   carried by aria-label/title. */
+.pf-fx-src {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    color: var(--ink-secondary);
+    background: var(--surface-recessed);
+    border: 0;
+    border-radius: var(--pf-r-control);
+    text-decoration: none;
+    cursor: pointer;
+}
+
+.pf-fx-src:hover {
+    color: var(--ink-primary);
+    background: var(--surface-raised-hover);
+}
+
+/* ── portfolio manager (flat row, top right) ──────────────────────────── */
+
+/* Identity left, actions right, one row deep — the reference's top-right
+   corner: agent pick, Analyse menu, Schedule menu, live state. No card of
+   its own: the row sits on the canvas at the same 28px as Reports/+Add. */
+.pf-agent {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+}
+
+.pf-agent-id {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+    margin-right: auto;
+}
+
+/* The label names the row in sentence case — it reads as a caption for the
+   controls beside it, not as a section kicker. */
+.pf-agent-label {
+    font: 500 0.76rem/1.3 var(--font-ui);
+    letter-spacing: 0.005em;
+    text-transform: none;
+    color: var(--ink-secondary);
+}
+
+.pf-agent-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+/* The pick trigger: the card's mark and name, one line (28px with the
+   rest of the row's controls). */
+.pf-agent-pick {
+    color: var(--ink-primary);
+    white-space: nowrap;
+}
+
+/* Starting… keeps the pressed option legible while the rest dim. */
+.pf-btn:disabled {
+    pointer-events: none;
+    opacity: 0.55;
+}
+
+/* Manager-runs table: the open link reads as the row's action. */
+.pf-run-open {
+    display: inline-flex;
+    gap: 3px;
+    align-items: center;
+    font: 500 0.78rem/1 var(--font-ui);
+    color: var(--c);
+    text-decoration: none;
+}
+
+.pf-run-open:hover {
+    text-decoration: underline;
+}
+
+.pf-run-live {
+    font-size: 0.76rem;
+    color: var(--ink-secondary);
+}
+
 /* ── tab rail ─────────────────────────────────────────────────────────── */
 
-/* The page's one structural line. The active tab's underline hangs off it. */
+/* The page's one structural line. The active tab's underline hangs off it.
+   No visible scrollbar: the rail is a row of labels, and a 6px thumb on its
+   right edge reads as a defect rather than as a cue. */
 .pf-rail {
     display: flex;
     gap: 4px;
     margin-top: 24px;
     overflow-x: auto;
     border-bottom: 1px solid var(--hairline);
-    scrollbar-width: thin;
+    scrollbar-width: none;
+}
+
+.pf-rail::-webkit-scrollbar {
+    display: none;
 }
 
 .pf-tab {
@@ -333,7 +563,7 @@ html.dark .pf {
 
 .pf-sec-title {
     margin: 0;
-    font: 500 1.32rem/1.25 var(--font-display);
+    font: 500 1.32rem/1.25 var(--font-num);
     letter-spacing: -0.018em;
 }
 
@@ -374,23 +604,37 @@ html.dark .pf {
     }
 }
 
+/* A card in a shared row fills the row: the section stretches with its
+   sibling and the panel stretches with the section, so Today's movers
+   ends where Allocation ends instead of at its own last row. */
+.pf-grid > .pf-sec {
+    display: flex;
+    flex-direction: column;
+}
+
+.pf-grid > .pf-sec > .pf-panel {
+    flex: 1;
+}
+
 /* ── search + filters ─────────────────────────────────────────────────── */
 
 .pf-search {
-    height: 34px;
+    height: 28px;
     min-width: 210px;
     padding: 0 12px 0 32px;
     font: 400 0.85rem/1 var(--font-ui);
     color: var(--ink-primary);
-    background-color: var(--surface-recessed);
+    /* No fill of its own: --field-line is the control's edge, so a
+       field reads as a field on any surface without a second grey box. */
+    background-color: transparent;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%2375756F' stroke-width='2'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m21 21-4.3-4.3'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
     background-position: 10px center;
-    border: 0;
+    border: 1px solid var(--field-line);
     border-radius: var(--pf-r-control);
 }
 
-/* Dialog fields share the fill but never the magnifier. */
+/* Dialog fields share the edge but never the magnifier. */
 .pf-field {
     width: 100%;
     min-width: 0;
@@ -398,8 +642,8 @@ html.dark .pf {
     padding: 0 11px;
     font: 400 0.85rem/1 var(--font-ui);
     color: var(--ink-primary);
-    background: var(--surface-recessed);
-    border: 0;
+    background: transparent;
+    border: 1px solid var(--field-line);
     border-radius: var(--pf-r-control);
 }
 
@@ -415,10 +659,23 @@ html.dark .pf {
     font: 400 0.76rem/1 var(--font-ui);
     letter-spacing: 0.02em;
     color: var(--ink-primary);
-    background: var(--surface-recessed);
-    border: 0;
+    background: transparent;
+    border: 1px solid var(--field-line);
     border-radius: var(--pf-r-control);
     cursor: pointer;
+}
+
+/* On the page canvas a select is a badge-sized box, 28px like everything
+   else there; inside a dialog it keeps the 34px form rhythm. */
+.pf .pf-select {
+    height: 28px;
+}
+
+/* The native option list takes its colours from the control; with no fill
+   left on the select itself, give the list its own surface in both themes. */
+.pf-select option {
+    background: var(--surface-panel);
+    color: var(--ink-primary);
 }
 
 .pf-toolbar {
@@ -433,83 +690,58 @@ html.dark .pf {
 /* ── data table ───────────────────────────────────────────────────────── */
 
 /*
- * Two rules per table, not two plus one per row: the header's underline,
- * and nothing else. Rows separate by padding and by the hover fill, which
- * is what carries the eye across a wide numeric row.
+ * The table itself is the app's shared `.dt` system (index.css § Data
+ * tables) — the portfolio tables, the runs table and the settings tables
+ * are one design now. Only the portfolio's own affordances live here.
  */
-.pf-tablewrap {
-    overflow-x: auto;
-    background: var(--surface-panel);
-    border: 0;
-    border-radius: var(--pf-r-surface);
-    border-top: var(--hairline-w) solid var(--hairline);
+
+/* A row anchor that leads with its expander: the chevron belongs to the
+   name it opens, so it sits inside the anchor rather than in a column of
+   its own. */
+.dt .pf-expander {
+    margin-inline-end: 6px;
+    flex: 0 0 auto;
 }
 
-table.pf-table {
-    width: 100%;
-    min-width: 560px;
-    border-collapse: collapse;
-    font-size: 0.86rem;
+/* The anchor is a two-line block — name over ticker — one line each, never
+   wrapped. A long company name widens its column and the table scrolls,
+   instead of the name folding into three lines and the row growing past
+   80px; a wrapped ticker would read as two symbols. */
+.dt-rowhead {
+    display: flex;
+    align-items: flex-start;
 }
 
-.pf-table thead th {
-    padding: 11px 12px;
-    font: 600 0.67rem/1.3 var(--font-ui);
-    letter-spacing: 0.1em;
-    text-transform: uppercase;
+.dt-rowhead .pf-expander {
+    margin-block-start: 1px;
+}
+
+.dt-rowhead-text {
+    display: flex;
+    flex-direction: column;
+}
+
+.dt-rowhead-name,
+.dt-rowhead-sub {
+    white-space: nowrap;
+}
+
+.dt-rowhead-sub {
+    font-size: 0.72rem;
+    font-weight: 400;
     color: var(--ink-tertiary);
-    text-align: left;
+}
+
+/* The row anchor never wraps: a long company name widens its column and
+   the table scrolls, rather than folding into three lines and pushing the
+   row past 80px. */
+.dt tbody th[scope="row"] {
+    min-width: 11rem;
     white-space: nowrap;
-    border-bottom: 1px solid var(--grid-line);
 }
 
-.pf-table th.num,
-.pf-table td.num {
-    text-align: right;
-    white-space: nowrap;
-    font-variant-numeric: tabular-nums lining-nums;
-}
-
-.pf-table tbody td,
-.pf-table tbody th {
-    padding: 12px;
-    border-bottom: 0;
-    font-weight: 400;
-    text-align: left;
-}
-
-.pf-table tbody tr:hover {
-    background: var(--surface-recessed);
-}
-
-.pf-table th[scope="row"] {
-    font-weight: 400;
-}
-
-.pf-table.dense tbody td,
-.pf-table.dense tbody th {
-    padding: 9px 10px;
-    font-size: 0.8rem;
-}
-
-.pf-sort {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    padding: 0;
-    font: inherit;
-    letter-spacing: inherit;
-    text-transform: inherit;
-    color: inherit;
-    background: none;
-    border: 0;
-    cursor: pointer;
-}
-
-.pf-sort:hover {
-    color: var(--ink-primary);
-}
-
+/* The expand/collapse control: a real button, 24px square (WCAG 2.5.8's
+   floor), ink-tertiary at rest and full ink under the pointer. */
 .pf-expander {
     display: inline-flex;
     align-items: center;
@@ -532,16 +764,30 @@ table.pf-table {
 /* ── badges, empty states, tooltips ───────────────────────────────────── */
 
 .pf-badge {
-    display: inline-block;
-    padding: 3px 9px;
-    font: 500 0.62rem/1.5 var(--font-ui);
+    display: inline-flex;
+    align-items: center;
+    height: 28px;
+    padding: 0 10px;
+    font: 500 0.62rem/1 var(--font-ui);
     letter-spacing: 0.07em;
     text-transform: uppercase;
     color: var(--ink-secondary);
     background: var(--surface-recessed);
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
     white-space: nowrap;
+}
+
+/* The badge's own ink wins over the tone classes defined earlier in this
+   file (equal specificity, later rule), so the tone has to be stated here:
+   a status word reads as status when its ink says so too. The word itself
+   is the signal — colour only reinforces it (WCAG 1.4.1). */
+.pf-badge.pos {
+    color: var(--signal-positive-text);
+}
+
+.pf-badge.neg {
+    color: var(--signal-negative-text);
 }
 
 /* A well, not a dashed cage. */
@@ -574,15 +820,17 @@ table.pf-table {
     padding: 0;
     font: 500 0.7rem/1 var(--font-ui);
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    /* No plate: the glyph alone marks the trigger, so it never reads as a
+       second chip beside the label. */
+    background: transparent;
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
     cursor: help;
 }
 
 .pf-info:hover {
     color: var(--ink-primary);
-    background: var(--surface-raised-hover);
+    background: transparent;
 }
 
 /* The app's global 44px touch floor would stretch a 16px trigger into a
@@ -611,6 +859,14 @@ table.pf-table {
 .pf-viz-sub {
     margin: 3px 0 0;
     font-size: 0.76rem;
+    color: var(--ink-secondary);
+}
+
+/* A ticker riding its name in a figure title — the name identifies the
+   company, the symbol is what the reader trades on. */
+.pf-viz-sym {
+    font: 500 0.82rem/1 var(--font-num);
+    letter-spacing: 0.03em;
     color: var(--ink-secondary);
 }
 
@@ -643,16 +899,19 @@ table.pf-table {
     vertical-align: baseline;
 }
 
+/* Benchmark chip under the header, before the chart — 28px, the page's
+   control height. */
 .pf-series-x {
     display: inline-flex;
     align-items: center;
     gap: 5px;
-    padding: 3px 5px 3px 10px;
+    height: 28px;
+    padding: 0 5px 0 10px;
     font-size: 0.74rem;
     color: var(--ink-secondary);
     background: var(--surface-recessed);
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
 }
 
 .pf-series-x button {
@@ -661,7 +920,7 @@ table.pf-table {
     color: var(--ink-tertiary);
     background: none;
     border: 0;
-    border-radius: var(--pf-r-pill);
+    border-radius: var(--pf-r-chip);
     cursor: pointer;
 }
 
@@ -670,38 +929,220 @@ table.pf-table {
     background: var(--surface-raised-hover);
 }
 
+/* ── overview cards ───────────────────────────────────────────────────── */
+
+/* The title row inside a panel: heading left, controls right. */
+.pf-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 14px;
+}
+
+/* The performance title wears the domain ink bar, result inline. */
+.pf-title-bar {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    padding-left: 11px;
+    position: relative;
+}
+
+.pf-title-bar::before {
+    content: "";
+    position: absolute;
+    left: 0;
+    top: 0.18em;
+    bottom: 0.18em;
+    width: 3px;
+    background: var(--c);
+    border-radius: 2px;
+}
+
+.pf-perf {
+    font: 600 1.22rem/1 var(--font-num);
+    font-variant-numeric: tabular-nums lining-nums;
+    letter-spacing: -0.01em;
+}
+
+/* Timeframe pills beside the drag-zoom indicator — one row, right-aligned. */
+.pf-zoom-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+    justify-content: flex-end;
+}
+
+/* The selected period, until dismissed: same 28px family as the pills. */
+.pf-zoom {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    font: 500 0.66rem/1 var(--font-ui);
+    font-variant-numeric: tabular-nums lining-nums;
+    color: var(--ink-inverse-primary);
+    background: var(--c);
+    border: 0;
+    border-radius: var(--pf-r-chip);
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.pf-zoom-hint {
+    margin: 8px 0 0;
+    color: var(--ink-tertiary);
+}
+
+/* Benchmark chip under the header, before the chart. */
+.pf-perf-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+    margin: -2px 0 10px;
+}
+
+.pf-series-x-ret {
+    font-variant-numeric: tabular-nums;
+    font-weight: 500;
+}
+
 /* ── movers list ──────────────────────────────────────────────────────── */
 
-/* Spacing does the separating; a rule between five rows was five more lines
-   than the page needed. */
+/* Two columns inside one card, coloured direction kickers over them. */
+.pf-movers {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 28px;
+}
+
+.pf-mover-col {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+
+/* Two lines a side: name over weight, percent over rupees. Spacing does
+   the separating — no rule between rows. */
 .pf-mover {
     display: flex;
     gap: 14px;
-    align-items: baseline;
+    align-items: flex-start;
     justify-content: space-between;
-    padding: 11px 0;
+    padding: 12px 0;
     font-size: 0.86rem;
 }
 
-.pf-mover .m-name {
+.pf-mover .m-left,
+.pf-mover .m-right {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
     min-width: 0;
+}
+
+.pf-mover .m-right {
+    flex: 0 0 auto;
+    align-items: flex-end;
+    text-align: right;
+}
+
+.pf-mover .m-name {
     overflow: hidden;
-    font-weight: 400;
+    font-weight: 500;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 
 .pf-mover .m-meta {
-    flex: 0 0 auto;
-    font-size: 0.78rem;
+    font-size: 0.76rem;
     color: var(--ink-secondary);
     font-variant-numeric: tabular-nums;
 }
 
+/* The rupee line wears the direction ink; the weight line stays secondary. */
+.pf-mover .m-meta.pos {
+    color: var(--signal-positive-text);
+}
+
+/* The ticker leads the meta line: a name alone never identifies a holding. */
+.pf-mover .m-sym {
+    font-weight: 500;
+    letter-spacing: 0.03em;
+    color: var(--ink-primary);
+}
+
+.pf-mover .m-meta.neg {
+    color: var(--signal-negative-text);
+}
+
 .pf-mover .m-val {
-    flex: 0 0 auto;
     font-variant-numeric: tabular-nums;
-    font-weight: 400;
+    font-weight: 500;
+}
+
+/* ── allocation card ──────────────────────────────────────────────────── */
+
+/* Allocation: donut left, legend-table right — proportions, since the
+   card now lives in a half-width column. */
+.pf-alloc {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.25fr);
+    gap: 20px;
+    align-items: center;
+}
+
+/* A table inside a panel is sized by the panel. The shared 560px floor
+   exists so a table on the canvas has something to scroll against; inside
+   a card it would push the table out through the card's own edge. */
+.pf-panel .dt,
+.pf-alloc-table .dt {
+    min-width: 0;
+    width: 100%;
+}
+
+/* The pie sits centred in its column; the count overlays its hole. */
+.pf-donut {
+    position: relative;
+    width: 240px;
+    max-width: 100%;
+    margin: 0 auto;
+}
+
+.pf-donut-center {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    font: 500 0.8rem/1.2 var(--font-ui);
+    color: var(--ink-primary);
+    font-variant-numeric: tabular-nums;
+    pointer-events: none;
+}
+
+.pf-dot {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    margin-right: 9px;
+    border-radius: 999px;
+    vertical-align: middle;
+}
+
+@media (max-width: 900px) {
+    .pf-movers {
+        grid-template-columns: 1fr;
+    }
+
+    .pf-alloc {
+        grid-template-columns: 1fr;
+    }
 }
 
 /* ── interview cards ──────────────────────────────────────────────────── */
@@ -803,15 +1244,420 @@ table.pf-table {
     animation: pf-enter 180ms var(--ease-out);
 }
 
+@media (prefers-reduced-motion: reduce) {
+    .pf [role="tabpanel"] {
+        animation: none;
+    }
+}
+
+/* ── import: menu, dropzone, preview, broker help ─────────────────────── */
+
+/* Two-line menu rows: title over note, icon on the left. */
+.pf-add-menu {
+    width: 330px;
+}
+
+.pf-add-menu [data-slot="dropdown-menu-item"] {
+    align-items: flex-start;
+}
+
+.pf-menu-two {
+    display: flex;
+    gap: 10px;
+    align-items: flex-start;
+    padding-top: 8px;
+    padding-bottom: 8px;
+}
+
+.pf-menu-two > svg {
+    flex: 0 0 auto;
+    margin-top: 2px;
+}
+
+.pf-menu-two b {
+    display: block;
+    font-weight: 500;
+    font-size: 0.82rem;
+    line-height: 1.3;
+}
+
+.pf-menu-two small {
+    display: block;
+    margin-top: 2px;
+    font-size: 0.72rem;
+    line-height: 1.35;
+    color: var(--ink-secondary);
+}
+
+/* Dialogs scroll inside themselves — never the page behind them. */
+.pf-dialog {
+    overscroll-behavior: contain;
+}
+
+/* Dropzone: the file input is the whole target, focus lands on the frame. */
+.pf-drop {
+    position: relative;
+    display: grid;
+    justify-items: center;
+    gap: 6px;
+    padding: 30px 18px;
+    text-align: center;
+    color: var(--ink-secondary);
+    background: var(--surface-sunken);
+    border: 1px dashed var(--hairline);
+    border-radius: var(--pf-r-control);
+    cursor: pointer;
+    transition: border-color 140ms var(--ease-out), background 140ms var(--ease-out);
+}
+
+.pf-drop input {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
+    cursor: pointer;
+}
+
+.pf-drop:focus-within {
+    border-color: var(--c);
+    outline: 2px solid var(--c);
+    outline-offset: 2px;
+}
+
+@media (hover: hover) {
+    .pf-drop:hover {
+        border-color: var(--ink-tertiary);
+    }
+}
+
+.pf-drop.on {
+    border-color: var(--c);
+    background: color-mix(in srgb, var(--c) 6%, var(--surface-sunken));
+}
+
+.pf-drop-title {
+    font-size: 0.86rem;
+    color: var(--ink-primary);
+}
+
+.pf-drop-note {
+    font-size: 0.74rem;
+    color: var(--ink-secondary);
+}
+
+/* Preview: detected broker, counts, sample rows, skipped reasons. */
+.pf-imp {
+    display: grid;
+    gap: 12px;
+}
+
+.pf-imp-head {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    align-items: center;
+}
+
+.pf-imp-file {
+    font-size: 0.78rem;
+    color: var(--ink-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    min-width: 0;
+}
+
+.pf-imp-ccy {
+    margin-left: auto;
+    font: 500 0.66rem/1 var(--font-ui);
+    letter-spacing: 0.07em;
+    color: var(--ink-secondary);
+}
+
+.pf-imp-counts {
+    margin: 0;
+    font-size: 0.82rem;
+    color: var(--ink-secondary);
+    font-variant-numeric: tabular-nums;
+}
+
+.pf-imp-counts strong {
+    color: var(--ink-primary);
+    font-weight: 600;
+}
+
+.pf-imp-table {
+    width: 100%;
+}
+
+.pf-imp-more {
+    margin: -4px 0 0;
+    font-size: 0.74rem;
+    color: var(--ink-secondary);
+}
+
+.pf-imp-skips summary {
+    font-size: 0.78rem;
+    color: var(--ink-secondary);
+    cursor: pointer;
+}
+
+.pf-imp-skips summary:focus-visible {
+    outline: 2px solid var(--c);
+    outline-offset: 2px;
+}
+
+.pf-imp-skips ul {
+    margin: 8px 0 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 4px;
+    max-height: 150px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 0.76rem;
+    color: var(--ink-secondary);
+}
+
+.pf-imp-row {
+    display: inline-block;
+    min-width: 54px;
+    font-weight: 500;
+    color: var(--ink-primary);
+    font-variant-numeric: tabular-nums;
+}
+
+.pf-imp-pick {
+    display: grid;
+    gap: 5px;
+}
+
+.pf-imp-error {
+    margin: 0;
+    padding: 10px 12px;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    color: var(--signal-negative-text);
+    background: var(--surface-sunken);
+    border-radius: var(--pf-r-control);
+}
+
+/* Broker help: platform switch, then one expandable row per broker. */
+.pf-imp-steps-for {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+}
+
+.pf-imp-brokers {
+    display: grid;
+    gap: 16px;
+    max-height: 46vh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding-right: 4px;
+}
+
+.pf-imp-brokers section {
+    display: grid;
+    gap: 4px;
+}
+
+.pf-broker {
+    border-bottom: var(--hairline-w) solid var(--hairline);
+}
+
+.pf-broker:last-child {
+    border-bottom: 0;
+}
+
+.pf-broker-head {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    width: 100%;
+    padding: 9px 2px;
+    text-align: left;
+    color: var(--ink-primary);
+    background: none;
+    border: 0;
+    border-radius: var(--pf-r-control);
+}
+
+@media (hover: hover) {
+    .pf-broker-head:hover {
+        background: var(--surface-sunken);
+    }
+}
+
+.pf-broker-head:focus-visible {
+    outline: 2px solid var(--c);
+    outline-offset: -2px;
+}
+
+.pf-broker-mark {
+    display: grid;
+    flex: 0 0 auto;
+    place-items: center;
+    width: 26px;
+    height: 26px;
+    font: 600 0.72rem/1 var(--font-ui);
+    color: var(--on-c);
+    background: var(--c);
+    border-radius: var(--pf-r-control);
+}
+
+.pf-broker-id {
+    display: grid;
+    gap: 1px;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.pf-broker-id b {
+    font-size: 0.84rem;
+    font-weight: 500;
+}
+
+.pf-broker-id small {
+    font-size: 0.72rem;
+    color: var(--ink-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pf-caret {
+    flex: 0 0 auto;
+    color: var(--ink-tertiary);
+    transition: transform 140ms var(--ease-out);
+}
+
+.pf-caret.on {
+    transform: rotate(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .pf-caret {
+        transition: none;
+    }
+}
+
+.pf-broker-body {
+    display: grid;
+    gap: 10px;
+    padding: 2px 2px 14px 38px;
+}
+
+.pf-broker-body > a {
+    display: inline-flex;
+    gap: 4px;
+    align-items: center;
+    justify-self: start;
+    font-size: 0.76rem;
+    color: var(--c);
+    text-decoration: none;
+}
+
+.pf-broker-body > a:hover {
+    text-decoration: underline;
+}
+
+.pf-steps {
+    display: grid;
+    gap: 5px;
+}
+
+.pf-steps ol {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    counter-reset: step;
+    display: grid;
+    gap: 5px;
+}
+
+.pf-steps li {
+    counter-increment: step;
+    display: grid;
+    grid-template-columns: 18px 1fr;
+    gap: 8px;
+    font-size: 0.79rem;
+    line-height: 1.4;
+    color: var(--ink-secondary);
+}
+
+.pf-steps li::before {
+    content: counter(step);
+    display: grid;
+    place-items: center;
+    width: 18px;
+    height: 18px;
+    font: 500 0.66rem/1 var(--font-num);
+    color: var(--on-c);
+    background: var(--c);
+    border-radius: var(--pf-r-control);
+}
+
+/* Upload history: one row per file, remove on the right. */
+.pf-uploads {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+    display: grid;
+    gap: 2px;
+}
+
+.pf-uploads li {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+    padding: 9px 10px;
+    background: var(--surface-sunken);
+    border-radius: var(--pf-r-control);
+}
+
+.pf-upload-id {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pf-upload-id b {
+    font-size: 0.82rem;
+    font-weight: 500;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pf-upload-id small {
+    font-size: 0.72rem;
+    color: var(--ink-secondary);
+}
+
 /* ── responsive ───────────────────────────────────────────────────────── */
 
-@media (max-width: 860px) {
+/* The lead keeps the left edge and the stats keep their 3×2 block on the
+   right while the pair fits; below that the block drops under the lead at
+   full width, then thins to two columns on phones. */
+@media (max-width: 760px) {
     .pf-kpis {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
+        grid-template-columns: minmax(0, 1fr);
+        justify-content: start;
+        gap: 16px;
     }
 
-    .pf-kpi {
-        padding: 16px 20px 18px;
+    .pf-kpi-stats {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 14px 24px;
+    }
+
+    .pf-agent {
+        justify-content: flex-start;
     }
 }
 
@@ -820,12 +1666,9 @@ table.pf-table {
         padding-top: 20px;
     }
 
-    .pf-kpis {
-        grid-template-columns: 1fr;
-    }
-
-    .pf-kpi {
-        padding: 14px 20px 16px;
+    .pf-kpi-stats {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 12px 20px;
     }
 
     .pf-sec {
@@ -852,4 +1695,256 @@ table.pf-table {
     .pf-field {
         font-size: 16px;
     }
+}
+
+/* ── analyst chat drawer ──────────────────────────────────────────────── */
+/* "Chat with your portfolio manager": a fixed panel over the page's right
+   edge (PortfolioChat). Tokens inherit from the .pf subtree it renders
+   inside; fallbacks keep it legible if that ever changes. Structure follows
+   this file's rule — head and composer sit on the panel, the thread on the
+   canvas, separated by value alone; the drawer's own shadow is the only
+   edge it needs over the page. */
+
+.pf-chat-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 89;
+    background: rgb(16 18 21 / 18%);
+    animation: pf-chat-fade 160ms ease;
+}
+
+@keyframes pf-chat-fade {
+    from {
+        opacity: 0;
+    }
+}
+
+.pf-chat {
+    position: fixed;
+    top: 0;
+    right: 0;
+    z-index: 90;
+    display: flex;
+    flex-direction: column;
+    width: min(460px, 100vw);
+    height: 100vh;
+    height: 100dvh;
+    background: var(--surface-panel, #ffffff);
+    box-shadow: -16px 0 40px rgb(16 18 21 / 16%);
+    transform: translateX(100%);
+    visibility: hidden;
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), visibility 0s linear 260ms;
+}
+
+.pf-chat.open {
+    transform: none;
+    visibility: visible;
+    transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pf-chat-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 14px 14px 12px;
+    background: var(--surface-panel, #ffffff);
+}
+
+.pf-chat-id {
+    display: grid;
+    gap: 2px;
+    min-width: 0;
+}
+
+.pf-chat-title {
+    margin: 0;
+    font: 500 0.88rem/1.2 var(--font-ui);
+    color: var(--ink-primary);
+}
+
+.pf-chat-sub {
+    margin: 0;
+    font: 400 0.72rem/1.3 var(--font-ui);
+    color: var(--ink-tertiary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.pf-chat-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    margin-left: auto;
+    padding: 0;
+    color: var(--ink-secondary);
+    background: var(--surface-recessed);
+    border: 0;
+    border-radius: var(--pf-r-control, 6px);
+    cursor: pointer;
+}
+
+.pf-chat-close:hover {
+    color: var(--ink-primary);
+    background: var(--surface-raised-hover);
+}
+
+.pf-chat-close:focus-visible,
+.pf-chat-send:focus-visible,
+.pf-chat-input:focus-visible,
+.pf-chat-open:focus-visible {
+    outline: 2px solid var(--c, var(--accent-primary));
+    outline-offset: 2px;
+}
+
+.pf-chat-list {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    min-height: 0;
+    padding: 16px 14px;
+    overflow-y: auto;
+    background: var(--surface-canvas, #f4f4f2);
+}
+
+.pf-chat-empty {
+    margin: auto 0;
+    padding: 0 18px;
+    font: 400 0.85rem/1.6 var(--font-ui);
+    color: var(--ink-tertiary);
+    text-align: center;
+}
+
+.pf-chat-msg {
+    display: flex;
+    max-width: 100%;
+}
+
+.pf-chat-msg.user {
+    justify-content: flex-end;
+}
+
+.pf-chat-msg.assistant {
+    justify-content: flex-start;
+}
+
+.pf-chat-bubble {
+    max-width: 88%;
+    min-width: 0;
+    padding: 10px 12px;
+    border-radius: var(--pf-r-surface, 10px);
+    font: 400 0.85rem/1.55 var(--font-ui);
+}
+
+.pf-chat-msg.user .pf-chat-bubble {
+    color: var(--surface-panel, #ffffff);
+    background: var(--ink-primary);
+    border-bottom-right-radius: var(--pf-r-chip, 6px);
+}
+
+.pf-chat-msg.assistant .pf-chat-bubble {
+    color: var(--ink-primary);
+    background: var(--surface-panel, #ffffff);
+    border-bottom-left-radius: var(--pf-r-chip, 6px);
+}
+
+.pf-chat-text {
+    margin: 0;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pf-chat-text.err {
+    color: var(--signal-negative-text);
+}
+
+.pf-chat-report {
+    min-width: 0;
+    max-width: 100%;
+}
+
+.pf-chat-report > :first-child {
+    margin-top: 0;
+}
+
+.pf-chat-report > :last-child {
+    margin-bottom: 0;
+}
+
+/* The report's document scale is built for a full page — inside a 460px
+   panel the same hierarchy steps down without losing its contrast. */
+.pf-chat .pf-chat-report h1 {
+    font-size: 1.3rem;
+}
+
+.pf-chat .pf-chat-report h2 {
+    font-size: 1.12rem;
+}
+
+.pf-chat .pf-chat-report h3 {
+    font-size: 1rem;
+}
+
+.pf-chat-open {
+    display: inline-flex;
+    gap: 3px;
+    align-items: center;
+    margin-top: 8px;
+    font: 500 0.76rem/1.3 var(--font-ui);
+    color: var(--c);
+    text-decoration: none;
+}
+
+.pf-chat-open:hover {
+    text-decoration: underline;
+}
+
+.pf-chat-composer {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 12px 14px 14px;
+    background: var(--surface-panel, #ffffff);
+}
+
+.pf-chat-form {
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+}
+
+.pf-chat-input {
+    flex: 1;
+    min-width: 0;
+    max-height: 72px;
+    padding: 8px 11px;
+    font: 400 0.85rem/1.45 var(--font-ui);
+    color: var(--ink-primary);
+    resize: none;
+    background: var(--surface-recessed);
+    border: 0;
+    border-radius: var(--pf-r-control, 6px);
+}
+
+.pf-chat-input::placeholder {
+    color: var(--ink-tertiary);
+}
+
+.pf-chat-input:disabled {
+    opacity: 0.6;
+}
+
+/* The field grows to ~36px at one row; the send pill meets it there. */
+.pf-btn.pf-chat-send {
+    height: 36px;
+    flex-shrink: 0;
+}
+
+.pf-chat-hint {
+    margin: 0;
+    font: 400 0.7rem/1.3 var(--font-ui);
+    color: var(--ink-tertiary);
 }

@@ -3,10 +3,12 @@
  * Fundamentals, Dividends and the realised-P&L table, built on TanStack
  * Table v9 (41M weekly downloads) instead of five hand-rolled sort states.
  *
- * Markup follows the Almanac table rules: no vertical rules and no zebra,
- * one header rule and no per-row rules (padding and the hover fill do the
- * separating), uppercase micro headers, `aria-sort` on every sortable
- * `<th>`, right-aligned tabular numbers, `<th scope="row">` anchors.
+ * The chrome is the app's shared `.dt` system (index.css § Data tables):
+ * uppercase micro headers over a hairline rule, hairline row rules, no
+ * vertical rules and no zebra, `aria-sort` on every sortable `<th>`,
+ * right-aligned tabular numbers, `<th scope="row">` anchors. This file
+ * owns only what is unique to an expandable table: the scroll frame, the
+ * sort button and the row anchor that leads with its own expander.
  */
 
 import { Fragment, useState, type ReactNode } from "react";
@@ -20,6 +22,7 @@ import {
   type ExpandedState,
   type SortingState,
 } from "@tanstack/react-table";
+import ScrollEdge from "@/components/ScrollEdge";
 import { EmptyState } from "./ui";
 
 /** Anything with v8's sorting affordances — `Column` from `header: ({ column })`. */
@@ -37,10 +40,59 @@ export function SortTh({ column, num = false, children }: { column: SortableColu
       scope="col"
       aria-sort={sorted === "asc" ? "ascending" : sorted === "desc" ? "descending" : "none"}
     >
-      <button type="button" className="pf-sort" onClick={column.getToggleSortingHandler()}>
+      <button type="button" className="dt-sort" onClick={column.getToggleSortingHandler()}>
         {children}
-        <span aria-hidden="true">{sorted === "asc" ? "↑" : sorted === "desc" ? "↓" : "↕"}</span>
+        <span className="dt-caret" aria-hidden="true">
+          {sorted === "asc" ? "↑" : sorted === "desc" ? "↓" : "↕"}
+        </span>
       </button>
+    </th>
+  );
+}
+
+/** The row shape an anchor needs — TanStack's row, narrowed for JSX. */
+export interface ExpandableRow {
+  getIsExpanded: () => boolean;
+  getToggleExpandedHandler: () => (event: unknown) => void;
+}
+
+/**
+ * Row anchor: the expander that opens this row, then the name over its
+ * ticker. The chevron lives *inside* the anchor rather than in a column of
+ * its own — it belongs to the name it opens, and a narrow leading column of
+ * nothing but chevrons is a column of clutter.
+ */
+export function RowHead({
+  row,
+  name,
+  sub,
+  expandable = false,
+}: {
+  row: ExpandableRow;
+  name: string;
+  sub?: string;
+  expandable?: boolean;
+}) {
+  const open = row.getIsExpanded();
+  return (
+    <th scope="row">
+      <span className="dt-rowhead">
+        {expandable ? (
+          <button
+            type="button"
+            className="pf-expander"
+            aria-label={`${open ? "Collapse" : "Expand"} ${name}`}
+            aria-expanded={open}
+            onClick={row.getToggleExpandedHandler()}
+          >
+            {open ? "▾" : "›"}
+          </button>
+        ) : null}
+        <span className="dt-rowhead-text">
+          <span className="dt-rowhead-name">{name}</span>
+          {sub ? <span className="dt-sub dt-rowhead-sub">{sub}</span> : null}
+        </span>
+      </span>
     </th>
   );
 }
@@ -90,8 +142,15 @@ export default function DataTable<T>({
   if (!data.length) return <>{empty ?? <EmptyState>No rows.</EmptyState>}</>;
 
   return (
-    <div className="pf-tablewrap">
-      <table className={`pf-table${dense ? " dense" : ""}`} aria-label={ariaLabel} style={minWidth ? { minWidth } : undefined}>
+    // The frame carries the surface; the track scrolls. ScrollEdge measures
+    // both edges and only promises a fade and a chevron the pane can make —
+    // the cue a wide table needs when columns run past the card.
+    <ScrollEdge label={ariaLabel.toLowerCase()} rootClassName="dt-frame" className="dt-scroll">
+      <table
+        className={`dt${dense ? " dense" : ""}`}
+        aria-label={ariaLabel}
+        style={minWidth ? { minWidth } : undefined}
+      >
         <thead>
           {table.getHeaderGroups().map((hg) => (
             <tr key={hg.id}>
@@ -104,7 +163,7 @@ export default function DataTable<T>({
         <tbody>
           {table.getRowModel().rows.map((row) => (
             <Fragment key={row.id}>
-              <tr>
+              <tr className={row.getIsExpanded() ? "dt-open" : undefined}>
                 {row.getVisibleCells().map((cell) => (
                   <Fragment key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</Fragment>
                 ))}
@@ -113,6 +172,7 @@ export default function DataTable<T>({
                 <tr>
                   <td
                     colSpan={row.getVisibleCells().length}
+                    className="dt-detail"
                     style={{
                       background: "var(--surface-recessed)",
                       padding: "14px 14px 16px",
@@ -126,6 +186,6 @@ export default function DataTable<T>({
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollEdge>
   );
 }
