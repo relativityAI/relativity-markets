@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import {
   buildLots,
   buildSummary,
@@ -7,11 +7,15 @@ import {
   trailingReturns,
   returnsByFY,
   allocationBy,
+  allocationSlices,
   dailyMovers,
   median,
   bestWorstDay,
   windowReturn,
+  periodStats,
 } from "@/lib/portfolio/math";
+import { loadFx } from "@/lib/portfolio/fx";
+import { setDisplayCurrency } from "@/lib/portfolio/format";
 import type { PortfolioData, Trade, NavPoint } from "@/lib/portfolio/types";
 
 /* ── fixtures ──────────────────────────────────────────────────────────────── */
@@ -323,7 +327,7 @@ describe("allocationBy / dailyMovers / median / bestWorstDay", () => {
 describe("windowReturn", () => {
   it("is zero on a flat value with no flows", () => {
     const grid = ["2024-04-10", "2024-04-11", "2024-04-12"].map((date) => ({
-      date, value: 1000, invested: 1000, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0,
+      date, value: 1000, invested: 1000, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0, cash: 0, equity: 1000,
     }));
     expect(windowReturn(grid, [], "2024-04-10", "2024-04-12")).toBeCloseTo(0, 8);
   });
@@ -331,7 +335,7 @@ describe("windowReturn", () => {
   it("neutralises a mid-window buy (only price movement counts)", () => {
     // Day 1: 1000. Day 2: buy 1000 (value 2000, flat price). Day 3: value 2100 (+5%).
     const grid = ["2024-04-10", "2024-04-11", "2024-04-12"].map((date, i) => ({
-      date, value: [1000, 2000, 2100][i], invested: 0, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0,
+      date, value: [1000, 2000, 2100][i], invested: 0, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0, cash: 0, equity: [1000, 2000, 2100][i],
     }));
     const trades: Trade[] = [
       t({ date: "2024-04-11", side: "buy", symbol: "AAA", qty: 10, price: 100 }),
@@ -342,13 +346,247 @@ describe("windowReturn", () => {
   it("neutralises a mid-window sale", () => {
     // Day 1: 1000. Day 2: sell everything for 1100 (value 0 + cash ignored → grid value 0).
     const grid = ["2024-04-10", "2024-04-11"].map((date, i) => ({
-      date, value: [1000, 0][i], invested: 0, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0,
+      date, value: [1000, 0][i], invested: 0, realized: 0, unrealized: 0, charges: 0, netProfit: 0, dailyUnrealized: 0, cash: [0, 1100][i], equity: [1000, 1100][i],
     }));
     const trades: Trade[] = [
       t({ date: "2024-04-11", side: "sell", symbol: "AAA", qty: 10, price: 110 }),
     ];
     // (0 − (−1100)) / 1000 = 1.1 → the 10% gain before the sale still counts.
     expect(windowReturn(grid, trades, "2024-04-10", "2024-04-11")).toBeCloseTo(0.1, 6);
+  });
+});
+
+/* ── cash balance / equity / risk ──────────────────────────────────────────── */
+
+describe("cash & equity", () => {
+  const price95 = series("2024-04-10", 21, () => 95);
+
+  it("replays deposits, buys and dividends into cash and equity", () => {
+    const s = buildSummary(
+      data({
+        cashflows: [{ date: "2024-04-09", amount: 1000, note: "Initial deposit" }],
+        trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 90, charges: 10 })],
+      }),
+      { AAA: price95 },
+      { asOf: "2024-04-30" },
+    );
+    // History starts at the deposit, before the first trade.
+    expect(s.dateFrom).toBe("2024-04-09");
+    expect(s.netDeposits).toBe(1000);
+    expect(s.cash).toBe(1000 - 910); // deposit − (price + charges)
+    expect(s.currentValue).toBe(950);
+    expect(s.equity).toBe(950 + 90);
+    // Invariant: equity = netDeposits + totalPnl + dividends.
+    expect(s.equity).toBeCloseTo(s.netDeposits + s.totalPnl + s.dividendsTotal, 6);
+    // Cash is 0 up to the deposit day, then carries.
+    expect(s.grid[0].cash).toBe(1000);
+    expect(s.grid[0].equity).toBe(1000);
+  });
+
+  it("keeps the invariant across a sale and a dividend", () => {
+    const s = buildSummary(
+      data({
+        cashflows: [{ date: "2024-04-09", amount: 1000 }],
+        trades: [
+          t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 90, charges: 10 }),
+          t({ date: "2024-04-16", side: "sell", symbol: "AAA", qty: 10, price: 120, charges: 5 }),
+        ],
+        dividends: [{ id: "d1", recordDate: "2024-04-15", symbol: "AAA", name: "AAA", type: "Final", shares: 10, perShare: 2 }],
+      }),
+      { AAA: price95 },
+      { asOf: "2024-04-30" },
+    );
+    // 1000 − 910 + 20 div + 1195 sale proceeds.
+    expect(s.cash).toBe(1000 - 910 + 20 + 1195);
+    expect(s.currentValue).toBe(0); // fully sold
+    expect(s.totalPnl).toBeCloseTo(1200 - 910 - 5, 6); // 285
+    expect(s.equity).toBeCloseTo(s.netDeposits + s.totalPnl + s.dividendsTotal, 6);
+    expect(s.equity).toBe(s.cash);
+  });
+
+  it("stays flat at zero cash with no flows recorded", () => {
+    const s = buildSummary(data({ trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 90 })] }), { AAA: price95 }, { asOf: "2024-04-30" });
+    expect(s.cash).toBe(0);
+    expect(s.netDeposits).toBe(0);
+    expect(s.equity).toBe(s.currentValue);
+    for (const p of s.grid) expect(p.cash).toBe(0);
+  });
+
+  it("starts cash at the first recorded flow — a late deposit never retroactively overdraws", () => {
+    // Trades through 2024, first deposit recorded in 2026: the pre-recording
+    // buys must not consume cash that wasn't being tracked yet.
+    const s = buildSummary(
+      data({
+        cashflows: [{ date: "2026-12-20", amount: 50000 }],
+        trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100 })],
+      }),
+      { AAA: series("2024-04-10", 600, () => 100) },
+      { asOf: "2026-12-20" },
+    );
+    expect(s.cash).toBe(50000); // only the deposit, not −1 000 of old buys
+    expect(s.equity).toBe(1000 + 50000);
+    expect(s.todayChange).toBe(0); // a deposit is not today's market gain
+    // Risk stays market-driven: the deposit day is flow-neutralised.
+    expect(s.bestAllTime).toBeCloseTo(0, 6);
+    expect(s.maxDrawdown).toBeCloseTo(0, 6);
+  });
+
+  it("survives deposits with no trades at all", () => {
+    const s = buildSummary(data({ cashflows: [{ date: "2024-04-09", amount: 500 }, { date: "2024-04-20", amount: -200 }] }), {}, { asOf: "2024-04-30" });
+    expect(s.cash).toBe(300);
+    expect(s.netDeposits).toBe(300);
+    expect(s.dateFrom).toBe("2024-04-09");
+    // Cash-only history: the grid tracks the balance, holdings stay at zero.
+    expect(s.grid.at(-1)!.cash).toBe(300);
+    expect(s.grid.at(-1)!.equity).toBe(300);
+    expect(s.bestAllTime).toBeCloseTo(0, 6); // the withdrawal was neutralised
+  });
+});
+
+describe("riskMetrics", () => {
+  // Deposit → buy → rise → fall → partial recovery (equity: 10k,10k,11k,9.9k,10.5k).
+  const riskBook = () =>
+    buildSummary(
+      data({
+        cashflows: [{ date: "2024-04-09", amount: 10000 }],
+        trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 100, price: 100 })],
+      }),
+      { AAA: series("2024-04-10", 5, (i) => [100, 110, 99, 105, 105][i]) },
+      { asOf: "2024-04-14" },
+    );
+
+  it("computes max drawdown, best all-time and Sharpe off the equity index", () => {
+    const s = riskBook();
+    // Peak 11 000 (4/11) → trough 9 900 (4/12) = 10% drawdown.
+    expect(s.maxDrawdown).toBeCloseTo(10, 6);
+    expect(s.maxDrawdownFrom).toBe("2024-04-11");
+    expect(s.maxDrawdownTo).toBe("2024-04-12");
+    // Peak cumulative = +10%.
+    expect(s.bestAllTime).toBeCloseTo(10, 6);
+    expect(s.sharpe).not.toBeNull();
+    expect(Number.isFinite(s.sharpe!)).toBe(true);
+  });
+
+  it("neutralises a mid-history deposit (a transfer is not a gain)", () => {
+    const s = buildSummary(
+      data({
+        cashflows: [
+          { date: "2024-04-09", amount: 10000 },
+          { date: "2024-04-12", amount: 5000 },
+        ],
+        trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 100, price: 100 })],
+      }),
+      { AAA: series("2024-04-10", 5, () => 100) },
+      { asOf: "2024-04-14" },
+    );
+    expect(s.bestAllTime).toBeCloseTo(0, 6);
+    expect(s.maxDrawdown).toBeCloseTo(0, 6);
+  });
+
+  it("returns empty metrics for a one-point grid", () => {
+    const s = buildSummary(data({ cashflows: [{ date: "2024-04-09", amount: 100 }] }), {}, { asOf: "2024-04-09" });
+    expect(s.sharpe).toBeNull();
+    expect(s.bestAllTime).toBeNull();
+  });
+});
+
+describe("periodStats", () => {
+  it("summarises a window: equity change, TWR and per-holding contributions", () => {
+    const s = buildSummary(
+      data({
+        cashflows: [{ date: "2024-04-09", amount: 10000 }],
+        trades: [
+          t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100 }),
+          t({ date: "2024-04-10", side: "buy", symbol: "BBB", qty: 10, price: 100 }),
+        ],
+      }),
+      {
+        AAA: series("2024-04-10", 11, (i) => 100 + 2 * i), // 100 → 120
+        BBB: series("2024-04-10", 11, (i) => 100 - 0.5 * i), // 100 → 95
+      },
+      { asOf: "2024-04-20" },
+    );
+    const p = periodStats(s, data({}), "2024-04-10", "2024-04-20");
+    expect(p.equityFrom).toBe(10000); // 2 000 holdings + 8 000 cash
+    expect(p.equityTo).toBe(1200 + 950 + 8000);
+    expect(p.changeAbs).toBeCloseTo(150, 6); // +200 AAA − 50 BBB
+    expect(p.flowsInPeriod).toBe(0);
+    expect(p.movers).toHaveLength(2);
+    expect(p.movers[0].symbol).toBe("AAA");
+    expect(p.movers[0].contribution).toBeCloseTo(200, 6);
+    expect(p.movers[1].symbol).toBe("BBB");
+    expect(p.movers[1].contribution).toBeCloseTo(-50, 6);
+    // Contributions sum to the window's price-driven change.
+    expect(p.movers.reduce((a, m) => a + m.contribution, 0)).toBeCloseTo(p.changeAbs - p.flowsInPeriod, 6);
+    expect(p.movers[0].share).toBeCloseTo(200 / 250, 6);
+    expect(p.pct).not.toBeNull();
+  });
+
+  it("exposes per-holding daily series", () => {
+    const s = buildSummary(
+      data({ trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100 })] }),
+      { AAA: series("2024-04-10", 5, (i) => 100 + i) },
+      { asOf: "2024-04-14" },
+    );
+    expect(s.holdingSeries.AAA).toHaveLength(5);
+    expect(s.holdingSeries.AAA[0]).toEqual({ date: "2024-04-10", value: 1000 });
+    expect(s.holdingSeries.AAA[4].value).toBe(1040);
+  });
+});
+
+/* ── cross-currency display ────────────────────────────────────────────────── */
+
+describe("cross-currency (mixed IN/US book)", () => {
+  it("converts a USD trade and a converted price series to the same unit", async () => {
+    // One real-shaped frankfurter row: 1 USD = 83 INR on the buy date.
+    vi.stubGlobal("fetch", vi.fn(async () => ({ ok: true, json: async () => [{ date: "2024-04-10", base: "USD", quote: "INR", rate: 83 }] })));
+    await loadFx();
+    setDisplayCurrency("INR");
+
+    // The trade is recorded in USD; usePrices would deliver the price series
+    // already converted (180 USD × 83). Both paths must land in ₹.
+    const s = buildSummary(
+      data({ trades: [t({ date: "2024-04-10", side: "buy", symbol: "AMZN", qty: 1, price: 180, currency: "USD" })] }),
+      { AMZN: series("2024-04-10", 5, () => 180 * 83) },
+      { asOf: "2024-04-14" },
+    );
+    expect(s.invested).toBeCloseTo(180 * 83, 4); // cost basis converted at entry
+    expect(s.currentValue).toBeCloseTo(180 * 83, 4); // price series already ₹
+    expect(s.totalPnl).toBeCloseTo(0, 6);
+    expect(s.equity).toBeCloseTo(s.currentValue, 6); // cash tracking off → equity = holdings
+    setDisplayCurrency("INR");
+    vi.unstubAllGlobals();
+  });
+});
+
+describe("allocationSlices", () => {
+  it("adds a cash slice that keeps weights summing to 1", () => {
+    const s = buildSummary(
+      data({
+        cashflows: [{ date: "2024-04-09", amount: 2000 }],
+        trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100 })],
+      }),
+      { AAA: series("2024-04-10", 10, () => 100) },
+      { asOf: "2024-04-18" },
+    );
+    // 1 000 invested at par, 1 000 cash → equity 2 000.
+    expect(s.cash).toBe(1000);
+    const slices = allocationSlices(s, "kind");
+    const cash = slices.find((x) => x.key === "__cash")!;
+    expect(cash).toBeDefined();
+    expect(cash.weight).toBeCloseTo(0.5, 6);
+    expect(slices.reduce((a, x) => a + x.weight, 0)).toBeCloseTo(1, 6);
+  });
+
+  it("leaves weights untouched when no cash is tracked", () => {
+    const s = buildSummary(
+      data({ trades: [t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100 })] }),
+      { AAA: series("2024-04-10", 10, () => 100) },
+      { asOf: "2024-04-18" },
+    );
+    const slices = allocationSlices(s, "kind");
+    expect(slices.find((x) => x.key === "__cash")).toBeUndefined();
+    expect(slices.reduce((a, x) => a + x.weight, 0)).toBeCloseTo(1, 6);
   });
 });
 

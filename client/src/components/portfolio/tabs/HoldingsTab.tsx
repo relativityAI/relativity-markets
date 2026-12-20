@@ -5,16 +5,17 @@
 
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import DataTable, { SortTh } from "../DataTable";
-import { Chips, EmptyState, TermBadge } from "../ui";
+import DataTable, { RowHead, SortTh } from "../DataTable";
+import { Chips, EmptyState, InfoTip, Loading, TermBadge } from "../ui";
 import type { Holding, PortfolioSummary } from "@/lib/portfolio/types";
 import { fmtDate, fmtINR, fmtPct, fmtQty, fmtWeight } from "@/lib/portfolio/format";
+import { contractLabel, useContractGreeks } from "@/lib/portfolio/options";
 
 const KIND_FILTERS: Record<string, (h: Holding) => boolean> = {
   all: () => true,
   stocks: (h) => h.kind === "stock",
   mutual_funds: (h) => h.kind === "mutual_fund",
-  other_assets: (h) => h.kind === "etf" || h.kind === "bond" || h.kind === "other",
+  other_assets: (h) => h.kind === "etf" || h.kind === "bond" || h.kind === "other" || h.kind === "option",
 };
 
 const signedPct = (v: number | null) => (v == null ? "—" : fmtPct(v));
@@ -28,6 +29,47 @@ function Fact({ label, value }: { label: string; value: string }) {
       <div className="pf-nums" style={{ marginTop: 3, fontSize: "0.85rem" }}>
         {value}
       </div>
+    </div>
+  );
+}
+
+/** Greeks for an option holding — fetched only while its row is open. */
+function OptionGreeksBlock({ h }: { h: Holding }) {
+  const { status, data } = useContractGreeks(h);
+  if (status === "loading") return <Loading label="Loading Greeks…" />;
+  // Three significant figures, U+2212 for negatives — greeks span magnitudes.
+  const num = (v: number | null) => (v == null ? "—" : String(Number(v.toPrecision(3))).replace("-", "−"));
+  const note =
+    status === "fail"
+      ? "Greeks unavailable — the option chain could not be fetched."
+      : `Theoretical (Black-Scholes, European) · ${data?.ivFrom === "mid" ? "IV implied from mid" : "IV from Yahoo"} · rf ${
+          data ? `${(data.rate * 100).toFixed(2)}%${data.rateFrom === "fallback" ? " (fallback)" : ""}` : "—"
+        }`;
+  return (
+    <div>
+      <div className="pf-kicker" style={{ fontSize: "0.6rem" }}>
+        Greeks
+        <InfoTip label="About Greeks">
+          Black-Scholes (European) greeks from Yahoo's IV on the underlying's last close, with the ^TNX 10Y close as the
+          risk-free rate (4.50% fallback when that feed fails). Theta is per calendar day. "—" means an input could not
+          be fetched.
+        </InfoTip>
+      </div>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px 20px", marginTop: 6 }}>
+        <Fact label="Delta" value={num(data?.delta ?? null)} />
+        <Fact label="Gamma" value={num(data?.gamma ?? null)} />
+        <Fact label="Vega" value={num(data?.vega ?? null)} />
+        <Fact label="Theta / day" value={num(data?.thetaPerDay ?? null)} />
+        <Fact label="IV" value={data?.iv == null ? "—" : `${(data.iv * 100).toFixed(1)}%`} />
+        <Fact
+          label="Open interest"
+          value={data?.openInterest == null ? "—" : Math.round(data.openInterest).toLocaleString("en-IN")}
+        />
+        <Fact label="Theoretical" value={data?.theoretical == null ? "—" : fmtINR(data.theoretical)} />
+      </div>
+      <p className="pf-sec-sub" style={{ margin: "8px 0 0", fontSize: "0.72rem" }}>
+        {note}
+      </p>
     </div>
   );
 }
@@ -47,36 +89,19 @@ export default function HoldingsTab({ summary }: { summary: PortfolioSummary }) 
   const columns = useMemo<ColumnDef<Holding, any>[]>(
     () => [
       {
-        id: "expand",
-        enableSorting: false,
-        header: () => <th scope="col" aria-label="Expand" />,
-        cell: ({ row }) => (
-          <button
-            type="button"
-            className="pf-expander"
-            aria-label={`${row.getIsExpanded() ? "Collapse" : "Expand"} ${row.original.name}`}
-            aria-expanded={row.getIsExpanded()}
-            onClick={row.getToggleExpandedHandler()}
-          >
-            {row.getIsExpanded() ? "▾" : "›"}
-          </button>
-        ),
-      },
-      {
-        id: "index",
-        enableSorting: false,
-        header: () => <th scope="col">#</th>,
-        cell: ({ row }) => <td className="pf-nums" style={{ color: "var(--ink-tertiary)" }}>{row.index + 1}</td>,
-      },
-      {
         accessorKey: "name",
         header: ({ column }) => <SortTh column={column}>Holding</SortTh>,
-        cell: ({ row }) => (
-          <th scope="row">
-            {row.original.name}
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-tertiary)", fontWeight: 400 }}>{row.original.symbol}</div>
-          </th>
-        ),
+        cell: ({ row }) => {
+          const h = row.original;
+          const terms = h.kind === "option" ? contractLabel(h) : null;
+          return <RowHead row={row} name={h.name} sub={terms ? `${h.symbol} · ${terms}` : h.symbol} expandable />;
+        },
+      },
+      {
+        id: "sector",
+        accessorFn: (h) => h.industry ?? "",
+        header: ({ column }) => <SortTh column={column}>Sector</SortTh>,
+        cell: (c) => <td>{c.getValue() || "—"}</td>,
       },
       { accessorKey: "qty", header: ({ column }) => <SortTh column={column} num>Qty</SortTh>, cell: (c) => <td className="num pf-nums">{fmtQty(c.getValue())}</td> },
       { accessorKey: "avgCost", header: ({ column }) => <SortTh column={column} num>Avg cost</SortTh>, cell: (c) => <td className="num pf-nums">{fmtINR(c.getValue())}</td> },
@@ -182,22 +207,25 @@ export default function HoldingsTab({ summary }: { summary: PortfolioSummary }) 
         columns={columns}
         data={rows}
         getRowId={(h) => h.symbol}
-        minWidth={1240}
+        minWidth={1290}
         empty={
           <EmptyState>
             {summary.holdings.length ? "No holdings match." : "No holdings yet. Add your first trade from the +Add menu."}
           </EmptyState>
         }
         renderExpanded={(h) => (
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px 20px" }}>
-            <Fact label="First buy" value={fmtDate(h.firstBuyDate)} />
-            <Fact label="Last trade" value={fmtDate(h.lastTradeDate)} />
-            <Fact label="Last sell" value={h.lastSellDate ? fmtDate(h.lastSellDate) : "—"} />
-            <Fact label="Industry" value={h.industry ?? "—"} />
-            <Fact label="Quantity" value={fmtQty(h.qty)} />
-            <Fact label="Avg cost" value={fmtINR(h.avgCost)} />
-            <Fact label="Invested" value={fmtINR(h.invested)} />
-            <Fact label="Weight" value={fmtWeight(h.weight)} />
+          <div style={{ display: "grid", gap: 14 }}>
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(130px, 1fr))", gap: "10px 20px" }}>
+              <Fact label="First buy" value={fmtDate(h.firstBuyDate)} />
+              <Fact label="Last trade" value={fmtDate(h.lastTradeDate)} />
+              <Fact label="Last sell" value={h.lastSellDate ? fmtDate(h.lastSellDate) : "—"} />
+              <Fact label="Industry" value={h.industry ?? "—"} />
+              <Fact label="Quantity" value={fmtQty(h.qty)} />
+              <Fact label="Avg cost" value={fmtINR(h.avgCost)} />
+              <Fact label="Invested" value={fmtINR(h.invested)} />
+              <Fact label="Weight" value={fmtWeight(h.weight)} />
+            </div>
+            {h.kind === "option" ? <OptionGreeksBlock h={h} /> : null}
           </div>
         )}
       />

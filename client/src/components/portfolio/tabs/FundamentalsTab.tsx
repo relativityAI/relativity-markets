@@ -7,7 +7,7 @@
 
 import { useEffect, useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import DataTable, { SortTh } from "../DataTable";
+import DataTable, { RowHead, SortTh } from "../DataTable";
 import { EmptyState, InfoTip, Loading } from "../ui";
 import { API_BASE } from "@/db";
 import type { Holding, PortfolioSummary } from "@/lib/portfolio/types";
@@ -109,20 +109,9 @@ export default function FundamentalsTab({ summary, symbols }: { summary: Portfol
   const columns = useMemo<ColumnDef<Holding, any>[]>(
     () => [
       {
-        id: "index",
-        enableSorting: false,
-        header: () => <th scope="col">#</th>,
-        cell: (c) => <td className="pf-nums" style={{ color: "var(--ink-tertiary)" }}>{c.row.index + 1}</td>,
-      },
-      {
         accessorKey: "name",
         header: ({ column }) => <SortTh column={column}>Stock</SortTh>,
-        cell: ({ row }) => (
-          <th scope="row">
-            {row.original.name}
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-tertiary)", fontWeight: 400 }}>{row.original.symbol}</div>
-          </th>
-        ),
+        cell: ({ row }) => <RowHead row={row} name={row.original.name} sub={row.original.symbol} />,
       },
       {
         id: "industry",

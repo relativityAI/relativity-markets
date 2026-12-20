@@ -405,7 +405,7 @@ export async function listRunRows(userId: string): Promise<RunRow[]> {
 export async function listRunSummaries(userId: string): Promise<RunRow[]> {
   const rows = getSqlite()
     .prepare(
-      `SELECT id, user_id, symbol, share_name, agent_name, agent_id, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt,
+      `SELECT id, user_id, symbol, share_name, agent_name, agent_id, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt, inputs,
               status, total_score, quantitative_score, qualitative_score, coverage, fit_low, fit_high,
               duration, model, source, error, started_at, created_at, updated_at,
               json_extract(report, '$.verdict') AS verdict
@@ -417,6 +417,7 @@ export async function listRunSummaries(userId: string): Promise<RunRow[]> {
     skill_ids: fromJson(r.skill_ids, null),
     plugin_ids: fromJson(r.plugin_ids, null),
     mcp_enabled: fromJson(r.mcp_enabled, null),
+    inputs: fromJson(r.inputs, null),
     verdict: fromJson(r.verdict, null),
   }));
 }

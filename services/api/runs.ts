@@ -21,7 +21,7 @@ import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
 import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
 import { formatRunInputs, validateRunInputs, type AgentCard } from "../harness/agents/schema.js";
-import { insertRunRow, updateRunRow, getRunRow } from "../db/repo.js";
+import { insertRunRow, updateRunRow, getRunRow, getPortfolioRow } from "../db/repo.js";
 import {
   getPlugin,
   pluginSkillIds,
@@ -182,6 +182,9 @@ interface RunHarnessOptions {
   /** The run's per-type inputs (already validated by startAnalysisRun) —
    *  appended to the prompt so the agent knows what it was handed. */
   inputs?: Record<string, string> | null;
+  /** Prior turns of a portfolio chat, pre-formatted and capped by the API —
+   *  appended after the portfolio block so a follow-up reads as a thread. */
+  history?: string;
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
@@ -273,6 +276,11 @@ export async function runHarnessSymbol(
   // A sector/industry run: `symbol` is a taxonomy key — resolve the group so
   // the prompt reads naturally and the agent gets pointed at resolve_group.
   const group = GROUP_KEY.test(symbol) ? getGroup(symbol) : null;
+
+  // A run handed a portfolio (the portfolio-manager type) rides its full
+  // context and history — resolved once here, where every entry point
+  // (form, portfolio page, schedule) composes its prompt.
+  const portfolioBlock = await portfolioContextBlock(userId, o.inputs);
 
   // The named prompt (explicit request) picks the base doc; the card's
   // free-text instructions always ride as their own section — AGENTS.md
@@ -405,7 +413,7 @@ export async function runHarnessSymbol(
               `First call resolve_group with key "${group.key}" for the constituent list, then use the tools to gather the evidence a rigorous sector research report needs for ${group.name}, ` +
               `then write the report to report.md in your workspace.`
             : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`) +
-            formatRunInputs(o.agentCard?.type, o.inputs),
+            formatRunInputs(o.agentCard?.type, o.inputs) + portfolioBlock + historyBlock(o.history),
         budget,
         // Agent-card knobs — absent fields keep deepagents' own defaults.
         ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
@@ -690,10 +698,13 @@ export interface StartAnalysisRunOpts {
   systemPrompt?: string;
   prompt?: string;
   /** The New Run form's per-type inputs, keyed by the spec's `key`. Absent =
-   *  nothing to validate (the scheduler's payload carries none); null = the
+   *  nothing to validate (legacy payloads carry none); null = the
    *  caller already stored a validated set. */
   inputs?: Record<string, unknown> | null;
   budget?: { maxSteps?: number };
+  /** Prior turns of a portfolio chat (pre-formatted text) — rides the prompt
+   *  as a thread. Capped at 8 KB by the API. */
+  history?: string;
   /** The agent card to ride — absent = the built-in default agent. */
   agentId?: string;
   /** Watchlist batch this run belongs to — drives the batch progress bars. */
@@ -701,6 +712,37 @@ export interface StartAnalysisRunOpts {
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;
+}
+
+/** A run handed a portfolio (the portfolio-manager type) gets its full
+ *  context and history in the prompt: the row's whole payload as JSON.
+ *  Every entry point that carries the `portfolio` input — the New Run form,
+ *  the portfolio page, a schedule — routes through here, so none of them
+ *  ships the data itself. Empty string when no portfolio was handed. */
+async function portfolioContextBlock(
+  userId: string,
+  inputs: Record<string, unknown> | null | undefined,
+): Promise<string> {
+  const id = typeof inputs?.portfolio === "string" ? inputs.portfolio : "";
+  if (!id) return "";
+  const row = await getPortfolioRow(userId, id);
+  if (!row) return `\n\nPortfolio context: no portfolio "${id}" exists — say so in the report.`;
+  const json = JSON.stringify(row.data);
+  // ponytail: hand-entered navSeries can grow without bound — cap the dump at
+  // ~80KB; upgrade path is a server-side summary if real payloads hit it.
+  const body = json.length > 80_000 ? `${json.slice(0, 80_000)}… (truncated)` : json;
+  return (
+    `\n\nFull portfolio context and history for "${row.name}" as JSON (updated ${row.updated_at}):\n` +
+    `\`\`\`json\n${body}\n\`\`\``
+  );
+}
+
+/** Prior turns of a portfolio-manager chat, pre-formatted by the client and
+ *  capped here. Empty string when a run carries no thread. */
+function historyBlock(history?: string): string {
+  if (!history) return "";
+  const body = history.slice(0, 8000);
+  return `\n\nConversation so far (user messages and your earlier replies — answer the newest message as a continuation):\n${body}`;
 }
 
 /**
@@ -756,7 +798,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card, inputs },
+    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);

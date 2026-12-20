@@ -2,34 +2,83 @@
  * Portfolio display formatting — ₹ in L/Cr (the spec's "₹3.09 L" style),
  * signed percentages, Indian financial years (Apr–Mar), relative times.
  * Kept apart from analysisFormat.ts: that one is market-aware (₹ vs $);
- * this file is the INR portfolio surface.
+ * this file is the portfolio surface.
+ *
+ * The surface shows one currency at a time (the active portfolio's), so the
+ * currency is a module-level read rather than a parameter on ~60 call sites.
+ * ponytail: module-level display currency — pass it explicitly if two
+ * portfolios in different currencies ever render at once.
  */
+
+import { convert as fxConvert } from "./fx";
 
 const LAKH = 1e5;
 const CRORE = 1e7;
 
-/** "₹3.09 L" / "₹1.25 Cr" compact INR; exact rupees below a lakh. */
-export function fmtINRCompact(v: number | null | undefined): string {
+export type DisplayCurrency = "INR" | "USD";
+
+let CCY: DisplayCurrency = "INR";
+
+/** Set by the portfolio shell on the active payload; INR when absent. */
+export function setDisplayCurrency(c: DisplayCurrency | undefined): void {
+  CCY = c === "USD" ? "USD" : "INR";
+}
+
+/** The currency every portfolio number is currently rendered in. */
+export function getDisplayCurrency(): DisplayCurrency {
+  return CCY;
+}
+
+export const ccySymbol = (): string => (CCY === "USD" ? "$" : "₹");
+
+const isUsd = (): boolean => CCY === "USD";
+
+/**
+ * Bring a money amount from its instrument currency to the display currency.
+ * No-op when they match (the common path) or when no rate is in memory yet —
+ * the shell gates mixed-currency renders on `fxReady`, so "raw" only ever
+ * shows while rates are still loading.
+ */
+function toDisplay(v: number, ccy: DisplayCurrency | undefined, date?: string): number {
+  if (!ccy || ccy === CCY || !Number.isFinite(v)) return v;
+  return fxConvert(v, ccy, CCY, date ?? new Date().toISOString().slice(0, 10));
+}
+
+/** "₹3.09 L" / "₹1.25 Cr" compact INR; plain dollars for a US portfolio.
+ *  `ccy` + `date` convert an instrument-currency amount first (mixed books). */
+export function fmtINRCompact(v: number | null | undefined, ccy?: DisplayCurrency, date?: string): string {
   if (v == null || !Number.isFinite(v)) return "—";
+  v = toDisplay(v, ccy, date);
+  if (isUsd()) return `$${Math.round(v).toLocaleString("en-US")}`;
   const abs = Math.abs(v);
   if (abs >= CRORE) return `₹${(v / CRORE).toFixed(2)} Cr`;
   if (abs >= LAKH) return `₹${(v / LAKH).toFixed(2)} L`;
   return `₹${Math.round(v).toLocaleString("en-IN")}`;
 }
 
-/** Exact rupees with thousands separators: "₹1,23,456". */
-export function fmtINR(v: number | null | undefined): string {
+/** Exact thousands-separated amount: "₹1,23,456" / "$1,234". */
+export function fmtINR(v: number | null | undefined, ccy?: DisplayCurrency, date?: string): string {
   if (v == null || !Number.isFinite(v)) return "—";
-  return `₹${Math.round(v).toLocaleString("en-IN")}`;
+  v = toDisplay(v, ccy, date);
+  return isUsd()
+    ? `$${Math.round(v).toLocaleString("en-US")}`
+    : `₹${Math.round(v).toLocaleString("en-IN")}`;
 }
 
-/** Signed INR with sign always shown: "+₹949" / "−₹82" / "₹0". */
-export function fmtSignedINR(v: number | null | undefined): string {
+/** Signed amount with the sign always shown: "+₹949" / "−$82" / "₹0". */
+export function fmtSignedINR(v: number | null | undefined, ccy?: DisplayCurrency, date?: string): string {
   if (v == null || !Number.isFinite(v)) return "—";
-  if (Math.abs(v) < 0.5) return "₹0";
+  v = toDisplay(v, ccy, date);
+  const sym = ccySymbol();
+  if (Math.abs(v) < 0.5) return `${sym}0`;
   const sign = v > 0 ? "+" : "−";
   const abs = Math.abs(v);
-  const body = abs >= LAKH ? `${(abs / LAKH).toFixed(2)} L` : abs >= 1e3 ? abs.toLocaleString("en-IN") : String(Math.round(abs));
+  if (isUsd()) {
+    const body = abs >= 1e3 ? Math.round(abs).toLocaleString("en-US") : String(Math.round(abs));
+    return `${sign}$${body}`;
+  }
+  const body =
+    abs >= LAKH ? `${(abs / LAKH).toFixed(2)} L` : abs >= 1e3 ? Math.round(abs).toLocaleString("en-IN") : String(Math.round(abs));
   return `${sign}₹${body}`;
 }
 
@@ -126,6 +175,7 @@ export const KIND_LABELS: Record<string, string> = {
   etf: "ETF",
   bond: "Bond",
   other: "Other",
+  option: "Option",
 };
 
 export function fmtKind(kind: string): string {

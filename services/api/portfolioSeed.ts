@@ -38,6 +38,8 @@ export interface SeedDividend {
 export interface PortfolioSeedData {
   trades: SeedTrade[];
   dividends: SeedDividend[];
+  /** One initial deposit — arms cash tracking (cash = deposit − buys + sells + dividends). */
+  cashflows: { date: string; amount: number; note?: string }[];
   benchmarks: { symbol: string; label: string }[];
   interviews: {
     id: string;
@@ -79,6 +81,9 @@ export function defaultPortfolioData(_now: Date = new Date()): PortfolioSeedData
       { id: "seed-d2", recordDate: "2025-08-14", symbol: "RELIANCE", name: "Reliance Industries Ltd", type: "Final", shares: 35, perShare: 5.5 },
       { id: "seed-d3", recordDate: "2025-01-09", symbol: "RELIANCE", name: "Reliance Industries Ltd", type: "Interim", shares: 30, perShare: 4 },
     ],
+    // Initial capital, deposited before the first buy — cash reads
+    // deposit − buys + sells + dividends from here on (all demo inputs).
+    cashflows: [{ date: "2024-03-15", amount: 400000, note: "Initial deposit" }],
     benchmarks: [{ symbol: "^NSEI", label: "Nifty 50" }],
     // No interview content — the tab shows an animated "Coming soon" badge
     // until a real feed exists (no fabricated entries).

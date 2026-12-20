@@ -13,10 +13,11 @@ import { LayoutGrid, Rows3 } from "lucide-react";
 import DataTable, { SortTh } from "../DataTable";
 import { Chips, EmptyState, InfoTip, Loading, Section } from "../ui";
 import { cssVar } from "@/lib/portfolio/theme";
-import { TIMEFRAMES, windowFrom } from "../tabs";
+import { availableTimeframes, windowFrom } from "../tabs";
 import Echart from "@/components/shared/Echart";
+import ScrollEdge from "@/components/ScrollEdge";
 import { API_BASE } from "@/db";
-import { allocationBy, bestWorstDay, windowReturn, xirr } from "@/lib/portfolio/math";
+import { allocationSlices, bestWorstDay, displayTrades, windowReturn, xirr } from "@/lib/portfolio/math";
 import type { ECOption } from "@/lib/echarts";
 import type { DailyPoint, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
 import { fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtPct, fmtWeight } from "@/lib/portfolio/format";
@@ -128,6 +129,34 @@ function ChartCard({
   );
 }
 
+/* ── risk stat (kicker + info tooltip over a tabular number) ──────────────── */
+
+function RiskStat({
+  label,
+  tipLabel,
+  tip,
+  value,
+  tone = "",
+}: {
+  label: string;
+  tipLabel: string;
+  tip: React.ReactNode;
+  value: string;
+  tone?: string;
+}) {
+  return (
+    <div>
+      <div className="pf-kicker" style={{ fontSize: "0.6rem" }}>
+        {label}
+        <InfoTip label={tipLabel}>{tip}</InfoTip>
+      </div>
+      <div className={`pf-nums ${tone}`.trim()} style={{ marginTop: 4, fontSize: "1.05rem" }}>
+        {value}
+      </div>
+    </div>
+  );
+}
+
 /* ── market-cap hook (real caps from the overview endpoint) ───────────────── */
 
 const capCache = new Map<string, number | null>();
@@ -187,7 +216,10 @@ export default function AnalyticsTab({
 
   const asOf = summary.dateTo ?? new Date().toISOString().slice(0, 10);
   const gridStart = summary.dateFrom ?? asOf;
-  const win = useMemo(() => windowFrom(tf, asOf, gridStart, custom), [tf, asOf, gridStart, custom]);
+  // Only windows the earliest trade can fill — a young book gets no 5Y pill.
+  const timeframes = useMemo(() => availableTimeframes(asOf, gridStart), [asOf, gridStart]);
+  const activeTf = timeframes.includes(tf) ? tf : "Max";
+  const win = useMemo(() => windowFrom(activeTf, asOf, gridStart, custom), [activeTf, asOf, gridStart, custom]);
   const gridWin = useMemo(() => summary.grid.filter((d) => d.date >= win.from && d.date <= win.to), [summary.grid, win]);
 
   const equitySymbols = useMemo(
@@ -196,6 +228,9 @@ export default function AnalyticsTab({
   );
   const caps = useMarketCaps(equitySymbols);
 
+  /* ── trades in the display currency — every flow/charge sum below ── */
+  const trades = useMemo(() => displayTrades(data), [data]);
+
   /* ── trailing returns (portfolio-level, per period) ── */
   const trailing = useMemo(() => {
     const build = (from: string, to: string) => {
@@ -203,11 +238,11 @@ export default function AnalyticsTab({
       if (pts.length < 2) return null;
       const startBefore = [...summary.grid].reverse().find((d) => d.date < from);
       const valueBefore = startBefore?.value ?? 0;
-      const netFlows = tradeFlows(data.trades, from, to);
+      const netFlows = tradeFlows(trades, from, to);
       const endValue = pts[pts.length - 1].value;
       const gain = endValue - valueBefore - netFlows + (pts[pts.length - 1].realized - (startBefore?.realized ?? 0));
       const base = valueBefore > 0 ? valueBefore : Math.abs(netFlows) || 1;
-      const flows = data.trades
+      const flows = trades
         .filter((t) => t.date >= from && t.date <= to)
         .map((t) =>
           t.side === "buy"
@@ -220,14 +255,14 @@ export default function AnalyticsTab({
         gain,
         absolutePct: (gain / base) * 100,
         xirr: xirr(flows),
-        twrr: windowReturn(summary.grid, data.trades, from, to),
+        twrr: windowReturn(summary.grid, trades, from, to),
       };
     };
     return {
       oneYear: build(asOf.slice(0, 4) === gridStart.slice(0, 4) ? gridStart : `${Number(asOf.slice(0, 4)) - 1}${asOf.slice(4)}`, asOf),
       sinceStart: build(gridStart, asOf),
     };
-  }, [summary.grid, data.trades, gridStart, asOf]);
+  }, [summary.grid, trades, gridStart, asOf]);
 
   /* ── returns by year ── */
   const fyRows = useMemo(() => {
@@ -241,18 +276,18 @@ export default function AnalyticsTab({
     const years = new Set<string>();
     for (const r of summary.realized) years.add(fyOf(r.sellDate));
     for (const d of data.dividends) years.add(fyOf(d.recordDate));
-    for (const t of data.trades) years.add(fyOf(t.date));
+    for (const t of trades) years.add(fyOf(t.date));
     const list = [...years].sort().reverse().slice(0, 5);
     for (const fy of list) {
       const inFy = (iso: string) => fyOf(iso) === fy;
       const gain =
         summary.realized.filter((r) => inFy(r.sellDate)).reduce((a, r) => a + r.gain, 0) +
         data.dividends.filter((d) => inFy(d.recordDate)).reduce((a, d) => a + d.shares * d.perShare, 0);
-      const deployed = data.trades.filter((t) => t.side === "buy" && inFy(t.date)).reduce((a, t) => a + t.qty * t.price, 0);
+      const deployed = trades.filter((t) => t.side === "buy" && inFy(t.date)).reduce((a, t) => a + t.qty * t.price, 0);
       rows.push({ fy, gain, absolutePct: deployed > 0 ? (gain / deployed) * 100 : 0 });
     }
     return rows;
-  }, [summary.realized, data.dividends, data.trades]);
+  }, [summary.realized, data.dividends, trades]);
 
   /* ── market cap group ── */
   const capSlices = useMemo(() => {
@@ -272,7 +307,7 @@ export default function AnalyticsTab({
       .sort((a, b) => b.value - a.value);
   }, [summary.holdings, caps]);
 
-  const allocSlices = useMemo(() => allocationBy(summary.holdings, "kind"), [summary.holdings]);
+  const allocSlices = useMemo(() => allocationSlices(summary, "kind"), [summary]);
 
   /* ── chart series over the window ── */
   const p = useMemo(() => palette(), []);
@@ -284,6 +319,7 @@ export default function AnalyticsTab({
     () => gridWin.map((d) => [d.date, Math.round(d.invested)] as [string, number]),
     [gridWin],
   );
+  const equitySeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.equity)] as [string, number]), [gridWin]);
   const netSeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.netProfit)] as [string, number]), [gridWin]);
   const netBeforeCharges = useMemo(
     () => gridWin.map((d) => [d.date, Math.round(d.netProfit + d.charges)] as [string, number]),
@@ -300,7 +336,7 @@ export default function AnalyticsTab({
   );
   const chargeSeries = useMemo(() => gridWin.map((d) => [d.date, Math.round(d.charges)] as [string, number]), [gridWin]);
 
-  const periodGain = useMemo(() => windowGain(summary.grid, data.trades, win.from, win.to), [summary.grid, data.trades, win]);
+  const periodGain = useMemo(() => windowGain(summary.grid, trades, win.from, win.to), [summary.grid, trades, win]);
   const { best, worst } = useMemo(() => bestWorstDay(gridWin), [gridWin]);
   const chargeDelta = useMemo(() => {
     const pts = gridWin;
@@ -309,12 +345,12 @@ export default function AnalyticsTab({
   }, [gridWin]);
   const endInvested = gridWin.length ? gridWin[gridWin.length - 1].invested : 0;
 
-  const lineCard = (name: string, data1: [string, number][], color: string, fill = false) => ({
+  const lineCard = (name: string, data1: [string, number][], color: string, fill = false, dash = false) => ({
     name,
     type: "line",
     data: data1,
     showSymbol: false,
-    lineStyle: { width: 2, color },
+    lineStyle: { width: 2, color, ...(dash ? { type: "dashed" as const } : {}) },
     itemStyle: { color },
     areaStyle: fill ? { color, opacity: 0.1 } : undefined,
     endLabel: { show: true, formatter: name, color, fontSize: 11, distance: 6 },
@@ -338,7 +374,11 @@ export default function AnalyticsTab({
     series: [{ type: "bar", data: bars, barMaxWidth: 14 }],
   });
 
-  const donutOption = (slices: { key: string; label?: string; weight: number; value: number }[], centerWord: string): ECOption => ({
+  const donutOption = (
+    slices: { key: string; label?: string; weight: number; value: number }[],
+    centerWord: string,
+    total = summary.currentValue,
+  ): ECOption => ({
     animation: false,
     series: [
       {
@@ -352,7 +392,7 @@ export default function AnalyticsTab({
         label: {
           show: true,
           position: "outside",
-          formatter: (x: { name: string; value: number }) => `${x.name} ${fmtWeight(x.value / Math.max(1, summary.currentValue))}`,
+          formatter: (x: { name: string; value: number }) => `${x.name} ${fmtWeight(x.value / Math.max(1, total))}`,
           fontSize: 10,
           color: p.ink,
         },
@@ -410,7 +450,7 @@ export default function AnalyticsTab({
     ...(trailing.sinceStart ? [{ period: "Since start", ...trailing.sinceStart }] : []),
   ];
 
-  const tfChips = <Chips ariaLabel="Timeframe" value={tf} onChange={setTf} options={TIMEFRAMES.map((t) => ({ value: t, label: t }))} />;
+  const tfChips = <Chips ariaLabel="Timeframe" value={activeTf} onChange={setTf} options={timeframes.map((t) => ({ value: t, label: t }))} />;
 
   return (
     <div>
@@ -436,6 +476,39 @@ export default function AnalyticsTab({
         />
       </Section>
 
+      {/* ── risk & return ── */}
+      <Section title="Risk & return" sub="All-time from the flow-adjusted account index">
+        <div className="pf-panel pf-panel-pad">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "10px 22px" }}>
+            <RiskStat
+              label="Max drawdown"
+              tipLabel="About max drawdown"
+              tip={
+                summary.maxDrawdownFrom && summary.maxDrawdownTo
+                  ? `Worst peak-to-trough fall of the account: ${fmtDate(summary.maxDrawdownFrom)} → ${fmtDate(summary.maxDrawdownTo)}. Deposits and withdrawals are excluded.`
+                  : "Worst peak-to-trough fall of the account. Deposits and withdrawals are excluded."
+              }
+              value={summary.dateTo ? `${summary.maxDrawdown.toFixed(2)}%` : "—"}
+              tone={summary.maxDrawdown > 0 ? "neg" : ""}
+            />
+            <RiskStat
+              label="Best all-time"
+              tipLabel="About best all-time"
+              tip="Highest cumulative return the account ever reached — the peak of the flow-adjusted performance index."
+              value={summary.dateTo && summary.bestAllTime != null ? fmtPct(summary.bestAllTime) : "—"}
+              tone={summary.bestAllTime == null || summary.bestAllTime === 0 ? "" : summary.bestAllTime > 0 ? "pos" : "neg"}
+            />
+            <RiskStat
+              label="Sharpe"
+              tipLabel="About Sharpe"
+              tip="Annualised return per unit of volatility, risk-free rate 0. Above 1 is good; below 0 means cash would have done better."
+              value={summary.dateTo && summary.sharpe != null ? summary.sharpe.toFixed(2) : "—"}
+              tone={summary.sharpe == null || summary.sharpe === 0 ? "" : summary.sharpe > 0 ? "pos" : "neg"}
+            />
+          </div>
+        </div>
+      </Section>
+
       {/* ── returns by year ── */}
       <Section
         title="Returns by year"
@@ -448,8 +521,8 @@ export default function AnalyticsTab({
           </>
         }
       >
-        <div className="pf-panel" style={{ overflow: "hidden" }}>
-          <table className="pf-table" aria-label="Returns by financial year">
+        <ScrollEdge label="returns by year" rootClassName="pf-panel" className="dt-scroll">
+          <table className="dt" aria-label="Returns by financial year">
             <thead>
               <tr>
                 <th scope="col">Financial year</th>
@@ -462,17 +535,33 @@ export default function AnalyticsTab({
                 fyRows.map((r) => (
                   <tr key={r.fy}>
                     <th scope="row">{r.fy}</th>
-                    <td style={{ minWidth: 220 }}>
+                    <td style={{ minWidth: 180 }}>
                       <div style={{ display: "flex", gap: 10, alignItems: "center" }}>
-                        <div
-                          style={{
-                            height: 10,
-                            width: `${Math.min(100, Math.abs(r.absolutePct) * 4)}%`,
-                            minWidth: 2,
-                            background: r.absolutePct >= 0 ? p.pos : p.neg,
-                          }}
+                        {/* A fixed trough, not a bar that grows with the
+                            cell: every value then starts at the same
+                            offset and the eye reads one column of numbers
+                            instead of a ragged diagonal. */}
+                        <span
                           aria-hidden="true"
-                        />
+                          style={{
+                            position: "relative",
+                            flex: "0 0 auto",
+                            width: 96,
+                            height: 8,
+                            background: "var(--surface-recessed)",
+                          }}
+                        >
+                          <span
+                            style={{
+                              position: "absolute",
+                              insetInlineStart: 0,
+                              top: 0,
+                              bottom: 0,
+                              width: `${Math.min(100, Math.abs(r.absolutePct) * 4)}%`,
+                              background: r.absolutePct >= 0 ? p.pos : p.neg,
+                            }}
+                          />
+                        </span>
                         <span className={`pf-nums ${r.absolutePct === 0 ? "" : r.absolutePct > 0 ? "pos" : "neg"}`}>
                           {fmtPct(r.absolutePct)}
                         </span>
@@ -490,7 +579,7 @@ export default function AnalyticsTab({
               )}
             </tbody>
           </table>
-        </div>
+        </ScrollEdge>
       </Section>
 
       {/* ── allocation + market cap ── */}
@@ -499,7 +588,7 @@ export default function AnalyticsTab({
           <div className="pf-panel pf-panel-pad">
             <span className="pf-kicker">By kind</span>
             {allocSlices.length ? (
-              <Echart option={donutOption(allocSlices, `${allocSlices.length} kinds`)} height={220} ariaLabel="Allocation by asset kind" />
+              <Echart option={donutOption(allocSlices, `${allocSlices.length} kinds`, summary.equity)} height={220} ariaLabel="Allocation by asset kind" />
             ) : (
               <EmptyState>Nothing allocated yet.</EmptyState>
             )}
@@ -509,7 +598,7 @@ export default function AnalyticsTab({
             {capSlices.length ? (
               <>
                 <Echart option={donutOption(capSlices, `${capSlices.length} ${capSlices.length === 1 ? "group" : "groups"}`)} height={200} ariaLabel="Equity by market capitalisation" />
-                <table className="pf-table dense" aria-label="Equity by market cap" style={{ marginTop: 6 }}>
+                <table className="dt dense" aria-label="Equity by market cap" style={{ marginTop: 6, minWidth: 0 }}>
                   <thead>
                     <tr>
                       <th scope="col">Cap size</th>
@@ -558,7 +647,7 @@ export default function AnalyticsTab({
           </div>
         }
       >
-        {tf === "Custom" ? (
+        {activeTf === "Custom" ? (
           <div style={{ display: "flex", gap: 10, margin: "0 0 14px", flexWrap: "wrap" }}>
             <label style={{ display: "grid", gap: 4 }}>
               <span className="pf-kicker" style={{ fontSize: "0.6rem" }}>From</span>
@@ -579,14 +668,19 @@ export default function AnalyticsTab({
               <ChartCard
                 title="Portfolio value"
                 sub="Market value against capital deployed"
-                statLabel={`Over ${tf === "Custom" ? "custom window" : tf}`}
+                statLabel={`Over ${activeTf === "Custom" ? "custom window" : tf}`}
                 stat={<span className={periodGain == null || periodGain === 0 ? "" : periodGain > 0 ? "pos" : "neg"}>{periodGain == null ? "—" : fmtINR(periodGain)}</span>}
-                option={baseOption([lineCard("Value", valueSeries, p.c, true), lineCard("Invested", investedSeries, p.ink)])}
+                option={baseOption([
+                  lineCard("Value", valueSeries, p.c, true),
+                  lineCard("Invested", investedSeries, p.ink),
+                  lineCard("Equity", equitySeries, p.ink, false, true),
+                ])}
                 ariaLabel="Portfolio value versus invested over the selected window"
                 note={
                   <>
                     <span>
-                      <b>How to read it:</b> value above invested is unrealised profit.
+                      <b>How to read it:</b> value above invested is unrealised profit; equity adds the cash balance —
+                      holdings plus cash.
                     </span>
                     <span className="pf-nums">On {fmtINRCompact(endInvested)} invested</span>
                   </>
@@ -641,7 +735,7 @@ export default function AnalyticsTab({
                 <ChartCard
                   title="Charges & interest"
                   sub="Cumulative brokerage, taxes and interest paid"
-                  statLabel={`In ${tf === "Custom" ? "window" : tf}`}
+                  statLabel={`In ${activeTf === "Custom" ? "window" : tf}`}
                   stat={<span className="pf-nums">{fmtINR(chargeDelta)}</span>}
                   option={baseOption([lineCard("Charges", chargeSeries, p.ink)])}
                   ariaLabel="Cumulative charges and interest over the selected window"

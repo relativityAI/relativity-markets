@@ -12,6 +12,14 @@
   --surface-inverse: #101215;
   --hairline: #DEDEDC;
   --grid-line: #CFCFCC;
+  /* Field boundary — a form control's own outline. Soft on purpose:
+     #AAAAA4 measures 2.33:1 on the panel and 2.12:1 on the canvas, so the
+     line blends with the surface instead of ringing it. That is under WCAG
+     1.4.11's 3:1 for a control's edge — the deliberate trade here; hover
+     (ink-tertiary) and the focus ring still carry the state loudly.
+     --hairline stays the divider; inputs, selects and dropdown triggers
+     wear this line. */
+  --field-line: #AAAAA4;
 
   /* Elevation — none. Cards separate from the canvas by their own fill
      plus a 1px top rule (see .card-shadow); the token stays so the few
@@ -123,6 +131,11 @@ html.dark {
   --surface-inverse: #0A0A0A;
   --hairline: #2C2C2C;
   --grid-line: #383838;
+  /* Field boundary on dark — #50504C: 1.92:1 on the panel, 2.23:1 on the
+     canvas. Same deliberate call as the light step: under 3:1 (WCAG
+     1.4.11) so the line blends instead of ringing the field; hover and
+     focus stay loud. */
+  --field-line: #50504C;
 
   /* Elevation — none here either: the top rule reads on near-black, a
      deep under-shadow does not. */
@@ -492,8 +505,12 @@ html {
    share a 320px row without pushing Status past the scroll edge. Each cell
    is self-describing (name, status word, action), so no labels are needed. */
 @media (max-width: 639px) {
-  table.stack-sm {
+  table.stack-sm,
+  table.stack-sm.dt {
     display: block;
+    /* The stacked card is the whole width below sm — a grid table's floor
+       would push the card past the viewport and scroll the page. */
+    min-width: 0;
   }
   /* Hidden visually, kept in the a11y tree — the stacked cells still need
      their headers (display:none would strip the association). */
@@ -519,6 +536,18 @@ html {
   }
   table.stack-sm td {
     padding: 4px 0;
+  }
+  /* The stacked card keeps its own rhythm — the table's row rules and cell
+     padding are for rows in a grid, and would double up inside a card that
+     already has a border and its own padding. `table.stack-sm.dt` outranks
+     `.dt tbody td` on specificity, so these survive it. */
+  table.stack-sm.dt thead th {
+    border-bottom: 0;
+  }
+  table.stack-sm.dt tbody td,
+  table.stack-sm.dt tbody th {
+    padding: 4px 0;
+    border-bottom: 0;
   }
 }
 
@@ -1100,4 +1129,232 @@ html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
   font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.1em;
+}
+
+/* ── Data tables ─────────────────────────────────────────────────────────
+   One system for every table in the app — portfolio, runs, watchlists,
+   knowledge, settings. Four decisions, applied without exception:
+
+     1. A tracked uppercase micro header over a hairline rule. The header
+        is a label, never content, so it sits a full step below the body
+        and reads as chrome.
+     2. Hairline row rules. Space carries grouping, but a 14-column numeric
+        row needs a line to follow across — without one the eye slips.
+        No vertical rules, no zebra, no outer box: the frame is a single
+        top rule on the wrap, and the last row's rule closes it.
+     3. One row anchor. `th[scope="row"]` at weight 500 in full ink, so the
+        eye finds the row's name before it reads any number.
+     4. Numbers right, on the column's own edge, tabular. Text left.
+
+   Unlayered on purpose: these are the table's structure, and they must win
+   over the stray `py-*`/`text-*` utilities a table accumulated over time.
+   Anything that legitimately differs (an empty state, a group header) gets
+   its own class below rather than a utility that would be overridden. */
+
+/* The frame — only for a table sitting straight on the canvas. A table
+   inside a panel or card inherits that surface instead. */
+.dt-frame {
+  position: relative;
+  background: var(--surface-panel);
+  border-radius: var(--radius-surface);
+  border-top: var(--hairline-w) solid var(--hairline);
+}
+
+/* The scroll track. Fades and keyboard chevrons come from <ScrollEdge>. */
+.dt-scroll {
+  overflow-x: auto;
+}
+
+table.dt {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  /* The app's body size — a table never sets its own scale, and the weight
+     it inherits is the one every cell falls back to (the page body runs at
+     300, which is too light under 18px). Set here, not on the cells, so a
+     cell that asks for its own weight still gets it. */
+  font-size: 0.875rem;
+  font-weight: 400;
+  line-height: 1.45;
+  /* Every figure in the table keeps one digit width, so a column of
+     numbers never shimmers as it updates. */
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.dt thead th {
+  padding: 10px 12px;
+  font-weight: 600;
+  font-size: 0.7rem;
+  line-height: 1.4;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--ink-tertiary);
+  text-align: start;
+  vertical-align: bottom;
+  white-space: nowrap;
+  border-bottom: var(--hairline-w) solid var(--hairline);
+}
+
+.dt thead th.num {
+  text-align: end;
+}
+
+/* Column header that wraps instead of truncating (watchlist agent names). */
+.dt thead th.dt-wrap-label {
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.dt th.num,
+.dt td.num {
+  text-align: end;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+.dt tbody td,
+.dt tbody th {
+  padding: 11px 12px;
+  vertical-align: middle;
+  border-bottom: var(--hairline-w) solid var(--grid-line);
+}
+
+.dt tbody th[scope="row"] {
+  font-weight: 500;
+  color: var(--ink-primary);
+  text-align: start;
+}
+
+/* The secondary line under a row anchor — a ticker, a sub-label — never
+   wraps; a broken ticker reads as two symbols. */
+.dt-sub {
+  white-space: nowrap;
+}
+
+@media (hover: hover) {
+  .dt tbody tr:hover {
+    background: var(--surface-recessed);
+  }
+}
+
+/* ── table variants ──────────────────────────────────────────────────── */
+
+/* Boards of many rows: one step down in size and rhythm. */
+.dt.dense tbody td,
+.dt.dense tbody th {
+  padding: 9px 10px;
+  font-size: 0.8rem;
+}
+
+/* An empty, loading or error cell owns the full width of the row and
+   centres itself — it is a message, not data. */
+.dt tbody td.dt-message {
+  padding: 44px 12px;
+  text-align: center;
+}
+
+/* An expanded detail band sits under its row, so it reads top-down. */
+.dt tbody td.dt-detail {
+  vertical-align: top;
+}
+
+/* A group heading inside the body (the runs page's agent/model/date
+   groups): opens a band rather than a data row. */
+.dt tbody td.dt-group {
+  padding: 16px 12px 6px;
+  font-weight: 600;
+}
+
+/* A row and the detail it expanded share one block — the rule that would
+   sit between them belongs under the detail instead. */
+.dt tbody tr.dt-open > * {
+  border-bottom-color: transparent;
+}
+
+/* Totals: a ghost rule above, one weight heavier — the row that answers
+   the rows above it. */
+.dt tfoot td,
+.dt tfoot th {
+  padding: 11px 12px;
+  font-weight: 600;
+  border-bottom: 0;
+  border-top: 1.5px solid var(--grid-line);
+}
+
+.dt caption {
+  padding: 8px 12px;
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+  text-align: start;
+}
+
+/* A table inside a panel or card takes that card's inset (16px), so its
+   first column lines up with the heading and the control strip above it
+   instead of sitting 4px short. */
+.dt.dt-inset thead th,
+.dt.dt-inset tbody td,
+.dt.dt-inset tbody th,
+.dt.dt-inset tfoot td,
+.dt.dt-inset tfoot th {
+  padding-inline: 16px;
+}
+
+/* ── sortable header ─────────────────────────────────────────────────── */
+
+/* The caret is the affordance, so it is quiet until it means something:
+   hidden at rest, shown on hover and on keyboard focus, and solid the
+   moment the column is sorted. Touch has no hover, so it is always shown
+   there. `aria-sort` carries the state to assistive technology either way. */
+.dt-sort {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0;
+  margin: 0;
+  font: inherit;
+  letter-spacing: inherit;
+  text-transform: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+/* Extend the target past the label without changing the cell's height:
+   a 15px-tall text button would otherwise sit under WCAG 2.5.8's 24px. */
+.dt-sort::before {
+  content: "";
+  position: absolute;
+  inset: -5px -6px;
+}
+
+.dt-sort:hover {
+  color: var(--ink-primary);
+}
+
+.dt-sort .dt-caret {
+  opacity: 0;
+  transition: opacity var(--dur-hover) var(--ease-out);
+}
+
+.dt-sort:hover .dt-caret,
+.dt-sort:focus-visible .dt-caret {
+  opacity: 1;
+}
+
+.dt thead th[aria-sort="ascending"] .dt-sort,
+.dt thead th[aria-sort="descending"] .dt-sort {
+  color: var(--ink-primary);
+}
+
+.dt thead th[aria-sort="ascending"] .dt-caret,
+.dt thead th[aria-sort="descending"] .dt-caret {
+  opacity: 1;
+}
+
+@media (hover: none) {
+  .dt-sort .dt-caret {
+    opacity: 0.75;
+  }
 }

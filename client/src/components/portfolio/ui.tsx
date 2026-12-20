@@ -6,7 +6,7 @@
  */
 
 import type { ReactNode } from "react";
-import { LoaderCircle } from "lucide-react";
+import { Info, LoaderCircle } from "lucide-react";
 import { Tooltip } from "radix-ui";
 import { fmtSignedINR, fmtTerm } from "@/lib/portfolio/format";
 
@@ -20,13 +20,13 @@ export function Loading({ label = "Loading…" }: { label?: string }) {
   );
 }
 
-/** Small "i" trigger with an inverse-surface tooltip. */
+/** Small lucide-info trigger with an inverse-surface tooltip. */
 export function InfoTip({ children, label }: { children: ReactNode; label?: string }) {
   return (
     <Tooltip.Root>
       <Tooltip.Trigger asChild>
         <button type="button" className="pf-info" aria-label={`${label ?? "More info"} — info`}>
-          i
+          <Info size={13} strokeWidth={2} aria-hidden="true" />
         </button>
       </Tooltip.Trigger>
       <Tooltip.Portal>
@@ -73,6 +73,8 @@ export function Section({
 export interface ChipOption {
   value: string;
   label: string;
+  /** Spoken name when `label` is a glyph — "₹" still reads as "INR". */
+  hint?: string;
 }
 
 /** Segmented filter chips on a recessed track — aria-pressed carries the state. */
@@ -95,6 +97,8 @@ export function Chips({
           type="button"
           className="pf-chip"
           aria-pressed={value === o.value}
+          aria-label={o.hint}
+          title={o.hint}
           onClick={() => onChange(o.value)}
         >
           {o.label}

@@ -66,6 +66,9 @@ export type Payload =
       mcp_enabled?: string[];
       /** Agent card to ride — absent = the built-in default agent. */
       agent_id?: string | null;
+      /** The agent type's own inputs, keyed by the spec's `key` — a
+       *  portfolio run carries `portfolio` (and its objective) here. */
+      inputs?: Record<string, string>;
     }
   | { kind: "command"; command: string; timeoutMs?: number }
   /** One fire = one batch run over a whole watchlist (stock × linked agent). */
@@ -128,6 +131,7 @@ const payloadSchema = z.discriminatedUnion("kind", [
     max_steps: z.number().int().nullable().optional(),
     mcp_enabled: z.array(z.string()).optional(),
     agent_id: z.string().max(64).nullable().optional(),
+    inputs: z.record(z.string(), z.string().max(4_000)).optional(),
   }),
   z.object({
     kind: z.literal("command"),
@@ -393,6 +397,7 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
       systemPrompt: payload.system_prompt ?? undefined,
       mcpEnabled: payload.mcp_enabled,
       agentId: payload.agent_id ?? undefined,
+      inputs: payload.inputs ?? null,
       budget: {
         ...(payload.max_steps ? { maxSteps: payload.max_steps } : {}),
       },

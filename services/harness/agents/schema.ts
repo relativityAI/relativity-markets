@@ -41,13 +41,12 @@ export const AGENT_TYPES = [
     id: "screener",
     description: "Screen / filter stocks",
     inputs: [
-      { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"], required: true },
+      { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"] },
       {
         key: "criteria",
         kind: "text",
         label: "Screen criteria",
         placeholder: "e.g. market cap > $1B, ROE > 15%",
-        required: true,
       },
     ],
   },
@@ -68,7 +67,6 @@ export const AGENT_TYPES = [
         kind: "text",
         label: "Country / region",
         placeholder: "e.g. India, United States, Eurozone",
-        required: true,
       },
       { key: "topic", kind: "text", label: "Topic", placeholder: "e.g. rate path, inflation, FX" },
     ],
@@ -96,7 +94,7 @@ export const AGENT_TYPES = [
         key: "objective",
         kind: "text",
         label: "Objective",
-        placeholder: "e.g. income, low volatility, rebalancing bands",
+        placeholder: "e.g. overall health, allocation, risk, performance vs benchmark",
       },
     ],
   },
@@ -104,8 +102,8 @@ export const AGENT_TYPES = [
     id: "investor-clone",
     description: "Modelled after famous investors",
     inputs: [
-      { key: "investor", kind: "text", label: "Investor", placeholder: "e.g. Warren Buffett", required: true },
-      { key: "entity", kind: "entity", label: "Company", hint: "optional — the company to apply the lens to" },
+      { key: "investor", kind: "text", label: "Investor", placeholder: "e.g. Warren Buffett" },
+      { key: "entity", kind: "entity", label: "Company", hint: "the company to apply the lens to", required: true },
     ],
   },
 ] as const satisfies readonly { id: string; description: string; inputs: readonly AgentInputSpec[] }[];

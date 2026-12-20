@@ -7,11 +7,11 @@
 
 import { useMemo, useState } from "react";
 import type { ColumnDef } from "@tanstack/react-table";
-import DataTable, { SortTh } from "../DataTable";
+import DataTable, { RowHead, SortTh } from "../DataTable";
 import { Chips, EmptyState, FySelect, InfoTip, TermBadge } from "../ui";
 import { cssVar } from "@/lib/portfolio/theme";
 import Echart from "@/components/shared/Echart";
-import { xirr } from "@/lib/portfolio/math";
+import { displayTrades, xirr } from "@/lib/portfolio/math";
 import type { PortfolioData, PortfolioSummary, RealizedRecord } from "@/lib/portfolio/types";
 import { currentFYLabel, fmtDate, fmtINR, fmtPct, fmtQty, fmtSignedINR, fyBounds, fyLabelsBack } from "@/lib/portfolio/format";
 
@@ -57,7 +57,7 @@ function Stat({ label, value }: { label: string; value: string }) {
   );
 }
 
-function Line({ label, value, tone }: { label: string; value: string; tone?: "pos" | "neg" }) {
+function Line({ label, value, tone }: { label: React.ReactNode; value: string; tone?: "pos" | "neg" }) {
   return (
     <div style={{ display: "flex", justifyContent: "space-between", gap: 12, padding: "9px 0" }}>
       <span style={{ fontSize: "0.85rem", color: "var(--ink-secondary)" }}>{label}</span>
@@ -91,6 +91,10 @@ export default function PnlTab({ summary, data }: { summary: PortfolioSummary; d
   });
   const bounds = fy === "all" ? null : fyBounds(fy);
 
+  // Deposits and cash are all-time account facts, not scope-filtered — show
+  // them only once something has actually been recorded.
+  const cashKnown = summary.netDeposits !== 0 || summary.cash !== 0;
+
   const rows = useMemo(
     () =>
       summary.realized.filter(
@@ -109,7 +113,7 @@ export default function PnlTab({ summary, data }: { summary: PortfolioSummary; d
     const intraday = rows.reduce((a, r) => a + r.intraday, 0);
     const realised = rows.reduce((a, r) => a + r.gain, 0);
     const dividends = data.dividends.filter((d) => inRange(d.recordDate)).reduce((a, d) => a + d.shares * d.perShare, 0);
-    const charges = data.trades.filter((t) => inRange(t.date)).reduce((a, t) => a + (t.charges ?? 0), 0);
+    const charges = displayTrades(data).filter((t) => inRange(t.date)).reduce((a, t) => a + (t.charges ?? 0), 0);
     return { stcg, ltcg, intraday, realised, dividends, charges, net: realised + dividends };
   }, [rows, data, bounds]);
 
@@ -142,12 +146,7 @@ export default function PnlTab({ summary, data }: { summary: PortfolioSummary; d
       {
         accessorKey: "name",
         header: () => <th scope="col">Holding</th>,
-        cell: ({ row }) => (
-          <th scope="row">
-            {row.original.name}
-            <div style={{ fontSize: "0.72rem", color: "var(--ink-tertiary)", fontWeight: 400 }}>{row.original.symbol}</div>
-          </th>
-        ),
+        cell: ({ row }) => <RowHead row={row} name={row.original.name} sub={row.original.symbol} expandable />,
       },
       {
         accessorKey: "buyDate",
@@ -269,6 +268,37 @@ export default function PnlTab({ summary, data }: { summary: PortfolioSummary; d
             <Line label="Realised profit" value={fmtSignedINR(scoped.realised)} tone={scoped.realised > 0 ? "pos" : scoped.realised < 0 ? "neg" : undefined} />
             <Line label="Dividends" value={fmtSignedINR(scoped.dividends)} />
             <Line label="Charges &amp; interest" value={fmtINR(scoped.charges)} />
+            {cashKnown ? (
+              <>
+                <Line
+                  label={
+                    <>
+                      Net deposits
+                      <InfoTip label="About net deposits">
+                        Deposits minus withdrawals, all time — this line and the cash balance below sit outside the year
+                        and term filters.
+                      </InfoTip>
+                    </>
+                  }
+                  value={fmtSignedINR(summary.netDeposits)}
+                />
+                <Line
+                  label={
+                    <>
+                      Cash balance
+                      <InfoTip label="About cash balance">
+                        Money not invested: deposits minus purchases, plus sale proceeds and dividends — all time.
+                      </InfoTip>
+                    </>
+                  }
+                  value={fmtINR(summary.cash)}
+                />
+              </>
+            ) : (
+              <div style={{ padding: "9px 0", fontSize: "0.85rem", color: "var(--ink-tertiary)" }}>
+                No deposits recorded yet
+              </div>
+            )}
           </div>
         </div>
 

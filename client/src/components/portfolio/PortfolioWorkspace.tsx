@@ -1,26 +1,31 @@
 /**
- * PortfolioWorkspace — the /portfolios shell: portfolio switcher, date-range
- * pill, Reports / Ask AI / +Add controls, the KPI ledger, the nine-tab rail
- * (?tab= query state) and the active tab's panel.
+ * PortfolioWorkspace — the /portfolios shell: the portfolio title, date
+ * range, Reports / +Add controls with the flat Portfolio Manager row
+ * top right, the KPI row, the nine-tab rail (?tab= query state) and the
+ * active tab's panel.
  *
  * All numbers come from one `buildSummary` pass over the active payload and
  * the fetched price series; tabs receive the summary, the raw payload and a
  * `save` that full-payload-replaces the row (optimistic, in usePortfolios).
  */
 
-import { Suspense, lazy, useMemo, useState } from "react";
+import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Tooltip } from "radix-ui";
-import { Check, ChevronDown, Download, FileText, Plus, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, Calendar, ChevronDown, Download, FileText, History, Pencil, Plus, Upload, Wallet } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toaster } from "@/compat/ui";
 import { usePortfolios } from "@/lib/portfolio/usePortfolios";
 import { usePriceSeries } from "@/lib/portfolio/usePrices";
 import { buildSummary } from "@/lib/portfolio/math";
-import { fmtDate } from "@/lib/portfolio/format";
+import { downloadRows } from "@/lib/portfolio/importer";
+import { fmtDate, setDisplayCurrency, type DisplayCurrency } from "@/lib/portfolio/format";
+import { FX_SOURCE_URL, fxReady, loadFx } from "@/lib/portfolio/fx";
+import { useOptionPrices, type OptionTerms } from "@/lib/portfolio/options";
 import KpiBar from "./KpiBar";
+import PortfolioManager from "./PortfolioManager";
+import { Chips, Loading } from "./ui";
 import { TABS, normalizeTab } from "./tabs";
-import { InfoTip, Loading } from "./ui";
 import "@/portfolio.css";
 
 const OverviewTab = lazy(() => import("./tabs/OverviewTab"));
@@ -28,21 +33,10 @@ const HoldingsTab = lazy(() => import("./tabs/HoldingsTab"));
 const AnalyticsTab = lazy(() => import("./tabs/AnalyticsTab"));
 const FundamentalsTab = lazy(() => import("./tabs/FundamentalsTab"));
 const TechnicalTab = lazy(() => import("./tabs/TechnicalTab"));
-const InterviewsTab = lazy(() => import("./tabs/InterviewsTab"));
+const ManagerRunsTab = lazy(() => import("./tabs/ManagerRunsTab"));
 const PnlTab = lazy(() => import("./tabs/PnlTab"));
 const DividendsTab = lazy(() => import("./tabs/DividendsTab"));
 const TradesTab = lazy(() => import("./tabs/TradesTab"));
-
-/** CSV download — same Blob + anchor pattern as the Watchlist export. */
-function downloadCSV(filename: string, rows: (string | number)[][]) {
-  const csv = rows.map((r) => r.map((c) => (typeof c === "number" ? String(c) : `"${String(c).replace(/"/g, '""')}"`)).join(","));
-  const url = URL.createObjectURL(new Blob([csv.join("\n")], { type: "text/csv;charset=utf-8" }));
-  const a = document.createElement("a");
-  a.href = url;
-  a.download = filename;
-  a.click();
-  URL.revokeObjectURL(url);
-}
 
 export default function PortfolioWorkspace() {
   const { portfolios, active, loading, error, select, create, rename, remove, save } = usePortfolios();
@@ -50,14 +44,87 @@ export default function PortfolioWorkspace() {
   const tab = normalizeTab(sp.get("tab"));
   const [addTradeOpen, setAddTradeOpen] = useState(false);
   const [addDividendOpen, setAddDividendOpen] = useState(false);
+  const [addCashflowOpen, setAddCashflowOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [helpOpen, setHelpOpen] = useState(false);
+  const [uploadsOpen, setUploadsOpen] = useState(false);
+  /** Inline rename: null = not editing, otherwise the draft title. */
+  const [nameDraft, setNameDraft] = useState<string | null>(null);
+  /** Display currency override — the INR/USD toggle; resets per portfolio. */
+  const [display, setDisplay] = useState<DisplayCurrency | undefined>(undefined);
+
+  const startRename = () => setNameDraft(active?.name ?? "");
+  const commitRename = async () => {
+    const name = (nameDraft ?? "").trim();
+    setNameDraft(null);
+    if (!active || !name || name === active.name) return;
+    await guard(() => rename(active.id, name), "Portfolio renamed");
+  };
+
+  // The whole surface formats in one currency; one page shows one portfolio,
+  // so this is a module-level write, not a prop thread.
+  const portCcy: DisplayCurrency = active?.data.currency ?? "INR";
+  const disp: DisplayCurrency = display ?? portCcy;
+  setDisplayCurrency(disp);
+  useEffect(() => setDisplay(active?.data.currency), [active?.id, active?.data.currency]);
+
+  // Each symbol's native currency: its trades' explicit currency, else the
+  // portfolio's. Special price feeds (mf/gold/accrual) price in INR.
+  const nativeCcy = useMemo(() => {
+    const m: Record<string, "INR" | "USD"> = {};
+    if (!active) return m;
+    for (const t of active.data.trades) m[t.symbol] = t.currency ?? portCcy;
+    for (const s of Object.keys(active.data.priceSources ?? {})) m[s] = "INR";
+    return m;
+  }, [active, portCcy]);
+
+  // Rates are needed before any converted number may render: a cross-currency
+  // trade, or the toggle pointing away from the portfolio's own currency.
+  const fxNeeded = !!active && (disp !== portCcy || active.data.trades.some((t) => t.currency && t.currency !== disp));
+  // Start the series fetch the moment the shell mounts rather than after the
+  // portfolio payload lands — the request takes seconds on a cold CDN, and
+  // the gate below would otherwise pay for portfolio-load and rates in
+  // series. loadFx dedupes, so this and the effect below share one request.
+  useEffect(() => {
+    void Promise.resolve()
+      .then(() => loadFx())
+      .catch(() => undefined);
+  }, []);
+  useEffect(() => {
+    if (fxNeeded) loadFx().catch(() => undefined);
+  }, [fxNeeded]);
 
   const symbols = useMemo(() => {
     if (!active) return [];
     const bench = active.data.benchmarks.map((b) => b.symbol);
     return [...new Set([...active.data.trades.map((t) => t.symbol), ...bench])];
   }, [active]);
-  const { series, loading: pricesLoading } = usePriceSeries(symbols, active?.data.priceSources);
-  const summary = useMemo(() => (active ? buildSummary(active.data, series) : null), [active, series]);
+  // US listings must not get the `.NS` suffix an INR portfolio needs.
+  const priceSource = portCcy === "USD" ? "" : "nse";
+  const conv = useMemo(() => ({ ccy: nativeCcy, display: disp }), [nativeCcy, disp]);
+  const { series, loading: pricesLoading } = usePriceSeries(symbols, active?.data.priceSources, "5y", priceSource, conv);
+
+  // Option positions price from their real chain mid (options.ts) — contract
+  // symbols have no candle feed, so these two points are their whole series.
+  const optionTerms = useMemo(() => {
+    if (!active) return [];
+    const bySym = new Map<string, OptionTerms>();
+    for (const t of active.data.trades) {
+      if (t.kind !== "option") continue;
+      bySym.set(t.symbol, {
+        symbol: t.symbol,
+        underlying: t.underlying,
+        strike: t.strike,
+        expiry: t.expiry,
+        optionSide: t.optionSide,
+        currency: t.currency ?? portCcy,
+      });
+    }
+    return [...bySym.values()];
+  }, [active, portCcy]);
+  const optSeries = useOptionPrices(optionTerms);
+  const mergedSeries = useMemo(() => ({ ...series, ...optSeries }), [series, optSeries]);
+  const summary = useMemo(() => (active ? buildSummary(active.data, mergedSeries) : null), [active, mergedSeries, disp]);
 
   const setTab = (id: string) => {
     const next = new URLSearchParams(sp);
@@ -76,17 +143,17 @@ export default function PortfolioWorkspace() {
 
   const exportHoldings = () => {
     if (!summary) return;
-    downloadCSV("holdings.csv", [
-      ["Holding", "Symbol", "Kind", "Qty", "Avg cost", "Invested", "Price", "Value", "P&L", "P&L %", "Weight %", "Term"],
-      ...summary.holdings.map((h) => [h.name, h.symbol, h.kind, h.qty, h.avgCost, h.invested, h.price ?? "", h.value, h.pnl, h.pnlPct, h.weight * 100, h.term]),
+    downloadRows("holdings.csv", [
+      ["Holding", "Symbol", "Kind", "Currency", "Qty", "Avg cost", "Invested", "Price", "Value", "P&L", "P&L %", "Weight %", "Term"],
+      ...summary.holdings.map((h) => [h.name, h.symbol, h.kind, h.currency ?? portCcy, h.qty, h.avgCost, h.invested, h.price ?? "", h.value, h.pnl, h.pnlPct, h.weight * 100, h.term]),
     ]);
   };
 
   const exportTrades = () => {
     if (!active) return;
-    downloadCSV("trades.csv", [
-      ["Date", "Side", "Holding", "Symbol", "Kind", "Qty", "Price", "Value", "Source", "Charges"],
-      ...active.data.trades.map((t) => [t.date, t.side, t.name, t.symbol, t.kind, t.qty, t.price, t.qty * t.price, t.source, t.charges ?? 0]),
+    downloadRows("trades.csv", [
+      ["Date", "Side", "Holding", "Symbol", "Kind", "Currency", "Qty", "Price", "Value", "Source", "Charges"],
+      ...active.data.trades.map((t) => [t.date, t.side, t.name, t.symbol, t.kind, t.currency ?? portCcy, t.qty, t.price, t.qty * t.price, t.source, t.charges ?? 0]),
     ]);
   };
 
@@ -97,12 +164,18 @@ export default function PortfolioWorkspace() {
           <Loading label="Loading portfolio…" />
         </div>
         <div className="pf-kpis">
-          {[0, 1, 2, 3].map((i) => (
-            <div className="pf-kpi" key={i}>
-              <div className="pf-skel" style={{ width: 90 }} />
-              <div className="pf-skel" style={{ width: 140, height: 34, marginTop: 10 }} />
-            </div>
-          ))}
+          <div className="pf-kpi-lead">
+            <div className="pf-skel" style={{ width: 90 }} />
+            <div className="pf-skel" style={{ width: 150, height: 38, marginTop: 10 }} />
+          </div>
+          <div className="pf-kpi-stats">
+            {[0, 1, 2].map((i) => (
+              <div className="pf-kpi-stat" key={i}>
+                <div className="pf-skel" style={{ width: 70 }} />
+                <div className="pf-skel" style={{ width: 92, height: 22, marginTop: 8 }} />
+              </div>
+            ))}
+          </div>
         </div>
       </div>
     );
@@ -114,6 +187,18 @@ export default function PortfolioWorkspace() {
         <p className="pf-empty" role="alert">
           {error}
         </p>
+      </div>
+    );
+  }
+
+  // Cross-currency render waiting on rates — never show a number in the
+  // wrong unit while frankfurter is still loading.
+  if (active && fxNeeded && !fxReady()) {
+    return (
+      <div className="pf" aria-busy="true">
+        <div className="pf-head">
+          <Loading label="Loading exchange rates…" />
+        </div>
       </div>
     );
   }
@@ -142,104 +227,179 @@ export default function PortfolioWorkspace() {
   }
 
   const datePill =
-    summary.dateFrom && summary.dateTo ? `${fmtDate(summary.dateFrom)} - ${fmtDate(summary.dateTo)}` : "No trades yet";
+    summary.dateFrom && summary.dateTo ? `${fmtDate(summary.dateFrom)} to ${fmtDate(summary.dateTo)}` : "No trades yet";
 
   return (
     <Tooltip.Provider delayDuration={250}>
     <div className="pf">
       <header className="pf-head">
-        <div>
+        <div className="pf-head-id">
           <h1 className="sr-only">Portfolios</h1>
-          <span className="pf-kicker">Portfolio</span>
-          <div>
+          <div className="flex min-w-0 items-center gap-1">
+            {nameDraft !== null ? (
+              <input
+                className="pf-rename-input"
+                autoFocus
+                aria-label="Portfolio name"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                onBlur={() => void commitRename()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void commitRename();
+                  if (e.key === "Escape") setNameDraft(null);
+                }}
+              />
+            ) : (
+              <>
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <button type="button" className="pf-switch" aria-label={`Switch portfolio (currently ${active.name})`}>
+                      {active.name}
+                      <ChevronDown size={16} aria-hidden="true" />
+                    </button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="start">
+                    <DropdownMenuLabel>Portfolios</DropdownMenuLabel>
+                    {portfolios.map((p) => (
+                      <DropdownMenuItem key={p.id} onSelect={() => select(p.id)}>
+                        {p.name}
+                        {p.id === active.id && <Check size={14} aria-label="Active" style={{ marginLeft: "auto" }} />}
+                      </DropdownMenuItem>
+                    ))}
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => guard(() => create("New portfolio"), "Portfolio created")}>
+                      <Plus size={14} aria-hidden="true" /> New portfolio
+                    </DropdownMenuItem>
+                    <DropdownMenuItem onSelect={startRename}>
+                      <Pencil size={14} aria-hidden="true" /> Rename…
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        if (portfolios.length <= 1) {
+                          toaster.create({ title: "Keep at least one portfolio", type: "error" });
+                          return;
+                        }
+                        if (window.confirm(`Delete “${active.name}”? This cannot be undone.`)) {
+                          guard(() => remove(active.id), "Portfolio deleted");
+                        }
+                      }}
+                    >
+                      Delete…
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
+                {/* The name itself is the affordance: click the pencil (or the
+                    title's twin below) to retitle — renames ripple through the
+                    app, including the past-research table's portfolio rows. */}
+                <button type="button" className="pf-rename-btn" aria-label="Rename portfolio" onClick={startRename}>
+                  <Pencil size={13} aria-hidden="true" />
+                </button>
+              </>
+            )}
+          </div>
+          <span className="pf-date">
+            <Calendar size={13} aria-hidden="true" />
+            {datePill}
+          </span>
+        </div>
+
+        <div className="pf-head-actions">
+          {/* Row 1 — the display currency, icons only, with the FX source
+              as the one arrow-out button beside it. */}
+          <div className="pf-controls">
+            <Chips
+              ariaLabel="Display currency"
+              value={disp}
+              onChange={(v) => setDisplay(v as DisplayCurrency)}
+              options={[
+                { value: "INR", label: "₹", hint: "INR" },
+                { value: "USD", label: "$", hint: "USD" },
+              ]}
+            />
+            <a
+              className="pf-fx-src"
+              href={FX_SOURCE_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Currency conversion source"
+              title="Currency conversion source"
+            >
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </a>
+          </div>
+
+          {/* Row 2 — the two page actions. */}
+          <div className="pf-controls">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
-                <button type="button" className="pf-switch" aria-label={`Switch portfolio (currently ${active.name})`}>
-                  {active.name}
-                  <ChevronDown size={16} aria-hidden="true" />
+                <button type="button" className="pf-btn" aria-label="Reports">
+                  <FileText size={14} aria-hidden="true" /> Reports <ChevronDown size={13} aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
-              <DropdownMenuContent align="start">
-                <DropdownMenuLabel>Portfolios</DropdownMenuLabel>
-                {portfolios.map((p) => (
-                  <DropdownMenuItem key={p.id} onSelect={() => select(p.id)}>
-                    {p.name}
-                    {p.id === active.id && <Check size={14} aria-label="Active" style={{ marginLeft: "auto" }} />}
-                  </DropdownMenuItem>
-                ))}
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem onSelect={exportHoldings}>
+                  <Download size={14} aria-hidden="true" /> Export holdings CSV
+                </DropdownMenuItem>
+                <DropdownMenuItem onSelect={exportTrades}>
+                  <Download size={14} aria-hidden="true" /> Export trades CSV
+                </DropdownMenuItem>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem onSelect={() => guard(() => create("New portfolio"), "Portfolio created")}>
-                  <Plus size={14} aria-hidden="true" /> New portfolio
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    const name = window.prompt("Rename portfolio", active.name);
-                    if (name && name.trim() && name.trim() !== active.name) {
-                      guard(() => rename(active.id, name.trim()), "Portfolio renamed");
-                    }
-                  }}
-                >
-                  Rename…
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onSelect={() => {
-                    if (portfolios.length <= 1) {
-                      toaster.create({ title: "Keep at least one portfolio", type: "error" });
-                      return;
-                    }
-                    if (window.confirm(`Delete “${active.name}”? This cannot be undone.`)) {
-                      guard(() => remove(active.id), "Portfolio deleted");
-                    }
-                  }}
-                >
-                  Delete…
+                <DropdownMenuItem disabled>
+                  <FileText size={14} aria-hidden="true" /> PDF report (soon)
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="pf-btn primary" aria-label="Add">
+                  <Plus size={14} aria-hidden="true" /> Add <ChevronDown size={13} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="pf-add-menu">
+                <DropdownMenuItem className="pf-menu-two" onSelect={() => setImportOpen(true)}>
+                  <Upload size={15} aria-hidden="true" />
+                  <span>
+                    <b>Upload tradebook or drop files</b>
+                    <small>Broker export or our template</small>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="pf-menu-two" onSelect={() => setAddTradeOpen(true)}>
+                  <Plus size={15} aria-hidden="true" />
+                  <span>
+                    <b>Add a trade or asset</b>
+                    <small>Stocks, mutual funds, gold, property &amp; more</small>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="pf-menu-two" onSelect={() => setAddDividendOpen(true)}>
+                  <Download size={15} aria-hidden="true" />
+                  <span>
+                    <b>Add dividend</b>
+                    <small>Record date, shares and amount per share</small>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="pf-menu-two" onSelect={() => setAddCashflowOpen(true)}>
+                  <Wallet size={15} aria-hidden="true" />
+                  <span>
+                    <b>Add deposit or withdrawal</b>
+                    <small>Keeps cash and buying power accurate</small>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuItem className="pf-menu-two" onSelect={() => setUploadsOpen(true)}>
+                  <History size={15} aria-hidden="true" />
+                  <span>
+                    <b>Previous uploads</b>
+                    <small>See your files, remove one with its trades</small>
+                  </span>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                <DropdownMenuItem onSelect={() => setHelpOpen(true)}>How to export from your broker</DropdownMenuItem>
+                <DropdownMenuItem onSelect={downloadTemplate}>Download template</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
           </div>
-        </div>
 
-        <div className="pf-controls">
-          <span className="pf-date">
-            {datePill}
-          </span>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="pf-btn" aria-label="Reports">
-                <FileText size={14} aria-hidden="true" /> Reports <ChevronDown size={13} aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={exportHoldings}>
-                <Download size={14} aria-hidden="true" /> Export holdings CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem onSelect={exportTrades}>
-                <Download size={14} aria-hidden="true" /> Export trades CSV
-              </DropdownMenuItem>
-              <DropdownMenuSeparator />
-              <DropdownMenuItem disabled>
-                <FileText size={14} aria-hidden="true" /> PDF report (soon)
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-
-          <a className="pf-btn ghost" href="/workspace" aria-label="Ask AI">
-            <Sparkles size={14} aria-hidden="true" /> Ask AI
-          </a>
-          <InfoTip label="About Ask AI">Opens the Workspace, where agents answer questions about your holdings.</InfoTip>
-
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button type="button" className="pf-btn primary" aria-label="Add">
-                <Plus size={14} aria-hidden="true" /> Add <ChevronDown size={13} aria-hidden="true" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => setAddTradeOpen(true)}>Add trade…</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => setAddDividendOpen(true)}>Add dividend…</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <PortfolioManager active={active} save={save} />
         </div>
       </header>
 
@@ -265,12 +425,12 @@ export default function PortfolioWorkspace() {
       {/* Keyed on the tab so the panel's enter animation re-runs per switch. */}
       <div role="tabpanel" key={tab} id={`panel-${tab}`} aria-labelledby={`tab-${tab}`} tabIndex={0}>
         <Suspense fallback={<Loading label="Loading tab…" />}>
-          {tab === "overview" && <OverviewTab summary={summary} data={active.data} series={series} loading={pricesLoading} />}
+          {tab === "overview" && <OverviewTab summary={summary} data={active.data} series={series} loading={pricesLoading} save={save} ccy={nativeCcy} />}
           {tab === "holdings" && <HoldingsTab summary={summary} />}
           {tab === "analytics" && <AnalyticsTab summary={summary} data={active.data} loading={pricesLoading} />}
           {tab === "fundamentals" && <FundamentalsTab summary={summary} symbols={symbols} />}
           {tab === "technical" && <TechnicalTab summary={summary} />}
-          {tab === "interviews" && <InterviewsTab data={active.data} />}
+          {tab === "manager" && <ManagerRunsTab active={active} />}
           {tab === "pnl" && <PnlTab summary={summary} data={active.data} />}
           {tab === "dividends" && <DividendsTab summary={summary} data={active.data} onAdd={() => setAddDividendOpen(true)} />}
           {tab === "trades" && <TradesTab summary={summary} data={active.data} save={save} onAdd={() => setAddTradeOpen(true)} />}
@@ -280,6 +440,10 @@ export default function PortfolioWorkspace() {
       {/* Add dialogs mount here so the +Add menu works from any tab. */}
       <AddTradeDialog open={addTradeOpen} onOpenChange={setAddTradeOpen} data={active.data} save={save} />
       <AddDividendDialog open={addDividendOpen} onOpenChange={setAddDividendOpen} data={active.data} save={save} />
+      <AddCashflowDialog open={addCashflowOpen} onOpenChange={setAddCashflowOpen} data={active.data} save={save} />
+      <ImportDialog open={importOpen} onOpenChange={setImportOpen} data={active.data} save={save} />
+      <BrokerHelpDialog open={helpOpen} onOpenChange={setHelpOpen} onUpload={() => setImportOpen(true)} />
+      <UploadsDialog open={uploadsOpen} onOpenChange={setUploadsOpen} data={active.data} save={save} />
     </div>
     </Tooltip.Provider>
   );
@@ -288,3 +452,5 @@ export default function PortfolioWorkspace() {
 // Imported late to keep the shell's first paint small.
 import AddTradeDialog from "./AddTradeDialog";
 import AddDividendDialog from "./AddDividendDialog";
+import AddCashflowDialog from "./AddCashflowDialog";
+import ImportDialog, { BrokerHelpDialog, UploadsDialog, downloadTemplate } from "./ImportDialog";

@@ -218,9 +218,12 @@ export default function TechnicalTab({ summary }: { summary: PortfolioSummary })
           <div className="pf-panel pf-panel-pad">
             <div style={{ display: "flex", flexWrap: "wrap", gap: 10, justifyContent: "space-between", alignItems: "baseline" }}>
               <div>
-                <h3 className="pf-viz-title">{holding?.name ?? current}</h3>
+                <h3 className="pf-viz-title">
+                  {holding?.name ?? current}
+                  {holding ? <span className="pf-viz-sym"> {holding.symbol}</span> : null}
+                </h3>
                 <p className="pf-viz-sub">
-                  {current} · {rows.length} daily candles over {range}
+                  {rows.length} daily candles over {range}
                 </p>
               </div>
               {periodReturn != null ? (
