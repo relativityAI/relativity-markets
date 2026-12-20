@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.25.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.24.0...relativity-markets-v0.25.0) (2026-12-20)
+
+
+### Features
+
+* **portfolio:** rework the portfolio page — KPI grid, manager row, chat runs ([#279](https://github.com/relativityAI/relativity-markets/issues/279)) ([9094126](https://github.com/relativityAI/relativity-markets/commit/90941263f392e28b286d1ac66731c4c52da21fdf))
+
 ## [0.24.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.23.0...relativity-markets-v0.24.0) (2026-12-18)
 
 
