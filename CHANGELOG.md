@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.27.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.26.0...relativity-markets-v0.27.0) (2026-12-22)
+
+
+### Features
+
+* **run:** type-aware prompts, custom yfinance screener, screener universe picker ([#288](https://github.com/relativityAI/relativity-markets/issues/288)) ([1f2a26e](https://github.com/relativityAI/relativity-markets/commit/1f2a26ec73d445c4419dc67231ce464e97ef09b7))
+
 ## [0.26.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.25.0...relativity-markets-v0.26.0) (2026-12-22)
 
 
