@@ -32,12 +32,22 @@ const state = vi.hoisted(() => ({
 
 vi.mock("@/db", () => ({
   API_BASE: "/api",
-  AnalysisService: { listAnalyses: vi.fn(async () => state.runs) },
+  AnalysisService: {
+    listAnalyses: vi.fn(async () => state.runs),
+    getAvailableModels: vi.fn(async () => ["opencode/deepseek-v4.1-flash"]),
+    validateModel: vi.fn(async () => ({ valid: true })),
+    runAnalysis: vi.fn(async () => ({ id: "run-new" })),
+  },
   AgentService: { list: vi.fn(async () => []) },
+  PluginService: { mcpSources: vi.fn(async () => ({ servers: [] })) },
+  PortfolioService: { list: vi.fn(async () => []) },
   TaxonomyService: {
     groupsFor: vi.fn(async () => state.groups),
     group: vi.fn(async (key: string) => state.members[key]),
   },
+  listAgentTypes: vi.fn(async () => []),
+  AGENT_TYPE_IDS: [],
+  agentTypeLabel: (id: string) => id,
 }));
 
 import Stock from "@/pages/Stock";
@@ -74,7 +84,7 @@ describe("stock page", () => {
     renderStock();
     await screen.findByText("No runs for EXIDEIND yet.");
     expect(screen.getByRole("link", { name: /view all runs/i }).getAttribute("href"))
-      .toBe("/runs?q=EXIDEIND");
+      .toBe("/research?q=EXIDEIND");
   });
 
   it("lists only saved runs vertically beside the stock block", async () => {
@@ -87,7 +97,7 @@ describe("stock page", () => {
     expect(await screen.findByText("Chartist Analyst")).toBeTruthy();
     expect(screen.getByText("Risk Agent")).toBeTruthy();
     expect(screen.queryByText("Other Agent")).toBeNull();
-    expect(screen.getByRole("link", { name: /Chartist Analyst/i }).getAttribute("href")).toBe("/runs/run-1");
+    expect(screen.getByRole("link", { name: /Chartist Analyst/i }).getAttribute("href")).toBe("/research/run-1");
 
     // One row per agent in the runs table — a header over them, not a
     // multi-column grid.
@@ -131,6 +141,29 @@ describe("stock page", () => {
     await user.click(screen.getByRole("button", { name: /^table$/i }));
     expect(screen.getByRole("table")).toBeTruthy();
     expect(screen.queryByTestId("watchlist-radar")).toBeNull();
+  });
+
+  it("opens the new-run form over the ticker instead of leaving the page", async () => {
+    const user = userEvent.setup();
+    renderStock();
+    await screen.findByText("No runs for EXIDEIND yet.");
+
+    await user.click(screen.getByRole("button", { name: "New run" }));
+
+    // The Runs page's own form, titled with the stock it will run on.
+    expect(await screen.findByRole("heading", { name: "New run · EXIDEIND" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /start run/i })).toBeTruthy();
+  });
+
+  it("lists a run still in flight as Running, over a spinner", async () => {
+    state.runs = [
+      { id: "run-live", symbol: "EXIDEIND", source: "NSE", agent_name: "Chartist Analyst", status: "RUNNING", created_at: "2026-11-17T09:00:00Z" },
+    ];
+    renderStock();
+    expect(await screen.findByText("Running")).toBeTruthy();
+    expect(document.querySelector(".animate-spin")).toBeTruthy();
+    // No verdict invented for a run that has not produced one.
+    expect(screen.queryByRole("img", { name: /^verdict:/i })).toBeNull();
   });
 
   it("opens peers on the deepest group and switches level on the pill bar", async () => {

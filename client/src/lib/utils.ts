@@ -1,7 +1,23 @@
 import { clsx, type ClassValue } from "clsx";
-import { twMerge } from "tailwind-merge";
+import { extendTailwindMerge } from "tailwind-merge";
 
-/** shadcn/ui class combiner. */
+/** shadcn/ui class combiner.
+ *
+ *  tailwind-merge only knows stock Tailwind's font sizes, so it files an
+ *  unknown `text-*` such as `text-body-sm` in the *color* group and then
+ *  drops it the moment a color class follows — `cn("text-body-sm",
+ *  "text-[var(--ink-primary)]")` silently rendered at the inherited 16px
+ *  instead of 13px (same for the nav links, the menu's section labels and
+ *  the search tabs). Naming the app's role scale here puts each size in the
+ *  font-size group, so a size and a color survive together. */
+const twMerge = extendTailwindMerge({
+  extend: {
+    classGroups: {
+      "font-size": [{ text: ["micro", "caption", "label", "body-sm", "body", "body-lg", "title"] }],
+    },
+  },
+});
+
 export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs));
 }

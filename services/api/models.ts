@@ -239,7 +239,9 @@ export async function getAvailableModelsForUser(
   for (const provider of allProviders) {
     const declared = custom.find((c) => c.id === provider);
     if (declared) {
-      explicitModels.push(...declared.models.map((m) => (m.includes("/") ? m : `${provider}/${m}`)));
+      // Prefix unless ALREADY prefixed — custom model ids may contain "/"
+      // (Ollama's hf.co/... pulls); only the first segment is the provider.
+      explicitModels.push(...declared.models.map((m) => (m.startsWith(`${provider}/`) ? m : `${provider}/${m}`)));
       continue;
     }
     const envList = config.serverModels[provider];

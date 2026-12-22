@@ -120,6 +120,10 @@ export interface PortfolioData {
    *  the portfolio page's manager section runs and schedules it. Absent =
    *  the first listed Portfolio Manager card. */
   managerAgentId?: string;
+  /** The LLM this portfolio's manager runs and chats on — the id from
+   *  GET /models. Absent/"" = the server's default model. The manager row
+   *  and the chat composer both read and write it, so the two stay in step. */
+  managerModel?: string;
   /**
    * Hand-entered price series for assets with no feed (manual valuations).
    * The seed does not use this — seeded holdings price from real feeds.

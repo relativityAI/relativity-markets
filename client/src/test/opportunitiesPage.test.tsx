@@ -74,6 +74,6 @@ describe("opportunities page", () => {
     expect(await screen.findAllByText("Momentum Agent").then((n) => n.length)).toBeGreaterThan(0);
 
     await user.click(screen.getAllByTestId(/^opportunity-/)[0]);
-    expect(screen.getByTestId("path").textContent).not.toMatch(/^\/runs\//);
+    expect(screen.getByTestId("path").textContent).not.toMatch(/^\/research\//);
   });
 });

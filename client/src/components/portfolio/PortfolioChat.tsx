@@ -1,113 +1,96 @@
 /**
- * PortfolioChat — "Chat with your portfolio manager": an Analyst-style side
- * panel beside the portfolio. Every send is a real portfolio-manager run
- * (`AnalysisService.runAnalysis`) — the typed question rides as the run's
- * `objective`, the prior turns as `history` — and the reply is that run's
- * report, polled every 3s (the result page's cadence) and rendered as
- * markdown. Nothing persists to the portfolio: runs are their own rows.
+ * PortfolioChat — the portfolio manager's chat: a side panel beside the
+ * portfolio, saved as sessions (`chat_sessions` / `chat_messages` — never
+ * `analysis_runs`: a conversation is not a research report).
+ *
+ * Every send is one background chat turn (`runChatTurn` on the server): the
+ * same agent card, toolbox and trace as a research run, in the engine's chat
+ * mode — so the panel renders the run page's OWN activity feed (warming-up
+ * loader, reasoning rows, tool calls, elapsed timer) above the reply, while
+ * the answer lands as markdown. The thread is polled every 2s while a turn is
+ * live, the same way the result page polls a run.
+ *
+ * The agent and model picks are the portfolio's (`data.managerAgentId` /
+ * `data.managerModel`) and ride every message; the panel persists nothing
+ * else to the portfolio.
  */
 
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
-import { Link } from "react-router";
-import { Send, X } from "lucide-react";
-import { AgentService, AnalysisService, type AgentCardSummary } from "@/db";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
+import { Check, ChevronDown, History, Plus, Send, Trash2, X } from "lucide-react";
+import {
+  AgentService,
+  ChatService,
+  type AgentCardSummary,
+  type ChatMessage,
+  type ChatSession,
+} from "@/db";
 import { toaster } from "@/compat/ui";
-import { Loading } from "./ui";
 import { ReportMarkdown } from "@/components/report/ReportMarkdown";
-import { managerSymbol } from "./tabs";
+import AgentIcon from "@/components/shared/AgentIcon";
+import AgentActivity from "@/components/shared/AgentActivity";
+import PortfolioAvatar from "@/components/shared/PortfolioAvatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { AgentSelect, ModelSelect } from "./picks";
+import type { TraceEvent } from "@/lib/traceTypes";
 import type { PortfolioRow } from "@/lib/portfolio/types";
 
-/** One thread line: a question, or the analyst's answer (report markdown). */
-interface ChatMessage {
-  id: string;
-  role: "user" | "assistant";
-  text: string;
-  /** The run this answer rides — every reply with one links to its page. */
-  runId?: string;
-  /** pending = the run is in flight; error = it failed (the text says so). */
-  state?: "pending" | "replied" | "error";
-  /** `text` is the run's report markdown — render it through ReportMarkdown. */
-  markdown?: boolean;
-}
+/** Session refresh cadence while a turn is live — the result page's 3s, minus
+ *  a beat: a chat turn's trace is short and the loader should feel live. */
+const POLL_MS = 2000;
 
-/** Statuses a run is still working under — poll again in 3s. */
-const LIVE = new Set(["pending", "queued", "running", "processing"]);
-/** Statuses that mean the run is over and never produced an answer. */
-const DEAD = new Set(["error", "failed", "budget_exhausted", "canceled", "cancelled"]);
+/** Trace events the activity feed draws. phase/budget/usage are meter
+ *  inputs — with the identity column hidden nothing here reads them, and
+ *  passing them would render the "no activity" placeholder on a turn that
+ *  only produced them. */
+const FEED_EVENTS = new Set<TraceEvent["type"]>(["thought", "tool_call", "tool_result", "decision", "log"]);
 
-const HISTORY_TURNS = 8;
-const HISTORY_LIMIT = 8000;
-
-/**
- * The prior thread as the server's `history` field: turns as
- * `User: …\nAssistant: …`, newest-last, joined by blank lines. Newest first
- * so the budget keeps the recent context; a reply still in flight (or a
- * failed run) contributes its question only — never invented answer text.
- */
-export function buildHistory(messages: ChatMessage[]): string {
-  const turns: { user: string; assistant?: string }[] = [];
-  for (let i = 0; i < messages.length; i++) {
-    const m = messages[i];
-    if (m.role !== "user") continue;
-    const next = messages[i + 1];
-    const answer =
-      next && next.role === "assistant" && next.state === "replied" && next.text ? next.text : undefined;
-    turns.push({ user: m.text, assistant: answer });
-  }
-  const blocks: string[] = [];
-  let size = 0;
-  for (let i = turns.length - 1; i >= 0 && blocks.length < HISTORY_TURNS; i--) {
-    const t = turns[i];
-    const block = t.assistant ? `User: ${t.user}\nAssistant: ${t.assistant}` : `User: ${t.user}`;
-    const sep = blocks.length ? 2 : 0;
-    if (size + sep + block.length > HISTORY_LIMIT) {
-      // One oversized newest turn still goes through, cut to the budget —
-      // the server truncates at 8 KB either way.
-      if (!blocks.length) blocks.push(block.slice(0, HISTORY_LIMIT));
-      break;
-    }
-    blocks.unshift(block);
-    size += sep + block.length;
-  }
-  return blocks.join("\n\n");
-}
-
-/** The run's report file — a string on old rows, {markdown} on new ones. */
-function reportMarkdown(run: { report?: unknown } | null | undefined): string | null {
-  const r = run?.report;
-  if (typeof r === "string") return r;
-  if (r && typeof r === "object" && typeof (r as { markdown?: unknown }).markdown === "string") {
-    return (r as { markdown: string }).markdown;
-  }
-  return null;
-}
-
-const sleep = (ms: number) => new Promise<void>((resolve) => window.setTimeout(resolve, ms));
-
-let seq = 0;
-const nextId = () => `chat-${Date.now().toString(36)}-${(seq++).toString(36)}`;
-
-/** One thread line — user right on ink, analyst left on surface. */
+/** One thread line: a question, or the agent's answer with its steps. */
 function Message({ m }: { m: ChatMessage }) {
-  return (
-    <div className={`pf-chat-msg ${m.role}`}>
-      <div className="pf-chat-bubble">
-        {m.role === "user" ? (
+  if (m.role === "user") {
+    return (
+      <div className="pf-chat-msg user">
+        <div className="pf-chat-bubble">
           <p className="pf-chat-text">{m.text}</p>
-        ) : m.state === "pending" ? (
-          <Loading label="Analyst is thinking…" />
-        ) : m.markdown && m.state === "replied" ? (
-          <div className="pf-chat-report">
-            <ReportMarkdown markdown={m.text} />
+        </div>
+      </div>
+    );
+  }
+
+  const live = m.status === "pending" || m.status === "running";
+  const trace = (Array.isArray(m.trace) ? m.trace : []).filter((e) => FEED_EVENTS.has(e.type));
+  // The run page's feed: the warming-up loader while the turn has produced
+  // nothing yet, then the reasoning/tool rows as they land.
+  const showSteps = live || trace.length > 0;
+
+  return (
+    <div className="pf-chat-msg assistant">
+      <div className="pf-chat-bubble">
+        {showSteps && (
+          <div className="pf-chat-steps">
+            <AgentActivity
+              events={trace}
+              active={live}
+              startedAt={Date.parse(m.created_at)}
+              showIdentity={false}
+              maxHeight={200}
+            />
           </div>
-        ) : (
-          <p className={`pf-chat-text${m.state === "error" ? " err" : ""}`}>{m.text}</p>
         )}
-        {/* Every finished reply links to its run — the chat never hides the source. */}
-        {m.runId && (
-          <Link className="pf-chat-open" to={`/research/${encodeURIComponent(m.runId)}`}>
-            Open full report →
-          </Link>
+        {m.status === "error" ? (
+          <p className="pf-chat-text err">{m.error || m.text || "The agent couldn't answer that."}</p>
+        ) : (
+          m.text && (
+            <div className="pf-chat-report">
+              <ReportMarkdown markdown={m.text} />
+            </div>
+          )
         )}
       </div>
     </div>
@@ -118,23 +101,38 @@ export default function PortfolioChat({
   open,
   onOpenChange,
   active,
+  save,
 }: {
   open: boolean;
   onOpenChange: (v: boolean) => void;
   active: PortfolioRow;
-  /** Same shape PortfolioManager takes — the chat persists nothing, so it stays unused. */
+  /** Same shape PortfolioManager takes — the chat persists only its agent/model pick. */
   save: (data: PortfolioRow["data"]) => Promise<void>;
 }) {
   /** Cards of the Portfolio Manager type; null until GET /agents answers. */
   const [cards, setCards] = useState<AgentCardSummary[] | null>(null);
+  /** Saved threads for this portfolio, newest first; null until loaded. */
+  const [sessions, setSessions] = useState<ChatSession[] | null>(null);
+  /** The open thread — null = a fresh, unsaved conversation. */
+  const [sessionId, setSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState("");
-  /** A run is in flight — the composer waits on its answer. */
-  const [busy, setBusy] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const listRef = useRef<HTMLDivElement | null>(null);
   /** Flips false on unmount so an in-flight poll stops updating state. */
   const mountedRef = useRef(true);
+  /** Which portfolio's sessions are already in state (one fetch per portfolio). */
+  const loadedFor = useRef<string | null>(null);
+
+  // A different portfolio means a different thread: adjust during render
+  // (React's prop-change pattern) so the effects below never see the old
+  // portfolio's session id or messages.
+  const [threadFor, setThreadFor] = useState(active.id);
+  if (threadFor !== active.id) {
+    setThreadFor(active.id);
+    setSessionId(null);
+    setMessages([]);
+  }
 
   useEffect(() => {
     let alive = true;
@@ -157,18 +155,21 @@ export default function PortfolioChat({
     };
   }, []);
 
-  // Same pick the manager row uses: saved card → the named one → first listed.
-  const manager = useMemo(() => {
-    if (!cards?.length) return null;
-    return (
-      cards.find((c) => c.id === active.data.managerAgentId) ??
-      cards.find((c) => c.id === "portfolio-review-agent") ??
-      cards[0]
-    );
-  }, [cards, active.data.managerAgentId]);
+  /** Swap threads: clear the panel, then load the chosen session's messages. */
+  const openSession = useCallback(async (id: string | null) => {
+    setSessionId(id);
+    setMessages([]);
+    if (!id) return;
+    try {
+      const data = await ChatService.getSession(id);
+      if (mountedRef.current) setMessages(data.messages);
+    } catch {
+      // An unreadable thread shows as empty — the next send starts a fresh one.
+    }
+  }, []);
 
-  /** Open: focus the field. Escape closes — the panel stays mounted so an
-   *  in-flight run keeps polling and its answer lands in the thread. */
+  /** Open: focus the field and open the newest saved thread. Escape closes —
+   *  the panel stays mounted so a live turn keeps polling and its steps land. */
   useEffect(() => {
     if (!open) return;
     inputRef.current?.focus();
@@ -179,81 +180,97 @@ export default function PortfolioChat({
     return () => document.removeEventListener("keydown", onKey);
   }, [open, onOpenChange]);
 
+  useEffect(() => {
+    if (!open || loadedFor.current === active.id) return;
+    let alive = true;
+    ChatService.listSessions(active.id)
+      .then(async (list) => {
+        if (!alive) return;
+        loadedFor.current = active.id;
+        setSessions(list);
+        if (list[0]) await openSession(list[0].id);
+      })
+      .catch(() => {
+        if (alive) {
+          loadedFor.current = active.id;
+          setSessions([]);
+        }
+      });
+    return () => {
+      alive = false;
+    };
+  }, [open, active.id, openSession]);
+
   /** Keep the newest line in view as the thread grows. */
   useEffect(() => {
     const el = listRef.current;
     if (el) el.scrollTop = el.scrollHeight;
   }, [messages]);
 
-  /** Poll the run every 3s — the result page's cadence — until it settles:
-   *  report markdown in, or the honest failure line (with its cause). */
-  const pollRun = async (runId: string, msgId: string) => {
-    let misses = 0;
-    while (mountedRef.current) {
-      await sleep(3000);
-      if (!mountedRef.current) return;
-      let run: { status?: string; report?: unknown; error?: unknown } | null = null;
-      try {
-        run = await AnalysisService.readAnalysis(runId);
-        misses = 0;
-      } catch {
-        // A dropped read is not a dead run — a few retries before saying so.
-        if (++misses >= 3) {
-          setMessages((prev) =>
-            prev.map((m): ChatMessage =>
-              m.id === msgId
-                ? { ...m, state: "error", text: "Couldn't read the run — open the full report to check on it." }
-                : m,
-            ),
-          );
-          return;
-        }
-        continue;
-      }
-      const status = String(run?.status || "").toLowerCase();
-      if (LIVE.has(status)) continue;
-      const cause = String(run?.error || "").trim();
-      if (DEAD.has(status)) {
-        setMessages((prev) =>
-          prev.map((m): ChatMessage =>
-            m.id === msgId
-              ? {
-                  ...m,
-                  state: "error",
-                  text:
-                    cause ||
-                    (status === "canceled" || status === "cancelled"
-                      ? "The run was stopped before it could answer."
-                      : "The run failed before it could answer."),
-                }
-              : m,
-          ),
-        );
-        return;
-      }
-      const md = reportMarkdown(run);
-      if (md) {
-        setMessages((prev) =>
-          prev.map((m): ChatMessage =>
-            m.id === msgId ? { ...m, state: "replied", markdown: true, text: md } : m,
-          ),
-        );
-        return;
-      }
-      setMessages((prev) =>
-        prev.map((m): ChatMessage =>
-          m.id === msgId
-            ? { ...m, state: "error", text: cause || "The run finished without a report." }
-            : m,
-        ),
-      );
-      return;
-    }
+  const live = useMemo(
+    () => messages.some((m) => m.role === "assistant" && (m.status === "pending" || m.status === "running")),
+    [messages],
+  );
+
+  /** While a turn is in flight, re-read the session — its status and trace
+   *  are what the feed renders. Stops the moment the turn settles. */
+  useEffect(() => {
+    if (!open || !sessionId || !live) return;
+    const tick = window.setInterval(() => {
+      ChatService.getSession(sessionId)
+        .then((data) => {
+          if (mountedRef.current) setMessages(data.messages);
+        })
+        .catch(() => {
+          // A dropped read is not a dead turn — the next tick retries.
+        });
+    }, POLL_MS);
+    return () => window.clearInterval(tick);
+  }, [open, sessionId, live]);
+
+  // Same pick the manager row uses: saved card → the named one → first listed.
+  const manager = useMemo(() => {
+    if (!cards?.length) return null;
+    return (
+      cards.find((c) => c.id === active.data.managerAgentId) ??
+      cards.find((c) => c.id === "portfolio-review-agent") ??
+      cards[0]
+    );
+  }, [cards, active.data.managerAgentId]);
+
+  const currentSession = useMemo(
+    () => sessions?.find((s) => s.id === sessionId) ?? null,
+    [sessions, sessionId],
+  );
+
+  /** Persist a pick to the portfolio row; a failed save rolls back there,
+   *  so all this adds is the honest toast instead of a console error. */
+  const persist = (data: PortfolioRow["data"]) =>
+    save(data).catch((e: unknown) =>
+      toaster.create({
+        title: "Couldn't save the pick",
+        description: e instanceof Error ? e.message : undefined,
+        type: "error",
+      }),
+    );
+
+  const refreshSessions = (portfolioId: string) => {
+    ChatService.listSessions(portfolioId)
+      .then((list) => {
+        if (mountedRef.current) setSessions(list);
+      })
+      .catch(() => {});
   };
 
   const send = async () => {
     const text = draft.trim();
-    if (busy || !text) return;
+    if (live) {
+      // The input stays usable so the next question can be typed; only one
+      // turn runs per session (the server answers 409 anyway).
+      toaster.create({ title: "The agent is still replying", type: "info" });
+      return;
+    }
+    if (!text) return;
     if (!manager) {
       toaster.create({
         title: "No portfolio manager",
@@ -262,46 +279,45 @@ export default function PortfolioChat({
       });
       return;
     }
-    // History covers the turns before this one — the question itself rides as `objective`.
-    const history = buildHistory(messages);
-    const replyId = nextId();
-    setMessages((prev) => [
-      ...prev,
-      { id: nextId(), role: "user", text },
-      { id: replyId, role: "assistant", text: "", state: "pending" },
-    ]);
-    setDraft("");
-    if (inputRef.current) inputRef.current.style.height = "auto";
-    setBusy(true);
     try {
-      // The manager row's Analyse call, verbatim — same symbol, source and inputs.
-      const res = await AnalysisService.runAnalysis({
-        symbol: managerSymbol(active.name),
-        source: "NSE",
-        share_name: active.name,
+      let id = sessionId;
+      if (!id) {
+        const created = await ChatService.createSession(active.id);
+        id = created.id;
+        setSessionId(created.id);
+        setSessions((prev) => [created, ...(prev ?? [])]);
+      }
+      const res = await ChatService.sendMessage(id, {
+        text,
         agent_id: manager.id,
-        inputs: { portfolio: active.id, objective: text },
-        history,
+        model: active.data.managerModel || undefined,
       });
-      const runId = res?.id;
-      if (!runId) throw new Error("The run didn't come back with an id");
-      setMessages((prev) => prev.map((m): ChatMessage => (m.id === replyId ? { ...m, runId } : m)));
-      await pollRun(runId, replyId);
+      setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
+      setDraft("");
+      if (inputRef.current) inputRef.current.style.height = "auto";
+      // Title + ordering are the server's call (the first question names it).
+      refreshSessions(active.id);
     } catch (e) {
       const err = e as { message?: string; response?: { data?: { error?: string } } };
-      const detail = err?.response?.data?.error || err?.message || "The run couldn't be started.";
-      // Only the still-waiting placeholder becomes the error line — a reply
-      // that already landed keeps its report.
-      setMessages((prev) =>
-        prev.map((m): ChatMessage =>
-          m.id === replyId && m.state === "pending"
-            ? { ...m, state: "error", text: `Couldn't start the analysis — ${detail}` }
-            : m,
-        ),
-      );
-      toaster.create({ title: "Couldn't start the analysis", description: detail, type: "error" });
-    } finally {
-      setBusy(false);
+      const detail = err?.response?.data?.error || err?.message || "The message couldn't be sent.";
+      toaster.create({ title: "Couldn't send", description: detail, type: "error" });
+    }
+  };
+
+  const deleteSession = async () => {
+    const id = sessionId;
+    if (!id) return;
+    try {
+      await ChatService.deleteSession(id);
+      setSessions((prev) => (prev ?? []).filter((s) => s.id !== id));
+      await openSession(null);
+    } catch (e) {
+      const err = e as { message?: string; response?: { data?: { error?: string } } };
+      toaster.create({
+        title: "Couldn't delete the session",
+        description: err?.response?.data?.error || err?.message,
+        type: "error",
+      });
     }
   };
 
@@ -327,23 +343,68 @@ export default function PortfolioChat({
       )}
       <div className={`pf-chat${open ? " open" : ""}`} role="dialog" aria-modal="false" aria-label="Portfolio chat">
         <header className="pf-chat-head">
-          <div className="pf-chat-id">
-            <h2 className="pf-chat-title">Analyst</h2>
-            <p className="pf-chat-sub">{active.name}</p>
+          {/* The panel's identity is the portfolio itself — the same mark
+              and name as the workspace header, nothing else. */}
+          <PortfolioAvatar seed={active.id} size={20} />
+          <h2 className="pf-chat-title">{active.name}</h2>
+
+          <div className="pf-chat-head-actions">
+            {/* Saved threads: the current one names the trigger, the menu
+                swaps between them (and starts or deletes one). */}
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button type="button" className="pf-chat-sessions" aria-label="Chat sessions">
+                  <History size={14} aria-hidden="true" />
+                  <span className="pf-chat-sessions-text">{currentSession?.title || "New chat"}</span>
+                  <ChevronDown size={12} aria-hidden="true" />
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                <DropdownMenuLabel>Sessions</DropdownMenuLabel>
+                <DropdownMenuItem onSelect={() => void openSession(null)}>
+                  <Plus size={14} aria-hidden="true" /> New chat
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+                {sessions?.length ? (
+                  sessions.map((s) => (
+                    <DropdownMenuItem key={s.id} onSelect={() => void openSession(s.id)}>
+                      <span className="pf-session-title">{s.title || "Untitled chat"}</span>
+                      {s.id === sessionId && (
+                        <Check size={14} aria-label="Current" style={{ marginLeft: "auto" }} />
+                      )}
+                    </DropdownMenuItem>
+                  ))
+                ) : (
+                  <DropdownMenuItem disabled>No saved sessions yet</DropdownMenuItem>
+                )}
+                {sessionId && (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem onSelect={() => void deleteSession()}>
+                      <Trash2 size={14} aria-hidden="true" /> Delete this session
+                    </DropdownMenuItem>
+                  </>
+                )}
+              </DropdownMenuContent>
+            </DropdownMenu>
+
+            <button
+              type="button"
+              className="pf-chat-close"
+              aria-label="Close the chat"
+              onClick={() => onOpenChange(false)}
+            >
+              <X size={15} aria-hidden="true" />
+            </button>
           </div>
-          <button
-            type="button"
-            className="pf-chat-close"
-            aria-label="Close the chat"
-            onClick={() => onOpenChange(false)}
-          >
-            <X size={15} aria-hidden="true" />
-          </button>
         </header>
 
         <div className="pf-chat-list" ref={listRef} role="log" aria-live="polite" aria-relevant="additions text">
           {messages.length === 0 ? (
-            <p className="pf-chat-empty">Ask anything about this portfolio — allocation, risk, what to rebalance.</p>
+            <div className="pf-chat-empty">
+              {manager && <AgentIcon name={manager.name} icon={manager.icon} size={22} />}
+              <p>Talk to your portfolio manager agent</p>
+            </div>
           ) : (
             messages.map((m) => <Message key={m.id} m={m} />)
           )}
@@ -351,28 +412,50 @@ export default function PortfolioChat({
 
         <div className="pf-chat-composer">
           <div className="pf-chat-form">
-            <textarea
-              ref={inputRef}
-              className="pf-chat-input"
-              rows={1}
-              value={draft}
-              placeholder="Ask the analyst…"
-              aria-label="Message the portfolio analyst"
-              disabled={busy}
-              onChange={onDraftChange}
-              onKeyDown={onKeyDown}
-            />
-            <button
-              type="button"
-              className="pf-btn primary pf-chat-send"
-              disabled={busy || !draft.trim() || !manager}
-              onClick={() => void send()}
-            >
-              <Send size={13} aria-hidden="true" />
-              Send
-            </button>
+            <div className="pf-chat-field">
+              <textarea
+                ref={inputRef}
+                className="pf-chat-input"
+                rows={1}
+                value={draft}
+                placeholder="Ask agent"
+                aria-label="Message the portfolio manager"
+                onChange={onDraftChange}
+                onKeyDown={onKeyDown}
+              />
+              <button
+                type="button"
+                className="pf-chat-send"
+                aria-label="Send message"
+                disabled={live || !draft.trim() || !manager}
+                onClick={() => void send()}
+              >
+                <Send size={15} aria-hidden="true" />
+              </button>
+            </div>
+
+            {/* The two picks sit on opposite ends of one row — the same
+                agent and model the manager row shows, persisted to the
+                same two fields and sent with every message. */}
+            <div className="pf-chat-picks">
+              {manager && (
+                <AgentSelect
+                  cards={cards!}
+                  value={manager.id}
+                  onChange={(id) => void persist({ ...active.data, managerAgentId: id })}
+                  align="start"
+                  ariaLabel={`Change agent (currently ${manager.name})`}
+                  className="pf-pick-quiet"
+                />
+              )}
+              <ModelSelect
+                value={active.data.managerModel ?? ""}
+                onChange={(id) => void persist({ ...active.data, managerModel: id })}
+                align="end"
+                className="pf-pick-quiet"
+              />
+            </div>
           </div>
-          <p className="pf-chat-hint">Enter sends · Shift+Enter a new line</p>
         </div>
       </div>
     </>

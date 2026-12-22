@@ -27,5 +27,5 @@ export { describeToolCall } from "./describe.js";
 export { toYahooSymbol, getPriceHistory, priceHistoryDigest, quoteDigest, getMacroSnapshot } from "../marketdata.js";
 export type { PriceHistory, Candle } from "../marketdata.js";
 
-// ── Shared app config + logging ───────────────────────────────────────────
-export { parseCsv } from "./appconfig.js";
+// ── Shared app config env loading + logging ─────────────────────────────────
+import "dotenv/config";

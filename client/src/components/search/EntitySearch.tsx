@@ -11,7 +11,7 @@
  * `hotkey` wires Ctrl/Cmd+K (navbar only — the New Run form omits it).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Boxes, X } from "lucide-react";
+import { X } from "lucide-react";
 import { SearchIcon } from "@/components/icons/search";
 import { useIconHover } from "@/components/icons/useIconHover";
 import {
@@ -23,7 +23,12 @@ import {
     type EntityLevel,
     type PluginSummary,
 } from "@/db";
-import { TickerLogo, SourceMark } from "@/lib/sourceLogos";
+import { TickerLogo, SourceMark, GroupMark } from "@/lib/sourceLogos";
+
+// The mark moved next to TickerLogo (a ticker cell falls back to it); re-exported
+// so the picker's importers keep one home for it.
+export { GroupMark };
+import { FIELD } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 
 export type EntityPick =
@@ -80,31 +85,6 @@ const LEVEL_LABEL: Record<EntityLevel, string> = {
  *  a tinted tile carrying the group glyph. It replaces the NSE wordmark and
  *  the hotlinked country flag, both of which could render as an empty box
  *  (a flag that fails to load leaves nothing behind). */
-export function GroupMark({ size = 32 }: { size?: number }) {
-    // Small slots (the picked chip) drop the tile: an outline glyph under
-    // ~16px has nothing left to draw with.
-    if (size < 24) {
-        return <Boxes size={size} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-[var(--accent-primary)]" />;
-    }
-    return (
-        <span
-            aria-hidden="true"
-            style={{
-                width: size,
-                height: size,
-                borderRadius: Math.max(6, Math.round(size * 0.24)),
-            }}
-            className="flex shrink-0 items-center justify-center bg-[color-mix(in_srgb,var(--accent-primary)_13%,transparent)]"
-        >
-            <Boxes
-                size={Math.round(size * 0.54)}
-                strokeWidth={size >= 64 ? 1.6 : 2}
-                className="text-[var(--accent-primary)]"
-            />
-        </span>
-    );
-}
-
 /** Neutral type badge — small, softly-rounded chip after the name: uncolored,
  *  tinted muted bg, static (never clickable, never vanishes on row hover).
  *  Also the agent rows' category chip on the homepage rail. */
@@ -511,12 +491,12 @@ export default function EntitySearch({
                     size={16}
                     className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-[var(--ink-primary)]"
                 />
-                {/* No border: like the alert bell panel, a raised shade +
-                    soft shadow lifts it off the page instead. Hover and
-                    focus each step the surface once (the kill-switch strips
-                    hover:bg utilities, so the arbitrary property carries
-                    them) and the focus ring is the app accent at half
-                    strength — nothing snaps, nothing vanishes. */}
+                {/* One field chrome for both homes: --field-line and an
+                    8px corner, transparent so the bar sits on whatever surface
+                    holds it — the navbar card or the dialog. The kill-switch
+                    strips hover:bg utilities, so hover/focus ride the border
+                    instead; the global :focus-visible ring is the keyboard
+                    cue. */}
                 <input
                     ref={inputRef}
                     value={query}
@@ -534,7 +514,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className="h-9 w-full rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] pr-16 pl-9 font-[family-name:var(--font-body)] text-body-lg font-normal text-[var(--ink-primary)] outline-none transition-[background-color,box-shadow] duration-200 ease-out hover:[background-color:var(--surface-raised-hover)] focus:[background-color:var(--surface-raised-hover)] focus:shadow-[0_0_0_2px_color-mix(in_srgb,var(--accent-primary)_50%,transparent)] dark:bg-[var(--surface-raised-hover)]"
+                    className={`${FIELD} h-9 w-full pr-16 pl-9`}
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {/* The shortcut hint while the bar rests — navbar only
@@ -676,7 +656,7 @@ export default function EntitySearch({
                                 defaultSections.map((section) => (
                                     <div key={section.label} role="group" aria-label={section.label}>
                                         <div className="flex items-center justify-between px-2.5 pt-1 pb-1">
-                                            <span className="font-[family-name:var(--font-body)] text-caption font-normal tracking-[0.08em] text-[var(--ink-primary)] uppercase">
+                                            <span className="font-[family-name:var(--font-body)] text-caption font-normal text-[var(--ink-primary)]">
                                                 {section.label}
                                             </span>
                                             {section.clearable && (

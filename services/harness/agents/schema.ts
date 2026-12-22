@@ -88,15 +88,7 @@ export const AGENT_TYPES = [
   {
     id: "portfolio-manager",
     description: "Portfolio constructions, allocation, rebalancing",
-    inputs: [
-      { key: "portfolio", kind: "portfolio", label: "Portfolio", required: true },
-      {
-        key: "objective",
-        kind: "text",
-        label: "Objective",
-        placeholder: "e.g. overall health, allocation, risk, performance vs benchmark",
-      },
-    ],
+    inputs: [{ key: "portfolio", kind: "portfolio", label: "Portfolio", required: true }],
   },
   {
     id: "investor-clone",

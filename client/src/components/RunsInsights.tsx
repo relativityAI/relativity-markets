@@ -13,6 +13,8 @@ import { TimeRange } from "@nivo/calendar";
 import { Line } from "@nivo/line";
 import { SwarmPlot } from "@nivo/swarmplot";
 import { TreeMap } from "@nivo/treemap";
+import { TickerLogo } from "@/lib/sourceLogos";
+import AgentIcon from "@/components/shared/AgentIcon";
 
 /**
  * Runs insights — GitHub Insights' information layout (title → number →
@@ -46,6 +48,14 @@ const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), 
  *  column of the overview calendar holds one whole week. */
 const startOfWeek = (d: Date) => addDays(d, -d.getDay());
 const fmtDur = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
+/** Token counts read as money does: 940, 12.4k, 3.2M — never a wall of digits. */
+const fmtTok = (n: number) => {
+    const v = Math.max(0, Math.round(n));
+    if (v >= 1e6) return `${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M`;
+    if (v >= 1e4) return `${Math.round(v / 1e3)}k`;
+    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+    return String(v);
+};
 const isFailed = (s: string) => s === "failed" || s === "error";
 /** Same 70/40 bands the runs table uses. */
 const tone = (score: number) => (score >= 70 ? "var(--gh-green)" : score >= 40 ? "var(--gh-amber)" : "var(--gh-red)");
@@ -79,15 +89,39 @@ const DAY_RAMP = ["#cfe6ff", "#86b9ff", "#3d8bfd", "#1c5fd0"];
 /** A day nobody ran: a whisper of the muted ink, never a band of its own. */
 const DAY_EMPTY = "color-mix(in srgb, var(--gh-muted) 16%, transparent)";
 
+/** One cell per local calendar day: how many runs landed on it and which
+ *  stocks those were — a calendar's data and its hover. */
+function buildByDay(list: any[]) {
+    const m = new Map<string, { runs: number; stocks: Set<string> }>();
+    list.forEach((a) => {
+        if (!a.created_at) return;
+        const k = dayKey(new Date(a.created_at));
+        let day = m.get(k);
+        if (!day) {
+            day = { runs: 0, stocks: new Set() };
+            m.set(k, day);
+        }
+        day.runs += 1;
+        const sym = a.symbol || a.share_name;
+        if (sym) day.stocks.add(String(sym));
+    });
+    return m;
+}
+
 export default function RunsInsights({
     runs,
     labelPlugin,
+    agentIcon,
 }: {
     runs: any[];
     /** Resolve a run to its plugin display name (page owns the lookup). */
     labelPlugin: (a: any) => string;
+    /** Resolve a run to its agent card's icon (page owns the lookup). */
+    agentIcon?: (a: any) => string | undefined;
 }) {
     const [period, setPeriod] = useState("7");
+    /** The calendar's year — null picks the newest year that has runs. */
+    const [year, setYear] = useState<string | null>(null);
     const reduced = useReducedMotion();
 
     const inPeriod = useMemo(() => {
@@ -119,45 +153,74 @@ export default function RunsInsights({
     const total = inPeriod.length;
     const failed = inPeriod.filter((a) => isFailed(String(a.status || "").toLowerCase())).length;
 
-    /** One cell per local calendar day: how many runs landed on it and
-     *  which stocks those were — the overview calendar's data and hover. */
-    const byDay = useMemo(() => {
-        const m = new Map<string, { runs: number; stocks: Set<string> }>();
-        inPeriod.forEach((a) => {
+    const byDay = useMemo(() => buildByDay(inPeriod), [inPeriod]);
+
+    /* ── The Calendar ─────────────────────────────────────────────────────
+       A year at a time, chosen from every year between the first run ever
+       and the current one. The plots below keep the period picker; the
+       calendar answers "how did that year go". */
+
+    /** Every year the picker offers: the current year down to the first. */
+    const years = useMemo(() => {
+        const cur = new Date().getFullYear();
+        let first = cur;
+        runs.forEach((a) => {
             if (!a.created_at) return;
-            const k = dayKey(new Date(a.created_at));
-            let day = m.get(k);
-            if (!day) {
-                day = { runs: 0, stocks: new Set() };
-                m.set(k, day);
-            }
-            day.runs += 1;
-            const sym = a.symbol || a.share_name;
-            if (sym) day.stocks.add(String(sym));
+            const y = new Date(a.created_at).getFullYear();
+            if (y < first) first = y;
         });
-        return m;
-    }, [inPeriod]);
+        const out: string[] = [];
+        for (let y = cur; y >= first; y--) out.push(String(y));
+        return out;
+    }, [runs]);
 
-    const scores = useMemo(
-        () => inPeriod.map((a) => a.total_score).filter((s: any) => typeof s === "number" && Number.isFinite(s)),
-        [inPeriod]
+    /** Open on the newest year that actually has runs, else this one. */
+    const activeYear = useMemo(() => {
+        const cur = new Date().getFullYear();
+        let latest: number | null = null;
+        runs.forEach((a) => {
+            if (!a.created_at) return;
+            const y = new Date(a.created_at).getFullYear();
+            if (latest === null || y > latest) latest = y;
+        });
+        return year ?? String(latest ?? cur);
+    }, [year, runs]);
+
+    /** Jan 1 → Dec 31 of the chosen year (today, when it is this one). */
+    const calendarDays = useMemo(() => {
+        const y = Number(activeYear);
+        const today = new Date();
+        today.setHours(0, 0, 0, 0);
+        const start = new Date(y, 0, 1);
+        const end = y === today.getFullYear() ? today : new Date(y, 11, 31);
+        const out: Date[] = [];
+        for (let d = start; d <= end && out.length < 366; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+            out.push(new Date(d));
+        }
+        return out;
+    }, [activeYear]);
+
+    const yearRuns = useMemo(
+        () => runs.filter((a) => a.created_at && new Date(a.created_at).getFullYear() === Number(activeYear)),
+        [runs, activeYear]
     );
-    const avgScore = scores.length ? Math.round(scores.reduce((s: number, x: number) => s + x, 0) / scores.length) : null;
 
-    const medianDur = useMemo(() => {
-        const ds = inPeriod
+    const calendarByDay = useMemo(() => buildByDay(yearRuns), [yearRuns]);
+
+    /** The numbers beside the calendar are the chosen year's, so they match
+     *  the grid they sit on rather than the period picker's selection. */
+    const yearStats = useMemo(() => {
+        const ds = yearRuns
             .map((a) => a.duration)
             .filter((d: any) => typeof d === "number" && d >= 0)
             .sort((x: number, y: number) => x - y);
-        if (!ds.length) return null;
         const m = Math.floor(ds.length / 2);
-        return ds.length % 2 ? ds[m] : Math.round((ds[m - 1] + ds[m]) / 2);
-    }, [inPeriod]);
-
-    const stockCount = useMemo(
-        () => new Set(inPeriod.map((a) => a.symbol || a.share_name).filter(Boolean)).size,
-        [inPeriod]
-    );
+        return {
+            total: yearRuns.length,
+            stocks: new Set(yearRuns.map((a) => a.symbol || a.share_name).filter(Boolean)).size,
+            median: ds.length ? (ds.length % 2 ? ds[m] : Math.round((ds[m - 1] + ds[m]) / 2)) : null,
+        };
+    }, [yearRuns]);
 
     // Runs per calendar day, for the line chart.
     const perDay = useMemo(() => {
@@ -181,20 +244,24 @@ export default function RunsInsights({
     }, [inPeriod]);
 
     const topPlugins = useMemo(() => {
-        const m = new Map<string, { name: string; seed: any; count: number; scores: number[]; last: number }>();
+        const m = new Map<string, { name: string; icon?: string; seed: any; count: number; scores: number[]; last: number }>();
         inPeriod.forEach((a) => {
-            const name = labelPlugin(a);
-            if (!name || name === "—") return;
+            const named = labelPlugin(a);
+            // A row whose card/prompt didn't resolve still counts — under the
+            // agent it ran as, else the model it ran on, so this never reads
+            // empty on a page that has runs.
+            const name = named && named !== "—" ? named : String(a.agent_name || a.model || "").trim() || "unknown";
             const e =
                 m.get(name) ??
                 { name, seed: a.plugin_ids?.[0] || a.agent_name || a.system_prompt || name, count: 0, scores: [], last: 0 };
             e.count += 1;
+            if (!e.icon) e.icon = agentIcon?.(a);
             if (typeof a.total_score === "number") e.scores.push(a.total_score);
             e.last = Math.max(e.last, a.created_at ? +new Date(a.created_at) : 0);
             m.set(name, e);
         });
         return Array.from(m.values()).sort((a, b) => b.count - a.count).slice(0, 5);
-    }, [inPeriod, labelPlugin]);
+    }, [inPeriod, labelPlugin, agentIcon]);
 
     const topModels = useMemo(() => {
         const m = new Map<string, number>();
@@ -208,66 +275,193 @@ export default function RunsInsights({
     const range = days.length > 0 ? `${dayFmt(days[0])} – ${dayFmt(days[days.length - 1])}` : "";
     const empty = total === 0;
 
+    /* ── Token usage ─────────────────────────────────────────────────────
+       Two readings off the same tallies: the period's days as a bar a day
+       (input beside output), and the fixed buckets a spending question
+       actually asks — today, this week, this month. */
+
+    /** input/output per calendar day of the period. */
+    const tokensByDay = useMemo(() => {
+        const m = new Map<string, { input: number; output: number }>();
+        inPeriod.forEach((a) => {
+            const input = Number(a.tokens_in) || 0;
+            const output = Number(a.tokens_out) || 0;
+            if ((!input && !output) || !a.created_at) return;
+            const k = dayKey(new Date(a.created_at));
+            const e = m.get(k) ?? { input: 0, output: 0 };
+            e.input += input;
+            e.output += output;
+            m.set(k, e);
+        });
+        return m;
+    }, [inPeriod]);
+
+    const periodTokens = useMemo(() => {
+        let input = 0;
+        let output = 0;
+        inPeriod.forEach((a) => {
+            input += Number(a.tokens_in) || 0;
+            output += Number(a.tokens_out) || 0;
+        });
+        return { input, output };
+    }, [inPeriod]);
+
+    /** Today / last 7 days / last 30 days, from every run regardless of the
+     *  period filter — the three numbers that answer "what am I spending". */
+    const tokenBuckets = useMemo(() => {
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const bucket = (label: string, since: number) => {
+            let input = 0;
+            let output = 0;
+            runs.forEach((a) => {
+                if (!a.created_at || +new Date(a.created_at) < since) return;
+                input += Number(a.tokens_in) || 0;
+                output += Number(a.tokens_out) || 0;
+            });
+            return { label, input, output };
+        };
+        return [
+            bucket("Today", +startOfToday),
+            bucket("Last 7 days", Date.now() - 7 * 86400000),
+            bucket("Last 30 days", Date.now() - 30 * 86400000),
+        ];
+    }, [runs]);
+
+    const hasTokens = tokenBuckets.some((b) => b.input + b.output > 0) || periodTokens.input + periodTokens.output > 0;
+
     return (
-        <section className="flex flex-col gap-5">
-            <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
+        <section className="flex flex-col gap-9">
+            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
                 <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-                    <h2 className="font-[family-name:var(--font-display)] text-[24px] leading-tight font-normal tracking-tight text-[var(--gh-fg)]">
-                        Runs insights
+                    <h2 className="font-app-body text-[32px] leading-none font-normal tracking-tight text-[var(--gh-fg)]">
+                        Insights
                     </h2>
                     {range && <span className="text-body text-[var(--gh-muted)]">{range}</span>}
                 </div>
-                <PeriodMenu value={period} onChange={setPeriod} />
+                <InsightSelect
+                    value={period}
+                    ariaLabel="Period"
+                    options={PERIODS.map((p) => ({ value: p.key, label: p.label }))}
+                    onChange={setPeriod}
+                />
             </div>
 
             {/* Overview — the period's days as one calendar, each cell
                 shaded by how many runs landed on it, with the headline
                 numbers beside it. No stat boxes. */}
-            <div className="flex flex-col gap-3">
-                <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Overview</h3>
-                {empty ? (
+            <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">
+                        Calendar
+                    </h3>
+                    <InsightSelect
+                        value={activeYear}
+                        ariaLabel="Calendar year"
+                        options={years.map((y) => ({ value: y, label: y }))}
+                        onChange={setYear}
+                    />
+                </div>
+                {yearStats.total === 0 ? (
                     <InsightEmpty />
                 ) : (
-                    <DayCalendar days={days} byDay={byDay} reduced={reduced}>
+                    <DayCalendar days={calendarDays} byDay={calendarByDay} reduced={reduced}>
                         <p
                             data-testid="insights-summary"
-                            className="flex flex-wrap items-baseline gap-x-4 gap-y-1 text-body text-[var(--gh-muted)]"
+                            className="flex flex-wrap items-baseline gap-x-8 gap-y-2 text-body text-[var(--gh-muted)]"
                         >
                             <span>
-                                <span className="text-title font-normal text-[var(--gh-fg)]">{total}</span> runs
+                                <span className="text-[24px] font-normal text-[var(--gh-fg)]">
+                                    {yearStats.total}
+                                </span>{" "}
+                                runs
                             </span>
                             <span>
-                                <span className="text-title font-normal text-[var(--gh-fg)]">{stockCount}</span> stocks
-                                covered
+                                <span className="text-[24px] font-normal text-[var(--gh-fg)]">
+                                    {yearStats.stocks}
+                                </span>{" "}
+                                stocks covered
                             </span>
                             <span>
-                                <span className="text-title font-normal text-[var(--gh-fg)]">
-                                    {medianDur != null ? fmtDur(medianDur) : "—"}
+                                <span className="text-[24px] font-normal text-[var(--gh-fg)]">
+                                    {yearStats.median != null ? fmtDur(yearStats.median) : "—"}
                                 </span>{" "}
                                 median run
                             </span>
-                            <span>
-                                <span className="text-title font-normal text-[var(--gh-fg)]">
-                                    {avgScore != null ? String(avgScore) : "—"}
-                                </span>{" "}
-                                avg score
-                            </span>
-                        </p>
-                        <p className="text-body-sm text-[var(--gh-muted)]">
-                            Hover a day for its runs and the stocks they covered.
                         </p>
                     </DayCalendar>
+                )}
+            </div>
+
+            {/* Token usage — the period's daily tokens beside the buckets a
+                spending question asks: today, this week, this month. */}
+            <div className="flex flex-col gap-4">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-2">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">
+                        Token usage
+                    </h3>
+                    <div className="flex items-center gap-4 text-body text-[var(--gh-muted)]">
+                        <Swatch color="var(--gh-blue)" label="input" />
+                        <Swatch color="var(--gh-green)" label="output" />
+                    </div>
+                </div>
+                {!hasTokens ? (
+                    empty ? (
+                        <InsightEmpty />
+                    ) : (
+                        <p className="text-body-sm text-[var(--gh-muted)]">
+                            No token tallies recorded yet — they land here as runs finish.
+                        </p>
+                    )
+                ) : (
+                    <>
+                        <p className="flex flex-wrap items-baseline gap-x-8 gap-y-1 text-body text-[var(--gh-muted)]">
+                            <span>
+                                <span className="text-[24px] font-normal text-[var(--gh-fg)]">
+                                    {fmtTok(periodTokens.input)}
+                                </span>{" "}
+                                input
+                            </span>
+                            <span>
+                                <span className="text-[24px] font-normal text-[var(--gh-fg)]">
+                                    {fmtTok(periodTokens.output)}
+                                </span>{" "}
+                                output
+                            </span>
+                        </p>
+                        <div
+                            data-testid="insights-token-buckets"
+                            className="grid gap-x-10 gap-y-4 sm:grid-cols-3"
+                        >
+                            {tokenBuckets.map((b) => (
+                                <div key={b.label} className="flex flex-col gap-1.5">
+                                    <span className="text-body-sm text-[var(--gh-muted)]">{b.label}</span>
+                                    <span className="flex flex-wrap items-baseline gap-x-3 text-body text-[var(--gh-muted)]">
+                                        <span className="text-[22px] font-normal text-[var(--gh-fg)]">
+                                            {fmtTok(b.input)}
+                                        </span>{" "}
+                                        in
+                                        <span className="text-[22px] font-normal text-[var(--gh-fg)]">
+                                            {fmtTok(b.output)}
+                                        </span>{" "}
+                                        out
+                                    </span>
+                                </div>
+                            ))}
+                        </div>
+                        <TokensBars days={days} byDay={tokensByDay} reduced={reduced} />
+                    </>
                 )}
             </div>
 
             {/* The four charts fill the panel's width: two columns at lg —
                 the day line beside the stocks, the knowledge beside the
                 models. Below lg they stack in reading order. */}
-            <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
+            <div className="grid gap-x-14 gap-y-10 lg:grid-cols-2">
                 {/* Runs over time — a point a day, down to zero on the days
                     nobody ran */}
-                <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Runs over time</h3>
+                <div className="flex min-w-0 flex-col gap-3">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">Runs over time</h3>
                     {empty ? (
                         <InsightEmpty />
                     ) : (
@@ -281,15 +475,37 @@ export default function RunsInsights({
                     )}
                 </div>
 
-                {/* Top stocks */}
-                <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Top stocks</h3>
-                    {topStocks.length === 0 ? <InsightEmpty /> : <StockBars stocks={topStocks} reduced={reduced} />}
+                {/* Top stocks — the period's tickers, logos first, then the
+                    count beside each one */}
+                <div className="flex min-w-0 flex-col gap-3">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">Past run stocks</h3>
+                    {topStocks.length === 0 ? (
+                        <InsightEmpty />
+                    ) : (
+                        <>
+                            <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
+                                {topStocks.map((s) => {
+                                    const sym = String(s.symbol || s.label);
+                                    return (
+                                        <span
+                                            key={String(s.label)}
+                                            title={String(s.label)}
+                                            className="inline-flex items-center gap-1.5 text-body-sm text-[var(--gh-muted)]"
+                                        >
+                                            <TickerLogo symbol={sym} size={18} />
+                                            {String(s.label)}
+                                        </span>
+                                    );
+                                })}
+                            </div>
+                            <StockBars stocks={topStocks} reduced={reduced} />
+                        </>
+                    )}
                 </div>
 
-                {/* Top knowledge — every graded run as one dot, by score */}
-                <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Top knowledge</h3>
+                {/* Top agents — every graded run as one dot, by score */}
+                <div className="flex min-w-0 flex-col gap-3">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">Top agents</h3>
                     {topPlugins.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -298,8 +514,8 @@ export default function RunsInsights({
                 </div>
 
                 {/* Most used models */}
-                <div className="flex min-w-0 flex-col gap-2">
-                    <h3 className="text-title leading-none font-normal text-[var(--gh-fg)]">Most used models</h3>
+                <div className="flex min-w-0 flex-col gap-3">
+                    <h3 className="text-[20px] leading-none font-medium tracking-tight text-[var(--gh-fg)]">Most used models</h3>
                     {topModels.length === 0 ? (
                         <InsightEmpty />
                     ) : (
@@ -313,27 +529,48 @@ export default function RunsInsights({
 
 /* ── Period control ─────────────────────────────────────────────────────── */
 
-function PeriodMenu({ value, onChange }: { value: string; onChange: (v: string) => void }) {
-    const label = PERIODS.find((p) => p.key === value)?.label ?? PERIODS[0].label;
+/**
+ * Every choice on this card opens the same way — the navbar's market
+ * switch, generalised: a hairline trigger with a chevron, and the
+ * floating menu beneath it, one value picked from a list.
+ */
+function InsightSelect({
+    value,
+    options,
+    onChange,
+    ariaLabel,
+}: {
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (v: string) => void;
+    ariaLabel: string;
+}) {
+    const label = options.find((o) => o.value === value)?.label ?? value;
     return (
         <DropdownMenu>
             <DropdownMenuTrigger asChild>
                 <button
                     type="button"
- className="inline-flex shrink-0 items-center gap-1.5 text-body font-normal text-[var(--gh-fg)] hover:text-[var(--gh-blue)] "
+                    aria-label={ariaLabel}
+                    title={ariaLabel}
+                    className="flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-3 font-app-body text-label font-normal text-[var(--ink-tertiary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
-                    <span className="text-[var(--gh-muted)]">Period:</span> {label}
-                    <ChevronDown className="size-3.5 text-[var(--gh-muted)]" aria-hidden />
+                    {label}
+                    <ChevronDown size={13} aria-hidden="true" />
                 </button>
             </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="min-w-[150px]">
-                <DropdownMenuLabel className="text-body-sm font-normal text-[var(--gh-muted)]">
-                    Period
+            <DropdownMenuContent
+                align="end"
+                sideOffset={8}
+                className="min-w-[180px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2 [&_[data-slot=dropdown-menu-item]]:text-body [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
+            >
+                <DropdownMenuLabel className="text-caption font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
+                    {ariaLabel}
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup value={value} onValueChange={onChange}>
-                    {PERIODS.map((p) => (
-                        <DropdownMenuRadioItem key={p.key} value={p.key} className="text-body-sm">
-                            {p.label}
+                    {options.map((o) => (
+                        <DropdownMenuRadioItem key={o.value} value={o.value} className="gap-2.5">
+                            {o.label}
                         </DropdownMenuRadioItem>
                     ))}
                 </DropdownMenuRadioGroup>
@@ -413,6 +650,16 @@ function Tip({ title, rows }: { title: ReactNode; rows: { label: string; value: 
                 </div>
             ))}
         </div>
+    );
+}
+
+/** One legend dot — the chart colours, named, above the plot. */
+function Swatch({ color, label }: { color: string; label: string }) {
+    return (
+        <span className="inline-flex items-center gap-1.5">
+            <span aria-hidden style={{ width: 8, height: 8, borderRadius: 2, background: color }} />
+            {label}
+        </span>
     );
 }
 
@@ -604,6 +851,102 @@ function RunsLine({ days, counts, reduced }: { days: Date[]; counts: Map<string,
     );
 }
 
+/** Token usage: input and output as a line a day across the period. A mesh,
+ *  not bars — a zero day has no bar to hit, and the mesh answers on hover
+ *  anywhere in the plot, zero or not. */
+function TokensBars({
+    days,
+    byDay,
+    reduced,
+}: {
+    days: Date[];
+    byDay: Map<string, { input: number; output: number }>;
+    reduced: boolean;
+}) {
+    const [ref, width] = useBoxWidth<HTMLDivElement>();
+    const H = 200;
+    const series = [
+        {
+            id: "input",
+            data: days.map((d) => {
+                const k = dayKey(d);
+                return { x: k, y: byDay.get(k)?.input ?? 0 };
+            }),
+        },
+        {
+            id: "output",
+            data: days.map((d) => {
+                const k = dayKey(d);
+                return { x: k, y: byDay.get(k)?.output ?? 0 };
+            }),
+        },
+    ];
+    const maxY = Math.max(1, ...series.flatMap((s) => s.data.map((p) => p.y)));
+    const yTicks = roundTicks(maxY, 4);
+    const tickStep = Math.max(1, Math.ceil(days.length / 6));
+    const tickValues = days.filter((_, i) => i % tickStep === 0).map((d) => dayKey(d));
+    const totalIn = series[0].data.reduce((s, p) => s + p.y, 0);
+    const totalOut = series[1].data.reduce((s, p) => s + p.y, 0);
+    const dots = days.length <= 45;
+
+    return (
+        <div ref={ref} style={{ height: H }} className="min-w-0">
+            {width > 0 && (
+                <Line
+                    width={width}
+                    height={H}
+                    data={series}
+                    xScale={{ type: "point" }}
+                    yScale={{ type: "linear", min: 0, max: maxY, nice: true }}
+                    margin={{ top: 16, right: 18, bottom: 32, left: 58 }}
+                    colors={["var(--gh-blue)", "var(--gh-green)"]}
+                    lineWidth={2}
+                    enableArea={false}
+                    enablePoints={dots}
+                    pointSize={5}
+                    pointColor={{ from: "color" }}
+                    pointBorderWidth={2}
+                    pointBorderColor="var(--surface-floating)"
+                    enableGridX={false}
+                    enableGridY
+                    gridYValues={yTicks}
+                    axisBottom={{
+                        tickValues,
+                        tickSize: 0,
+                        tickPadding: 8,
+                        format: (v) => dayFmt(parseDay(String(v))),
+                    }}
+                    /* Compact ticks — a raw 1000000 clips to "000000". */
+                    axisLeft={{
+                        tickValues: yTicks,
+                        tickSize: 0,
+                        tickPadding: 6,
+                        format: (v) => fmtTok(Number(v)),
+                    }}
+                    useMesh
+                    enableSlices="x"
+                    enableCrosshair
+                    crosshairType="x"
+                    theme={NIVO_THEME}
+                    animate={!reduced}
+                    role="img"
+                    ariaLabel={`Token usage across ${days.length} days: ${totalIn} input, ${totalOut} output tokens`}
+                    sliceTooltip={({ slice }: { slice: { points: any[] } }) => (
+                        <Tip
+                            title={dayFmt(parseDay(String(slice.points[0]?.data?.x)))}
+                            rows={slice.points.map((p) => ({
+                                label: String(p.seriesId ?? p.id),
+                                value: fmtTok(Number(p.data?.y) || 0),
+                                color: String(p.seriesId) === "output" ? "var(--gh-green)" : "var(--gh-blue)",
+                            }))}
+                        />
+                    )}
+                />
+            )}
+        </div>
+    );
+}
+
 /** Top stocks: ranked bars, the count written above each one, tinted by
  *  the run's 70/40 band so a well-scored stock reads green before you
  *  hover it. */
@@ -683,7 +1026,47 @@ function StockBars({ stocks, reduced }: { stocks: any[]; reduced: boolean }) {
     );
 }
 
-/** Top knowledge: every graded run of every source as one dot on the
+/** Top agents before any run is scored: ranked by run count, bar and all,
+ *  so the panel still says who did the work. */
+function AgentCounts({ plugins }: { plugins: { name: string; icon?: string; count: number }[] }) {
+    const max = Math.max(1, ...plugins.map((p) => p.count));
+    return (
+        <ul className="flex flex-col gap-3 pt-1">
+            {plugins.map((p) => (
+                <li key={p.name} className="flex items-center gap-3">
+                    <AgentIcon name={p.name} icon={p.icon} size={18} className="shrink-0" />
+                    <span
+                        className="w-36 shrink-0 truncate text-body text-[var(--gh-fg)]"
+                        title={p.name}
+                    >
+                        {p.name}
+                    </span>
+                    <span
+                        className="h-2.5 min-w-0 flex-1"
+                        style={{
+                            borderRadius: 2,
+                            background: "color-mix(in srgb, var(--gh-muted) 16%, transparent)",
+                        }}
+                    >
+                        <span
+                            className="block h-2.5"
+                            style={{
+                                borderRadius: 2,
+                                width: `${Math.max(6, (p.count / max) * 100)}%`,
+                                background: "var(--gh-blue)",
+                            }}
+                        />
+                    </span>
+                    <span className="w-6 shrink-0 text-right text-body tabular-nums text-[var(--gh-muted)]">
+                        {p.count}
+                    </span>
+                </li>
+            ))}
+        </ul>
+    );
+}
+
+/** Top agents: every graded run of every source as one dot on the
  *  score axis — the spread says more than an average, and the dots wear
  *  the same 70/40 bands the runs table grades with. */
 function KnowledgeSwarm({ plugins, reduced }: { plugins: any[]; reduced: boolean }) {
@@ -693,22 +1076,34 @@ function KnowledgeSwarm({ plugins, reduced }: { plugins: any[]; reduced: boolean
     const data = plugins.flatMap((p, i) => p.scores.map((s: number, j: number) => ({ id: `${i}-${j}`, group: p.name, score: s })));
 
     if (data.length === 0) {
-        return (
-            <p className="py-3 text-body text-[var(--gh-muted)]">
-                No scored runs yet — scores land here as they come in.
-            </p>
-        );
+        // Nothing graded yet — answer the question the panel asks anyway:
+        // which agents ran, and how often.
+        return <AgentCounts plugins={plugins} />;
     }
 
     return (
-        <div
-            ref={ref}
-            style={{ height: H }}
-            className="min-w-0"
-            role="img"
-            aria-label={`Scores per knowledge source: ${groups.join(", ")}`}
-        >
-            {width > 0 && (
+        <div className="flex flex-col gap-3">
+            {/* The icon each agent wears in the library, beside its name —
+                an axis that says only "group 1" doesn't. */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
+                {plugins.map((p) => (
+                    <span
+                        key={p.name}
+                        className="inline-flex items-center gap-1.5 text-body-sm text-[var(--gh-muted)]"
+                    >
+                        <AgentIcon name={p.name} icon={p.icon} size={16} />
+                        {p.name}
+                    </span>
+                ))}
+            </div>
+            <div
+                ref={ref}
+                style={{ height: H }}
+                className="min-w-0"
+                role="img"
+                aria-label={`Scores per agent: ${groups.join(", ")}`}
+            >
+                {width > 0 && (
                 <SwarmPlot
                     width={width}
                     height={H}
@@ -742,7 +1137,8 @@ function KnowledgeSwarm({ plugins, reduced }: { plugins: any[]; reduced: boolean
                         color: string;
                     }) => <Tip title={group} rows={[{ label: "score", value: formattedValue, color }]} />}
                 />
-            )}
+                )}
+            </div>
         </div>
     );
 }

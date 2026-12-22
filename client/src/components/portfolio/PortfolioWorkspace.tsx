@@ -24,6 +24,7 @@ import { FX_SOURCE_URL, fxReady, loadFx } from "@/lib/portfolio/fx";
 import { useOptionPrices, type OptionTerms } from "@/lib/portfolio/options";
 import KpiBar from "./KpiBar";
 import PortfolioManager from "./PortfolioManager";
+import PortfolioAvatar from "@/components/shared/PortfolioAvatar";
 import { Chips, Loading } from "./ui";
 import { TABS, normalizeTab } from "./tabs";
 import "@/portfolio.css";
@@ -236,6 +237,8 @@ export default function PortfolioWorkspace() {
         <div className="pf-head-id">
           <h1 className="sr-only">Portfolios</h1>
           <div className="flex min-w-0 items-center gap-1">
+            {/* The portfolio's mark — the same one the chat panel wears. */}
+            <PortfolioAvatar seed={active.id} size={20} />
             {nameDraft !== null ? (
               <input
                 className="pf-rename-input"
@@ -304,31 +307,8 @@ export default function PortfolioWorkspace() {
         </div>
 
         <div className="pf-head-actions">
-          {/* Row 1 — the display currency, icons only, with the FX source
-              as the one arrow-out button beside it. */}
-          <div className="pf-controls">
-            <Chips
-              ariaLabel="Display currency"
-              value={disp}
-              onChange={(v) => setDisplay(v as DisplayCurrency)}
-              options={[
-                { value: "INR", label: "₹", hint: "INR" },
-                { value: "USD", label: "$", hint: "USD" },
-              ]}
-            />
-            <a
-              className="pf-fx-src"
-              href={FX_SOURCE_URL}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Currency conversion source"
-              title="Currency conversion source"
-            >
-              <ArrowUpRight size={15} aria-hidden="true" />
-            </a>
-          </div>
-
-          {/* Row 2 — the two page actions. */}
+          {/* One line — the two page actions left of the display-currency
+              toggle, the FX source arrow trailing it. */}
           <div className="pf-controls">
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -397,6 +377,26 @@ export default function PortfolioWorkspace() {
                 <DropdownMenuItem onSelect={downloadTemplate}>Download template</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+
+            <Chips
+              ariaLabel="Display currency"
+              value={disp}
+              onChange={(v) => setDisplay(v as DisplayCurrency)}
+              options={[
+                { value: "INR", label: "₹", hint: "INR" },
+                { value: "USD", label: "$", hint: "USD" },
+              ]}
+            />
+            <a
+              className="pf-fx-src"
+              href={FX_SOURCE_URL}
+              target="_blank"
+              rel="noreferrer"
+              aria-label="Currency conversion source"
+              title="Currency conversion source"
+            >
+              <ArrowUpRight size={15} aria-hidden="true" />
+            </a>
           </div>
 
           <PortfolioManager active={active} save={save} />

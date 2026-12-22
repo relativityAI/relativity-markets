@@ -67,17 +67,35 @@ async function get(url: string, timeoutMs = 4000): Promise<Response | null> {
   }
 }
 
+// FMP serves favicon-grade stubs for some tickers — BSE comes back 16×16
+// grayscale — which upscaled into the 44–128px logo slots turns to mush.
+// Under this on the LONGEST side it's a stub, not a logo. Wordmarks pass:
+// HDFCBANK is 128×22 and must not be read as small.
+const MIN_LOGO_PX = 64;
+
+/** True when a PNG is a favicon-grade stub. The IHDR chunk carries width and
+ *  height at bytes 16–23; anything that isn't a PNG (SVG, JPEG, a body too
+ *  short to have one) passes — an SVG is vector and cannot be low-res. */
+function pngIsStub(buf: Buffer): boolean {
+  if (buf.length < 24 || buf.readUInt32BE(0) !== 0x89504e47) return false;
+  return Math.max(buf.readUInt32BE(16), buf.readUInt32BE(20)) < MIN_LOGO_PX;
+}
+
 /** True when this source serves a real image (not a 404 page, not dharun's
- *  initials placeholder). */
+ *  initials placeholder, not a stub too small to blow up). */
 async function works(src: LogoSource): Promise<boolean> {
   // dharun can be slow or down; don't let it hold up the whole lookup.
   const res = await get(src.svg, src.kind === "dharun" ? 2500 : 4000);
   if (!res) return false;
   const type = String(res.headers.get("content-type") || "");
   if (!type.startsWith("image/")) return false;
-  if (src.kind !== "dharun") return true;
   try {
-    return !NOT_FOUND.test(await res.text());
+    const buf = Buffer.from(await res.arrayBuffer());
+    // dharun's miss is an image, so it survives the content-type check —
+    // the body has to be read to spot its initials placeholder.
+    if (src.kind === "dharun" && NOT_FOUND.test(buf.toString("utf8"))) return false;
+    if (type.includes("png") && pngIsStub(buf)) return false;
+    return true;
   } catch {
     return false;
   }

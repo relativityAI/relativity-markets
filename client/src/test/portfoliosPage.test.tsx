@@ -71,6 +71,7 @@ vi.mock("@/db", async (importOriginal) => {
     listAnalyses: vi.fn(async () => []),
     runAnalysis: vi.fn(async () => ({ id: "run42", status: "RUNNING" })),
     listCronJobs: vi.fn(async () => []),
+    getAvailableModels: vi.fn(async () => []),
     createCronJob: vi.fn(async (cfg: any) => ({ id: "job1", enabled: true, ...cfg, state: {}, created_at: "2026-01-01T00:00:00Z" })),
     updateCronJob: vi.fn(async (id: string, patch: any) => ({ id, enabled: true, ...patch, state: {}, created_at: "2026-01-01T00:00:00Z" })),
     deleteCronJob: vi.fn(async () => ({ ok: true })),
@@ -170,22 +171,22 @@ describe("Portfolios workspace shell", () => {
     render(wrap(<Portfolios />));
 
     // The section names the agent, defaults the pick to the first
-    // Portfolio Manager card, and offers its four analyses.
+    // Portfolio Manager card, and offers one Health Check action.
     await screen.findByRole("region", { name: /portfolio manager/i }, { timeout: 15000 });
     const pick = await screen.findByRole("button", { name: /change portfolio manager/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(pick).toHaveTextContent("Portfolio Review Agent"));
 
-    const analyse = await screen.findByRole("button", { name: /start an analysis/i }, { timeout: 15000 });
-    await vi.waitFor(() => expect(analyse).toBeEnabled());
-    await user.click(analyse);
-    await user.click(await screen.findByRole("menuitem", { name: /analyse overall health/i }, { timeout: 15000 }));
+    const health = await screen.findByRole("button", { name: /run a health check/i }, { timeout: 15000 });
+    await vi.waitFor(() => expect(health).toBeEnabled());
+    await user.click(health);
     await waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(1), { timeout: 15000 });
 
     const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
     expect(payload.agent_id).toBe("portfolio-review-agent");
     expect(payload.symbol).toBe("PORTFOLIO-MANAGER:my-portfolio");
     expect(payload.share_name).toBe("My Portfolio");
-    expect(payload.inputs).toEqual({ portfolio: "p1", objective: "Overall health" });
+    // No objective any more — the portfolio id is the whole ask.
+    expect(payload.inputs).toEqual({ portfolio: "p1" });
     // The server appends the full portfolio context — nothing ships here.
     expect(payload.prompt).toBeUndefined();
   }, 45000);
@@ -198,17 +199,20 @@ describe("Portfolios workspace shell", () => {
     const sched = await screen.findByRole("button", { name: /schedule portfolio runs/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(sched).toBeEnabled());
     await user.click(sched);
-    await user.click(await screen.findByRole("menuitem", { name: /^Daily/ }, { timeout: 15000 }));
+
+    // The shared schedule popup, pinned to this portfolio.
+    await screen.findByTestId("schedule-dialog", {}, { timeout: 15000 });
+    expect(await screen.findByTestId("schedule-portfolio")).toHaveTextContent("My Portfolio");
+    await user.click(await screen.findByRole("button", { name: /^Daily$/ }, { timeout: 15000 }));
+    await user.click(screen.getByTestId("schedule-save"));
 
     await vi.waitFor(() => expect(AnalysisService.createCronJob).toHaveBeenCalledTimes(1), { timeout: 15000 });
     const cfg = (AnalysisService.createCronJob as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(cfg.schedule).toEqual({ kind: "cron", expression: "0 9 * * *" });
+    expect(cfg.schedule.kind).toBe("cron");
+    expect(cfg.schedule.expression).toBe("0 9 * * *");
     expect(cfg.payload.kind).toBe("agentTurn");
     expect(cfg.payload.agent_id).toBe("portfolio-review-agent");
-    expect(cfg.payload.inputs).toEqual({ portfolio: "p1", objective: "Overall health" });
-    // The row prints no schedule state line any more — the cadence is read
-    // back from the Schedule menu's current marker, so the call above is
-    // the observable effect.
+    expect(cfg.payload.inputs).toEqual({ portfolio: "p1" });
   }, 45000);
 
   it("lists this portfolio's manager runs in its own tab", async () => {

@@ -62,8 +62,6 @@ codebase-design skill, not from here.
 - **Checkpointer** — SQLite (`data/checkpoints.db`) via LangGraph: runs are
   resumable, interrupts survive a restart. Legacy runs live in
   `analysis_runs` (SQLite) as before.
-- **Export** — `npm run export-legacy-store` copies legacy DB agents/skills
-  into the file store, one-time and idempotent.
 
 ### Adjacent, not the harness
 

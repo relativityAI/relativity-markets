@@ -1,5 +1,5 @@
 import { useParams, useNavigate, Link } from "react-router-dom";
-import { useEffect, useState, useRef, useCallback, useMemo, type ReactNode } from "react";
+import { useEffect, useState, useRef, useMemo, type ReactNode } from "react";
 import {
     Box,
     Flex,
@@ -8,56 +8,33 @@ import {
     Container,
     Button,
     HStack,
-    Tabs,
 } from "@/compat/ui";
 import { AnalysisService, AgentService, API_BASE, type AgentCardSummary } from "@/db";
 import { toaster } from "@/components/ui/toaster";
 import axios from "axios";
 import { formatSeconds } from "@/utils";
-import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
 import AgentActivity, { planFromTrace } from "../components/shared/AgentActivity";
 import { AgentPlan } from "@/components/assistant-ui/elements/agent-plan";
-import { MdInfo } from "react-icons/md";
 import { ChevronDown, RotateCw, TriangleAlert, Square } from "lucide-react";
-import { motion, useReducedMotion } from "motion/react";
-import { dur, ease } from "@/lib/motion";
 import { DownloadIcon } from "@/components/icons/download";
 import { ArrowLeftIcon } from "@/components/icons/arrow-left";
 import { BrainIcon } from "@/components/icons/brain";
 import { LoaderCircleIcon, type LoaderCircleIconHandle } from "@/components/icons/loader-circle";
 import { useIconHover } from "@/components/icons/useIconHover";
-import { ReportBlockRenderer } from "../components/builder/ReportBlockRenderer";
 import { ReportMarkdown } from "../components/report/ReportMarkdown";
-import { AgentStatus } from "@/components/assistant-ui/elements/agent-status";
 import type { TraceSpan } from "@/components/assistant-ui/elements/trace-waterfall";
 import { CostMeter, type CostLine } from "@/components/assistant-ui/elements/cost-meter";
 import { ToolTimeline } from "@/components/assistant-ui/elements/tool-timeline";
 import type { LucideIcon } from "lucide-react";
 import { formatTokenCount } from "@/components/assistant-ui/utils/tokens";
 
-import SkillResultCard from "./sections/SkillResultCard";
-import { useSkillLibrary } from "@/lib/skillLibrary";
-import { SkillChips, SkillLinks, runSkillIds, skillLabel, skillHref, useSkillIndex } from "@/lib/skillLinks";
-import { SourceMark, TickerLogo } from "@/lib/sourceLogos";
+import { SkillChips, SkillLinks, runSkillIds, skillLabel, useSkillIndex } from "@/lib/skillLinks";
+import { TickerLogo } from "@/lib/sourceLogos";
 import StatusTag from "@/components/shared/StatusTag";
 import { ModelLogo } from "@/lib/modelLogos";
-import {
-    coverageLabel,
-    insufficientCoverage,
-    reportVerdictWord,
-    verdictForScore,
-    verdictPending,
-    verdictWordFor,
-} from "@/lib/analysisFormat";
-
-const TABS = ["report", "reasoning", "run info"] as const;
-type Tab = (typeof TABS)[number];
-
-const OP_SYMBOL: Record<string, string> = {
-    gt: ">", gte: "≥", lt: "<", lte: "≤", eq: "=", between: "between",
-};
+import { runIncomplete, verdictForScore, verdictPending, verdictWordFor } from "@/lib/analysisFormat";
 
 export function tokensUsed(qualAnalysis: Record<string, any>): { input: number; output: number; total: number } | null {
     let input = 0;
@@ -70,12 +47,6 @@ export function tokensUsed(qualAnalysis: Record<string, any>): { input: number; 
     }
     if (input + output === 0) return null;
     return { input, output, total: input + output };
-}
-
-export function formatTokens(n: number): string {
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
-    return String(n);
 }
 
 /** Icon-only PDF export at the right end of the result navbar. The glyph
@@ -140,7 +111,7 @@ function BackToRuns() {
     const glyph = useIconHover();
     return (
         <Link
-            to="/runs"
+            to="/research"
             aria-label="Back to Runs"
             onMouseEnter={glyph.onMouseEnter}
             onMouseLeave={glyph.onMouseLeave}
@@ -231,8 +202,8 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     push("Model rounds", rounds ? String(rounds) : "—");
     push("Started", ts(started));
     push("Duration", duration);
-    push("Tokens in", tokens ? formatTokens(tokens.input) : "—");
-    push("Tokens out", tokens ? formatTokens(tokens.output) : "—");
+    push("Tokens in", tokens ? formatTokenCount(tokens.input) : "—");
+    push("Tokens out", tokens ? formatTokenCount(tokens.output) : "—");
     push("Model", run?.model);
     // The run's skill(s), not the plugin they ship under — each name opens
     // that SKILL.md in a new tab; legacy rows without skills keep agent_name.
@@ -247,7 +218,7 @@ export function runMetadata(run: any): { rows: MetaRow[] } {
     return { rows };
 }
 
-/** What the run row records — one label/value line each (the Run Info tab). */
+/** What the run row records — one label/value line each (the sidebar card). */
 /** Trace → waterfall spans: one per tool call, timed from the event timestamps. */
 function waterfallFor(trace: any[], durationSec?: number): { spans: TraceSpan[]; totalMs: number } {
     const events = Array.isArray(trace) ? trace : [];
@@ -353,74 +324,12 @@ export function RunMetadata({ run }: { run: any }) {
     );
 }
 
-/** Sticky-navbar run pill (assistant-ui agent-status): what the run is doing + elapsed. */
-function AgentStatusPill({ analysis, onRetry }: { analysis: any; onRetry?: () => void | Promise<void> }) {
-    const statusKey = String(analysis?.status || "").toLowerCase();
-    const terminal = TERMINAL.includes(statusKey);
-    const failed = ["error", "failed", "budget_exhausted"].includes(statusKey);
-    const running = !!analysis && !terminal;
-
-    const [now, setNow] = useState(() => Date.now());
-    useEffect(() => {
-        if (!running) return;
-        const iv = setInterval(() => setNow(Date.now()), 1000);
-        return () => clearInterval(iv);
-    }, [running]);
-
-    const label = useMemo(() => {
-        if (!analysis) return "Loading…";
-        if (failed) return "Run failed";
-        if (statusKey === "canceled" || statusKey === "cancelled") return "Run stopped";
-        if (terminal) return "Run complete";
-        const trace: any[] = Array.isArray(analysis.trace) ? analysis.trace : [];
-        for (let i = trace.length - 1; i >= 0; i--) {
-            const ev = trace[i];
-            if (ev?.type === "tool_call") return `${ev.tool || "working"}…`;
-            if (ev?.type === "thought" && ev.text) {
-                const t = ev.text.trim().replace(/\s+/g, " ");
-                return t.length > 44 ? `${t.slice(0, 44)}…` : t;
-            }
-        }
-        return "Working…";
-    }, [analysis, failed, terminal, statusKey]);
-
-    const elapsed = useMemo(() => {
-        if (!running) return undefined;
-        const t0 = analysis?.started_at
-            ? +new Date(analysis.started_at)
-            : analysis?.created_at
-              ? +new Date(analysis.created_at)
-              : now;
-        return Math.max(0, Math.floor((now - t0) / 1000));
-    }, [running, analysis, now]);
-
-    return (
-        <AgentStatus
-            state={failed ? "failed" : terminal ? "done" : "working"}
-            label={label}
-            elapsed={elapsed !== undefined && elapsed > 0 ? formatSeconds(elapsed) : undefined}
-            onRetry={failed && onRetry ? () => void onRetry() : undefined}
-            // The cause is one hover away — no error section on the page.
-            title={failed ? String(analysis?.error || "").trim() || undefined : undefined}
-            aria-live="polite"
-        />
-    );
-}
-
 export default function AnalysisResult() {
     const { id } = useParams();
     const navigate = useNavigate();
-    const reducedMotion = useReducedMotion();
     const [analysis, setAnalysis] = useState<any>(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState<string | null>(null);
-    const [activeTab, setActiveTab] = useState<Tab>("report");
-
-    const statusKey = (analysis?.status || "").toLowerCase();
-    const terminalStatuses = ["complete", "completed", "success", "error", "failed", "budget_exhausted", "canceled", "cancelled"];
-    const isRunning = !!analysis && !terminalStatuses.includes(statusKey);
-    const isComplete = !!analysis && terminalStatuses.includes(statusKey);
-
     const fetchCancelled = useRef(false);
     const fetchTimer = useRef<number | null>(null);
     useEffect(() => {
@@ -516,75 +425,11 @@ export default function AnalysisResult() {
         try {
             const res = await AnalysisService.rerunAnalysis(id!);
             if (!res?.id) throw new Error("No run id returned");
-            navigate(`/runs/${encodeURIComponent(res.id)}`);
+            navigate(`/research/${encodeURIComponent(res.id)}`);
         } catch (e: any) {
             toaster.create({ title: "Couldn’t start a new run", description: e?.message, type: "error" });
         }
     };
-
-    // U4: the Report tab is not populated while a run is in progress.
-    const reportAvailable = isComplete;
-
-    const handleTabChange = useCallback((details: { value: string }) => {
-        const tab = details.value as Tab;
-        setActiveTab(tab);
-        // Only scroll the tab panel into view when its top is above the
-        // viewport (hidden under the sticky bar); never force-scroll otherwise.
-        requestAnimationFrame(() => {
-            const el = document.getElementById("tab-panels");
-            if (el) {
-                const top = el.getBoundingClientRect().top;
-                if (top < 0) el.scrollIntoView({ behavior: reducedMotion ? "auto" : "smooth", block: "start" });
-            }
-        });
-    }, []);
-
-    // Resolve reported citedKeys/sourceKeys to concrete data points for captions.
-    const evidenceLookup = useMemo(() => {
-        const m: Record<string, string> = {};
-        type QuantEntry = { metric_name?: string; operator?: string; threshold?: number | string; price_unavailable?: boolean; value?: number | string; score?: number };
-        type QualEntry = { error?: string; score?: number };
-        const quant = (analysis?.quantitative_analysis || {}) as Record<string, QuantEntry>;
-        for (const [k, d] of Object.entries(quant)) {
-            const label = d.metric_name || k;
-            const rule = `${OP_SYMBOL[d.operator ?? ""] || "="} ${d.threshold ?? "—"}`;
-            const line = d.price_unavailable
-                ? `${label} → N/A (no live price)`
-                : `${label} ${rule} → ${d.value ?? "—"} · score ${Math.round((d.score ?? 0) * 10) / 10}`;
-            m[k] = line;
-            m[label] = line;
-        }
-        const qual = (analysis?.qualitative_analysis || {}) as Record<string, QualEntry>;
-        for (const [k, p] of Object.entries(qual)) {
-            const line = p.error ? `score N/A (${p.error})` : `score ${Math.round((p.score ?? 0) * 10) / 10}`;
-            m[k] = line;
-        }
-        return m;
-    }, [analysis]);
-
-    // Skill tags come from the live library, keyed by skill id — shown on the
-    // hero identity line (skill runs) and in run metadata (harness runs).
-    const { library: skillLibrary } = useSkillLibrary();
-    const skillTags = useMemo(() => {
-        const m: Record<string, string[]> = {};
-        for (const s of skillLibrary) if (s.tags?.length) m[s.id] = s.tags;
-        return m;
-    }, [skillLibrary]);
-    const runSkillTags = useMemo(() => {
-        const ids: string[] = Array.isArray(analysis?.skill_ids) && analysis.skill_ids.length
-            ? analysis.skill_ids
-            : analysis?.skill_id ? [analysis.skill_id] : [];
-        return Array.from(new Set(ids.flatMap((i) => skillTags[i] || [])));
-    }, [analysis, skillTags]);
-
-    // The run's skill name (not the plugin) — linked straight to its SKILL.md.
-    const skillIdx = useSkillIndex();
-    const runSkillIdList = runSkillIds(analysis);
-    const runSkillName = skillLabel(runSkillIdList, skillIdx, analysis?.agent_name || "");
-    const runSkillLink = (() => {
-        const first = runSkillIdList[0] && skillIdx.get(runSkillIdList[0]);
-        return first ? skillHref(first.pluginId, runSkillIdList[0]) : undefined;
-    })();
 
     if (loading && !analysis) {
         // Quiet load state: one looping loader glyph and a line of text —
@@ -631,7 +476,7 @@ export default function AnalysisResult() {
                     </div>
                     <div className="mt-5 flex flex-wrap items-center gap-2">
                         <Link
-                            to="/runs"
+                            to="/research"
                             className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--surface-raised)] px-4 font-app-body text-body-sm font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)]"
                         >
                             <ArrowLeftIcon size={14} aria-hidden="true" />
@@ -653,483 +498,12 @@ export default function AnalysisResult() {
 
     if (!analysis) return null;
 
-    // Harness runs (and any live run, even before the first snapshot) render
-    // the workspace-first view. New-shape runs carry the agent's markdown file
-    // (a string, or {markdown, verdict}); legacy skill-era rows fall through.
-    const fileReport = typeof analysis.report === "string" || typeof analysis.report?.markdown === "string";
-    if (isRunning || analysis.report_document || fileReport || statusKey === "canceled" || statusKey === "cancelled") {
-        return <HarnessRunView run={analysis} tags={runSkillTags} onRetry={retryRun} onResume={resumeRun} onRerun={rerunRun} />;
-    }
-
-    // Per-skill reports — what the skill pipeline actually produced for this run.
-    const skillOutputs: any[] = Array.isArray(analysis.skill_outputs) ? analysis.skill_outputs : [];
-
-    const traceCount = Array.isArray(analysis.trace) ? analysis.trace.length : 0;
-
-    const totalScore: number | null = analysis.total_score;
-    const coverage: number | null = analysis.coverage ?? null;
-    // U2: low coverage must never show a big headline number AND a suppression
-    // message — the hero reports "Unscored" and the caution callout explains why.
-    const lowCoverage = insufficientCoverage(coverage);
-    const showScore = totalScore != null && !lowCoverage;
-
-    const runSubject = skillOutputs[0]?.skill_name || "Skill";
-
-    // Hero data: the verdict leads, the identity block and score sentence hang off it.
-    // The harness grade leads: agent-era rows never get a total_score, so the
-    // score band on its own always resolves to "Unscored".
-    const reportWord = reportVerdictWord(analysis);
-    const verdict = reportWord
-        ? { label: reportWord, color: verdictForScore(VERDICT_BAND_EXAMPLE[reportWord] ?? null).color }
-        : verdictForScore(showScore ? totalScore : null);
-    const company = analysis.share_name || analysis.symbol || "this company";
-    const verdictDate = analysis.created_at
-        ? new Date(analysis.created_at).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" })
-        : "";
-    const identityLine = [skillOutputs[0]?.category, ...(skillTags[skillOutputs[0]?.skill_id] || [])]
-        .filter(Boolean)
-        .join(" · ");
-    const skillScores = skillOutputs.map((o) => ({
-        name: o.skill_name as string | undefined,
-        score: typeof o.score_0_100 === "number" ? Math.round(o.score_0_100) : null,
-    }));
-
-    return (
-        <Box bg="var(--surface-canvas)" minH="100%">
-            <Tabs.Root value={activeTab} onValueChange={handleTabChange} variant="subtle" size="sm">
-            <Container maxW="full" px={0} py={6}>
-                {/* Sticky identity + utility bar */}                    <Box
-                    as={motion.div}
-                    initial={reducedMotion ? false : { opacity: 0, y: -8 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    transition={{ duration: dur.base, ease }}
-                    position="sticky"
-                    top={0}
-                    zIndex={20}
-                    bg="var(--surface-canvas)"
-                    borderBottom="1px solid var(--hairline)"
-                    pb={3}
-                    pt={2}
-                    mb={5}
-                    data-print-hide
-                >
-                    <Flex align="center" gap={2} minH="44px">
-                        <BackToRuns />
-                        {/* One mini navbar: tabs inline, no rule under them —
-                            the selected tab is a tinted rounded pill. The strip
-                            scrolls itself, scrollbar hidden. */}
-                        <Tabs.List
-                            flex={1}
-                            minW={0}
-                            gap={1}
-                            overflowX="auto"
-                            css={{ scrollbarWidth: "none", "&::-webkit-scrollbar": { display: "none" } }}
-                            data-print-hide
-                        >
-                            {TABS.map((tab) => {
-                                const disabled = tab === "report" && !reportAvailable;
-                                return (
-                                    <Tabs.Trigger
-                                        key={tab}
-                                        value={tab}
-                                        fontSize="var(--text-body-sm)"
-                                        fontWeight={400}
-                                        color={activeTab === tab ? "var(--ink-primary)" : "var(--ink-tertiary)"}
-                                        bg={activeTab === tab ? "var(--surface-recessed)" : "transparent"}
-                                        textTransform="capitalize"
-                                        px={3}
-                                        flexShrink={0}
-                                        whiteSpace="nowrap"
-                                        borderRadius="6px"
-                                        _hover={disabled ? {} : { color: "var(--ink-primary)" }}
-                                        transition="none"
-                                        disabled={disabled}
-                                        opacity={disabled ? 0.55 : 1}
-                                        title={disabled ? "Available when the run is complete" : undefined}
-                                    >
-                                        {tab}
-                                    </Tabs.Trigger>
-                                );
-                            })}
-                        </Tabs.List>
-                        <HStack gap={2} align="center" flexShrink={0} ml="auto">
-                            <AgentStatusPill analysis={analysis} onRetry={retryRun} />
-                            {isComplete && <DownloadButton runId={id} name={analysis.share_name || analysis.symbol} />}
-                        </HStack>
-                    </Flex>
-                </Box>
-
-                {/* Company identity: non-sticky sub-header, visible at all widths */}
-                <Box mb={5}>
-                    <Flex align="center" gap={2.5} minW={0}>
-                        <TickerLogo symbol={analysis.symbol} size={22} />
-                        <Text
-                            as="h1"
-                            fontSize="var(--text-title)"
-                            fontWeight={600}
-                            color="var(--ink-primary)"
-                            lineHeight="short"
-                            truncate
-                        >
-                            {analysis.share_name || analysis.symbol}
-                        </Text>
-                        <Text
-                            fontSize="var(--text-label)"
-                            fontFamily="var(--font-mono)"
-                            color="var(--ink-tertiary)"
-                            flexShrink={0}
-                        >
-                            {analysis.symbol}
-                        </Text>
-                        <Box w="1px" h="14px" bg="var(--hairline)" flexShrink={0} />
-                        <SourceMark
-                            source={(analysis.source || "").toUpperCase().includes("SEC") ? "sec" : "nse"}
-                            size={16}
-                        />
-                    </Flex>
-                </Box>
-
-                {analysis.price_data === "unavailable" && (
-                    <Box mb={6}>
-                        <Callout tone="caution" title="Live price data unavailable">
-                            No live price feed for this instrument — valuation and technical criteria are shown as N/A.
-                        </Callout>
-                    </Box>
-                )}
-
-                {/* Run failure lives in the status pill (top-right) only. */}
-
-                {/* Hero: the verdict leads — its word is the headline, the
-                    identity block (avatar → actor → skills → model) and the
-                    score sentence are read from it. Skill runs get the same
-                    block; only the wording of the sentence changes. */}
-                {isComplete && (
-                    <Box mb={6} as={motion.div} initial={reducedMotion ? false : { opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: dur.base, ease }}>
-                        <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" mb={3} letterSpacing="0.03em">
-                            {verdictDate ? `Verdict as of ${verdictDate}` : "Verdict"}
-                        </Text>
-                        {/* The rating under the date, over the word: five
-                            stars, the verdict's own band filling them. */}
-                        <VerdictStars label={verdict.label} size={26} className="mb-2" />
-                        <Text
-                            fontSize={{ base: "52px", md: "88px" }}
-                            fontWeight={400}
-                            lineHeight="0.95"
-                            fontFamily="var(--font-display)"
-                            color={verdict.color}
-                            mb={4}
-                        >
-                            {verdict.label}
-                        </Text>
-                        <Flex align="flex-start" gap={3} mb={4}>
-                            <PluginAvatar plugin={analysis.plugin_ids?.[0] || analysis.agent_name || "run"} size={56} />
-                            <Box minW={0}>
-                                <Text fontSize="var(--text-body-lg)" fontWeight={600} color="var(--ink-primary)" lineHeight="1.35">
-                                    {runSkillLink ? (
-                                        <a href={runSkillLink} target="_blank" rel="noopener noreferrer" className="hover:underline focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]">
-                                            {runSubject || runSkillName || "Skill"}
-                                        </a>
-                                    ) : (
-                                        runSubject || runSkillName || "Skill"
-                                    )}
-                                </Text>
-                                {identityLine && (
-                                    <Text
-                                        fontSize="var(--text-label)"
-                                        fontFamily="var(--font-mono)"
-                                        color="var(--ink-tertiary)"
-                                        mt={1}
-                                        overflowWrap="anywhere"
-                                    >
-                                        {identityLine}
-                                    </Text>
-                                )}
-                                <HStack gap={1.5} mt={1} align="center">
-                                    <ModelLogo model={analysis.model} size={13} />
-                                    <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" truncate>
-                                        {analysis.model || "Unknown model"}
-                                    </Text>
-                                </HStack>
-                            </Box>
-                        </Flex>
-                        <Text fontSize="var(--text-body-lg)" color="var(--ink-secondary)" lineHeight="1.6" maxW="74ch" mb={2}>
-                            <ScoreSentence
-                                mode="skill"
-                                actor={runSubject}
-                                company={company}
-                                score={showScore ? totalScore : null}
-                                color={verdict.color}
-                                skills={skillScores}
-                            />
-                        </Text>
-                        {/* Disclaimer: verdict provenance, kept quiet — grey, small, icon-led. */}
-                        <Text
-                            display="flex"
-                            alignItems="flex-start"
-                            gap={1.5}
-                            fontSize="var(--text-caption)"
-                            color="var(--ink-tertiary)"
-                            lineHeight="1.5"
-                            maxW="74ch"
-                            mb={4}
-                        >
-                            <MdInfo size={13} style={{ marginTop: 2, flexShrink: 0 }} aria-hidden="true" />
-                            <span>
-                                The verdict is not investment advice — it depends on the quality of the{" "}
-                                <Link
-                                    to="/my-workspace"
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="text-[var(--ink-tertiary)] underline decoration-[var(--hairline)] underline-offset-2 transition-colors hover:text-[var(--ink-secondary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                                >
-                                    skills
-                                </Link>
-                                ; make sure their instructions are verified before running them.
-                            </span>
-                        </Text>
-                        <HStack gap={2} flexWrap="wrap">
-                            {coverage != null && (
-                                <Box px={3} py={1} borderRadius="full" border="1px solid var(--hairline)" bg="var(--surface-panel)">
-                                    <Text fontSize="var(--text-label)" fontFamily="var(--font-mono)" color="var(--ink-secondary)">
-                                        {coverageLabel(coverage)} of rubric scored
-                                    </Text>
-                                </Box>
-                            )}
-                        </HStack>
-                        {lowCoverage && (
-                            <Box maxW="70ch" mt={3}>
-                                <Callout tone="caution" title="Not enough of the rubric could be scored to give a reliable headline score.">
-                                    Only {coverageLabel(coverage)} of the criteria had usable data. Review the breakdowns below — unscored criteria are excluded, not failed.
-                                </Callout>
-                            </Box>
-                        )}
-                    </Box>
-                )}
-
-                {/* Completed runs: report tabs (legacy skill pipeline). */}
-                <Box key="report" id="tab-panels" css={{ scrollMarginTop: "64px" }}>
-                    {/* tab triggers live in the sticky navbar above */}
-
-                        {/* ── Report ── */}
-                        <Tabs.Content value="report">
-                            <Box>
-                                {isComplete ? (
-                                    <Box>
-                                        {/* Decision-first order (E1): synthesis and verdict
-                                            first, evidence-dense breakdowns after. */}
-                                        {/* Report Section (agent runs, or skill runs that got a synthesized report) */}
-                                        {(!!analysis.report) && (
-                                        <Box mb={6}>
-                                            {analysis.report ? (
-                                                <>
-                                                    <ReportBlockRenderer blocks={analysis.report.blocks} lookup={evidenceLookup} />
-                                                </>
-                                            ) : (
-                                                <Callout tone="caution">
-                                                    No executive synthesis for this run — review the parameter breakdowns below.
-                                                </Callout>
-                                            )}
-                                        </Box>
-                                        )}
-
-                                        <Box mb={4}>
-                                            {skillOutputs.length > 0 && (
-                                                <Flex direction="column" gap={6}>
-                                                    {skillOutputs.map((out: any, i: number) => (
-                                                        <SkillResultCard key={out.skill_id || out.skill_name || i} output={out} analysisId={id} />
-                                                    ))}
-                                                </Flex>
-                                            )}
-                                        </Box>
-                                        </Box>
-                                ) : (
-                                    <EmptyState message="Waiting for the run to complete — the report appears here when it’s done." />
-                                )}
-                            </Box>
-                        </Tabs.Content>
-
-                        {/* ── Reasoning (full agent trace, live while running) ── */}
-                        <Tabs.Content value="reasoning">
-                            <Box>
-                                <SectionHeader label="Agent Reasoning" count={traceCount} />
-                                {isRunning ? (
-                                    <AgentActivity
-                                        title={`Analyzing ${analysis.share_name || analysis.symbol || "…"}`}
-                                        streamUrl={`/analysis/${id}/stream`}
-                                        steps={[]}
-                                        agent={analysis.agent_name || analysis.plugin_ids?.[0] || undefined}
-                                        agentHref={runSkillLink}
-                                        skillIds={runSkillIdList}
-                                        startedAt={analysis.created_at ? +new Date(analysis.created_at) : undefined}
-                                        active
-                                        maxHeight={480}
-                                    />
-                                ) : (
-                                    <AgentActivity
-                                        title={`Reasoning history — ${analysis.share_name || analysis.symbol || "…"}`}
-                                        subtitle="full tool and thought trace"
-                                        events={analysis.trace || []}
-                                        steps={[]}
-                                        agent={analysis.agent_name || analysis.plugin_ids?.[0] || undefined}
-                                        agentHref={runSkillLink}
-                                        skillIds={runSkillIdList}
-                                        active={false}
-                                        maxHeight={480}
-                                    />
-                                )}
-                            </Box>
-                        </Tabs.Content>
-
-                        {/* ── Run info — what the run recorded, one line each ── */}
-                        <Tabs.Content value="run info">
-                            <RunMetadata run={analysis} />
-                        </Tabs.Content>
-                    </Box>
-
-            </Container>
-            </Tabs.Root>
-        </Box>
-    );
+    // Every run renders through the workspace-first view — including dead
+    // runs with no report, which is where the old tabbed layout used to land.
+    return <HarnessRunView run={analysis} onRetry={retryRun} onResume={resumeRun} onRerun={rerunRun} />;
 }
 
 /* ─── Sub-components ─── */
-
-/** 5d: one shared callout for caution/negative/info — replaces 5 copy-pasted blocks. */
-
-/**
- * Surfaces `artifacts.verification` (services/api/types/layout.ts): silent only when
- * the layout came straight from the model and every reference grounded — the
- * fallback sources and unresolved refs otherwise say so, so a best-effort
- * render is never mistaken for a full one.
- */
-function Callout({
-    tone,
-    title,
-    children,
-}: {
-    tone: "caution" | "negative" | "info";
-    title?: string;
-    children: React.ReactNode;
-}) {
-    const color =
-        tone === "negative"
-            ? "var(--signal-negative)"
-            : tone === "caution"
-              ? "var(--signal-caution)"
-              : "var(--accent-primary)";
-    return (
-        <Box
-            borderLeft={`3px solid ${color}`}
-            bg="var(--surface-panel)"
-            border="1px solid var(--hairline)"
-            borderLeftWidth="3px"
-            borderRadius="6px"
-            pl={4}
-            pr={4}
-            py={3}
-        >
-            {title && (
-                <Text fontSize="var(--text-body-sm)" fontWeight={500} color="var(--ink-primary)" mb={1}>
-                    {title}
-                </Text>
-            )}
-            <Text fontSize="var(--text-body-sm)" color="var(--ink-secondary)">
-                {children}
-            </Text>
-        </Box>
-    );
-}
-
-// Hard-coded score sentence, per run mode. Scores are set in the display face
-// at weight 500 and tinted with the verdict colour, so colour = band only.
-function ScoreSentence({
-    mode,
-    actor,
-    company,
-    score,
-    color,
-    skills,
-}: {
-    mode: "agent" | "skill";
-    actor: string;
-    company: string;
-    score: number | null;
-    color: string;
-    skills: { name?: string; score: number | null }[];
-}) {
-    const num = (v: number, key?: string) => (
-        <Text
-            as="span"
-            key={key}
-            fontFamily="var(--font-display)"
-            fontWeight={500}
-            color={color}
-        >
-            {v}/100
-        </Text>
-    );
-
-    if (score == null) {
-        return (
-            <span>
-                {mode === "agent" ? "The agent" : `The ${actor}`} evaluated {company} — no headline score for this run.
-            </span>
-        );
-    }
-
-    if (mode === "skill") {
-        return (
-            <span>
-                The {actor} skill scored {company} {num(score)}.
-            </span>
-        );
-    }
-
-    const perSkill = skills
-        .filter((s) => s.name && s.score != null)
-        .slice(0, 3)
-        .map((s) => `${s.name} ${s.score}`)
-        .join(" and ");
-
-    return (
-        <span>
-            The agent scored {company} {num(score)}
-            {perSkill ? `, with individual skill scores of ${perSkill}.` : "."}
-        </span>
-    );
-}
-
-// 5f: no per-header fade/slide — the only entrance animation is the hero's,
-// and it’s disabled under prefers-reduced-motion.
-function SectionHeader({ label, count }: { label: string; count: number }) {
-    return (
-        <Flex align="center" gap={2} mb={4}>
-            <Text
-                fontSize="var(--text-body-sm)"
-                fontWeight={600}
-                color="var(--ink-primary)"
-                letterSpacing="0.04em"
-            >
-                {label}
-            </Text>
-            {count > 0 && (
-                <Box
-                    as="span"
-                    fontSize="var(--text-label)"
-                    fontFamily="var(--font-mono)"
-                    color="var(--ink-tertiary)"
-                    px={2}
-                    py={0.5}
-                    borderRadius="full"
-                    bg="var(--surface-recessed)"
-                >
-                    {count}
-                </Box>
-            )}
-            <Box flex={1} h="1px" bg="var(--hairline)" ml={2} />
-        </Flex>
-    );
-}
 
 function EmptyState({ message }: { message: string }) {
     return (
@@ -1167,14 +541,47 @@ function LoadingGlyph() {
     );
 }
 
-/** Harness run result: the typed ReportDocument + the Agent Workspace (reasoning + tool trace). */
+/** Harness run result — the workspace-first view: report (or the failure
+ *  hero) on the left, the run's instruments on the right. */
+/** The way out of a run that never landed a verdict: the reason in bright
+ *  red, then the rerun drawn EXACTLY like the portfolio page's Add button —
+ *  the `pf` scope hands it that button's own tokens (same fill, same 28px,
+ *  same hover), so the recovery action is the page's most obvious control. */
+function IncompleteRunLine({ why, onRerun }: { why: string; onRerun?: () => void | Promise<void> }) {
+    const [busy, setBusy] = useState(false);
+    return (
+        <div className="flex flex-wrap items-center gap-3" data-testid="run-incomplete">
+            <span className="font-app-body text-body-sm font-medium text-[#FF1744]">{why}</span>
+            {onRerun && (
+                <span className="pf inline-flex">
+                    <button
+                        type="button"
+                        onClick={() => {
+                            if (busy) return;
+                            setBusy(true);
+                            void Promise.resolve(onRerun()).finally(() => setBusy(false));
+                        }}
+                        title="Start this run again with the same settings"
+                        className="pf-btn alert"
+                    >
+                        <RotateCw size={13} aria-hidden="true" className={busy ? "animate-spin" : undefined} />
+                        {busy ? "Rerunning…" : "Rerun"}
+                    </button>
+                </span>
+            )}
+        </div>
+    );
+}
+
 /** The banner's Retry — spins while the relaunch request is in flight, so
- *  a click always answers visibly. */
+ *  a click always answers visibly. Secondary by design: Resume keeps what the
+ *  run already gathered, so it leads and the relaunch-from-scratch action
+ *  steps back. */
 function RetryButton({ onRetry }: { onRetry: () => void | Promise<void> }) {
     const [retrying, setRetrying] = useState(false);
     return (
         <Button
-            variant="solid"
+            variant="subtle"
             size="sm"
             loading={retrying}
             onClick={() => {
@@ -1208,7 +615,7 @@ function ResumeButton({ onResume }: { onResume: () => void | Promise<void> }) {
     );
 }
 
-function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: string[]; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void>; onRerun?: () => void | Promise<void> }) {
+function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; onRetry?: () => void | Promise<void>; onResume?: () => void | Promise<void>; onRerun?: () => void | Promise<void> }) {
     // The report is the agent's file: a markdown string, or {markdown, verdict}
     // once grading lands. Old typed-document rows no longer render.
     const reportMarkdown =
@@ -1264,6 +671,14 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
         if (failed || canceled) setNotesOpen(true);
     }, [failed, canceled]);
     const issueTone = failed ? "var(--signal-negative-text)" : canceled ? "var(--ink-secondary)" : "var(--signal-caution-text)";
+    // A dead run with nothing written is its own screen: the cause, the ways
+    // out and the trace belong in the main column, not behind a chip up top.
+    // A partial report keeps the chip + notes panel — it annotates the report.
+    const causeInHero = (failed || canceled) && !reportMarkdown;
+    // A run that never reached a verdict — dead, stopped midway, or settled
+    // with nothing written. Live runs and runs still waiting on their grade
+    // don't count: they haven't finished yet, and may still land one.
+    const incomplete = !drafting && !grading && runIncomplete(run);
     // Kill switch: armed only while the analysis is running (rendered only
     // then). Stays disabled after a successful stop until the poll flips the
     // view, so a double-click can’t hit the 409.
@@ -1330,7 +745,23 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                 <Flex align="center" gap={2} minH="48px" mb={4} px={3} flexShrink={0} className="card-shadow rounded-[10px] bg-[var(--surface-floating)]">
                     <BackToRuns />
                     <HStack gap={2} flexShrink={0} ml="auto" data-print-hide>
-                        {hasIssue && (
+                        {hasIssue &&
+                            (causeInHero ? (
+                                // The hero owns the cause and the actions; the
+                                // card keeps the status itself as a plain badge
+                                // (a control here would have nothing to press).
+                                <span
+                                    role="status"
+                                    className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded-[var(--radius-box)] px-2.5 font-app-body text-label font-medium"
+                                    style={{
+                                        color: issueTone,
+                                        background: `color-mix(in srgb, ${issueTone} 12%, transparent)`,
+                                    }}
+                                >
+                                    <TriangleAlert size={13} aria-hidden="true" />
+                                    {failed ? "Run failed" : "Run stopped"}
+                                </span>
+                            ) : (
                             <Button
                                 variant="subtle"
                                 size="sm"
@@ -1346,7 +777,8 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 <TriangleAlert size={13} aria-hidden="true" />
                                 {failed ? "Run failed" : canceled ? "Run stopped" : "Report incomplete"}
                             </Button>
-                        )}
+                            ))
+                        }
                         {/* Kill switch — armed only while the run is live. */}
                         {drafting && (
                             <Button
@@ -1365,12 +797,13 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                 {stopping ? "Stopping…" : "Stop run"}
                             </Button>
                         )}
-                        <DownloadButton runId={run.id} name={run.share_name || run.symbol} />
+                        {/* Nothing to export when the run died with no report. */}
+                        {!causeInHero && <DownloadButton runId={run.id} name={run.share_name || run.symbol} />}
                     </HStack>
                 </Flex>
 
                 {/* Cause lives behind the top-right chip: no card over the report. */}
-                {hasIssue && notesOpen && (
+                {hasIssue && notesOpen && !causeInHero && (
                     <Box
                         id="run-issue-notes"
                         mt={2}
@@ -1423,7 +856,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                         {/* LEFT — the report: open on the canvas (no card),
                             at the layout's full width like every other page;
                             figures and tables center within it. */}
-                        <main className="min-w-0 flex-1 lg:min-h-0 lg:overflow-y-auto">
+                        <main className="min-w-0 flex-1 overflow-x-hidden lg:min-h-0 lg:overflow-y-auto">
                             {drafting ? (
                                 <Box className="min-w-0">
                                     <Flex align="center" gap={2} mb={4} flexWrap="wrap">
@@ -1458,6 +891,18 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                         </Flex>
                                     )}
                                 </Box>
+                            ) : causeInHero ? (
+                                <FailureHero
+                                    run={run}
+                                    stockHref={stockHref}
+                                    ticker={ticker}
+                                    issueNotes={issueNotes}
+                                    keyIssue={keyIssue}
+                                    plan={plan}
+                                    onResume={onResume}
+                                    onRetry={onRetry}
+                                    onRerun={onRerun ? rerun : undefined}
+                                />
                             ) : (
                                 <div className="w-full pb-10">
                                     {(failed || canceled) && (
@@ -1470,7 +915,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                     {/* The hero: the agent's logo and the verdict word —
                                         the page's headline. Company, skill, date and
                                         duration live in the metadata card. */}
-                                    {reportMarkdown && (
+                                    {reportMarkdown ? (
                                         <Box mt={6} mb={9}>
                                             <Flex align="center" gap={{ base: 5, md: 8 }}>
                                                 <Link
@@ -1505,6 +950,25 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                                                 </Text>
                                             </Flex>
                                         </Box>
+                                    ) : (
+                                        <Box mt={6}>
+                                            <EmptyState message="No report was written for this run." />
+                                        </Box>
+                                    )}
+                                    {/* A finished run that never landed a
+                                        verdict gets the same coloured way
+                                        out as a dead one. */}
+                                    {incomplete && (
+                                        <Box mt={4}>
+                                            <IncompleteRunLine
+                                                why={
+                                                    failed || canceled
+                                                        ? "This run never completed — no verdict was recorded"
+                                                        : "This run finished without a verdict"
+                                                }
+                                                onRerun={onRerun ? rerun : undefined}
+                                            />
+                                        </Box>
                                     )}
                                     <Box mt={4}>
                                         <ReportMarkdown markdown={reportMarkdown} />
@@ -1519,7 +983,7 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                             long feed). */}
                         <aside
                             data-testid="run-sidebar"
-                            className={`min-w-0 pb-10 lg:min-h-0 lg:flex-none lg:overflow-y-auto ${reasoningOpen ? "lg:w-[460px]" : "lg:w-[340px]"}`}
+                            className={`min-w-0 overflow-x-hidden pb-10 lg:min-h-0 lg:flex-none lg:overflow-y-auto ${reasoningOpen ? "lg:w-[460px]" : "lg:w-[340px]"}`}
                         >
                             {/* Identity — the agent and its skills. The run's
                                 status leads the metadata card below. With a
@@ -1622,7 +1086,10 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                             {/* Reasoning — finished runs only; while the run is
                                 live the feed already owns the report column,
                                 so the sidebar stays out of the way. */}
-                            {!drafting && (
+                            {/* The dead-run hero owns the feed in the main
+                                column — a second copy here would say the
+                                same thing twice. */}
+                            {!drafting && !causeInHero && (
                             <Box mt={4} className="card-shadow rounded-[10px] bg-[var(--surface-sunken)] p-4">
                                 <Flex align="center" gap={1.5} minW={0}>
                                     <button
@@ -1684,5 +1151,152 @@ function HarnessRunView({ run, onRetry, onResume, onRerun }: { run: any; tags?: 
                     </div>
             </Container>
         </Box>
+    );
+}
+/** A run that died with nothing written. The headline says what happened,
+ *  the recorded cause sits under it with the ways out, and the trace shows
+ *  how far the agent actually got — no hover-only error, no verdict word for
+ *  a verdict that never landed. */
+function FailureHero({
+    run,
+    stockHref,
+    ticker,
+    issueNotes,
+    keyIssue,
+    plan,
+    onResume,
+    onRetry,
+    onRerun,
+}: {
+    run: any;
+    stockHref: string;
+    ticker: string;
+    issueNotes: string[];
+    keyIssue: boolean;
+    plan: ReturnType<typeof planFromTrace>;
+    onResume?: () => void | Promise<void>;
+    onRetry?: () => void | Promise<void>;
+    onRerun?: () => void | Promise<void>;
+}) {
+    const status = String(run.status || "").toLowerCase();
+    const failed = status === "failed" || status === "budget_exhausted" || status === "error";
+    const trace: any[] = Array.isArray(run.trace) ? run.trace : [];
+    const startedAt = run.started_at || run.created_at ? +new Date(run.started_at || run.created_at) : undefined;
+
+    return (
+        <div className="w-full pb-10">
+            {/* The report hero's own anatomy — logo, then the word at the
+                same scale — so a dead run still reads as this page. */}
+            <Box mt={6} mb={7}>
+                <Flex align="center" gap={{ base: 5, md: 8 }}>
+                    <Link
+                        to={stockHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="shrink-0 cursor-pointer focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                        aria-label={`Open ${ticker} stock page`}
+                    >
+                        <TickerLogo symbol={ticker} size={128} shadow />
+                    </Link>
+                    <Text
+                        as="h1"
+                        fontFamily="var(--font-display)"
+                        fontWeight={400}
+                        fontSize={{ base: "48px", md: "76px" }}
+                        lineHeight="0.95"
+                        letterSpacing="-0.02em"
+                        color={failed ? "var(--signal-negative-text)" : "var(--ink-secondary)"}
+                        minW={0}
+                        className="flex h-[128px] items-center"
+                    >
+                        {failed ? "Run failed" : "Run stopped"}
+                    </Text>
+                </Flex>
+            </Box>
+
+            {/* The cause, in the open: what the run recorded, then the way
+                out that matches it. */}
+            <Flex direction="column" gap={3} maxW="74ch" mb={7}>
+                {issueNotes.length ? (
+                    issueNotes.map((line) => (
+                        <Text
+                            key={line}
+                            fontSize="var(--text-body-lg)"
+                            lineHeight={1.6}
+                            color="var(--ink-primary)"
+                            whiteSpace="pre-wrap"
+                            wordBreak="break-word"
+                        >
+                            {line}
+                        </Text>
+                    ))
+                ) : (
+                    <Text fontSize="var(--text-body-lg)" lineHeight={1.6} color="var(--ink-primary)">
+                        The run stopped before it could finish — no cause was recorded.
+                    </Text>
+                )}
+                {keyIssue && (
+                    <Text fontSize="var(--text-body-sm)" color="var(--ink-secondary)">
+                        Check{" "}
+                        <Link
+                            to="/settings?tab=providers"
+                            className="underline underline-offset-2 focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                        >
+                            Settings → Model Providers
+                        </Link>
+                        , then retry.
+                    </Text>
+                )}
+                <HStack gap={2} pt={1}>
+                    {onResume && <ResumeButton onResume={onResume} />}
+                    {onRetry && <RetryButton onRetry={onRetry} />}
+                </HStack>
+                {/* The coloured way out — the portfolio Add button's own
+                    control, under the cause. A FAILED run only: a run the
+                    user stopped by hand is a decision, not a shortfall, so
+                    it never gets flagged. */}
+                {onRerun && failed && (
+                    <Box mt={4}>
+                        <IncompleteRunLine
+                            why={
+                                failed
+                                    ? "This run failed — no verdict was recorded"
+                                    : "This run stopped midway — no verdict was recorded"
+                            }
+                            onRerun={onRerun}
+                        />
+                    </Box>
+                )}
+            </Flex>
+
+            <Flex align="center" gap={2} mb={4}>
+                <BrainIcon size={16} aria-hidden="true" />
+                <Text as="h2" fontFamily="var(--font-display)" fontSize="20px" fontWeight={400} color="var(--ink-primary)">
+                    How far it got
+                </Text>
+                <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" ml="auto">
+                    {trace.length ? `${trace.length} events before the run stopped` : "Nothing recorded"}
+                </Text>
+            </Flex>
+            {plan && plan.steps.length > 0 && (
+                <Box mb={4} maxW="74ch">
+                    <AgentPlan title="Plan" steps={plan.steps} activeIndex={plan.activeIndex} />
+                </Box>
+            )}
+            {trace.length ? (
+                <AgentActivity
+                    showIdentity={false}
+                    events={trace}
+                    model={run.model}
+                    startedAt={startedAt}
+                    active={false}
+                    maxHeight={640}
+                />
+            ) : (
+                <Text fontSize="var(--text-body-sm)" color="var(--ink-tertiary)">
+                    The run stopped before it recorded any activity.
+                </Text>
+            )}
+        </div>
     );
 }

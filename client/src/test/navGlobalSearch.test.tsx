@@ -43,7 +43,6 @@ vi.mock("@/auth/AuthContext", () => ({ LOCAL_AUTH: true }));
 vi.mock("@/components/ui/color-mode", () => ({
   useColorMode: () => ({ colorMode: "light", toggleColorMode: vi.fn() }),
 }));
-vi.mock("@/components/shared/UserAvatar", () => ({ default: () => <div data-testid="avatar" /> }));
 
 import NavBar from "@/components/NavBar";
 

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { ArrowLeft, BadgeCheck, Pencil, Plus, Play, Pause, Trash2 } from "lucide-react";
+import { ArrowLeft, BadgeCheck, ChevronDown, Pencil, Plus, Play, Pause, Trash2 } from "lucide-react";
 import {
     AgentService,
     AnalysisService,
@@ -17,11 +17,19 @@ import { timeUntil } from "@/lib/relativeTime";
 import { SkillChips } from "@/lib/skillLinks";
 import { useDefaultModel } from "@/lib/useDefaultModel";
 import { verdictBandIndex, verdictInk, verdictTone } from "@/lib/analysisFormat";
+import { TickerLogo } from "@/lib/sourceLogos";
 import { resolvedTheme, tooltipStyle } from "@/lib/echarts";
 import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
 import Echart from "@/components/shared/Echart";
 import { Button } from "@/components/ui/button";
+import {
+    DropdownMenu,
+    DropdownMenuCheckboxItem,
+    DropdownMenuContent,
+    DropdownMenuLabel,
+    DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { errorCopy } from "@/lib/utils";
 import { toaster, useColorMode } from "@/compat/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
@@ -42,7 +50,7 @@ import { DeskPanel } from "@/components/shared/PageDesk";
 
 const VALUE_CLS = "font-app-body text-body font-normal text-[var(--ink-primary)]";
 const CHIP_CLS =
-    "inline-flex items-center rounded-full bg-[var(--surface-raised)] px-2.5 py-1 font-app-body text-label font-normal text-[var(--ink-primary)]";
+    "inline-flex items-center rounded-[8px] border border-[var(--hairline)] bg-transparent px-2.5 py-1 font-app-body text-label font-normal text-[var(--ink-primary)]";
 
 /** The section heading — the page's only weight step. Sections here carry
  *  no box, so the heading does the structuring: primary ink, one size, an
@@ -110,35 +118,17 @@ function VerdictChip({ label }: { label: string | null }) {
     );
 }
 
-/** Recent verdicts as colored marks (no custom SVG plot). Hidden on phones,
- *  where the fixed-width strip would crush the symbol it sits beside. */
-function VerdictTimeline({ points }: { points: AgentInsightPoint[] }) {
-    const plotted = points
-        .map((p) => ({ ...p, band: verdictBandIndex(p.verdict) }))
-        .filter((p): p is AgentInsightPoint & { band: number } => p.band != null)
-        .slice(-5);
-    if (!plotted.length) {
-        return <span className="hidden w-[108px] shrink-0 text-right font-app-body text-label text-[var(--ink-secondary)] sm:block">No history</span>;
-    }
-    return (
-        <span className="hidden w-[108px] shrink-0 items-center justify-end gap-1 sm:flex">
-            {plotted.map((p, i) => (
-                <span
-                    key={`${p.date}-${i}`}
-                    title={`${shortDay(p.date)} · ${p.verdict}`}
-                    className="size-2.5 rounded-full"
-                    style={{ background: verdictInk(p.verdict) ?? "var(--ink-tertiary)" }}
-                />
-            ))}
-        </span>
-    );
-}
-
 /* ── Verdict trend ───────────────────────────────────────────────────────── */
 
 /** The five bands, worst first — the plot's y-axis, so a verdict's height
  *  is its grade and every hover reads against one scale. */
 const BANDS = ["Very poor", "Poor", "Fair", "Good", "Excellent"];
+
+/** A stock's runs: the distinct days it carries a verdict on — two
+ *  verdicts the same day are still one run. */
+function runCount(s: { points: { at: number }[] }): number {
+    return new Set(s.points.map((p) => new Date(p.at).toDateString())).size;
+}
 
 /** One stock's history as plot points: the instant, the band it sits on and
  *  the word itself for the tooltip. A verdict with no band cannot be placed
@@ -159,25 +149,81 @@ function trendSeries(stocks: AgentInsightStock[]) {
                 .sort((a, b) => a.at - b.at),
         }))
         .filter((s) => s.points.length > 0)
-        // The legend has to stay readable — the busiest histories first.
-        .sort((a, b) => b.points.length - a.points.length)
-        .slice(0, 6);
+        // Highest first: a stock's runs are the days it has verdicts on,
+        // so the busiest history tops the logo row, the dropdown and the
+        // plot's colour order alike. Ties fall back to raw points, then to
+        // the symbol so the order never depends on the API's own.
+        .sort((a, b) => runCount(b) - runCount(a) || b.points.length - a.points.length || a.name.localeCompare(b.name));
+}
+
+/** Which stocks a plot has switched off, per agent, in localStorage — a
+ *  preference the page remembers between visits. Anything unreadable
+ *  (private mode, an old shape, a corrupted value) reads as "nothing
+ *  hidden" rather than taking the section down. */
+const HIDDEN_KEY = "agent-plot-hidden:";
+
+function readHidden(storageKey?: string): ReadonlySet<string> {
+    if (!storageKey) return new Set();
+    try {
+        const raw = localStorage.getItem(HIDDEN_KEY + storageKey);
+        const list: unknown = raw ? JSON.parse(raw) : [];
+        return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : []);
+    } catch {
+        return new Set();
+    }
 }
 
 /**
  * The agent's verdict trend — a real plot, not the dot strips it replaces.
  * Dates run left to right, the five bands bottom to top, each marker wearing
- * its verdict's ink on its stock's line. Hover pins a crosshair with the day
- * and the verdict; the legend switches a stock off.
+ * its verdict's ink on its stock's line. The legend is a row of the stock
+ * logos currently plotted, and a dropdown beside it chooses which stocks
+ * those are. Hover reads only the line under the cursor — one stock, one
+ * verdict, never the whole column.
  */
-function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
+function VerdictTrend({ stocks, storageKey }: { stocks: AgentInsightStock[]; storageKey?: string }) {
     const { colorMode } = useColorMode();
     const series = useMemo(() => trendSeries(stocks), [stocks]);
 
-    // Resolved inside the memo: a fresh theme object every render would
+    // Resolved once per theme flip: a fresh theme object every render would
     // re-push the option on every tick of the page's 30s clock.
+    const t = useMemo(() => resolvedTheme(colorMode === "dark"), [colorMode]);
+
+    const [hidden, setHidden] = useState<ReadonlySet<string>>(() => readHidden(storageKey));
+
+    // The picker is a preference, not a session: it comes back the next
+    // time this agent's page is opened (and follows the agent id, so two
+    // agents never share a selection).
+    useEffect(() => {
+        setHidden(readHidden(storageKey));
+    }, [storageKey]);
+
+    useEffect(() => {
+        if (!storageKey) return;
+        try {
+            localStorage.setItem(HIDDEN_KEY + storageKey, JSON.stringify([...hidden]));
+        } catch {
+            /* private mode or a full quota — the choice simply won't stick */
+        }
+    }, [hidden, storageKey]);
+
+    /** The plotted series, each carrying its index in the full list so the
+     *  line colour still matches the logo's dot after a filter. */
+    const shown = useMemo(
+        () => series.map((s, i) => ({ s, i })).filter(({ s }) => !hidden.has(s.name)),
+        [series, hidden],
+    );
+
+    const toggle = useCallback((name: string) => {
+        setHidden((prev) => {
+            const next = new Set(prev);
+            if (next.has(name)) next.delete(name);
+            else next.add(name);
+            return next;
+        });
+    }, []);
+
     const option = useMemo(() => {
-        const t = resolvedTheme(colorMode === "dark");
         const inkFor = (verdict: string) => {
             switch (verdictTone(verdict)) {
                 case "good":
@@ -190,16 +236,18 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
                     return t.ink.tertiary;
             }
         };
-        const showLegend = series.length > 1;
         const tt = tooltipStyle(t);
 
         // Ticks: dates for a run that spans days, times within a day — a
         // range of hours would otherwise print the same date on every tick.
-        const times = series.flatMap((s) => s.points.map((p) => p.at));
-        const earliest = Math.min(...times);
-        const latest = Math.max(...times);
+        // Every stock switched off leaves no instants at all, so the range
+        // guards itself rather than printing an empty axis at Infinity.
+        const times = shown.flatMap(({ s }) => s.points.map((p) => p.at));
+        const earliest = times.length ? Math.min(...times) : 0;
+        const latest = times.length ? Math.max(...times) : 0;
         const DAY = 86_400_000;
-        const withinTwoDays = latest - earliest < 2 * DAY;
+        const withinTwoDays = times.length > 0 && latest - earliest < 2 * DAY;
+
         const startOfDay = (ms: number) => {
             const d = new Date(ms);
             d.setHours(0, 0, 0, 0);
@@ -208,21 +256,12 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
 
         return {
             animation: false,
-            // The legend takes the top-right corner; it wraps to a second
-            // row once five stocks are on the plot, so the grid keeps that
-            // whole band clear. The date labels ride the bottom, out of
-            // its way entirely.
-            grid: { left: 6, right: 16, top: showLegend ? 48 : 14, bottom: 24, containLabel: true },
-            legend: {
-                show: showLegend,
-                top: 2,
-                right: 4,
-                icon: "circle",
-                itemWidth: 8,
-                itemHeight: 8,
-                itemGap: 16,
-                textStyle: { color: t.ink.secondary, fontSize: 11, fontFamily: t.fonts.body },
-            },
+            // The logo row above the chart owns the top of the section, so
+            // the grid only clears the date labels riding the bottom.
+            grid: { left: 6, right: 16, top: 14, bottom: 24, containLabel: true },
+            // The legend is the logo row outside the plot — the chart's own
+            // would list every stock as text again.
+            legend: { show: false },
             xAxis: {
                 type: "time",
                 // A one-day plot reads as whole days with their times; a
@@ -230,7 +269,9 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
                 // never prints twice in a row.
                 ...(withinTwoDays
                     ? { min: startOfDay(earliest), max: startOfDay(latest) + DAY }
-                    : { minInterval: DAY }),
+                    : times.length
+                        ? { minInterval: DAY }
+                        : {}),
                 axisLine: { lineStyle: { color: t.hairline } },
                 axisTick: { show: false },
                 axisLabel: {
@@ -267,31 +308,11 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
                 // Inter at regular weight — the shared style's mono reads
                 // as code, not as a plot label.
                 textStyle: { ...tt.textStyle, fontFamily: t.fonts.body, fontWeight: 400 },
-                trigger: "axis",
-                axisPointer: {
-                    type: "cross",
-                    label: {
-                        backgroundColor: t.ink.primary,
-                        color: t.surface.panel,
-                        fontFamily: t.fonts.body,
-                        formatter: (params: { value?: number | string; axisDimension?: string }) => {
-                            const v = params.value;
-                            // The band axis speaks in words, the date axis in ms.
-                            if (params.axisDimension === "y" || typeof v === "string") {
-                                return v == null ? "" : String(v);
-                            }
-                            if (typeof v === "number") {
-                                return new Date(v).toLocaleString(undefined, {
-                                    month: "short",
-                                    day: "numeric",
-                                    hour: "2-digit",
-                                    minute: "2-digit",
-                                });
-                            }
-                            return "";
-                        },
-                    },
-                },
+                // One item at a time: the line or dot under the cursor speaks
+                // for itself, instead of the axis firing every stock on the
+                // day at once.
+                trigger: "item",
+                alwaysShowContent: false,
                 formatter: (params: unknown) => {
                     const rows = (Array.isArray(params) ? params : [params]) as {
                         seriesName: string;
@@ -328,7 +349,7 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
                     return `${day ? `${day}<br/>` : ""}${lines.join("<br/>")}`;
                 },
             },
-            series: series.map((s, i) => ({
+            series: shown.map(({ s, i }) => ({
                 name: s.name,
                 type: "line",
                 // The nivo bump read: one curve per stock, swinging between
@@ -344,21 +365,85 @@ function VerdictTrend({ stocks }: { stocks: AgentInsightStock[] }) {
                 symbolSize: 9,
                 lineStyle: { width: 2.5, color: t.chart[i % t.chart.length] },
                 itemStyle: { borderColor: t.surface.panel, borderWidth: 1.5 },
+                // Hovering one line dims the rest — the tooltip already
+                // speaks for that stock alone.
                 emphasis: { focus: "series" },
+                blur: { opacity: 0.15 },
             })),
         };
-    }, [series, colorMode]);
+    }, [shown, t]);
 
     // The section draws the calendar under the chart for every case,
     // so an unplottable history shows that scaffold rather than a hole.
     if (!series.length) return null;
 
     return (
-        <Echart
-            option={option}
-            height={230}
-            ariaLabel="Verdict trend: this agent's verdicts over time, plotted from Very poor at the bottom to Excellent at the top"
-        />
+        <div>
+            {/* The legend: the logos of what's actually plotted — each one
+                switches its stock off — and the picker that puts it back. */}
+            {series.length > 1 && (
+                <div className="mb-2.5 flex flex-wrap items-center gap-2">
+                    {shown.map(({ s, i }) => (
+                        <button
+                            key={s.name}
+                            type="button"
+                            title={`${s.name} — hide from the plot`}
+                            aria-pressed="true"
+                            onClick={() => toggle(s.name)}
+                            className="flex h-8 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-2.5 font-app-body text-label text-[var(--ink-primary)] transition-colors hover:bg-[var(--surface-raised)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                        >
+                            <TickerLogo symbol={s.name} size={16} />
+                            <span className="max-w-[10ch] truncate">{s.name}</span>
+                            <span
+                                className="size-2 shrink-0 rounded-full"
+                                style={{ background: t.chart[i % t.chart.length] }}
+                                aria-hidden
+                            />
+                        </button>
+                    ))}
+                    <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                            <button
+                                type="button"
+                                aria-label="Choose which stock trends to plot"
+                                title="Choose which stock trends to plot"
+                                className="ml-auto flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-2.5 font-app-body text-label text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                            >
+                                {shown.length} of {series.length}
+                                <ChevronDown size={13} aria-hidden />
+                            </button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent
+                            align="end"
+                            sideOffset={6}
+                            className="min-w-[200px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5"
+                        >
+                            <DropdownMenuLabel className="px-2.5 py-1 font-app-body text-label text-[var(--ink-tertiary)]">
+                                Stock trends
+                            </DropdownMenuLabel>
+                            {series.map(({ name }) => (
+                                <DropdownMenuCheckboxItem
+                                    key={name}
+                                    checked={!hidden.has(name)}
+                                    onCheckedChange={() => toggle(name)}
+                                    // Keep the menu open — this is a multi-select.
+                                    onSelect={(e) => e.preventDefault()}
+                                    className="gap-2.5 rounded-[6px] pr-2.5 pl-9 font-app-body text-body text-[var(--ink-primary)] data-[state=checked]:font-medium"
+                                >
+                                    <TickerLogo symbol={name} size={16} />
+                                    <span className="truncate">{name}</span>
+                                </DropdownMenuCheckboxItem>
+                            ))}
+                        </DropdownMenuContent>
+                    </DropdownMenu>
+                </div>
+            )}
+            <Echart
+                option={option}
+                height={230}
+                ariaLabel="Verdict trend: this agent's verdicts over time, plotted from Very poor at the bottom to Excellent at the top"
+            />
+        </div>
     );
 }
 
@@ -503,9 +588,11 @@ const freqBg = (runs: number) =>
           }%, var(--surface-recessed))`;
 
 function InsightsSection({
+    agentId,
     data,
     onRetry,
 }: {
+    agentId: string;
     data: AgentInsights | null | undefined;
     onRetry: () => void;
 }) {
@@ -543,7 +630,7 @@ function InsightsSection({
                 there are none. */}
             {trendSeries(data.stocks).length > 0 ? (
                 <div className="mt-4">
-                    <VerdictTrend stocks={data.stocks} />
+                    <VerdictTrend stocks={data.stocks} storageKey={agentId} />
                 </div>
             ) : null}
             <RunCalendar
@@ -561,23 +648,31 @@ function InsightsSection({
                     {data.stocks.map((s) => (
                         <li
                             key={`${s.source || ""}:${s.symbol}`}
-                            className="flex items-center gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-3.5 py-3"
+                            className="flex h-11 items-center gap-3 overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-transparent px-3.5"
                         >
-                            <span className="min-w-0 flex-1">
-                                <span className="flex min-w-0 items-center gap-2">
-                                    <span className="truncate font-app-body text-body font-medium text-[var(--ink-primary)]">
-                                        {s.symbol}
+                            <a
+                                href={`/stock/${encodeURIComponent(s.symbol)}?source=${encodeURIComponent(s.source || "")}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                title={`Open ${s.symbol} stock page`}
+                                className="flex shrink-0 items-center gap-2 rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                            >
+                                <TickerLogo symbol={s.symbol} size={20} />
+                                <span className="truncate font-app-body text-body font-medium text-[var(--ink-primary)] hover:underline">
+                                    {s.symbol}
+                                </span>
+                            </a>
+                            <span className="flex min-w-0 items-center gap-2">
+                                <VerdictChip label={s.last_verdict} />
+                                {s.last_verdict_date ? (
+                                    <span className="shrink-0 font-app-body text-label text-[var(--ink-secondary)]">
+                                        {shortDay(s.last_verdict_date)}
                                     </span>
-                                    <VerdictChip label={s.last_verdict} />
-                                </span>
-                                <span className="mt-0.5 block truncate font-app-body text-label text-[var(--ink-secondary)]">
-                                    {s.share_name}
-                                    {s.last_verdict_date ? ` · ${shortDay(s.last_verdict_date)}` : ""}
-                                </span>
+                                ) : null}
                             </span>
-                            <span className="w-[74px] shrink-0 text-right">
+                            <span className="ml-auto flex shrink-0 items-baseline gap-1.5">
                                 <span
-                                    className="block font-app-body text-body-sm tabular-nums"
+                                    className="font-app-body text-body-sm tabular-nums"
                                     style={{
                                         color: s.price
                                             ? s.price.change_pct >= 0
@@ -588,11 +683,10 @@ function InsightsSection({
                                 >
                                     {s.price ? pctText(s.price.change_pct) : "—"}
                                 </span>
-                                <span className="mt-0.5 block font-app-body text-micro text-[var(--ink-secondary)]">
+                                <span className="font-app-body text-micro text-[var(--ink-secondary)]">
                                     since verdict
                                 </span>
                             </span>
-                            <VerdictTimeline points={s.history} />
                         </li>
                     ))}
                 </ul>
@@ -617,6 +711,8 @@ export default function AgentDetail() {
     const [jobsLoading, setJobsLoading] = useState(true);
     const [scheduleOpen, setScheduleOpen] = useState(false);
     const [deletingJob, setDeletingJob] = useState<CronJobRow | null>(null);
+    /** The job the dialog is open to edit — null = creating a new one. */
+    const [editingJob, setEditingJob] = useState<CronJobRow | null>(null);
     const [busyJobId, setBusyJobId] = useState<string | null>(null);
     const [now, setNow] = useState(() => Date.now());
 
@@ -716,9 +812,6 @@ export default function AgentDetail() {
     }
 
     const typeLabel = humanize(card.type);
-    /** The hero's verdict strip: the latest verdict per stock, capped so the
-     *  rail stays a glance rather than a chart. */
-    const heroDots = (insights?.stocks ?? []).slice(0, 6).map((s) => s.last_verdict);
 
     return (
         <WorkspaceDesk section="agents">
@@ -792,23 +885,6 @@ export default function AgentDetail() {
                                 value={jobsLoading ? "—" : jobs.length}
                                 label={jobs.length === 1 ? "schedule" : "schedules"}
                             />
-                            {heroDots.length > 0 && (
-                                <div className="min-w-0">
-                                    <span className="flex items-center gap-1.5 pt-1.5" aria-hidden>
-                                        {heroDots.map((v, i) => (
-                                            <span
-                                                key={`${v}-${i}`}
-                                                title={v ?? "Unscored"}
-                                                className="size-2.5 rounded-full"
-                                                style={{ background: verdictInk(v) ?? "var(--ink-tertiary)" }}
-                                            />
-                                        ))}
-                                    </span>
-                                    <p className="mt-1.5 font-app-body text-label text-[var(--ink-secondary)]">
-                                        latest verdicts
-                                    </p>
-                                </div>
-                            )}
                         </div>
                     </header>
 
@@ -816,14 +892,14 @@ export default function AgentDetail() {
                         stacked right — sections sit bare on the panel, held by
                         tint and air, never by a box around them */}
                     <div className="grid gap-8 md:grid-cols-[1.6fr_1fr] md:gap-10">
-                        <InsightsSection data={insights} onRetry={loadInsights} />
+                        <InsightsSection agentId={id} data={insights} onRetry={loadInsights} />
 
                         <div className="flex min-w-0 flex-col gap-8 md:gap-10">
                             {/* Schedules */}
                             <section className="min-w-0">
                                 <SectionTitle
                                     action={
-                                        <Button size="sm" className="h-8 shrink-0 gap-1.5 px-3.5" onClick={() => setScheduleOpen(true)}>
+                                        <Button size="sm" className="h-8 shrink-0 gap-1.5 px-3.5" onClick={() => { setEditingJob(null); setScheduleOpen(true); }}>
                                             <Plus className="size-4" /> New schedule
                                         </Button>
                                     }
@@ -846,19 +922,44 @@ export default function AgentDetail() {
                                             {jobs.map((job) => {
                                                 const name = payloadName(job.payload);
                                                 const symbol = job.payload.kind === "agentTurn" ? job.payload.symbol : null;
+                                                const source = job.payload.kind === "agentTurn" ? job.payload.source : "";
                                                 const running = job.state?.runningAtMs != null;
                                                 const paused = !job.enabled;
                                                 const when = running ? "Now" : paused ? "Paused" : job.state?.nextRunAtMs != null ? timeUntil(job.state.nextRunAtMs, now) : "—";
                                                 return (
-                                                    <li key={job.id} className="flex items-center gap-3 rounded-[10px] bg-[var(--surface-recessed)] px-3.5 py-3">
-                                                        <div className="min-w-0 flex-1">
-                                                            <div className="flex items-baseline gap-2">
-                                                                <span className="truncate font-app-body text-body font-medium text-[var(--ink-primary)]">{name}</span>
-                                                                {symbol && <span className="shrink-0 font-app-body text-label text-[var(--ink-secondary)]">{symbol}</span>}
-                                                            </div>
-                                                            <div className="mt-0.5 font-app-body text-label text-[var(--ink-secondary)]">{scheduleLabel(job.schedule)}</div>
-                                                        </div>
-                                                        <span className="shrink-0 font-app-body text-label tabular-nums text-[var(--ink-secondary)]">{when}</span>
+                                                    <li key={job.id} className="flex h-11 items-center gap-3 overflow-hidden rounded-[10px] border border-[var(--hairline)] bg-transparent px-3.5">
+                                                        {symbol && (
+                                                            <a
+                                                                href={`/stock/${encodeURIComponent(symbol)}?source=${encodeURIComponent(source || "")}`}
+                                                                target="_blank"
+                                                                rel="noopener noreferrer"
+                                                                title={`Open ${symbol} stock page`}
+                                                                className="flex min-w-0 items-center gap-2 rounded-[6px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                            >
+                                                                <TickerLogo symbol={symbol} size={20} />
+                                                                <span className="min-w-0 truncate font-app-body text-body font-medium text-[var(--ink-primary)] hover:underline">
+                                                                    {symbol}
+                                                                </span>
+                                                            </a>
+                                                        )}
+                                                        {!symbol && (
+                                                            <span className="min-w-0 truncate font-app-body text-body font-medium text-[var(--ink-primary)]">
+                                                                {name}
+                                                            </span>
+                                                        )}
+                                                        <span className="min-w-0 truncate font-app-body text-label text-[var(--ink-secondary)]">
+                                                            {scheduleLabel(job.schedule)}
+                                                        </span>
+                                                        <span className="ml-auto shrink-0 font-app-body text-label tabular-nums text-[var(--ink-secondary)]">{when}</span>
+                                                        <button
+                                                            type="button"
+                                                            aria-label={`Edit schedule for ${name}`}
+                                                            disabled={busyJobId === job.id}
+                                                            onClick={() => { setEditingJob(job); setScheduleOpen(true); }}
+                                                            className="flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-secondary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                        >
+                                                            <Pencil size={16} aria-hidden />
+                                                        </button>
                                                         <button
                                                             type="button"
                                                             aria-label={paused ? `Resume ${name}` : `Pause ${name}`}
@@ -938,14 +1039,22 @@ export default function AgentDetail() {
                         </div>
                     </div>
                 </div>
-                <ScheduleDialog
-                    open={scheduleOpen}
-                    onOpenChange={(o) => {
-                        setScheduleOpen(o);
-                        if (!o) loadJobs();
-                    }}
-                    presetAgentId={id}
-                />
+                {/* Mounted per open, so the form starts from the job it is
+                    editing rather than a stale draft. */}
+                {scheduleOpen && (
+                    <ScheduleDialog
+                        open
+                        onOpenChange={(o) => {
+                            setScheduleOpen(o);
+                            if (!o) {
+                                setEditingJob(null);
+                                loadJobs();
+                            }
+                        }}
+                        presetAgentId={id}
+                        job={editingJob ?? undefined}
+                    />
+                )}
                 <ConfirmDialog
                     open={!!deletingJob}
                     title="Delete schedule?"

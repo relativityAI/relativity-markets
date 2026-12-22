@@ -3,10 +3,10 @@ import { useIconHover } from "@/components/icons/useIconHover";
 import { cn } from "@/lib/utils";
 
 /**
- * The desk: a full-width title bar, a sticky rail of drawers on the left, the
- * active drawer's panel taking the rest. One shell for every tabbed page in
- * the app — the Runs page drew its own, this is the shared version the
- * Workspace and Settings wear, so all three read as one product.
+ * The desk: the page's name over a one-line summary, the drawers as a
+ * horizontal tab strip under it, the active drawer's panel taking the rest.
+ * One shell for every tabbed page in the app — the Runs page draws its own
+ * head but reuses the same tab, so all three read as one product.
  */
 
 export type DeskTab = {
@@ -21,8 +21,8 @@ export type DeskTab = {
     testid?: string;
 };
 
-/** One drawer: the animated glyph answers the tab's own hover; the active
- *  drawer wears the accent tint. */
+/** One drawer, as a horizontal tab: the animated glyph answers the tab's own
+ *  hover; the active tab sits on the accent underline. */
 export function RailTab({
     active,
     icon: Icon,
@@ -53,12 +53,13 @@ export function RailTab({
             onMouseEnter={glyph.onMouseEnter}
             onMouseLeave={glyph.onMouseLeave}
             className={cn(
-                "flex w-full items-center gap-2.5 rounded-[8px] px-3 py-2 text-left font-app-body text-body-sm font-normal transition-colors",
+                "flex shrink-0 cursor-pointer items-center gap-2 border-b-2 pb-3 pt-2 text-left font-app-body text-body-lg font-normal transition-colors",
                 active
-                    ? "cursor-pointer bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)] text-[var(--accent-primary)]"
+                    ? "border-[var(--accent-primary)] text-[var(--ink-primary)]"
                     : disabled
-                        ? "cursor-not-allowed text-[var(--ink-tertiary)] opacity-55"
-                        : "cursor-pointer text-[var(--ink-secondary)] hover:text-[var(--ink-primary)] hover:[background-color:var(--surface-raised)]",
+                        ? "cursor-not-allowed border-transparent text-[var(--ink-tertiary)] opacity-55"
+                        : "border-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                "focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]",
             )}
         >
             <Icon ref={glyph.ref} size={15} aria-hidden className="shrink-0" />
@@ -77,6 +78,7 @@ export function RailTab({
 
 export function PageDesk({
     title,
+    subtitle,
     tabs,
     active,
     onSelect,
@@ -86,10 +88,12 @@ export function PageDesk({
     children,
 }: {
     title: string;
+    /** One line under the title — the keywords for what lives on this page. */
+    subtitle?: string;
     tabs: DeskTab[];
     active: string;
     onSelect: (key: string) => void;
-    /** Right-hand slot on the title bar (rare — panels own their actions). */
+    /** Right-hand slot on the title line (rare — panels own their actions). */
     actions?: ReactNode;
     railLabel?: string;
     testid?: string;
@@ -97,48 +101,51 @@ export function PageDesk({
 }) {
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-            <div className="flex w-full flex-col pt-6 pb-10">
-                {/* Title bar — the page's name, nothing else. It holds its
-                    place while the panel scrolls, and the rail sticks below
-                    it (its top offset is the bar's own height plus the gap),
-                    so the two never trade places. */}
-                <div className="card-shadow sticky top-6 z-20 flex items-center justify-between gap-3 rounded-[10px] bg-[var(--surface-floating)] px-4 py-3">
-                    <h1 title={title} className="min-w-0 truncate font-app-body text-[28px] leading-tight font-normal text-[var(--ink-primary)]">
-                        {title}
-                    </h1>
-                    {actions}
-                </div>
-
-                <div className="mt-4 grid grid-cols-1 gap-6 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8">
-                    {/* The rail's cell stretches the full row height; the card
-                        inside it sticks, so its top edge sits flush with the
-                        panel's and stays in view while the panel scrolls. */}
-                    <div>
-                        <nav
-                            aria-label={railLabel}
-                            data-testid={testid}
-                            className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-2 md:sticky md:top-[84px]"
-                        >
-                            <div className="flex flex-col gap-1">
-                                {tabs.map((t) => (
-                                    <RailTab
-                                        key={t.key}
-                                        testid={t.testid}
-                                        active={active === t.key}
-                                        icon={t.icon}
-                                        label={t.label}
-                                        count={t.count}
-                                        note={t.note}
-                                        disabled={t.disabled}
-                                        onClick={() => onSelect(t.key)}
-                                    />
-                                ))}
-                            </div>
-                        </nav>
+            <div className="flex w-full flex-col pt-10 pb-12">
+                {/* Head — the page's name in Inter over a one-line summary of
+                    what lives here. No card: the tab strip below carries the
+                    structure. */}
+                <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3">
+                    <div className="min-w-0">
+                        <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                            {title}
+                        </h1>
+                        {subtitle && (
+                            <p className="mt-2.5 max-w-[72ch] font-app-body text-body-lg text-[var(--ink-tertiary)]">
+                                {subtitle}
+                            </p>
+                        )}
                     </div>
-
-                    <section className="min-w-0">{children}</section>
+                    {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
                 </div>
+
+                {/* The drawers, horizontal: the active tab on the accent
+                    underline over one hairline. Sticky under its own canvas
+                    wash, so the strip stays reachable while a long panel
+                    scrolls; sideways scroll when the labels do not fit. */}
+                <nav
+                    aria-label={railLabel}
+                    data-testid={testid}
+                    className="sticky top-0 z-20 bg-[var(--surface-canvas)] pt-6"
+                >
+                    <div className="flex gap-x-7 overflow-x-auto border-b border-[var(--hairline)]">
+                        {tabs.map((t) => (
+                            <RailTab
+                                key={t.key}
+                                testid={t.testid}
+                                active={active === t.key}
+                                icon={t.icon}
+                                label={t.label}
+                                count={t.count}
+                                note={t.note}
+                                disabled={t.disabled}
+                                onClick={() => onSelect(t.key)}
+                            />
+                        ))}
+                    </div>
+                </nav>
+
+                <section className="mt-8 min-w-0">{children}</section>
             </div>
         </div>
     );

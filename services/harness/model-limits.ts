@@ -65,3 +65,24 @@ export function modelLimits(modelIdOrName: string): ModelLimits | undefined {
   }
   return undefined;
 }
+
+/**
+ * Context window to ASSUME for a model: its catalog entry when it has one;
+ * else 200K when the catalog knows the provider (live-discovered ids), else a
+ * conservative 16K for a custom/local endpoint whose prefix appears nowhere
+ * in the catalog. The summarizer compacts at 0.4 × this — at the old flat
+ * 200K heuristic a small Ollama model overflowed its real window long before
+ * compaction ever fired.
+ * ponytail: 16K is a guess — add a contextLimit field to the custom-provider
+ * dialog when real local models need tuning.
+ */
+export function contextLimitFor(modelId: string): number {
+  const known = modelLimits(modelId)?.contextLimit;
+  if (known) return known;
+  const prefix = String(modelId || "").split("/")[0];
+  if (!prefix) return 200_000;
+  for (const id of load().keys()) {
+    if (id.startsWith(`${prefix}/`)) return 200_000;
+  }
+  return 16_000;
+}

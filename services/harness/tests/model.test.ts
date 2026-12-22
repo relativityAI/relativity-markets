@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest";
 import { customProviders, type LlmKeys } from "../model.js";
 import { buildModel } from "../model-build.js";
+import { contextLimitFor } from "../model-limits.js";
 
 describe("buildModel provider matrix", () => {
   it("builds every provider offered by /api/models", () => {
@@ -40,5 +41,15 @@ describe("custom OpenAI-compatible providers", () => {
     // An unknown id still falls through to the fixed gateway map and dies there.
     expect(() => buildModel("nope/test", { ...keys([]), nope: "k" } as unknown as LlmKeys)).toThrow(/Unknown model provider/);
     expect(() => buildModel("nope/test", keys([]))).toThrow(/No API key configured/);
+  });
+});
+
+describe("contextLimitFor", () => {
+  it("catalog wins; a custom endpoint prefix gets the conservative window", () => {
+    // Catalogued provider → the yaml entry (summarizer may trust it).
+    expect(contextLimitFor("opencode/deepseek-v4.1-flash")).toBeGreaterThanOrEqual(200_000);
+    // No catalog entry for the prefix → local/custom model: compact early
+    // instead of assuming 200K and overflowing a small context window.
+    expect(contextLimitFor("myprov/llama3.2")).toBe(16_000);
   });
 });

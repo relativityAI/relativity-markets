@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorCopy } from "@/lib/utils";
+import { FIELD_TRIGGER } from "@/lib/fields";
 import { toaster } from "@/components/ui/toaster";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { SettingsService, type WebSearchProviderInfo, type WebSearchProviders } from "@/db";
@@ -152,7 +153,7 @@ export function WebSearchSettings({
                             data-testid="web-provider-pin"
                             aria-labelledby="web-provider-label"
                             disabled={!data}
-                            className="group flex h-11 min-w-[248px] max-w-full cursor-pointer items-center gap-2.5 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-raised)] pr-2.5 pl-2 text-left transition-colors hover:[background-color:var(--surface-raised-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:cursor-default disabled:opacity-60"
+                            className={`${FIELD_TRIGGER} group flex h-11 min-w-[248px] max-w-full cursor-pointer items-center gap-2.5 pr-2.5 pl-2 text-left disabled:cursor-default disabled:opacity-60`}
                         >
                             {effectiveLogo ? (
                                 <img src={effectiveLogo} alt="" aria-hidden className="size-7 shrink-0 object-contain" />
@@ -228,17 +229,13 @@ export function WebSearchSettings({
             </div>
 
             {data && (
-                <div className="pt-1 pb-3">
-                    <table className="w-full table-fixed border-collapse text-body">
+                <div className="dt-scroll pt-1 pb-3">
+                    <table className="dt dt-inset" aria-label="Web search providers">
                         <thead>
                             <tr>
-                                <th scope="col" className="w-[45%] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
-                                    Provider
-                                </th>
-                                <th scope="col" className="w-[27%] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
-                                    Status
-                                </th>
-                                <th scope="col" className="w-[28%] px-4 py-3" />
+                                <th scope="col">Provider</th>
+                                <th scope="col" className="w-[180px]">Status</th>
+                                <th scope="col" className="num w-[110px]"><span className="sr-only">Actions</span></th>
                             </tr>
                         </thead>
                         <tbody>
@@ -256,7 +253,7 @@ export function WebSearchSettings({
                                             : "Pin to use";
                                 return (
                                     <tr key={p.id} data-testid={`web-provider-${p.id}`}>
-                                        <td className="px-4 py-4">
+                                        <td>
                                             <div className="flex items-center gap-3">
                                                 {logo ? (
                                                     <img
@@ -291,11 +288,11 @@ export function WebSearchSettings({
                                             </div>
                                         </td>
 
-                                        <td className="px-4 py-4">
+                                        <td>
                                             <StatusBadge tone={connected ? "positive" : "quiet"}>{status}</StatusBadge>
                                         </td>
 
-                                        <td className="px-2 py-4 text-right">
+                                        <td className="num">
                                             <div className="flex items-center justify-end">
                                                 {needsKey && (
                                                     <button

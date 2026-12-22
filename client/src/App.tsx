@@ -75,10 +75,21 @@ function AgentRedirect() {
   return <Navigate to="/workspace" replace />;
 }
 
-/** Old run-result URLs → /runs/:id (same result page). */
+/** Old run-result URLs → /research/:id (same result page). */
 function LegacyRunResultRedirect() {
   const { id } = useParams();
-  return <Navigate to={`/runs/${encodeURIComponent(id ?? "")}`} replace />;
+  return <Navigate to={`/research/${encodeURIComponent(id ?? "")}`} replace />;
+}
+
+/** Old /runs URLs → /research (query string rides along). */
+function LegacyRunsRedirect() {
+  const location = useLocation();
+  return (
+    <Navigate
+      to={location.pathname.replace(/^\/runs/, "/research") + location.search}
+      replace
+    />
+  );
 }
 
 /** /new-run and /analysis fold into the Runs page's New-run tab — the query
@@ -88,7 +99,7 @@ function NewRunRedirect() {
   const [sp] = useSearchParams();
   const next = new URLSearchParams(sp);
   next.set("tab", "new-run");
-  return <Navigate to={`/runs?${next.toString()}`} replace />;
+  return <Navigate to={`/research?${next.toString()}`} replace />;
 }
 
 /** The Agents path serves two drawers: Manage by default, Schedule with
@@ -140,10 +151,16 @@ function AppRoutes() {
   // clamps straight to its bottom.
   const scrollRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    scrollRef.current?.scrollTo(0, 0);
+    const el = scrollRef.current;
+    if (!el) return;
+    el.scrollTo(0, 0);
     // Route change → focus the main landmark: the new page is announced and
-    // keyboard users start at its content instead of the nav.
-    scrollRef.current?.focus({ preventScroll: true });
+    // keyboard users start at its content instead of the nav. Tagged first:
+    // this focus is scripted, not a keyboard stop, so the ring stays off it
+    // — an accent outline around the whole page reads as a stray line under
+    // the navbar rather than as focus.
+    el.dataset.routeFocus = "";
+    el.focus({ preventScroll: true });
   }, [locationPath]);
 
   useEffect(() => {
@@ -152,13 +169,12 @@ function AppRoutes() {
       if (path === "/login") return "Sign in";
       if (path === "/") return "Relativity";
       if (path === "/new-run" || path === "/new-analysis" || path === "/analysis") return "New Run";
-      if (path === "/runs" || path === "/analysis-list") return "Runs";
+      if (path === "/research" || path === "/analysis-list") return "Research";
       if (path === "/watchlists") return "Watchlist";
       if (path === "/portfolios") return "Portfolios";
       if (path === "/opportunities" || path === "/explore" || path === "/sectors") return "Opportunities";
-      if (path.startsWith("/runs/") || path.startsWith("/analysis-result/")) return "Run Result";
+      if (path.startsWith("/research/") || path.startsWith("/analysis-result/")) return "Run Result";
       if (path.startsWith("/plugins/")) return "Knowledge";
-      if (path.startsWith("/stock/")) return "Stock";
       if (path === "/settings") return "Settings";
       if (path.startsWith("/workspace/agents")) return "Agents";
       if (path.startsWith("/workspace/knowledge")) return "Knowledge";
@@ -166,6 +182,9 @@ function AppRoutes() {
       return "Relativity";
     };
 
+    // /stock/ owns its own tab title — the ticker's live quote (the page
+    // fetches it), not a static "Stock | Relativity".
+    if (locationPath.startsWith("/stock/")) return;
     const title = getTitle(locationPath);
     document.title = title === "Relativity" ? "Relativity" : `${title} | Relativity`;
   }, [locationPath, user]);
@@ -175,12 +194,12 @@ function AppRoutes() {
   const isPublicPage = PUBLIC_PATHS.includes(locationPath);
   // The new run page owns the whole viewport — no footer under it.
   // "/" is always footerless: HomePage renders its own.
-  // /runs (+ result) keep the old /analysis* footerless behavior.
+  // /research (+ result) keep the old /analysis* footerless behavior.
   const isAnalysisPage =
     locationPath.startsWith("/analysis") ||
     locationPath === "/new-run" ||
-    locationPath === "/runs" ||
-    locationPath.startsWith("/runs/") ||
+    locationPath === "/research" ||
+    locationPath.startsWith("/research/") ||
     locationPath === "/" ||
     locationPath === "/watchlists" ||
     locationPath === "/portfolios" ||
@@ -195,6 +214,9 @@ function AppRoutes() {
           data-source chips" defect. */}
       <a
         href="#main-content"
+        // Drop the route-change marker so handing focus to <main> rings here —
+        // this stop IS a keyboard one.
+        onClick={() => { delete scrollRef.current?.dataset.routeFocus; }}
         className="sr-only focus:not-sr-only focus:absolute focus:left-4 focus:top-4 focus:z-[2000] focus:rounded-[2px] focus:border focus:border-[var(--hairline)] focus:bg-[var(--surface-panel)] focus:px-3 focus:py-2 focus:font-[family-name:var(--font-body)] focus:text-sm focus:text-[var(--ink-primary)]"
       >
         Skip to content
@@ -219,10 +241,11 @@ function AppRoutes() {
                     <Route path="/watchlists" element={<Watchlists />} />
                     <Route path="/portfolios" element={<Portfolios />} />
                     {/* Legacy URLs → their new homes. */}
+                    <Route path="/runs/*" element={<LegacyRunsRedirect />} />
                     <Route path="/new-analysis" element={<Navigate to="/new-run" replace />} />
-                    <Route path="/analysis-list" element={<Navigate to="/runs" replace />} />
+                    <Route path="/analysis-list" element={<Navigate to="/research" replace />} />
                     <Route path="/analysis-result/:id" element={<LegacyRunResultRedirect />} />
-                    <Route path="/analysis-result" element={<Navigate to="/runs" replace />} />
+                    <Route path="/analysis-result" element={<Navigate to="/research" replace />} />
                     <Route path="/agents" element={<Navigate to="/workspace" replace />} />
                     <Route path="/agent" element={<Navigate to="/workspace" replace />} />
                     <Route path="/agent/builder" element={<AgentRedirect />} />
@@ -231,7 +254,7 @@ function AppRoutes() {
                     <Route path="/agent/:id" element={<AgentRedirect />} />
                     <Route path="/plugins" element={<Navigate to="/workspace/knowledge" replace />} />
                     <Route
-                      path="/runs"
+                      path="/research"
                       element={
                         <Protected>
                           <AnalysisList />
@@ -239,7 +262,7 @@ function AppRoutes() {
                       }
                     />
                     <Route
-                      path="/runs/:id"
+                      path="/research/:id"
                       element={
                         <Protected>
                           <AnalysisResult />

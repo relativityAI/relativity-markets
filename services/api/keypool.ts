@@ -195,7 +195,9 @@ export class KeyPool {
   // ── default model selection (quota + health + priority + rotation) ───────
   private modelsFor(provider: string, userKeys?: Record<string, string | undefined>): string[] {
     const declared = customProviders(userKeys || {}).find((c) => c.id === provider);
-    if (declared) return declared.models.map((m) => (m.includes("/") ? m : `${provider}/${m}`));
+    // Prefix unless ALREADY prefixed — a model id may itself contain "/"
+    // (Ollama's hf.co/... pulls), and only the first segment is the provider.
+    if (declared) return declared.models.map((m) => (m.startsWith(`${provider}/`) ? m : `${provider}/${m}`));
     if (this.cfg.serverModels?.[provider]?.length) return this.cfg.serverModels[provider];
     if (this.cfg.modelsByProvider) return this.cfg.modelsByProvider(provider);
     return getModels()
@@ -204,7 +206,10 @@ export class KeyPool {
   }
 
   private providerQuota(provider: string): number {
-    const cap = this.cfg.dailyCaps?.[provider] ?? DEFAULT_DAILY_REQUESTS[provider];
+    // Custom/local providers (Ollama, vLLM) have no daily cap — without the
+    // Infinity fallback the division is NaN, every score in getDefaultModel
+    // is NaN, and the default model comes back as "".
+    const cap = this.cfg.dailyCaps?.[provider] ?? DEFAULT_DAILY_REQUESTS[provider] ?? Infinity;
     return Math.max(0, 1 - this.serverRequests(provider) / cap);
   }
 

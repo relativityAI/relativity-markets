@@ -59,7 +59,7 @@ const chipRank = (id: string) => {
 const NAV_LINKS = [
   { to: "/", label: "Home" },
   { to: "/workspace", label: "Agents" },
-  { to: "/runs", label: "Runs" },
+  { to: "/research", label: "Research" },
   { to: "/opportunities", label: "Opportunities" },
   { to: "/watchlists", label: "Watchlists" },
   { to: "/portfolios", label: "Portfolios" },
@@ -188,7 +188,7 @@ export default function NavBar() {
     } else if (pick.kind === "plugin") {
       navigate(`/plugins/${encodeURIComponent(pick.id)}`);
     } else {
-      navigate(`/runs/${encodeURIComponent(pick.id)}`);
+      navigate(`/research/${encodeURIComponent(pick.id)}`);
     }
   };
 
@@ -552,9 +552,9 @@ export default function NavBar() {
             {ongoingCount > 0 && (
               <button
                 type="button"
-                onClick={() => navigate("/runs?ongoing=1")}
+                onClick={() => navigate("/research?ongoing=1")}
                 title={ongoingLabel(ongoingCount)}
-                aria-label={`${ongoingLabel(ongoingCount)} — open runs`}
+                aria-label={`${ongoingLabel(ongoingCount)} — open research`}
                 className="hidden h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-label font-medium text-[var(--ink-primary)] transition-opacity hover:opacity-70 sm:inline-flex"
               >
                 <span

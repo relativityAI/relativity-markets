@@ -2,6 +2,7 @@ import { useState } from "react";
 import { ChevronDown, Clock } from "lucide-react";
 import { scheduleLabel, type ScheduleSpec } from "@/db";
 import { DateTimePicker, type DateTimeValue, toDateKey } from "@/pages/shared/DateTimePicker";
+import { FIELD } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 
 /**
@@ -122,18 +123,58 @@ export function useScheduleDraft(initial?: Partial<ScheduleDraft>) {
     };
 }
 
+/** Read an existing spec back into the draft, so editing a schedule never
+ *  resets its cadence to the defaults. Unrecognized shapes fall back to the
+ *  raw cron field with the expression intact. Shared by every dialog that
+ *  opens a stored job. */
+export function draftFromSpec(spec: ScheduleSpec): Partial<ScheduleDraft> {
+    if (spec.kind === "every") {
+        // Largest unit first: a day is divisible by the hour and the minute,
+        // so checking minutes first filed every interval under minutes.
+        const units: [number, ScheduleDraft["everyUnit"]][] = [
+            [86_400_000, "days"],
+            [3_600_000, "hours"],
+            [60_000, "minutes"],
+        ];
+        for (const [unitMs, id] of units) {
+            if (spec.intervalMs % unitMs === 0) return { freq: "every", everyN: spec.intervalMs / unitMs, everyUnit: id };
+        }
+        return { freq: "every", everyN: Math.max(1, Math.round(spec.intervalMs / 60_000)), everyUnit: "minutes" };
+    }
+    if (spec.kind === "at") {
+        const d = new Date(spec.atMs);
+        const pad = (n: number) => String(n).padStart(2, "0");
+        return { freq: "once", at: { date: toDateKey(d), time: `${pad(d.getHours())}:${pad(d.getMinutes())}` } };
+    }
+    const parts = spec.expression.trim().split(/\s+/);
+    if (parts.length !== 5) return { freq: "cron", cronExpr: spec.expression };
+    const [min, hour, dom, , dow] = parts;
+    if (!/^\d+$/.test(min) || !/^\d+$/.test(hour)) return { freq: "cron", cronExpr: spec.expression };
+    const atTime = `${String(Number(hour)).padStart(2, "0")}:${String(Number(min)).padStart(2, "0")}`;
+    if (dom === "*" && dow === "*") return { freq: "daily", atTime };
+    if (dom === "*" && dow === "1-5") return { freq: "trading", atTime };
+    if (dom === "*" && /^\d+(,\d+)*$/.test(dow)) {
+        return { freq: "weekly", atTime, weekdays: dow.split(",").map(Number) };
+    }
+    if (/^\d+$/.test(dom) && dow === "*") return { freq: "monthly", atTime, monthDay: Number(dom) };
+    return { freq: "cron", cronExpr: spec.expression };
+}
+
 export type ScheduleControls = ReturnType<typeof useScheduleDraft>;
 
-/** Every field bar wears the search bar's chrome: a raised pill. */
-const FIELD_BAR =
-    "h-8 min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
-const FIELD_INPUT = `${FIELD_BAR} w-full px-3.5`;
-const SELECT_CLS = `${FIELD_BAR} w-full cursor-pointer appearance-none pl-3.5 pr-8 [option]:bg-[var(--surface-raised)] [option]:text-[var(--ink-primary)]`;
-/** Field label sitting above its control. */
-const LEGEND = "font-app-body text-caption tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
+/** Every field bar: the dialog's own surface behind --field-line, an
+ *  ordinary 8px corner — no fill of its own, so a field never reads as a
+ *  different material than the popup it sits in. Height matches the entity
+ *  bar and the dropdowns in the same row. */
+const FIELD_BAR = `${FIELD} h-9 min-w-0 font-app-body`;
+const FIELD_INPUT = `${FIELD_BAR} w-full`;
+const SELECT_CLS = `${FIELD_BAR} w-full cursor-pointer appearance-none pr-8 [option]:bg-[var(--surface-raised)] [option]:text-[var(--ink-primary)]`;
+/** Field label sitting above its control — sentence case, like the rest of
+ *  the app's form copy. */
+const LEGEND = "font-app-body text-caption font-medium text-[var(--ink-tertiary)]";
 
 /** One preset chip: a button bar of two states — the picked cadence wears
- *  the accent, the rest sit quiet on the raised shade. */
+ *  the accent, the rest sit quiet on a hairline outline. */
 function CadenceChip({
     selected,
     onClick,
@@ -152,10 +193,10 @@ function CadenceChip({
             onClick={onClick}
             data-testid={testid}
             className={cn(
-                "cursor-pointer rounded-full px-2.5 py-1 font-app-body text-label leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
+                "cursor-pointer rounded-[8px] border px-2.5 py-1 font-app-body text-label leading-none transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                 selected
-                    ? "bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)] text-[var(--accent-primary)]"
-                    : "bg-[var(--surface-raised)] text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                    ? "border-[color-mix(in_srgb,var(--accent-primary)_45%,transparent)] bg-[color-mix(in_srgb,var(--accent-primary)_12%,transparent)] text-[var(--accent-primary)]"
+                    : "border-[var(--hairline)] bg-transparent text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
             )}
         >
             {children}

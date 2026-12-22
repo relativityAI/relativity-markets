@@ -64,7 +64,10 @@ export default function Login() {
         <meta name="description" content="Create custom research agents wired to live market data. Sign in with Google." />
       </Helmet>
 
-      <header className="px-4 md:px-8 py-4">
+      {/* Inset is the route container's own 1.5rem — no second gutter, so
+          the back link and the headline share the edge every other page
+          starts on. */}
+      <header className="py-4">
         <div className="max-w-[var(--page-w)] mx-auto flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -78,7 +81,7 @@ export default function Login() {
         </div>
       </header>
 
-      <section className="max-w-[var(--page-w)] mx-auto px-4 md:px-8 pt-12 md:pt-20 pb-12 flex flex-col items-center text-center gap-6">
+      <section className="max-w-[var(--page-w)] mx-auto pt-12 md:pt-20 pb-12 flex flex-col items-center text-center gap-6">
         <h1 className="text-[clamp(1.8rem,3.4vw,3rem)] leading-[1.1] font-light tracking-[-0.02em] max-w-[22ch] text-[var(--ink-primary)]">
           Agents watch the market, you watch the agents.
         </h1>
@@ -99,7 +102,7 @@ export default function Login() {
         </div>
       </section>
 
-      <section className="px-4 md:px-8 pb-4">
+      <section className="pb-4">
         <p className="text-center text-xs md:text-sm text-[var(--ink-tertiary)] max-w-[46ch] mx-auto leading-relaxed">
           Not investment advice or no trade calls. Relativity is a research tool.
         </p>

@@ -1,107 +1,17 @@
 /**
- * SQLite data access for every Supabase-shaped table the app used (agents,
- * skills, schedules, analysis_runs, stock_pulls, api_usage, builder_sessions).
- * JSON columns are TEXT here and parsed/stringified at this seam so callers
- * see the same shapes the Supabase client returned.
+ * SQLite data access for the tables the app uses (schedules, analysis_runs,
+ * api_usage, builder_sessions). JSON columns are TEXT here and
+ * parsed/stringified at this seam so callers see consistent shapes.
  */
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { getSqlite, fromJson, toJson } from "./sqlite.js";
 
-/** A legacy agents-table row (pre-file-store). The one-time export script and
- *  migration reads walk these; new code uses the harness file store. */
-export interface AgentRow {
-  id: string;
-  user_id: string;
-  name: string;
-  source: string;
-  md_config?: string | null;
-  persona?: any;
-  configuration?: any;
-  asset_evaluation?: any;
-  macro_evaluation?: any;
-  created_at?: string;
-  updated_at?: string;
-  [k: string]: unknown;
-}
 
 const now = () => new Date().toISOString();
 
 /** node:sqlite's prepared-statement param type — object entries go through this. */
 const sqlVal = (v: unknown): SQLInputValue => v as SQLInputValue;
-
-// ── Agents ──────────────────────────────────────────────────────────────────
-
-const AGENT_JSON_COLS = ["persona", "configuration", "asset_evaluation", "macro_evaluation"] as const;
-
-function agentRowOut(r: any): AgentRow {
-  const row = { ...r } as Record<string, unknown>;
-  for (const c of AGENT_JSON_COLS) row[c] = fromJson(row[c], {});
-  return row as unknown as AgentRow;
-}
-
-function agentRowIn(row: Record<string, any>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [k, v] of Object.entries(row)) {
-    if (v === undefined) continue;
-    out[k] = (AGENT_JSON_COLS as readonly string[]).includes(k) ? toJson(v) : v;
-  }
-  return out;
-}
-
-export async function listAgentRows(userId: string): Promise<AgentRow[]> {
-  const rows = getSqlite().prepare("SELECT * FROM agents WHERE user_id = ? ORDER BY created_at ASC").all(userId);
-  return rows.map(agentRowOut);
-}
-
-/** Every agents row, any user — the one-time file-store export walks these. */
-export async function listAllAgentRows(): Promise<AgentRow[]> {
-  const rows = getSqlite().prepare("SELECT * FROM agents ORDER BY created_at ASC").all();
-  return rows.map(agentRowOut);
-}
-
-export async function getAgentRow(userId: string, id: string): Promise<AgentRow | null> {
-  const r = getSqlite().prepare("SELECT * FROM agents WHERE user_id = ? AND id = ?").get(userId, id) as any;
-  return r ? agentRowOut(r) : null;
-}
-
-/** Name-or-id lookup shared by the analysis orchestrators (agentstore.loadAgent). */
-export async function getAgentRowByNameOrId(userId: string, nameOrId: string): Promise<AgentRow | null> {
-  const r = getSqlite()
-    .prepare("SELECT * FROM agents WHERE user_id = ? AND (name = ? OR id = ?) LIMIT 1")
-    .get(userId, nameOrId, nameOrId) as any;
-  return r ? agentRowOut(r) : null;
-}
-
-export async function searchAgentRows(userId: string, q: string): Promise<AgentRow[]> {
-  const rows = getSqlite()
-    .prepare("SELECT * FROM agents WHERE user_id = ? AND lower(name) LIKE '%' || lower(?) || '%' LIMIT 25")
-    .all(userId, q);
-  return rows.map(agentRowOut);
-}
-
-export async function insertAgentRow(row: Record<string, any>): Promise<void> {
-  const r = agentRowIn(row);
-  const cols = Object.keys(r);
-  getSqlite()
-    .prepare(`INSERT OR REPLACE INTO agents (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
-    .run(...cols.map((c) => sqlVal(r[c])));
-}
-
-export async function updateAgentRow(userId: string, id: string, patch: Record<string, any>): Promise<void> {
-  const r = agentRowIn(patch);
-  const cols = Object.keys(r);
-  if (!cols.length) return;
-  const sets = cols.map((c) => (c === "created_at" ? "created_at = created_at" : `${c} = ?`));
-  const vals = cols.filter((c) => c !== "created_at").map((c) => sqlVal(r[c]));
-  getSqlite()
-    .prepare(`UPDATE agents SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`)
-    .run(...vals, id, userId);
-}
-
-export async function deleteAgentRow(userId: string, id: string): Promise<void> {
-  getSqlite().prepare("DELETE FROM agents WHERE id = ? AND user_id = ?").run(id, userId);
-}
 
 // ── Agent cards (the modular agent system — whole card as one JSON column) ──
 
@@ -147,57 +57,6 @@ export async function updateAgentCardRow(userId: string, id: string, patch: Reco
 
 export async function deleteAgentCardRow(userId: string, id: string): Promise<void> {
   getSqlite().prepare("DELETE FROM user_agents WHERE user_id = ? AND id = ?").run(userId, id);
-}
-
-// ── Skills (custom, per-user) ───────────────────────────────────────────────
-
-export interface SkillRow {
-  id: string;
-  user_id: string;
-  skill_id: string;
-  markdown: string;
-  files?: Record<string, string> | null;
-  created_at?: string;
-  updated_at?: string;
-}
-
-function skillRowOut(r: any): SkillRow {
-  return { ...r, files: fromJson(r.files, {}) as Record<string, string> };
-}
-
-export async function listSkillRows(userId: string): Promise<SkillRow[]> {
-  return getSqlite().prepare("SELECT * FROM skills WHERE user_id = ? ORDER BY created_at ASC").all(userId).map(skillRowOut);
-}
-
-/** Every skills row, any user — the one-time file-store export walks these. */
-export async function listAllSkillRows(): Promise<SkillRow[]> {
-  return getSqlite().prepare("SELECT * FROM skills ORDER BY created_at ASC").all().map(skillRowOut);
-}
-
-export async function getSkillRow(userId: string, skillId: string): Promise<SkillRow | null> {
-  const r = getSqlite().prepare("SELECT * FROM skills WHERE user_id = ? AND skill_id = ?").get(userId, skillId) as any;
-  return r ? skillRowOut(r) : null;
-}
-
-export async function upsertSkillRow(userId: string, skillId: string, markdown: string, files?: Record<string, string>): Promise<void> {
-  const existing = await getSkillRow(userId, skillId);
-  const row = {
-    id: existing?.id || randomUUID(),
-    user_id: userId,
-    skill_id: skillId,
-    markdown,
-    files: files ? toJson({ ...files, "SKILL.md": markdown }) : toJson(existing?.files ?? {}),
-    created_at: existing?.created_at || now(),
-    updated_at: now(),
-  };
-  const cols = Object.keys(row);
-  getSqlite()
-    .prepare(`INSERT OR REPLACE INTO skills (${cols.join(", ")}) VALUES (${cols.map(() => "?").join(", ")})`)
-    .run(...cols.map((c) => (row as Record<string, unknown>)[c] as SQLInputValue));
-}
-
-export async function deleteSkillRow(userId: string, skillId: string): Promise<void> {
-  getSqlite().prepare("DELETE FROM skills WHERE user_id = ? AND skill_id = ?").run(userId, skillId);
 }
 
 // ── Plugins (metadata rows; the files live on disk) ─────────────────────────
@@ -312,6 +171,9 @@ export interface RunRow {
   skill_outputs?: unknown[] | null;
   market_snapshot?: Record<string, unknown> | null;
   duration?: number | null;
+  /** LLM tokens the run consumed — copied from its trace's usage event. */
+  tokens_in?: number | null;
+  tokens_out?: number | null;
   error?: string | null;
   total_score?: number | null;
   quantitative_score?: number | null;
@@ -407,7 +269,7 @@ export async function listRunSummaries(userId: string): Promise<RunRow[]> {
     .prepare(
       `SELECT id, user_id, symbol, share_name, agent_name, agent_id, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt, inputs,
               status, total_score, quantitative_score, qualitative_score, coverage, fit_low, fit_high,
-              duration, model, source, error, started_at, created_at, updated_at,
+              duration, tokens_in, tokens_out, model, source, error, started_at, created_at, updated_at,
               json_extract(report, '$.verdict') AS verdict
        FROM analysis_runs WHERE user_id = ? ORDER BY created_at DESC`,
     )
@@ -420,6 +282,41 @@ export async function listRunSummaries(userId: string): Promise<RunRow[]> {
     inputs: fromJson(r.inputs, null),
     verdict: fromJson(r.verdict, null),
   }));
+}
+
+// ── Run token backfill (one-time: rows written before the token columns) ────
+
+/**
+ * Runs that finished before v14 still carry their usage event in the trace —
+ * copy the tally across so older periods aren't blank on the insights tab.
+ * One pass, then stamped in app_meta; unreadable traces stay at zero.
+ */
+export function backfillRunTokens(): void {
+  if (getMeta("run_tokens_backfilled") === "1") return;
+  const rows = getSqlite()
+    .prepare(
+      `SELECT id, trace FROM analysis_runs
+       WHERE tokens_in = 0 AND tokens_out = 0 AND trace LIKE '%"usage"%'`,
+    )
+    .all() as Array<{ id: string; trace: string }>;
+  const upd = getSqlite().prepare("UPDATE analysis_runs SET tokens_in = ?, tokens_out = ? WHERE id = ?");
+  for (const r of rows) {
+    try {
+      const trace = JSON.parse(r.trace || "[]");
+      if (!Array.isArray(trace)) continue;
+      for (let i = trace.length - 1; i >= 0; i--) {
+        const ev = trace[i];
+        if (ev?.type !== "usage" || !ev.value) continue;
+        const input = Math.max(0, Math.round(Number(ev.value.tokens_in) || 0));
+        const output = Math.max(0, Math.round(Number(ev.value.tokens_out) || 0));
+        if (input + output > 0) upd.run(input, output, r.id);
+        break;
+      }
+    } catch {
+      // a trace that won't parse contributes nothing — leave it at zero
+    }
+  }
+  setMeta("run_tokens_backfilled", "1");
 }
 
 export async function deleteRunRow(userId: string, id: string): Promise<boolean> {
@@ -846,7 +743,188 @@ export async function deletePortfolioRow(userId: string, id: string): Promise<bo
     .run(id, userId).changes > 0;
 }
 
-// ── api_usage / stock_pulls / builder_sessions / app_meta ───────────────────
+// ── portfolio chat ───────────────────────────────────────────────────────────
+// Conversations with the portfolio manager, kept in their OWN tables on
+// purpose: a chat turn is never a research report, so it never lands in
+// `analysis_runs`, never enters the research list and never runs the report
+// contract. A message stores its own trace, so reopening a thread shows the
+// same steps the run page showed — as history, not as a run.
+
+export interface ChatSessionRow {
+  id: string;
+  user_id: string;
+  portfolio_id: string;
+  /** First user message, trimmed — the dropdown's label. */
+  title: string;
+  created_at: string;
+  updated_at: string;
+  /** Message count — rides the list payload for the session menu. */
+  message_count?: number;
+}
+
+/** Assistant turns move pending → running → complete | error. */
+export type ChatMessageStatus = "pending" | "running" | "complete" | "error";
+
+export interface ChatMessageRow {
+  id: string;
+  session_id: string;
+  user_id: string;
+  seq: number;
+  role: "user" | "assistant";
+  text: string;
+  status: ChatMessageStatus;
+  error: string | null;
+  /** The turn's trace in the persisted/SSE row shape the timeline renders. */
+  trace: unknown[];
+  model: string | null;
+  agent_id: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+function chatMessageOut(r: any): ChatMessageRow {
+  return { ...r, trace: fromJson<unknown[]>(r.trace, []) };
+}
+
+export async function listChatSessionRows(userId: string, portfolioId: string): Promise<ChatSessionRow[]> {
+  return getSqlite()
+    .prepare(
+      `SELECT s.*, (SELECT count(*) FROM chat_messages m WHERE m.session_id = s.id) AS message_count
+       FROM chat_sessions s WHERE s.user_id = ? AND s.portfolio_id = ?
+       ORDER BY s.updated_at DESC`,
+    )
+    .all(userId, portfolioId) as unknown as ChatSessionRow[];
+}
+
+export async function getChatSessionRow(userId: string, id: string): Promise<ChatSessionRow | null> {
+  const r = getSqlite()
+    .prepare("SELECT * FROM chat_sessions WHERE id = ? AND user_id = ?")
+    .get(id, userId) as any;
+  return r ?? null;
+}
+
+export async function insertChatSessionRow(row: {
+  user_id: string;
+  portfolio_id: string;
+  title?: string;
+}): Promise<ChatSessionRow> {
+  const id = randomUUID();
+  getSqlite()
+    .prepare("INSERT INTO chat_sessions (id, user_id, portfolio_id, title) VALUES (?, ?, ?, ?)")
+    .run(id, row.user_id, row.portfolio_id, row.title ?? "");
+  return (await getChatSessionRow(row.user_id, id))!;
+}
+
+/** Bump the session (and optionally retitle it) — every landed message does. */
+export async function touchChatSessionRow(
+  userId: string,
+  id: string,
+  patch: { title?: string } = {},
+): Promise<void> {
+  const sets: string[] = ["updated_at = ?"];
+  const vals: SQLInputValue[] = [sqlVal(now())];
+  if (patch.title !== undefined) {
+    sets.push("title = ?");
+    vals.push(sqlVal(patch.title));
+  }
+  vals.push(sqlVal(id), sqlVal(userId));
+  getSqlite()
+    .prepare(`UPDATE chat_sessions SET ${sets.join(", ")} WHERE id = ? AND user_id = ?`)
+    .run(...vals);
+}
+
+export async function deleteChatSessionRow(userId: string, id: string): Promise<boolean> {
+  const own = await getChatSessionRow(userId, id);
+  if (!own) return false;
+  // No FK cascade declared (the schema stays dependency-free) — delete the
+  // thread with the session.
+  getSqlite().prepare("DELETE FROM chat_messages WHERE session_id = ? AND user_id = ?").run(id, userId);
+  getSqlite().prepare("DELETE FROM chat_sessions WHERE id = ? AND user_id = ?").run(id, userId);
+  return true;
+}
+
+export async function listChatMessageRows(sessionId: string): Promise<ChatMessageRow[]> {
+  return getSqlite()
+    .prepare("SELECT * FROM chat_messages WHERE session_id = ? ORDER BY seq ASC")
+    .all(sessionId)
+    .map(chatMessageOut);
+}
+
+export async function getChatMessageRow(userId: string, id: string): Promise<ChatMessageRow | null> {
+  const r = getSqlite()
+    .prepare("SELECT * FROM chat_messages WHERE id = ? AND user_id = ?")
+    .get(id, userId) as any;
+  return r ? chatMessageOut(r) : null;
+}
+
+export async function insertChatMessageRow(row: {
+  session_id: string;
+  user_id: string;
+  role: "user" | "assistant";
+  text?: string;
+  status?: ChatMessageStatus;
+  model?: string | null;
+  agent_id?: string | null;
+}): Promise<ChatMessageRow> {
+  const id = randomUUID();
+  const seq = (
+    getSqlite()
+      .prepare("SELECT COALESCE(MAX(seq), 0) + 1 AS n FROM chat_messages WHERE session_id = ?")
+      .get(row.session_id) as { n: number }
+  ).n;
+  getSqlite()
+    .prepare(
+      `INSERT INTO chat_messages (id, session_id, user_id, seq, role, text, status, model, agent_id)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      id,
+      row.session_id,
+      row.user_id,
+      seq,
+      row.role,
+      row.text ?? "",
+      row.status ?? (row.role === "assistant" ? "pending" : "complete"),
+      row.model ?? null,
+      row.agent_id ?? null,
+    );
+  return (await getChatMessageRow(row.user_id, id))!;
+}
+
+/** Write a turn's progress/final state. `trace` replaces the whole array —
+ *  the collector flushes the full list, same as a run row. */
+export async function updateChatMessageRow(
+  id: string,
+  patch: {
+    text?: string;
+    status?: ChatMessageStatus;
+    error?: string | null;
+    trace?: unknown[];
+    model?: string;
+  },
+): Promise<void> {
+  const sets: string[] = [];
+  const vals: SQLInputValue[] = [];
+  if (patch.text !== undefined) { sets.push("text = ?"); vals.push(sqlVal(patch.text)); }
+  if (patch.status !== undefined) { sets.push("status = ?"); vals.push(sqlVal(patch.status)); }
+  if (patch.error !== undefined) { sets.push("error = ?"); vals.push(sqlVal(patch.error)); }
+  if (patch.trace !== undefined) { sets.push("trace = ?"); vals.push(sqlVal(toJson(patch.trace))); }
+  if (patch.model !== undefined) { sets.push("model = ?"); vals.push(sqlVal(patch.model)); }
+  if (!sets.length) return;
+  sets.push("updated_at = ?");
+  vals.push(sqlVal(now()), sqlVal(id));
+  getSqlite().prepare(`UPDATE chat_messages SET ${sets.join(", ")} WHERE id = ?`).run(...vals);
+}
+
+/** True while a turn is still in flight — the API answers 409 instead of
+ *  letting a second send race the first inside one session. */
+export async function chatSessionHasLiveTurn(sessionId: string): Promise<boolean> {
+  return !!getSqlite()
+    .prepare("SELECT 1 AS x FROM chat_messages WHERE session_id = ? AND status IN ('pending','running') LIMIT 1")
+    .get(sessionId);
+}
+
+// ── api_usage / builder_sessions / app_meta ─────────────────────────────────
 
 export interface UsageRow {
   day: string;
@@ -868,13 +946,6 @@ export function flushApiUsage(rows: UsageRow[]): void {
        tokens_out = excluded.tokens_out, failures = excluded.failures`,
   );
   for (const r of rows) stmt.run(r.day, r.provider, r.key_ref, r.model_id, r.requests, r.tokens_in, r.tokens_out, r.failures);
-}
-
-export function getStockPull(userId: string, symbol: string, source: string): { status: string | null; last_pulled_at: string | null } | null {
-  const r = getSqlite()
-    .prepare("SELECT status, last_pulled_at FROM stock_pulls WHERE user_id = ? AND symbol = ? AND source = ? LIMIT 1")
-    .get(userId, symbol, source) as any;
-  return r ? { status: r.status, last_pulled_at: r.last_pulled_at } : null;
 }
 
 export function insertBuilderSessionTurn(sessionId: string, userId: string, turnIndex: number, userMessage: string, draft: unknown, annotations: unknown, sources: unknown): void {

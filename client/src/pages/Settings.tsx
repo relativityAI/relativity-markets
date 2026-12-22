@@ -17,6 +17,7 @@ import { WebSearchSettings } from "./sections/WebSearchSettings";
 import { ModelLogo } from "@/lib/modelLogos";
 import { PageDesk, DeskPanel, type DeskTab } from "@/components/shared/PageDesk";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { FIELD, FIELD_SEARCH } from "@/lib/fields";
 
 // One card per provider. Every provider the backend can actually route a model
 // to is listed here — model_id -> provider is a fixed map server-side, so a
@@ -50,9 +51,9 @@ interface KeyDialogProps {
     onRemove: (value: string) => Promise<void>;
 }
 
-/** Search-bar field (New Run's pill input) reused by every popup field. */
-const POPUP_FIELD =
-    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
+/** The field chrome every popup input wears: the dialog's own surface behind
+ *  --field-line, an ordinary 8px corner — no pill, no second fill. */
+const POPUP_FIELD = `${FIELD} h-9 w-full font-app-body`;
 
 /** Field label above a popup input. */
 const POPUP_LEGEND =
@@ -130,9 +131,10 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
                 ) : (
                     <div className="flex flex-col gap-3">
                         <div className="flex flex-col gap-1.5">
-                            <span className={POPUP_LEGEND}>API key</span>
+                            <label className={POPUP_LEGEND} htmlFor="key-dialog-input">API key</label>
                             <div className="relative">
                                 <UIInput
+                                    id="key-dialog-input"
                                     type={showKey ? "text" : "password"}
                                     placeholder={connected ? `New ${label} key to replace the saved one` : `Paste your ${label} API key`}
                                     value={draft}
@@ -174,7 +176,12 @@ function KeyDialog({ open, onOpenChange, value, label, connected, models, onSave
                         {/* Everything this provider can route to, listed out. */}
                         <div className="flex flex-col gap-1.5">
                             <span className={POPUP_LEGEND}>Available models</span>
-                            <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5">
+                            <div
+                                role="region"
+                                aria-label="Available models"
+                                tabIndex={0}
+                                className="flex max-h-[190px] flex-col gap-1 overflow-y-auto overscroll-contain rounded-[10px] border border-[color:var(--hairline)] bg-[var(--surface-raised)] px-3.5 py-2.5"
+                            >
                                 {models.length ? (
                                     models.map((m) => (
                                         <span key={m} className="font-app-mono text-label text-[var(--ink-primary)]">
@@ -298,6 +305,9 @@ function CustomProviderDialog({
                     headers: apiKey.trim() ? { Authorization: `Bearer ${apiKey.trim()}` } : {},
                     signal: AbortSignal.timeout(8_000),
                 });
+                // A 404/error JSON body parses fine but carries no models —
+                // treat it as down, not as an empty-but-healthy endpoint.
+                if (!res.ok) throw new Error(String(res.status));
                 const data = (await res.json()) as { data?: Array<{ id?: string }> };
                 const ids = (data.data || []).map((m) => m.id).filter(Boolean) as string[];
                 if (seq.current !== mine) return;
@@ -422,7 +432,12 @@ function CustomProviderDialog({
 
                         <div className="flex flex-col gap-1.5">
                             <span className={legend}>Available models</span>
-                            <div className="flex max-h-[190px] flex-col gap-1 overflow-y-auto rounded-[10px] bg-[var(--surface-raised)] px-3.5 py-2.5">
+                            <div
+                                role="region"
+                                aria-label="Available models"
+                                tabIndex={0}
+                                className="flex max-h-[190px] flex-col gap-1 overflow-y-auto overscroll-contain rounded-[10px] bg-[var(--surface-raised)] px-3.5 py-2.5"
+                            >
                                 {probe === "probing" ? (
                                     <span className="text-label text-[var(--ink-primary)]">
                                         Checking the endpoint…
@@ -512,19 +527,17 @@ function SortTh({
         <th
             scope="col"
             aria-sort={active ? (sort.dir === "asc" ? "ascending" : "descending") : "none"}
-            className={`px-4 py-3 text-left align-bottom ${className || ""}`}
+            className={className}
         >
-            <button
-                type="button"
-                onClick={() => onSort(k)}
-                className="micro-label inline-flex items-center gap-1 text-body-sm text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
-            >
+            <button type="button" className="dt-sort" onClick={() => onSort(k)}>
                 {label}
-                {active ? (
-                    sort.dir === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />
-                ) : (
-                    <ChevronsUpDown size={13} className="opacity-45" />
-                )}
+                <span className="dt-caret" aria-hidden="true">
+                    {active ? (
+                        sort.dir === "asc" ? <ArrowUp size={13} /> : <ArrowDown size={13} />
+                    ) : (
+                        <ChevronsUpDown size={13} />
+                    )}
+                </span>
             </button>
         </th>
     );
@@ -643,7 +656,7 @@ function ModelProvidersPanel({
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 data-testid="provider-search"
-                                className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
+                                className={`${FIELD_SEARCH} h-8 w-full font-app-body`}
                             />
                         </div>
                         <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
@@ -662,19 +675,19 @@ function ModelProvidersPanel({
             }
         >
             {/* Table */}
-            <div className="pt-1 pb-3">
-                <table className="stack-sm w-full border-collapse text-body">
+            <div className="dt-scroll pt-1 pb-3">
+                <table className="dt dt-inset stack-sm" aria-label="Model providers">
                     <thead>
                         <tr>
                             <SortTh label="Name" k="name" sort={sort} onSort={onSort} />
                             <SortTh label="Status" k="status" sort={sort} onSort={onSort} className="w-[180px]" />
-                            <th scope="col" className="w-[52px] px-2"><span className="sr-only">Actions</span></th>
+                            <th scope="col" className="num w-[52px]"><span className="sr-only">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
                         {pageRows.length === 0 ? (
                             <tr>
-                                <td colSpan={colCount} className="px-4 py-10 text-center text-body-sm text-[var(--ink-primary)]">
+                                <td colSpan={colCount} className="dt-message text-body-sm">
                                     No providers match.
                                 </td>
                             </tr>
@@ -683,9 +696,9 @@ function ModelProvidersPanel({
                                 <tr
                                     key={r.value}
                                     onClick={() => openEditor(r)}
-                                    className="cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]"
+                                    className="cursor-pointer transition-colors"
                                 >
-                                    <td className="px-4 py-4">
+                                    <td>
                                         <div className="flex items-center gap-2.5">
                                             <ModelLogo model={r.value} size={30} className="transition-transform hover:-translate-y-0.5" />
                                             <div className="min-w-0">
@@ -708,7 +721,7 @@ function ModelProvidersPanel({
                                                     )}
                                                 </div>
                                                 {r.models != null && (
-                                                    <div className="truncate font-app-body text-label font-normal text-[var(--signal-live-text)]">
+                                                    <div className="truncate font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                                                         {r.models} model{r.models === 1 ? "" : "s"} available
                                                     </div>
                                                 )}
@@ -716,13 +729,13 @@ function ModelProvidersPanel({
                                         </div>
                                     </td>
 
-                                    <td className="px-4 py-4">
+                                    <td>
                                         <StatusBadge tone={r.connected ? "positive" : "quiet"}>
                                             {r.connected ? "Connected" : "Not configured yet"}
                                         </StatusBadge>
                                     </td>
 
-                                    <td className="px-2 py-3 text-right">
+                                    <td className="num">
                                         <button
                                             type="button"
                                             aria-label={r.preset ? `Set up ${r.label}` : `Edit ${r.label} key`}
@@ -750,7 +763,7 @@ function ModelProvidersPanel({
                         <select
                             value={perPage}
                             onChange={(e) => { setPerPage(Number(e.target.value)); setPage(0); }}
-                            className="h-8 rounded-[6px] border border-[var(--hairline)] bg-transparent px-2 text-body-sm text-[var(--ink-primary)] focus:border-[var(--accent-primary)] focus:outline-none"
+                            className={`${FIELD} h-8 cursor-pointer px-2 font-app-body`}
                         >
                             <option value={10}>10</option>
                             <option value={25}>25</option>
@@ -957,6 +970,7 @@ export default function Settings() {
     return (
         <PageDesk
             title="Settings"
+            subtitle="Model providers and keys, web search, and the tools this app is wired into."
             tabs={SETTINGS_TABS}
             active={tab}
             onSelect={selectTab}

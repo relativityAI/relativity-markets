@@ -9,6 +9,7 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { Button } from "@/components/ui/button";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import { FIELD } from "@/lib/fields";
 import WorkspaceDesk from "@/pages/console/WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 
@@ -26,8 +27,7 @@ import { DeskPanel } from "@/components/shared/PageDesk";
 
 type Tab = "overview" | "files";
 
-const FIELD_INPUT =
-    "h-8 w-full rounded-[6px] border border-[color:var(--hairline)] bg-transparent px-2 font-app-body text-base md:text-sm text-console-ink shadow-none placeholder:text-console-ink-4 focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)] dark:bg-transparent";
+const FIELD_INPUT = `${FIELD} h-8 w-full font-app-body`;
 const LABEL_CLS = "font-app-body text-caption font-medium tracking-[0.12em] text-console-ink-3 uppercase";
 
 function SidebarField({ label, children }: { label: string; children: ReactNode }) {

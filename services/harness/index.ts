@@ -171,5 +171,3 @@ export { loadRunFileConfig, resolveRunConfig, type RunFileConfig, type ResolvedR
 export { getPriceHistory, toYahooSymbol } from "./marketdata.js";
 export { agentChipPng, agentSeed } from "./identity.js";
 
-// ── Agent schema descriptor (GET /agent-schema) ─────────────────────────────
-export { getSchemaDescriptor } from "./schema.js";

@@ -18,6 +18,7 @@ import { pluginAvatarUri } from "@/lib/pluginIdentity";
 import { useDefaultModel } from "@/lib/useDefaultModel";
 import { ModelLogo, modelProvider, providerDisplayName } from "@/lib/modelLogos";
 import { MenuDropdown, DropdownItem } from "@/pages/shared/AnalysisControls";
+import { FIELD, FIELD_AREA } from "@/lib/fields";
 import { Switch, toaster } from "@/compat/ui";
 import { Button } from "@/components/ui/button";
 import { cn, errorCopy } from "@/lib/utils";
@@ -34,12 +35,11 @@ import { DeskPanel } from "@/components/shared/PageDesk";
  * Built-in cards never open this in edit mode (the API refuses them anyway).
  */
 
-/** Every field bar wears the run form's chrome: a raised pill, flat. */
-const FIELD_BAR =
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
-const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
-const AREA_CLS =
-    "min-h-[80px] w-full rounded-[8px] border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! px-3 py-2 font-app-body text-body-sm leading-[1.5] text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
+/** Every field bar wears the shared field chrome: the form's own surface
+ *  behind --field-line and an ordinary 8px corner — no fill, no pill. */
+const FIELD_BAR = `${FIELD} h-9 w-full min-w-0 font-app-body`;
+const FIELD_INPUT = FIELD_BAR;
+const AREA_CLS = `${FIELD_AREA} min-h-[80px] w-full leading-[1.5] font-app-body`;
 const LABEL_CLS = "font-app-body text-label font-normal text-[var(--ink-tertiary)]";
 const HINT_CLS = "font-app-body text-caption font-normal text-console-ink-3";
 const COUNT_CLS = "font-app-body text-caption font-normal tabular-nums text-console-ink-3";
@@ -867,7 +867,7 @@ export default function AgentForm() {
                             <div className="h-3.5 w-24 animate-pulse rounded-full bg-console-recessed/40" />
                             <div className="mt-3 space-y-3">
                                 {Array.from({ length: 3 }).map((_, i) => (
-                                    <div key={i} className="h-8 animate-pulse rounded-full bg-console-recessed/40" />
+                                    <div key={i} className="h-9 animate-pulse rounded-[8px] bg-console-recessed/40" />
                                 ))}
                             </div>
                         </div>

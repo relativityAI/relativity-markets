@@ -1,6 +1,5 @@
 /**
- * Local-first settings store (the legacy
- * Postgres module), backed by the SQLite file. Keys stay AES-256-GCM
+ * Local-first settings store, backed by the SQLite file. Keys stay AES-256-GCM
  * encrypted at rest via api/crypto.ts.
  */
 import { getSqlite, fromJson, toJson } from "./sqlite.js";

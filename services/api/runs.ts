@@ -21,7 +21,17 @@ import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
 import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
 import { formatRunInputs, validateRunInputs, type AgentCard } from "../harness/agents/schema.js";
-import { insertRunRow, updateRunRow, getRunRow, getPortfolioRow } from "../db/repo.js";
+import {
+  insertRunRow,
+  updateRunRow,
+  getRunRow,
+  getPortfolioRow,
+  listChatMessageRows,
+  updateChatMessageRow,
+  touchChatSessionRow,
+  type PortfolioRow,
+  type ChatMessageRow,
+} from "../db/repo.js";
 import {
   getPlugin,
   pluginSkillIds,
@@ -301,7 +311,9 @@ export async function runHarnessSymbol(
   });
   const { llmKeys, prefs } = await fetchUserKeys(userId);
   // Precedence: request override > card's llm (unless "default_llm") > the
-  // user's default model from their keys > harness.config.json.
+  // key pool's quota-aware default. harness.config.json's model is CLI-only —
+  // resolveRunConfig defaults it to a fixed id, so honoring it here would pin
+  // every API run (and break keyless/custom-provider users).
   let modelId = requestedModel || cardInputs?.model || keyPool.getDefaultModel(llmKeys);
   const { config: cliCfg } = loadRunFileConfig();
   const resolved = resolveRunConfig(process.env, cliCfg);
@@ -449,7 +461,13 @@ export async function runHarnessSymbol(
       keyPool.markFailure(provider, keyRef);
       const next = keyPool.getDefaultModel(llmKeys);
       log.warn("harness", `run ${runId} attempt ${attempt}/3 failed on ${modelId}: ${msg} — falling back to ${next || "same model"}`);
-      if (next && next !== modelId) modelId = next;
+      if (next && next !== modelId) {
+        // Never switch models silently: say it on the live trace and record the
+        // model that actually ran (Retry/resume reuse row.model).
+        collector.push("log", "model", { text: `Model ${modelId} failed — continuing on ${next}` });
+        await updateRunRow(runId, { model: next }).catch(() => {});
+        modelId = next;
+      }
       await new Promise((r) => setTimeout(r, 750 * attempt));
     }
     // `close()` is called in the inner finally above once tools are built;
@@ -489,6 +507,8 @@ export async function runHarnessSymbol(
     source,
     report: { markdown: result.report },
     trace: [...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
+    tokens_in: Math.max(0, Math.round(result.budgetUsed?.inputTokens ?? 0)),
+    tokens_out: Math.max(0, Math.round(result.budgetUsed?.tokens ?? 0)),
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
     error: stopped ? "Canceled by the user." : notes.length ? notes.join("\n") : null,
@@ -672,6 +692,9 @@ async function resumeRun(
     status: legacyStatus,
     report: { markdown: result.report },
     trace: [...priorTrace, ...toLegacyTrace(result.trace), usageTraceEvent(result.budgetUsed)],
+    // A resume adds its own segment's tally to whatever the run already spent.
+    tokens_in: Math.max(0, Math.round(Number(row?.tokens_in) || 0) + Math.round(result.budgetUsed?.inputTokens ?? 0)),
+    tokens_out: Math.max(0, Math.round(Number(row?.tokens_out) || 0) + Math.round(result.budgetUsed?.tokens ?? 0)),
     workspace: result.workspace,
     duration: Math.round((Date.now() - t0) / 1000),
     error: result.errors.length ? result.errors.join("\n") : null,
@@ -727,6 +750,12 @@ async function portfolioContextBlock(
   if (!id) return "";
   const row = await getPortfolioRow(userId, id);
   if (!row) return `\n\nPortfolio context: no portfolio "${id}" exists — say so in the report.`;
+  return portfolioContextFor(row);
+}
+
+/** The context block for a row the caller already holds (the chat turn reads
+ *  the portfolio once and builds both its guard and its prompt from it). */
+function portfolioContextFor(row: PortfolioRow): string {
   const json = JSON.stringify(row.data);
   // ponytail: hand-entered navSeries can grow without bound — cap the dump at
   // ~80KB; upgrade path is a server-side summary if real payloads hit it.
@@ -808,6 +837,199 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.onDone?.(e instanceof Error ? e : new Error(String(e?.message || e)), runId);
   });
   return runId;
+}
+
+// ── portfolio chat ───────────────────────────────────────────────────────────
+
+/** Model rounds a chat turn may spend — a couple of tool calls, never a report.
+ *  The bounded answer round (engine) catches the turns that still run dry. */
+const CHAT_MAX_STEPS = 16;
+/** Thread budget for the prompt: same 8 turns / 8 KB the chat always had. */
+const CHAT_HISTORY_TURNS = 8;
+const CHAT_HISTORY_CHARS = 8000;
+
+export interface ChatTurnOpts {
+  userId: string;
+  sessionId: string;
+  /** The assistant placeholder row this turn fills in. */
+  messageId: string;
+  portfolioId: string;
+  /** The agent card to ride — absent = the resolved default manager. */
+  agentId?: string;
+  /** Requested model id; blank = the card's, else the user's default. */
+  model?: string;
+  /** The user's message, verbatim. */
+  text: string;
+}
+
+/**
+ * One portfolio-chat turn.
+ *
+ * Same loop, same toolbox and same trace as a research run — so the panel
+ * shows real reasoning and real tool steps — but in the engine's `chat` mode:
+ * the chat role instead of AGENTS.md, no ## Task, no todos, no report.md, and
+ * the answer comes back as the model's last message. It writes ONLY to
+ * `chat_messages` (status + throttled trace): a conversation never becomes a
+ * row in `analysis_runs`, never enters the research list, never runs the
+ * report/verdict harness.
+ */
+export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
+  // The portfolio rides as the run's entity context for the data tools; a
+  // chat has no ticker of its own, so it uses the same synthetic key the
+  // portfolio manager's runs use.
+  const symbol = `PORTFOLIO-MANAGER:${o.portfolioId}`;
+  const source = "NSE";
+  await updateChatMessageRow(o.messageId, { status: "running" }).catch(() => {});
+
+  try {
+    const card = await resolveAgentCardForRun(o.userId, o.agentId);
+    const cardInputs = cardToRunInputs(card);
+    const label = card.name;
+    const requested = cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
+    const pluginIds = pluginsForSkills(requested ?? []);
+    const skillIds = selectRunSkills(pluginIds, requested);
+    const profile = compileProfile(pluginIds, label, skillIds);
+    if (cardInputs.tools.length) profile.allowedTools = cardInputs.tools;
+    const compiled = compileAgent(o.userId, profile, { template: null });
+
+    const { llmKeys, prefs } = await fetchUserKeys(o.userId);
+    const modelId = o.model?.trim() || cardInputs.model || keyPool.getDefaultModel(llmKeys);
+    const { config: cliCfg } = loadRunFileConfig();
+    const resolved = resolveRunConfig(process.env, cliCfg);
+    const budget = clampBudget({ ...compiled.budget, ...resolved.budget, maxSteps: CHAT_MAX_STEPS });
+
+    // The same MCP/web toolbox a research run gets — the steps a chat shows
+    // are the steps the agent really took.
+    const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
+    const toolsCfg: ToolSourcesConfig = { ...(resolved.tools ?? {}), mcp: mcpEntries };
+    const mcpEnabled = defaultMcpEnabled(mcpEntries, prefs);
+
+    // Live trace → the message row (throttled, like a run row), so the panel
+    // polls one GET and watches the steps land.
+    const collector = new TraceCollector(o.messageId, async (events) => {
+      try {
+        await updateChatMessageRow(o.messageId, { trace: events });
+      } catch {
+        // trace persistence is best-effort; the final write is authoritative
+      }
+    });
+
+    const { tools, close, skipped } = await buildRunTools(toolsCfg, process.env, {
+      symbol,
+      source,
+      ...mcpKeyContext(mcpEntries, llmKeys),
+      webProvider: prefs.web_search_provider || undefined,
+      webKeys: llmKeys,
+      mcpEnabled,
+    });
+
+    let result: RunResult;
+    try {
+      const portfolio = await getPortfolioRow(o.userId, o.portfolioId);
+      if (!portfolio) throw new Error("This portfolio no longer exists.");
+      const prior = await listChatMessageRows(o.sessionId);
+      // History, then the portfolio, then the question last — the newest
+      // thing in context is the thing being asked.
+      const prompt = [
+        historyBlock(chatThread(prior, o.messageId)),
+        portfolioContextFor(portfolio),
+        `\n\nThe user's latest message:\n${o.text}`,
+      ]
+        .join("")
+        .trim();
+
+      const provider = keyPool.modelProvider(modelId);
+      const { apiKey, keyRef } = keyPool.pickKey(modelId, llmKeys);
+      result = await runAgent({
+        runId: o.messageId,
+        userId: o.userId,
+        model: withMaxRetries(buildModel(modelId, llmKeys as LlmKeys, apiKey), cardInputs.maxRetryLimit),
+        modelId,
+        agent: { name: label },
+        pluginIds,
+        skills: compiled.skills,
+        allowedTools: compiled.allowedTools,
+        tools,
+        // No template: chat mode builds its own role prompt and never reads
+        // AGENTS.md, the named system prompt or the dated task.
+        template: null,
+        mode: "chat",
+        instructions: cardInputs.instructions,
+        symbol,
+        source,
+        prompt,
+        budget,
+        ...(cardInputs.permissions.length ? { permissions: cardInputs.permissions } : {}),
+        ...(cardInputs.subagents.length ? { subagents: cardInputs.subagents } : {}),
+        ...(cardInputs.maxRpm ? { maxRpm: cardInputs.maxRpm } : {}),
+        allowCodeExecution: cardInputs.allowCodeExecution ?? true,
+        // A conversation has no plan to keep and no report to write.
+        todoList: false,
+        saveWorkspace: false,
+        onEvent: (e) => {
+          const ev = e as any;
+          collector.push(ev.type, ev.taskId ?? ev.tool ?? ev.type, serverTraceFields(ev));
+        },
+      });
+      keyPool.recordUsage({ provider, keyRef, modelId, requests: 1, tokensOut: result.budgetUsed.tokens });
+    } finally {
+      await close();
+    }
+
+    if (skipped.length) {
+      collector.push("log", "mcp", {
+        text: `Data source${skipped.length === 1 ? "" : "s"} unavailable — continuing without ${skipped.join(", ")}`,
+      });
+    }
+    await collector.flush().catch(() => {});
+
+    const answer = (result.report || "").trim();
+    const failed = !answer || result.status === "failed";
+    await updateChatMessageRow(o.messageId, {
+      text: result.report || "",
+      status: failed ? "error" : "complete",
+      error: failed ? result.errors.join("\n") || "The agent returned no answer." : null,
+      model: modelId,
+    });
+    await touchChatSessionRow(o.userId, o.sessionId).catch(() => {});
+  } catch (e: any) {
+    log.warn("chat", `turn ${o.messageId} failed: ${e?.message || e}`);
+    await updateChatMessageRow(o.messageId, {
+      status: "error",
+      error: e?.message || "The turn failed.",
+    }).catch(() => {});
+  }
+}
+
+/**
+ * The prior thread as `User: …\nAssistant: …` blocks, newest-last inside the
+ * budget. A turn still in flight — or one that failed — contributes its
+ * question only: the model is never handed an answer that doesn't exist.
+ */
+function chatThread(messages: ChatMessageRow[], excludeId: string): string {
+  const turns: { user: string; assistant?: string }[] = [];
+  for (let i = 0; i < messages.length; i++) {
+    const m = messages[i];
+    if (m.id === excludeId || m.role !== "user") continue;
+    const next = messages[i + 1];
+    const answer =
+      next && next.role === "assistant" && next.status === "complete" && next.text ? next.text : undefined;
+    turns.push({ user: m.text, assistant: answer });
+  }
+  const blocks: string[] = [];
+  let size = 0;
+  for (let i = turns.length - 1; i >= 0 && blocks.length < CHAT_HISTORY_TURNS; i--) {
+    const t = turns[i];
+    const block = t.assistant ? `User: ${t.user}\nAssistant: ${t.assistant}` : `User: ${t.user}`;
+    const sep = blocks.length ? 2 : 0;
+    if (size + sep + block.length > CHAT_HISTORY_CHARS) {
+      if (!blocks.length) blocks.push(block.slice(0, CHAT_HISTORY_CHARS));
+      break;
+    }
+    blocks.unshift(block);
+    size += sep + block.length;
+  }
+  return blocks.join("\n\n");
 }
 
 /** Re-launch a failed run in place — same row (workspace and all), fresh

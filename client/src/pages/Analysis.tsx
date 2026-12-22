@@ -22,6 +22,7 @@ import {
     ResumingButton,
 } from "./shared/AnalysisControls";
 import { Input } from "@/components/ui/input";
+import { FIELD, FIELD_SEARCH } from "@/lib/fields";
 import { errorCopy } from "@/lib/utils";
 
 const MAX_POLL_RETRIES = 600;
@@ -32,15 +33,12 @@ type StatusType = "EMPTY" | "PENDING" | "COMPLETED" | "ERROR";
     the canvas. The run form and the Scheduled-runs totals card wear it. */
 const CARD_CLS = "card-shadow rounded-[10px] bg-[var(--surface-floating)]";
 
-/** The header menu on a schedule card/** "Europe/Berlin"/** One schedule card:/** Every field bar wears the entity search bar's chrome: a raised pill, flat
- *  (no drop shadow). `pl-8` leaves room for a leading icon, matching
- *  EntitySearch's icon slot. */
-const FIELD_BAR =
-    // `!` because Input's own dark:bg-input/30 would otherwise out-rank the
-    // raised shade — the bars must read as the entity search bar's colour.
-    // Dark lifts to the hover tone: on the floating card, raised == floating.
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! dark:bg-[var(--surface-raised-hover)]! text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0";
-const FIELD_INPUT = `${FIELD_BAR} px-3.5`;
+/** Every field bar wears the shared field chrome: the card's own surface
+ *  behind --field-line and an ordinary 8px corner — no fill of its own, so
+ *  a control reads as a control rather than a second card. `pl-8` (search
+ *  variants) leaves room for a leading icon, matching EntitySearch's slot. */
+const FIELD_BAR = `${FIELD} h-9 w-full min-w-0 font-app-body`;
+const FIELD_INPUT = FIELD_BAR;
 /** Field label sitting above its control (label → filled box). */
 /** Field label sitting above its control (label → filled box). */
 function FieldLabel({ children }: { children: ReactNode }) {
@@ -75,7 +73,7 @@ const slug = (v: string) =>
         .replace(/^-+|-+$/g, "")
         .slice(0, 40) || "run";
 
-''/** Form section: whitespace only — spacing does the separating, no rules,
+/** Form section: whitespace only — spacing does the separating, no rules,
  *  no fills, so the card reads as one flat form. */
 function FormSection({ children }: { children: ReactNode }) {
     // shrink-0: inside the viewport-capped card only the two panes give
@@ -320,7 +318,7 @@ function AgentLane({
 }
 
 /** Step 1 — the agent pane: search over every card, then one lane per type
- *  (Frequently used first, the six types after it). The pick is the cell's
+ *  (Frequently used first, the seven types after it). The pick is the cell's
  *  own border and tick; every field below the fold is this card's own. */
 function AgentPicker({
     agents,
@@ -413,7 +411,7 @@ function AgentPicker({
                     placeholder="Search agents…"
                     aria-label="Search agents"
                     data-testid="agent-search"
-                    className="h-9 w-full min-w-0 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] pr-3 pl-8 font-[family-name:var(--font-body)] text-body-sm font-normal text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    className={`${FIELD_SEARCH} h-9 w-full pr-3 font-app-body text-body-sm`}
                 />
             </div>
 
@@ -546,7 +544,7 @@ function RunFooter({
                 {status === "COMPLETED" && (
                     <>
                         {correlationId && (
-                            <Link to={`/runs/${correlationId}`} style={{ textDecoration: "none" }}>
+                            <Link to={`/research/${correlationId}`} style={{ textDecoration: "none" }}>
                                 <PrimaryButton style={action}>View report</PrimaryButton>
                             </Link>
                         )}
@@ -556,7 +554,7 @@ function RunFooter({
                 {status === "ERROR" && (
                     <>
                         {correlationId && (
-                            <Link to={`/runs/${correlationId}`} style={{ textDecoration: "none" }}>
+                            <Link to={`/research/${correlationId}`} style={{ textDecoration: "none" }}>
                                 <SecondaryButton style={ghost}>View report</SecondaryButton>
                             </Link>
                         )}
@@ -608,10 +606,16 @@ function readDraft(id?: string): Partial<NewRunDraft> | null {
     }
 }
 
-/** The New-run form, standalone: the Runs page embeds it as a tab, and the
- *  /analysis/:id page composes it with the Scheduled-agents rail. All form
- *  state lives here; presets still ride the URL's search params. */
-export function NewRunPanel() {
+/** The New-run form, standalone: the Runs page embeds it as a tab, the
+ *  /analysis/:id page composes it with the Scheduled-agents rail, and the
+ *  stock page opens it over the ticker. All form state lives here; presets
+ *  still ride the URL's search params. `preset` is the URL-less twin of
+ *  ?symbol=&source= for a host that already knows its stock; `onStarted`
+ *  replaces the redirect to the run page when the host wants to stay put. */
+export function NewRunPanel({ preset, onStarted }: {
+    preset?: { symbol: string; source?: string };
+    onStarted?: (runId: string) => void;
+} = {}) {
     const { id } = useParams();
     const navigate = useNavigate();
     const [searchParams] = useSearchParams();
@@ -809,20 +813,22 @@ export function NewRunPanel() {
     }, [searchParams]);
 
     // ?symbol=X&source=Y preselects a stock — the stock page's "new run" and
-    // "new scheduled run" shortcuts. The URL wins over a saved draft's entity.
+    // "new scheduled run" shortcuts. The URL wins over a saved draft's entity;
+    // a host that passes `preset` (the stock page's dialog) has no such param.
     const stockPresetApplied = useRef(false);
     useEffect(() => {
-        const preset = searchParams.get("symbol");
-        if (!preset || stockPresetApplied.current) return;
+        const fromUrl = searchParams.get("symbol");
+        const presetSymbol = fromUrl || preset?.symbol;
+        if (!presetSymbol || stockPresetApplied.current) return;
         stockPresetApplied.current = true;
-        setPickedStock({ symbol: preset });
+        setPickedStock({ symbol: presetSymbol });
         setConfig((prev) => ({
             ...prev,
-            share: preset,
-            shareName: preset,
-            source: (searchParams.get("source") || prev.source || "SEC").toUpperCase(),
+            share: presetSymbol,
+            shareName: presetSymbol,
+            source: (searchParams.get("source") || preset?.source || prev.source || "SEC").toUpperCase(),
         }));
-    }, [searchParams]);
+    }, [searchParams, preset?.symbol, preset?.source]);
 
     // ?agent=<id> preselects the agent card: the homepage rail's run/schedule
     // shortcuts land here with the agent chosen. Applied once, after the agent
@@ -843,7 +849,10 @@ export function NewRunPanel() {
         AnalysisService.getAvailableModels()
             .then((data: unknown) => {
                 const fromKeys = Array.isArray(data) ? (data as string[]) : [];
-                setAvailableModels([...new Set(["opencode/deepseek-v4.1-flash", ...fromKeys])]);
+                // The server list already carries every keyed provider (incl.
+                // opencode when keyed) — the hardcode only stands in when it's
+                // empty, so keyless users don't get a dead first option.
+                setAvailableModels([...new Set(fromKeys.length ? fromKeys : ["opencode/deepseek-v4.1-flash"])]);
             })
             .catch(() => setAvailableModels(["opencode/deepseek-v4.1-flash"]));
     }, []);
@@ -957,13 +966,19 @@ export function NewRunPanel() {
                 model: model.trim(),
                 source,
                 agent_id: agentId,
-                mcp_enabled: mcpEnabled,
+                // Until the server list lands, [] means "not asked yet" — send
+                // undefined so the server applies its default allowlist instead
+                // of disabling every MCP server for this run.
+                mcp_enabled: mcpLoaded.current ? mcpEnabled : undefined,
                 max_steps: maxSteps ? Number(maxSteps) : undefined,
                 ...(Object.keys(filled).length ? { inputs: filled } : {}),
             });
 
             if (result?.id) {
-                navigate(`/runs/${result.id}`);
+                // A host that opened the form to stay put (the stock page's
+                // dialog) takes the id; everyone else rides to the run page.
+                if (onStarted) onStarted(result.id);
+                else navigate(`/research/${result.id}`);
             } else {
                 failRun(result?.errors?.join("; ") || "The run could not be started — no run id was returned.");
             }
@@ -1039,7 +1054,7 @@ export function NewRunPanel() {
                                 setAnalysisDuration(d >= 60 ? `${Math.floor(d / 60)}m ${Math.floor(d % 60)}s` : `${d.toFixed(1)}s`);
                             }
                             clearInterval(interval);
-                            if (isComplete) navigate(`/runs/${correlationId}`);
+                            if (isComplete) navigate(`/research/${correlationId}`);
                             return;
                         }
                     }
@@ -1420,7 +1435,7 @@ export function NewRunPanel() {
                         hint={runHint}
                         onRun={runAnalysis}
                         onReset={() => {
-                            navigate("/runs?tab=new-run");
+                            navigate("/research?tab=new-run");
                             setStatus("EMPTY");
                             setRunError(null);
                             setSteps([]);

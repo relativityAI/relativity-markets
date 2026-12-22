@@ -108,7 +108,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                 <button
                     type="button"
                     data-testid="schedule-datetime"
-                    className="flex h-8 w-full cursor-pointer items-center justify-between gap-2 rounded-full border border-[var(--hairline)] bg-[var(--surface-raised)] px-3.5 text-sm text-console-ink outline-none"
+                    className="flex h-9 w-full cursor-pointer items-center justify-between gap-2 rounded-[8px] border border-[var(--field-line)] bg-transparent px-3 text-base md:text-sm font-normal text-[var(--ink-primary)] transition-colors hover:border-[var(--ink-tertiary)]"
                 >
                     <Calendar className="size-4 shrink-0 text-[var(--ink-tertiary)]" aria-hidden />
                     <span className="min-w-0 flex-1 truncate text-left">{summary}</span>
@@ -149,7 +149,7 @@ export function DateTimePicker({ value, onChange }: { value: DateTimeValue; onCh
                                         className={cn(
                                             "mx-auto flex size-7 cursor-pointer items-center justify-center rounded-lg text-label transition-colors",
                                             selected
-                                                ? "bg-[var(--accent-primary)] font-medium text-white"
+                                                ? "bg-[var(--accent-primary)] font-medium text-[var(--accent-ink)]"
                                                 : disabled
                                                     ? "cursor-not-allowed text-[var(--ink-tertiary)] opacity-40"
                                                     : cn("text-[var(--ink-primary)] hover:bg-[var(--surface-recessed)]", !inMonth && "text-[var(--ink-tertiary)] opacity-50"),

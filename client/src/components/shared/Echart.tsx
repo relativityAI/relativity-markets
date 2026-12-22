@@ -26,6 +26,7 @@ export default function Echart({
     className,
     style,
     onEvents,
+    onReady,
 }: {
     option: ECOption;
     height: number | string;
@@ -33,12 +34,20 @@ export default function Echart({
     className?: string;
     style?: React.CSSProperties;
     onEvents?: Record<string, (params: unknown) => void>;
+    /** Hands back the live instance (dispatch actions, read state). Re-fires on color-mode remount. */
+    onReady?: (chart: EchartsInstance) => void;
 }) {
     const { colorMode } = useColorMode();
     const containerRef = useRef<HTMLDivElement | null>(null);
     const chartRef = useRef<EchartsInstance | null>(null);
     const eventsRef = useRef(onEvents);
-    eventsRef.current = onEvents;
+    const readyRef = useRef(onReady);
+
+    // Keep handler props current without writing refs during render.
+    useEffect(() => {
+        eventsRef.current = onEvents;
+        readyRef.current = onReady;
+    });
 
     // Init once per mount (mounts are keyed on colorMode, so a theme switch
     // re-runs this with freshly resolved CSS tokens).
@@ -46,6 +55,7 @@ export default function Echart({
         if (!containerRef.current) return;
         const chart = echarts.init(containerRef.current, undefined, { renderer: "svg" });
         chartRef.current = chart;
+        readyRef.current?.(chart);
         const ro = new ResizeObserver(() => chart.resize());
         ro.observe(containerRef.current);
         return () => {

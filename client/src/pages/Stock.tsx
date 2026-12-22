@@ -8,23 +8,29 @@
  * the Peers card — the group this stock sits in, toggled across taxonomy
  * levels, every constituent one single-ticker tile.
  */
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, CalendarClock, Loader2, Play, RotateCw } from "lucide-react";
+import { ArrowUpRight, CalendarClock, Loader2, Play, RotateCw, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { AnalysisService, AgentService, type AgentCardSummary } from "@/db";
+import { API_BASE, AnalysisService, AgentService, type AgentCardSummary } from "@/db";
 import { toaster } from "@/compat/ui";
 import { useColorMode } from "@/components/ui/color-mode";
+import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { verdictInk } from "@/lib/analysisFormat";
 import VerdictStars from "@/components/VerdictStars";
 import { skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
 import AgentIcon from "@/components/shared/AgentIcon";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import TvWidget, { EMBED } from "@/components/shared/TvWidget";
+import { MarketChart, type MarketRow } from "@/components/builder/MarketChart";
 import PeersCard from "@/components/PeersCard";
+import { NewRunPanel } from "@/pages/Analysis";
 // The watchlist's own radar + format switch, reused: same verdict bands,
 // same axes, one control that picks between them.
 import { RadarCell, ViewToggle } from "@/components/WatchlistPanel";
+
+/** A run the server still owns — no verdict yet, just progress. */
+const LIVE_STATUS = new Set(["PENDING", "RUNNING"]);
 
 function timeAgo(dateStr?: string): string {
     if (!dateStr) return "";
@@ -79,6 +85,8 @@ export default function Stock() {
     const [busyId, setBusyId] = useState<string | null>(null);
     /** Table or radar — the two formats the runs below render in. */
     const [view, setView] = useState<"table" | "radar">("table");
+    /** The new-run dialog — the Runs page's own form, opened over this page. */
+    const [newRunOpen, setNewRunOpen] = useState(false);
 
     // Agent cards — the row's icon + name ride on these; a run with no card
     // keeps its plugin chip and skill label instead.
@@ -92,14 +100,15 @@ export default function Stock() {
     }, []);
 
     // Only saved runs in the analysis DB are shown here — nothing is seeded.
-    useEffect(() => {
-        let alive = true;
+    const loadRuns = useCallback(() => {
         const key = `${symbol}|${source}`;
         AnalysisService.listAnalyses()
-            .then((rows) => { if (alive) setRuns({ key, rows: Array.isArray(rows) ? rows : [] }); })
-            .catch(() => { if (alive) setRuns({ key, rows: [] }); });
-        return () => { alive = false; };
+            .then((rows) => setRuns({ key, rows: Array.isArray(rows) ? rows : [] }))
+            .catch(() => setRuns({ key, rows: [] }));
     }, [symbol, source]);
+    useEffect(() => {
+        loadRuns();
+    }, [loadRuns]);
 
     // Latest real run per agent for this ticker, newest first.
     const skillIdx = useSkillIndex();
@@ -131,12 +140,34 @@ export default function Stock() {
         return true;
     });
 
+    // A run still in flight has no verdict — its row reads "Running" with a
+    // spinner until the server settles it, so the list keeps refreshing
+    // while any row here is live.
+    const hasLiveRun = agentRuns.some((r) => LIVE_STATUS.has(String(r.status || "").toUpperCase()));
+    /** Newest run per agent that actually finished — where the agent's own
+     *  radar axis leads while a newer run is still in flight. */
+    const doneRunIds = new Map<string, string>();
+    for (const r of agentRuns) {
+        if (LIVE_STATUS.has(String(r.status || "").toUpperCase())) continue;
+        const n = nameFor(r);
+        if (!doneRunIds.has(n)) doneRunIds.set(n, r.id || r.analysis_id || "");
+    }
+    useEffect(() => {
+        if (!hasLiveRun) return;
+        const t = setInterval(loadRuns, 4000);
+        return () => clearInterval(t);
+    }, [hasLiveRun, loadRuns]);
+
     /** The radar's axes: one per visible agent, its verdict the level. */
     const radarAgents = visibleRuns.map((r) => ({
         agent: nameFor(r),
         verdict: r.verdict || r.status || undefined,
+        status: r.status ?? undefined,
         when: timeAgo(r.created_at),
         runId: r.id || r.analysis_id,
+        // Newest run that actually FINISHED: the axis's own click leads
+        // there while a newer run is still researching.
+        doneRunId: doneRunIds.get(nameFor(r)) || undefined,
         pluginIds: Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : undefined,
         skills: runSkillIds(r),
     }));
@@ -160,7 +191,7 @@ export default function Stock() {
                 ...(r.model ? { model: r.model } : {}),
             });
             toaster.create({ title: "Run started", description: `${r.symbol || symbol} · ${label}`, type: "success" });
-            navigate(`/runs/${res.id}`);
+            navigate(`/research/${res.id}`);
         } catch (e) {
             const err = e as { message?: string; response?: { data?: { error?: string } } };
             toaster.create({
@@ -191,11 +222,101 @@ export default function Stock() {
         [colorMode],
     );
 
+    // TradingView charts NSE on its own site only — an embed ghosts it — so an
+    // NSE source reads its BSE twin. A few tickers have no BSE twin at all (BSE
+    // Ltd: NSE:BSE exists, BSE:BSE does not) and the widget answers those with
+    // "Invalid symbol". Ask the scanner which one it knows; when it has none,
+    // draw our own price line instead of that panel. Bare symbols (US) are left
+    // alone — TV resolves those without a prefix. The symbol rides along so a
+    // stale verdict can never be read as this one's.
+    const [tv, setTv] = useState<{ sym: string; ok: boolean }>({ sym: "", ok: true });
+    const tvMissing = tv.sym === chartSym && !tv.ok;
+    const [fallback, setFallback] = useState<MarketRow[] | "unavailable" | null>(null);
+    useEffect(() => {
+        let alive = true;
+        setFallback(null);
+        if (!chartSym.includes(":")) {
+            setTv({ sym: chartSym, ok: true });
+            return;
+        }
+        (async () => {
+            try {
+                const r = await fetch(
+                    `https://scanner.tradingview.com/symbol?symbol=${encodeURIComponent(chartSym)}&fields=close&no_404=false`,
+                );
+                if (alive) setTv({ sym: chartSym, ok: r.ok });
+            } catch {
+                /* scanner unreachable — the widget is the better guess */
+                if (alive) setTv({ sym: chartSym, ok: true });
+            }
+        })();
+        return () => { alive = false; };
+    }, [chartSym]);
+
+    // The fallback's own price line — the same /market/chart the tab title
+    // quotes, a year of daily closes.
+    useEffect(() => {
+        if (!tvMissing) return;
+        let alive = true;
+        (async () => {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1y&interval=1d&source=${encodeURIComponent(source)}`,
+                    { cache: "no-store" },
+                );
+                if (!res.ok) throw new Error("chart");
+                const d = (await res.json()) as { closes?: number[]; timestamps?: number[] };
+                const ts = d.timestamps || [];
+                const closes = d.closes || [];
+                const rows: MarketRow[] = [];
+                for (let i = 0; i < ts.length; i++) {
+                    const c = closes[i];
+                    if (typeof c === "number") rows.push({ date: new Date(ts[i] * 1000).toISOString().slice(0, 10), close: c });
+                }
+                if (alive) setFallback(rows.length > 1 ? rows : "unavailable");
+            } catch {
+                if (alive) setFallback("unavailable");
+            }
+        })();
+        return () => { alive = false; };
+    }, [tvMissing, symbol, source]);
+
+    // The tab quotes this ticker — "KEI -1.66% ₹3,641.60" — so a glance at a
+    // backgrounded tab reads the price. Same 1d chart the watchlist's Last/Chg
+    // columns use (server caches 60s); until it lands the tab carries the symbol.
+    useEffect(() => {
+        let alive = true;
+        document.title = `${symbol} | Relativity`;
+        (async () => {
+            try {
+                const res = await fetch(
+                    `${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m&source=${encodeURIComponent(source)}`,
+                    { cache: "no-store" },
+                );
+                if (!res.ok) return;
+                const d = (await res.json()) as { closes?: number[]; previous_close?: number | null };
+                const closes = Array.isArray(d.closes) ? d.closes : [];
+                const last = closes[closes.length - 1];
+                const prev = typeof d.previous_close === "number" ? d.previous_close : null;
+                if (!alive || !last) return;
+                // NSE/BSE quote in ₹, everything else in $ — the instrument's
+                // own currency, same rule as the watchlist.
+                const inr = ["NSE", "BSE"].includes(source.toUpperCase());
+                const price = `${inr ? "₹" : "$"}${last.toLocaleString(inr ? "en-IN" : "en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+                const change = prev ? ((last - prev) / prev) * 100 : null;
+                const pct = change === null ? "" : ` ${change >= 0 ? "+" : ""}${change.toFixed(2)}%`;
+                document.title = `${symbol}${pct} ${price}`;
+            } catch {
+                /* no quote: the symbol-only title stands */
+            }
+        })();
+        return () => { alive = false; };
+    }, [symbol, source]);
+
     const q = encodeURIComponent(symbol);
     const srcQ = encodeURIComponent(source);
-    const newRunTo = `/new-run?symbol=${q}&source=${srcQ}`;
     const newScheduleTo = `/workspace/agents?tab=schedule&symbol=${q}&source=${srcQ}`;
-    const allRunsTo = `/runs?q=${q}`;
+    const allRunsTo = `/research?q=${q}`;
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] pb-16 text-[var(--ink-primary)]">
@@ -206,27 +327,44 @@ export default function Stock() {
                         fundamentals table. First in the DOM, so a phone gets
                         the price before the runs; second column on desktop. */}
                     <div className="flex min-w-0 flex-col gap-5 lg:col-start-2 lg:row-start-1">
-                        <TvWidget
-                            src={EMBED("symbol-overview")}
-                            config={{
-                                symbols: [[symbol, `${chartSym}|1D`]],
-                                chartOnly: false,
-                                autosize: true,
-                                // OHLC card follows the cursor — off ("0") by
-                                // default in this widget.
-                                valuesTracking: "1",
-                                // Widget panel = our canvas color in both
-                                // themes; TvWidget covers TV's own 1px frame
-                                // with the same color, so no card edge shows.
-                                backgroundColor: canvas || undefined,
-                                // Range buttons: 1D 1W 1M 3M 6M 1Y 5Y All.
-                                // Daily pipes so EOD-only symbols (BSE) get
-                                // the short ranges too — intraday intervals
-                                // (docs' 1m|30) hide them on EOD data.
-                                dateRanges: ["1d|1", "1w|1D", "1m|1D", "3m|1D", "6m|1D", "12m|1D", "60m|1W", "all|1M"],
-                            }}
-                            className="h-[400px]"
-                        />
+                        {/* No BSE twin on TradingView → the widget would only
+                            say "Invalid symbol"; draw the price line we do
+                            have instead. Same 400px slot, same left edge. */}
+                        {tvMissing ? (
+                            fallback === null ? (
+                                <div className="flex h-[400px] items-center justify-center rounded-[8px] border border-[var(--hairline)] font-app-body text-label text-[var(--ink-tertiary)]">
+                                    Loading chart…
+                                </div>
+                            ) : fallback === "unavailable" ? (
+                                <div className="flex h-[400px] items-center justify-center rounded-[8px] border border-[var(--hairline)] font-app-body text-label text-[var(--ink-tertiary)]">
+                                    No chart for {symbol}
+                                </div>
+                            ) : (
+                                <MarketChart data={fallback} variant="line" height={400} title={`${symbol} — 1 year daily close`} />
+                            )
+                        ) : (
+                            <TvWidget
+                                src={EMBED("symbol-overview")}
+                                config={{
+                                    symbols: [[symbol, `${chartSym}|1D`]],
+                                    chartOnly: false,
+                                    autosize: true,
+                                    // OHLC card follows the cursor — off ("0") by
+                                    // default in this widget.
+                                    valuesTracking: "1",
+                                    // Widget panel = our canvas color in both
+                                    // themes; TvWidget covers TV's own 1px frame
+                                    // with the same color, so no card edge shows.
+                                    backgroundColor: canvas || undefined,
+                                    // Range buttons: 1D 1W 1M 3M 6M 1Y 5Y All.
+                                    // Daily pipes so EOD-only symbols (BSE) get
+                                    // the short ranges too — intraday intervals
+                                    // (docs' 1m|30) hide them on EOD data.
+                                    dateRanges: ["1d|1", "1w|1D", "1m|1D", "3m|1D", "6m|1D", "12m|1D", "60m|1W", "all|1M"],
+                                }}
+                                className="h-[400px]"
+                            />
+                        )}
                         {/* Fundamentals: TV's Financials panel — valuation,
                             price history, the numbers behind the chart. Panel
                             color matches the chart's (canvas token). */}
@@ -269,9 +407,17 @@ export default function Stock() {
                                     <IconTip
                                         label="New run"
                                         trigger={
-                                            <Link to={newRunTo} aria-label="New run" className={ICON_BTN}>
+                                            // Opens the Runs page's own form
+                                            // over this ticker — no detour to
+                                            // /new-run and back.
+                                            <button
+                                                type="button"
+                                                aria-label="New run"
+                                                onClick={() => setNewRunOpen(true)}
+                                                className={ICON_BTN}
+                                            >
                                                 <Play size={16} aria-hidden />
-                                            </Link>
+                                            </button>
                                         }
                                     />
                                     <IconTip
@@ -306,7 +452,8 @@ export default function Stock() {
                                     <RadarCell agents={radarAgents} agentIcons={agentIcons} />
                                 </div>
                             ) : (
-                            <table className="w-full table-fixed border-collapse text-left">
+                            <div className="dt-scroll">
+                            <table className="dt table-fixed" aria-label="Agent runs">
                                 <colgroup>
                                     <col />
                                     <col className="w-[34%]" />
@@ -315,10 +462,10 @@ export default function Stock() {
                                 </colgroup>
                                 <thead>
                                     <tr>
-                                        <th scope="col" className="py-1.5 pl-2 pr-1 text-left font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Agent</th>
-                                        <th scope="col" className="py-1.5 px-1 text-left font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Verdict</th>
-                                        <th scope="col" className="py-1.5 px-1 text-right font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Last run</th>
-                                        <th scope="col" className="py-1.5 pr-1"><span className="sr-only">Actions</span></th>
+                                        <th scope="col">Agent</th>
+                                        <th scope="col">Verdict</th>
+                                        <th scope="col" className="num">Last run</th>
+                                        <th scope="col" className="num"><span className="sr-only">Actions</span></th>
                                     </tr>
                                 </thead>
                                 <tbody>
@@ -335,18 +482,19 @@ export default function Stock() {
                                             ...ids.map((id) => skillIdx.get(id)?.pluginId).filter((x): x is string => !!x),
                                         ])];
                                         const busy = busyId === (runId || agent);
+                                        const live = LIVE_STATUS.has(String(r.status || "").toUpperCase());
                                         return (
                                             <tr
                                                 key={runId || agent}
-                                                onClick={() => navigate(runId ? `/runs/${runId}` : "/runs")}
-                                                className="group cursor-pointer border-t border-[var(--hairline)] transition-colors hover:bg-[var(--surface-recessed)]"
+                                                onClick={() => navigate(runId ? `/research/${runId}` : "/research")}
+                                                className="group cursor-pointer transition-colors"
                                             >
                                                 {/* The agent, by its mark and its
                                                     name — the name is the row's
                                                     own link into the run. */}
-                                                <th scope="row" className="py-2 pl-2 pr-1 text-left align-middle font-normal">
+                                                <th scope="row">
                                                     <Link
-                                                        to={runId ? `/runs/${runId}` : "/runs"}
+                                                        to={runId ? `/research/${runId}` : "/research"}
                                                         data-solid=""
                                                         onClick={(e) => e.stopPropagation()}
                                                         className="flex min-w-0 items-center gap-2 rounded-[6px] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
@@ -363,7 +511,21 @@ export default function Stock() {
                                                 </th>
                                                 {/* Verdict — the row's read, in
                                                     the band's own ink. */}
-                                                <td className="py-2 px-1 align-middle">
+                                                <td>
+                                                    {live ? (
+                                                        /* Still in flight: no
+                                                           verdict yet, so the
+                                                           row says Running over
+                                                           the agent's spinner. */
+                                                        <span className="flex items-center gap-1.5 text-body font-medium text-[var(--ink-secondary)]">
+                                                            <Loader2
+                                                                size={14}
+                                                                aria-hidden
+                                                                className="shrink-0 animate-spin text-[var(--accent-primary)]"
+                                                            />
+                                                            Running
+                                                        </span>
+                                                    ) : (
                                                     <span
                                                         role="img"
                                                         aria-label={`Verdict: ${verdict}`}
@@ -373,14 +535,15 @@ export default function Stock() {
                                                         <span className="min-w-0 truncate">{verdict}</span>
                                                         <VerdictStars label={verdict} size={14} />
                                                     </span>
+                                                    )}
                                                 </td>
-                                                <td className="py-2 px-1 text-right align-middle font-[family-name:var(--font-body)] text-label font-normal whitespace-nowrap tabular-nums text-[var(--ink-tertiary)]">
+                                                <td className="num text-label text-[var(--ink-tertiary)]">
                                                     {timeAgo(r.created_at)}
                                                 </td>
                                                 {/* Re-fire this run's config —
                                                     its own button, never the
                                                     row's navigation. */}
-                                                <td className="py-2 pr-1 text-right align-middle">
+                                                <td className="num">
                                                     {pluginIds.length > 0 && (
                                                         <IconTip
                                                             label="Start a new run"
@@ -414,6 +577,7 @@ export default function Stock() {
                                     })}
                                 </tbody>
                             </table>
+                            </div>
                             )}
                         </div>
                         </div>
@@ -424,6 +588,35 @@ export default function Stock() {
                 {/* Peers — the taxonomy card under both columns. */}
                 <PeersCard symbol={symbol} source={source} />
             </section>
+
+            {/* New run over the ticker: the Runs page's own form, preselected
+                with this symbol, started from here — the rail above keeps the
+                run's Running row instead of sending the reader away. */}
+            <Dialog open={newRunOpen} onOpenChange={setNewRunOpen}>
+                <DialogContent showCloseButton={false} className="gap-0 bg-[var(--surface-floating)] p-0 sm:max-w-5xl">
+                    <div className="flex items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
+                        <DialogTitle className="min-w-0 truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
+                            New run · {symbol}
+                        </DialogTitle>
+                        <DialogClose
+                            aria-label="Close"
+                            className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                        >
+                            <X size={16} aria-hidden />
+                        </DialogClose>
+                    </div>
+                    <div className="max-h-[calc(100dvh-9rem)] overflow-y-auto p-3">
+                        <NewRunPanel
+                            preset={{ symbol, source }}
+                            onStarted={() => {
+                                setNewRunOpen(false);
+                                toaster.create({ title: "Run started", description: symbol, type: "success" });
+                                loadRuns();
+                            }}
+                        />
+                    </div>
+                </DialogContent>
+            </Dialog>
         </div>
     );
 }
