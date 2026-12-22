@@ -19,6 +19,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 // Function-level cycle with agents/skill-paths.ts (it parses via here) —
 // safe: neither side calls the other at module load.
 import { discoverLocalSkills } from "./agents/skill-paths.js";
+import { humanizeName } from "./skill-meta.js";
 
 export const SPEC_NAME_RE = /^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,62}[a-z0-9])?$/;
 export const SPEC_NAME_ERR =
@@ -115,10 +116,6 @@ function readFrontmatter(src: string): { frontmatter: Record<string, unknown>; b
     throw new Error("YAML frontmatter must be a mapping");
   }
   return { frontmatter: parsed as Record<string, unknown>, body: match[2] || "" };
-}
-
-function humanizeName(name: string): string {
-  return name.replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
 /** Filesystem birth time as an ISO string; unavailable on some platforms/FS. */
@@ -637,7 +634,7 @@ export function importSkillDir(userId: string, srcDir: string, skillId?: string)
   return getCustomSkill(userId, id);
 }
 
-export { slugifySkillName, humanizeName } from "./skill-meta.js";
+export { slugifySkillName } from "./skill-meta.js";
 
 // ── Editor helpers (untrusted input at the API trust boundary) ──────────────
 

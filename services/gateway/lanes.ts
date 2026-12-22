@@ -5,13 +5,16 @@
  *
  * Slots are keyed by id (job id / run token) and released by the dispatcher
  * when the work settles — the DB reservation (running_at_ms) stays the source
- * of truth for "is this job in flight"; lanes only bound concurrency.
+ * of truth for "is this job in flight"; lanes only track in-flight counts
+ * (shutdown drain, health) and dedupe dispatch. No concurrency cap: any
+ * number of runs may hold slots. ponytail: if an unbounded batch ever
+ * starves the box, put a number back here — every caller reads it from here.
  */
 
-export const LANE_CAP = { main: 8, cron: 8 } as const;
+export const LANE_CAP = { main: Infinity, cron: Infinity } as const;
 export type Lane = keyof typeof LANE_CAP;
 
-/** Back-compat name: the cron dispatch cap (what MAX_CONCURRENT_RUNS meant). */
+/** Back-compat name — no longer a cap (see LANE_CAP); kept for importers. */
 export const MAX_CONCURRENT_RUNS = LANE_CAP.cron;
 
 const held: Record<Lane, Set<string>> = { main: new Set(), cron: new Set() };

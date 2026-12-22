@@ -1,8 +1,9 @@
 import { useEffect, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnalysisService, AgentService, PluginService, runPluginLabel, type AgentCardSummary, type PluginSummary } from "@/db";
+import { AnalysisService, AgentService, PluginService, PortfolioService, runPluginLabel, type AgentCardSummary, type PluginSummary } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentIcon from "@/components/shared/AgentIcon";
+import PortfolioAvatar from "@/components/shared/PortfolioAvatar";
 import RunsInsights from "@/components/RunsInsights";
 import ScrollEdge from "@/components/ScrollEdge";
 import { listSystemPrompts } from "@/lib/systemPrompts";
@@ -23,9 +24,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
-import { runVerdict, verdictPending } from "@/lib/analysisFormat";
+import { runIncomplete, runVerdict, verdictPending } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
-import { Calendar, ChevronDown, Clock, Search, Square, Trash2 } from "lucide-react";
+import { Activity, ArrowUpDown, BookOpen, Calendar, ChevronDown, Clock, Cpu, Gavel, Layers, RotateCw, Search, Square, Trash2, type LucideIcon } from "lucide-react";
 import { PlayIcon } from "@/components/icons/play";
 import { ClockIcon } from "@/components/icons/clock";
 import { BrainIcon } from "@/components/icons/brain";
@@ -33,6 +34,7 @@ import { RailTab } from "@/components/shared/PageDesk";
 import StatusTag from "@/components/shared/StatusTag";
 import VerdictStars from "@/components/VerdictStars";
 import { NewRunPanel } from "./Analysis";
+import { FIELD_SEARCH } from "@/lib/fields";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
 
@@ -45,6 +47,49 @@ interface AnalysisItem {
     agent_name?: string;
     agent?: string;
     plugin_ids?: string[] | null;
+    inputs?: Record<string, string> | null;
+}
+
+/* ── Run type ─────────────────────────────────────────────────────────── */
+
+type RunKind = "equity" | "sector" | "portfolio";
+
+/** Taxonomy group keys ("IN:SECTOR:…", "US:INDUSTRY:…") — every group run
+ *  (sector, industry, sub-industry …) wears the one "sector" badge. */
+const GROUP_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY):/i;
+
+/** What the run analyzed: a stock → equity, a taxonomy group → sector,
+ *  a portfolio-manager run (its input or synthetic symbol) → portfolio. */
+function runKind(item: AnalysisItem): RunKind {
+    const sym = String(item.symbol || "");
+    if (item.inputs?.portfolio || /^PORTFOLIO-MANAGER:/i.test(sym)) return "portfolio";
+    if (GROUP_KEY.test(sym)) return "sector";
+    return "equity";
+}
+
+const KIND_TONE: Record<RunKind, { bg: string; color: string }> = {
+    equity: { bg: "color-mix(in srgb, var(--accent-primary) 14%, transparent)", color: "var(--accent-ink-strong)" },
+    sector: { bg: "color-mix(in srgb, var(--signal-caution) 14%, transparent)", color: "var(--signal-caution-text)" },
+    portfolio: { bg: "color-mix(in srgb, var(--signal-positive) 14%, transparent)", color: "var(--signal-positive-text)" },
+};
+
+function KindTag({ kind }: { kind: RunKind }) {
+    const tone = KIND_TONE[kind];
+    return (
+        <span
+            className="card-shadow inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal leading-none whitespace-nowrap"
+            style={{ background: tone.bg, color: tone.color }}
+        >
+            {kind}
+        </span>
+    );
+}
+
+/** "PORTFOLIO-MANAGER:my-portfolio" → "My Portfolio" (last-resort label
+ *  when the portfolio itself is gone and no share_name rode the row). */
+function prettyPortfolioSymbol(sym: string): string {
+    const slug = String(sym).split(":").pop() || "portfolio";
+    return slug.split("-").filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(" ") || "Portfolio";
 }
 
 function formatDuration(sec: number): string {
@@ -116,7 +161,10 @@ const ONGOING = "ongoing";
 const uniq = (xs: (string | null | undefined)[]) =>
     Array.from(new Set(xs.filter((x): x is string => Boolean(x)))).sort();
 
-/** GitHub's header control: label (or "Label: value" when set) + chevron. */
+/** The header's control: label (or "Label: value" when set) + chevron.
+ *  Same face as the navbar's market select — hairline pill at h-8, the
+ *  accent lighting the edge on hover — with a lucide mark standing where
+ *  the flag stands there, and the chevron turning as the menu opens. */
 function MenuButton({
     label,
     value,
@@ -125,6 +173,7 @@ function MenuButton({
     align = "start",
     showAll = true,
     def = ALL,
+    icon: Icon,
 }: {
     label: string;
     value: string;
@@ -135,6 +184,8 @@ function MenuButton({
     showAll?: boolean;
     /** Value considered "not set" — never painted blue. */
     def?: string;
+    /** The mark in front of the word, before the chevron. */
+    icon: LucideIcon;
 }) {
     const active = value !== ALL && value !== def;
     return (
@@ -143,14 +194,23 @@ function MenuButton({
                 <button
                     type="button"
                     className={cn(
-                        "inline-flex items-center gap-1 text-body font-normal transition-colors",
-                        active ? "text-[var(--gh-blue)]" : "text-[var(--gh-fg)] hover:text-[var(--gh-blue)]"
+                        "group flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border px-2.5 font-app-body text-label font-normal transition-colors",
+                        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
+                        active
+                            ? // A filter that is on keeps saying so in the
+                              // accent — the pill's edge tinted with it.
+                              "border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] text-[var(--gh-blue)] hover:bg-[var(--surface-recessed)]"
+                            : "border-[var(--hairline)] text-[var(--ink-tertiary)] hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]",
                     )}
                 >
+                    <Icon aria-hidden className="size-3.5 shrink-0" />
                     <span className="truncate max-w-[220px]">
                         {active ? `${label}: ${items.find((i) => i.value === value)?.label ?? value}` : label}
                     </span>
-                    <ChevronDown className="size-3.5 shrink-0 text-[var(--gh-muted)]" aria-hidden />
+                    <ChevronDown
+                        aria-hidden
+                        className="size-3.5 shrink-0 text-[var(--ink-tertiary)] transition-transform duration-150 group-data-[state=open]:rotate-180"
+                    />
                 </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align={align} className="min-w-[180px]">
@@ -208,11 +268,11 @@ function GroupHeaderRow({
 }) {
     return (
         <tr
-            className="cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]"
+            className="cursor-pointer transition-colors"
             onClick={onToggle}
             aria-expanded={expanded}
         >
-            <td colSpan={5} className="pt-4 pb-1.5">
+            <td colSpan={6} className="dt-group">
                 <div className="flex min-w-0 items-center gap-2">
                     <ChevronDown
                         aria-hidden
@@ -356,6 +416,29 @@ export default function AnalysisList() {
         systemPrompts.find((t) => t.default)?.name ||
         "—";
 
+    // Portfolios, so a manager run resolves to its portfolio's CURRENT name
+    // (a rename shows up here immediately) instead of the stored symbol.
+    const [portfolios, setPortfolios] = useState<{ id: string; name: string }[]>([]);
+    useEffect(() => {
+        // Optional-chained + try/catch: tests mock @/db without this service.
+        (async () => {
+            try {
+                const rows = await PortfolioService?.list?.();
+                if (Array.isArray(rows)) setPortfolios(rows.map((p) => ({ id: p.id, name: p.name })));
+            } catch {
+                /* no portfolios — rows fall back to their stored name */
+            }
+        })();
+    }, []);
+
+    /** A portfolio run's display name: live portfolio → share_name → slug. */
+    const portfolioName = (item: AnalysisItem) => {
+        const byId = item.inputs?.portfolio && portfolios.find((p) => p.id === item.inputs?.portfolio);
+        if (byId) return byId.name;
+        const stored = item.share_name;
+        return stored && stored !== item.symbol ? stored : prettyPortfolioSymbol(String(item.symbol || ""));
+    };
+
     const fetchUniqueAnalysis = async (silent = false) => {
         try {
             if (!silent) setLoading(true);
@@ -447,6 +530,7 @@ export default function AnalysisList() {
                   [
                       a.symbol,
                       a.share_name,
+                      runKind(a) === "portfolio" ? portfolioName(a) : null,
                       a.model,
                       promptName(a.system_prompt),
                       runAgentLabel(a),
@@ -501,6 +585,27 @@ export default function AnalysisList() {
         });
     }, [uniqueAnalysis, sort, query, agentFilter, modelFilter, verdictFilter, statusFilter, plugins, systemPrompts]);
 
+    /** A rerun already fired for these runs: the row's own control steps
+     *  aside once the recovery starts, and only returns if a NEW run dies. */
+    const [rerunIds, setRerunIds] = useState<Set<string>>(new Set());
+    /** One row, one recovery: relaunch this run alone with its settings. */
+    const rerunOne = async (id: string) => {
+        if (rerunIds.has(id)) return;
+        setRerunIds((prev) => new Set(prev).add(id));
+        try {
+            await AnalysisService.rerunAnalysis(id);
+            toaster.create({ title: "Rerun started", description: "A fresh run is on its way.", type: "success" });
+            void fetchUniqueAnalysis(true);
+        } catch (e: any) {
+            setRerunIds((prev) => {
+                const next = new Set(prev);
+                next.delete(id);
+                return next;
+            });
+            toaster.create({ title: "Couldn’t rerun this run", description: e?.message, type: "error" });
+        }
+    };
+
     // Header filter-menu options, derived from the data actually loaded.
     const agentOptions = useMemo(
         () => uniq(uniqueAnalysis.map(runAgentLabel).filter((l) => l && l !== "—")),
@@ -531,7 +636,9 @@ export default function AnalysisList() {
                 case "agent":
                     return runAgentLabel(a);
                 case "stock":
-                    return String(a.share_name || a.symbol || "Unknown stock");
+                    // Portfolio runs group under the portfolio's name, never
+                    // the synthetic symbol.
+                    return runKind(a) === "portfolio" ? portfolioName(a) : String(a.share_name || a.symbol || "Unknown stock");
                 case "model":
                     return a.model || "unknown";
                 default:
@@ -559,58 +666,59 @@ export default function AnalysisList() {
         [viewMode, sections, expanded]
     );
 
-    const colSpan = 5;
+    const colSpan = 6;
 
     const onRowClick = (id: string) => {
-        navigate("/runs/" + id);
+        navigate("/research/" + id);
     };
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-            <h1 className="sr-only">Runs</h1>
-            <div className="flex w-full flex-col pt-6">
-                {/*
-                 * The desk and its drawers: a sticky rail of tabs on the left,
-                 * the active drawer's panel taking the rest of the width.
-                 */}
-                <div className="grid grid-cols-1 gap-6 pb-10 md:grid-cols-[200px_minmax(0,1fr)] md:gap-8">
-                    {/* The rail's cell stretches the full row height; the card
-                        inside it sticks, so its top edge sits flush with the
-                        panel's and stays in view while the table scrolls. */}
-                    <div>
-                        <nav
-                            aria-label="Runs sections"
-                            data-testid="runs-rail"
-                            className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-2 md:sticky md:top-6"
-                        >
-                            <div className="flex flex-col gap-1">
-                                <RailTab
-                                    testid="runs-tab-new"
-                                    active={tab === "new-run"}
-                                    icon={PlayIcon}
-                                    label="New run"
-                                    onClick={() => setTab("new-run")}
-                                />
-                                <RailTab
-                                    testid="runs-tab-past"
-                                    active={tab === "runs"}
-                                    icon={ClockIcon}
-                                    label="Past runs"
-                                    count={uniqueAnalysis.length}
-                                    onClick={() => setTab("runs")}
-                                />
-                                <RailTab
-                                    testid="runs-tab-insights"
-                                    active={tab === "insights"}
-                                    icon={BrainIcon}
-                                    label="Insights"
-                                    onClick={() => setTab("insights")}
-                                />
-                            </div>
-                        </nav>
-                    </div>
+            <div className="flex w-full flex-col pt-10 pb-12">
+                {/* Head — the page's name in Inter over a one-line summary,
+                    then the drawers as a horizontal tab strip under it. */}
+                <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                    Research
+                </h1>
+                <p className="mt-2.5 max-w-[72ch] font-app-body text-body-lg text-[var(--ink-tertiary)]">
+                    Start a run, revisit past verdicts, and read the insights behind every one.
+                </p>
 
-                    <section className="min-w-0">
+                {/* The drawers, horizontal: the active tab on the accent
+                    underline over one hairline, sticky under its own canvas
+                    wash while the table scrolls. */}
+                <nav
+                    aria-label="Research sections"
+                    data-testid="runs-rail"
+                    className="sticky top-0 z-20 bg-[var(--surface-canvas)] pt-6"
+                >
+                    <div className="flex gap-x-7 overflow-x-auto border-b border-[var(--hairline)]">
+                        <RailTab
+                            testid="runs-tab-new"
+                            active={tab === "new-run"}
+                            icon={PlayIcon}
+                            label="New research"
+                            onClick={() => setTab("new-run")}
+                        />
+                        <RailTab
+                            testid="runs-tab-past"
+                            active={tab === "runs"}
+                            icon={ClockIcon}
+                            label="Past research"
+                            count={uniqueAnalysis.length}
+                            onClick={() => setTab("runs")}
+                        />
+                        <RailTab
+                            testid="runs-tab-insights"
+                            active={tab === "insights"}
+                            icon={BrainIcon}
+                            label="Insights"
+                            onClick={() => setTab("insights")}
+                        />
+                    </div>
+                </nav>
+
+                <section className="mt-8 min-w-0">
                         <AnimatePresence mode="sync" initial={false}>
                             <motion.div
                                 key={tab}
@@ -625,7 +733,11 @@ export default function AnalysisList() {
                                 {/* Insights — the charts, one floating card */}
                                 {tab === "insights" && (
                                     <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-5">
-                                        <RunsInsights runs={uniqueAnalysis} labelPlugin={runAgentLabel} />
+                                        <RunsInsights
+                        runs={uniqueAnalysis}
+                        labelPlugin={runAgentLabel}
+                        agentIcon={(a) => cardFor(a)?.icon}
+                    />
                                     </div>
                                 )}
 
@@ -649,7 +761,7 @@ export default function AnalysisList() {
                                                             aria-label="Search runs"
                                                             value={query}
                                                             onChange={(e) => setQuery(e.target.value)}
-                                                            className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-console-ink shadow-none outline-none placeholder:text-console-ink-4 focus-visible:ring-0"
+                                                            className={`${FIELD_SEARCH} h-8 w-full font-app-body`}
                                                         />
                                                     </div>
                                                 </div>
@@ -657,9 +769,10 @@ export default function AnalysisList() {
                                                     {sorted.length} run{sorted.length === 1 ? "" : "s"}
                                                 </span>
                                             </div>
-                                            <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-5 gap-y-1">
+                                            <div className="flex min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1.5">
                                                 <MenuButton
                                                     label="Sort"
+                                                    icon={ArrowUpDown}
                                                     value={sort}
                                                     def="newest"
                                                     showAll={false}
@@ -668,6 +781,7 @@ export default function AnalysisList() {
                                                 />
                                                 <MenuButton
                                                     label="Group by"
+                                                    icon={Layers}
                                                     value={viewMode === "individual" ? ALL : viewMode}
                                                     showAll={false}
                                                     items={[
@@ -680,9 +794,9 @@ export default function AnalysisList() {
                                                         setViewMode((v === ALL ? "individual" : v) as GroupMode)
                                                     }
                                                 />
-                                                <span aria-hidden className="h-4 w-px shrink-0 bg-[var(--hairline)]" />
                                                 <MenuButton
                                                     label="Knowledge"
+                                                    icon={BookOpen}
                                                     value={agentFilter}
                                                     items={agentOptions.map((a) => ({ value: a, label: a }))}
                                                     onChange={setAgentFilter}
@@ -690,6 +804,7 @@ export default function AnalysisList() {
                                                 />
                                                 <MenuButton
                                                     label="Model"
+                                                    icon={Cpu}
                                                     value={modelFilter}
                                                     items={modelOptions.map((m) => ({ value: m, label: m }))}
                                                     onChange={setModelFilter}
@@ -697,6 +812,7 @@ export default function AnalysisList() {
                                                 />
                                                 <MenuButton
                                                     label="Verdict"
+                                                    icon={Gavel}
                                                     value={verdictFilter}
                                                     items={verdictOptions.map((v) => ({ value: v, label: v }))}
                                                     onChange={setVerdictFilter}
@@ -704,6 +820,7 @@ export default function AnalysisList() {
                                                 />
                                                 <MenuButton
                                                     label="Status"
+                                                    icon={Activity}
                                                     value={statusFilter}
                                                     items={[
                                                         { value: ONGOING, label: "Ongoing" },
@@ -723,29 +840,42 @@ export default function AnalysisList() {
                             <span className="text-body-lg font-normal">Loading runs…</span>
                         </div>
                     ) : (
-                            <ScrollEdge label="runs" className="overflow-x-auto px-4 pt-1 pb-3">
-                                <table className="w-full min-w-[680px] table-fixed border-collapse text-body-lg">
+                            <ScrollEdge label="runs" className="dt-scroll pt-1 pb-3">
+                                <table className="dt dt-inset table-fixed" style={{ minWidth: 960 }} aria-label="Runs">
                                     {/* Fixed rhythm: the run column takes the
                                         slack, every other column holds its
                                         width — rows line up no matter what
-                                        each cell holds. */}
+                                        each cell holds. Each width is the
+                                        widest thing that column prints
+                                        (a badge, "Analyzing…", "Yesterday,
+                                        12:31 AM", the Stop button) plus its
+                                        16px inset padding, so no cell's
+                                        content ever reaches into its
+                                        neighbour. */}
                                     <colgroup>
                                         <col />
-                                        <col className="w-[96px]" />
-                                        <col className="w-[140px]" />
-                                        <col className="w-[148px]" />
-                                        <col className="w-[84px]" />
+                                        <col className="w-[104px]" />
+                                        <col className="w-[128px]" />
+                                        <col className="w-[196px]" />
+                                        <col className="w-[176px]" />
+                                        {/* Actions: room for a failed run's
+                                            own Rerun beside the delete. */}
+                                        <col className="w-[150px]" />
                                     </colgroup>
-                                    {/* Header cells live in the tree for association,
-                                        sr-only so the GitHub-style strip above stays
-                                        the visible header. */}
+                                    {/* The columns name themselves — a reader
+                                        scanning sideways must never have to
+                                        guess which word sits above which
+                                        value. */}
                                     <thead>
                                         <tr>
-                                            <th scope="col"><span className="sr-only">Run</span></th>
-                                            <th scope="col"><span className="sr-only">Status</span></th>
-                                            <th scope="col"><span className="sr-only">Verdict</span></th>
-                                            <th scope="col"><span className="sr-only">When</span></th>
-                                            <th scope="col"><span className="sr-only">Actions</span></th>
+                                            <th scope="col">Run</th>
+                                            <th scope="col">Type</th>
+                                            <th scope="col">Status</th>
+                                            <th scope="col">Verdict</th>
+                                            <th scope="col">When</th>
+                                            <th scope="col" className="num">
+                                                <span className="sr-only">Actions</span>
+                                            </th>
                                         </tr>
                                     </thead>
                                     <motion.tbody
@@ -756,20 +886,20 @@ export default function AnalysisList() {
                                         <AnimatePresence initial={false}>
                                         {loading ? (
                                             <motion.tr key="loading" exit={{ opacity: 0 }}>
-                                                <td colSpan={colSpan} className="py-12">
+                                                <td colSpan={colSpan} className="dt-message">
                                                     <div className="flex justify-center gap-3 text-[var(--gh-muted)]">
                                                         <Spinner />
-                                                        <span className="text-body-lg font-normal">Loading runs…</span>
+                                                        <span className="text-body-sm font-normal">Loading runs…</span>
                                                     </div>
                                                 </td>
                                             </motion.tr>
                                         ) : fetchError ? (
                                             <motion.tr key="error" exit={{ opacity: 0 }}>
-                                                <td colSpan={colSpan} className="py-8">
-                                                    <p className="text-body-lg font-normal text-[var(--gh-fg)]">
+                                                <td colSpan={colSpan} className="dt-message">
+                                                    <p className="text-body font-normal text-[var(--gh-fg)]">
                                                         Failed to fetch runs.
                                                     </p>
-                                                    <p className="mt-1 text-body font-normal text-[var(--gh-muted)]">
+                                                    <p className="mt-1 text-body-sm font-normal text-[var(--gh-muted)]">
                                                         This page couldn’t reach the local service — reload in a moment.
                                                     </p>
                                                     <Button
@@ -786,7 +916,7 @@ export default function AnalysisList() {
                                             <motion.tr key="empty" exit={{ opacity: 0 }}>
                                                 <td
                                                     colSpan={colSpan}
-                                                    className="py-12 text-center text-body-lg font-normal text-[var(--gh-muted)]"
+                                                    className="dt-message text-body-sm font-normal text-[var(--gh-muted)]"
                                                 >
                                                     {uniqueAnalysis.length === 0 ? (
                                                         "No runs yet, start one from New Run."
@@ -823,10 +953,20 @@ export default function AnalysisList() {
                                                                 ) : viewMode === "model" ? (
                                                                     <ModelLogo model={sec.key} size={14} />
 ) : viewMode === "stock" ? (
-                                                                <TickerLogo
-                                                                    symbol={sections.find((s) => s.key === sec.key)?.items[0]?.symbol}
-                                                                    size={18}
-                                                                />
+                                                                runKind(sections.find((s) => s.key === sec.key)?.items[0] || {}) === "portfolio" ? (
+                                                                    <PortfolioAvatar
+                                                                        seed={String(
+                                                                            sections.find((s) => s.key === sec.key)?.items[0]?.inputs?.portfolio ||
+                                                                                sections.find((s) => s.key === sec.key)?.items[0]?.symbol,
+                                                                        )}
+                                                                        size={18}
+                                                                    />
+                                                                ) : (
+                                                                    <TickerLogo
+                                                                        symbol={sections.find((s) => s.key === sec.key)?.items[0]?.symbol}
+                                                                        size={18}
+                                                                    />
+                                                                )
                                                             ) : null
                                                             }
                                                             label={viewMode === "date" ? formatGroupDate(sec.key) : sec.key}
@@ -868,6 +1008,8 @@ export default function AnalysisList() {
                                                 // then the plugins/prompt.
                                                 const agentLabel = runAgentLabel(item);
                                                 const agentCard = cardFor(item);
+                                                const kind = runKind(item);
+                                                const isPortfolio = kind === "portfolio";
 
                                                 return (
                                                     <motion.tr
@@ -887,7 +1029,7 @@ export default function AnalysisList() {
                                                                 e.altKey
                                                             ) {
                                                                 window.open(
-                                                                    "/runs/" + id,
+                                                                    "/research/" + id,
                                                                     "_blank"
                                                                 );
                                                                 return;
@@ -899,16 +1041,21 @@ export default function AnalysisList() {
                                                         {/* Run: the stock leads (logo, name, ticker
                                                             beside it); the knowledge (agent) and the
                                                             model each get their own line beneath */}
-                                                        <td className="py-3 pr-6 align-top">
+                                                        <td>
                                                             <div className="flex min-w-0 items-center gap-2">
-                                                                <TickerLogo symbol={item.symbol} size={18} />
+                                                                {isPortfolio ? (
+                                                                    <PortfolioAvatar seed={String(item.inputs?.portfolio || item.symbol)} size={18} />
+                                                                ) : (
+                                                                    <TickerLogo symbol={item.symbol} size={18} />
+                                                                )}
                                                                 <Link
-                                                                    to={`/runs/${id}`}
+                                                                    to={`/research/${id}`}
                                                                     className="truncate text-title font-normal text-[var(--gh-fg)]"
                                                                 >
-                                                                    {item.share_name || item.symbol || "—"}
+                                                                    {isPortfolio ? portfolioName(item) : item.share_name || item.symbol || "—"}
                                                                 </Link>
-                                                                {item.share_name &&
+                                                                {!isPortfolio &&
+                                                                    item.share_name &&
                                                                     item.symbol &&
                                                                     item.share_name !== item.symbol && (
                                                                         <span className="shrink-0 text-body-sm font-normal text-[var(--gh-muted)]">
@@ -953,9 +1100,15 @@ export default function AnalysisList() {
                                                             )}
                                                         </td>
 
+                                                        {/* Type — equity / sector / portfolio,
+                                                            the badge that says what was analyzed */}
+                                                        <td>
+                                                            <KindTag kind={kind} />
+                                                        </td>
+
                                                         {/* Status — the mini-card badge, right
                                                             after the run it describes */}
-                                                        <td className="py-3 pr-4 align-top">
+                                                        <td>
                                                             <StatusTag status={item.status} />
                                                         </td>
 
@@ -964,14 +1117,14 @@ export default function AnalysisList() {
                                                             where the verdict will land instead of a dash.
                                                             Same for the seconds a finished agent run
                                                             waits on its background grade. */}
-                                                        <td className="py-3 pr-4 align-top">
+                                                        <td>
                                                             {isOngoingStatus(itemStatus) ? (
-                                                                <span className="inline-flex items-center gap-2 text-body-lg font-normal text-[var(--gh-muted)]">
+                                                                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-body-lg font-normal text-[var(--gh-muted)]">
                                                                     <Spinner className="text-[var(--ink-tertiary)]" />
                                                                     Analyzing…
                                                                 </span>
                                                             ) : verdictPending(item) ? (
-                                                                <span className="inline-flex items-center gap-2 text-body-lg font-normal text-[var(--gh-muted)]">
+                                                                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-body-lg font-normal text-[var(--gh-muted)]">
                                                                     <Spinner className="text-[var(--ink-tertiary)]" />
                                                                     Generating verdict…
                                                                 </span>
@@ -998,15 +1151,18 @@ export default function AnalysisList() {
                                                             )}
                                                         </td>
 
-                                                        {/* When + duration — icon-stacked right block */}
-                                                        <td className="py-3 pr-4 align-top">
-                                                            <div className="grid grid-cols-[16px_1fr] items-center gap-x-2 gap-y-1">
+                                                        {/* When + duration — icon-stamped block. Each
+                                                            label sits in its own min-w-0 track, so a
+                                                            long stamp ellipsizes inside the column
+                                                            instead of reaching into the actions cell. */}
+                                                        <td>
+                                                            <div className="grid grid-cols-[16px_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
                                                                 <Calendar
                                                                     aria-hidden
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
                                                                 <span
-                                                                    className="text-body-lg font-normal whitespace-nowrap text-[var(--gh-fg)]"
+                                                                    className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-fg)]"
                                                                     title={
                                                                         item.created_at
                                                                             ? new Date(
@@ -1023,7 +1179,7 @@ export default function AnalysisList() {
                                                                     aria-hidden
                                                                     className="size-4 text-[var(--gh-muted)]"
                                                                 />
-                                                                <span className="text-body-lg font-normal whitespace-nowrap text-[var(--gh-muted)] tabular-nums">
+                                                                <span className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-muted)] tabular-nums">
                                                                     {durSec != null && durSec >= 0
                                                                         ? formatDuration(durSec)
                                                                         : "—"}
@@ -1035,7 +1191,7 @@ export default function AnalysisList() {
                                                             runs, trash for the rest. The Stop
                                                             control mirrors the result page's
                                                             kill switch exactly. */}
-                                                        <td className="py-3 text-right align-top">
+                                                        <td className="num">
                                                             {(itemStatus === "pending" ||
                                                                 itemStatus === "running" ||
                                                                 itemStatus === "processing") ? (
@@ -1058,17 +1214,44 @@ export default function AnalysisList() {
                                                                     {stoppingIds.has(id) ? "Stopping…" : "Stop"}
                                                                 </ChakraButton>
                                                             ) : (
-                                                                <button
-                                                                    type="button"
-                                                                    aria-label="Delete run"
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        setDeleteTarget(item);
-                                                                    }}
-                                                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                                                                >
-                                                                    <Trash2 aria-hidden className="size-4" />
-                                                                </button>
+                                                                <div className="flex items-center justify-end gap-1">
+                                                                    {/* A run that never reached a verdict
+                                                                        carries its OWN way out: one rerun
+                                                                        per dead run, in the portfolio
+                                                                        Add button's shape and the alert's
+                                                                        bright red. Gone once fired — a
+                                                                        cancel never earns one. */}
+                                                                    {!verdictPending(item) &&
+                                                                        runIncomplete(item) &&
+                                                                        !rerunIds.has(String(id)) && (
+                                                                        <span className="pf inline-flex">
+                                                                            <button
+                                                                                type="button"
+                                                                                aria-label="Rerun this run"
+                                                                                title="Start this run again with the same settings"
+                                                                                onClick={(e) => {
+                                                                                    e.stopPropagation();
+                                                                                    void rerunOne(String(id));
+                                                                                }}
+                                                                                className="pf-btn alert"
+                                                                            >
+                                                                                <RotateCw size={12} aria-hidden="true" />
+                                                                                Rerun
+                                                                            </button>
+                                                                        </span>
+                                                                    )}
+                                                                    <button
+                                                                        type="button"
+                                                                        aria-label="Delete run"
+                                                                        onClick={(e) => {
+                                                                            e.stopPropagation();
+                                                                            setDeleteTarget(item);
+                                                                        }}
+                                                                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
+                                                                    >
+                                                                        <Trash2 aria-hidden className="size-4" />
+                                                                    </button>
+                                                                </div>
                                                             )}
                                                         </td>
                                                     </motion.tr>
@@ -1086,7 +1269,6 @@ export default function AnalysisList() {
                             </motion.div>
                         </AnimatePresence>
                     </section>
-                </div>
             </div>
 
             {/* Delete confirmation */}

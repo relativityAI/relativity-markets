@@ -1,24 +1,28 @@
 import { useEffect, useMemo, useState } from "react";
 import { CalendarDays, X } from "lucide-react";
-import { AnalysisService, AgentService, type AgentCardSummary } from "@/db";
+import { AnalysisService, AgentService, type AgentCardSummary, type CronJobRow, type PayloadSpec } from "@/db";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
 import { MenuDropdown, DropdownItem } from "@/pages/shared/AnalysisControls";
 import AgentIcon from "@/components/shared/AgentIcon";
-import { ScheduleFields, useScheduleDraft } from "@/components/schedule/ScheduleFields";
+import { ScheduleFields, draftFromSpec, useScheduleDraft } from "@/components/schedule/ScheduleFields";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { FIELD } from "@/lib/fields";
 import { toaster } from "@/compat/ui";
 import { errorCopy } from "@/lib/utils";
 
 /**
  * Schedule an agent — the run form's cadence, compacted into a popup on the
- * workspace's Schedule drawer: entity, agent, model on the top half, the
- * cadence block recessed beneath them, one action. Same field chrome as the
- * run form (raised pills), same accent preview the homepage wears.
+ * workspace's Schedule drawer: entity across the top, agent / model / budget
+ * as one row of fields, the cadence block beneath them, one action. Every
+ * field is the dialog's own surface behind --field-line — no fill, no pills.
+ * Handed an existing job it becomes the edit form: same fields, prefilled
+ * from the job, saving through PATCH instead of POST. Mounted per open, so
+ * each visit starts from the job rather than a stale draft.
  */
 
-const LEGEND = "font-app-body text-caption tracking-[0.08em] text-[var(--ink-tertiary)] uppercase";
+const LEGEND = "font-app-body text-caption font-medium text-[var(--ink-tertiary)]";
 
 /** A stock or a group, resolved to what the payload needs. */
 type Entity = { share: string; shareName: string; source: string };
@@ -28,6 +32,8 @@ export function ScheduleDialog({
     onOpenChange,
     preset,
     presetAgentId,
+    job,
+    portfolio,
 }: {
     open: boolean;
     onOpenChange: (open: boolean) => void;
@@ -35,30 +41,51 @@ export function ScheduleDialog({
     preset?: Partial<Entity>;
     /** Preselect this agent (e.g. from agent detail page). */
     presetAgentId?: string;
+    /** The schedule being edited — absent means "new". */
+    job?: CronJobRow;
+    /** Pin the dialog to one portfolio: the entity row becomes that
+     *  portfolio and the payload carries its id in `inputs.portfolio`. */
+    portfolio?: { id: string; name: string };
 }) {
+    /** What this job already runs: the edit form starts from it. */
+    const seed = job && job.payload.kind === "agentTurn" ? job.payload : null;
+    /** The portfolio this dialog is pinned to — passed in, or recognised
+     *  from the job being edited. */
+    const port =
+        portfolio ??
+        (seed?.inputs?.portfolio ? { id: seed.inputs.portfolio, name: seed.share_name || "Portfolio" } : undefined);
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
-    const [agentId, setAgentId] = useState("");
+    const [agentId, setAgentId] = useState(seed?.agent_id ?? "");
     const [agentQuery, setAgentQuery] = useState("");
     const [models, setModels] = useState<string[]>([]);
-    const [model, setModel] = useState("");
-    const [maxSteps, setMaxSteps] = useState("");
-    const [entity, setEntity] = useState<Entity | null>(
-        preset?.share ? { share: preset.share, shareName: preset.shareName || preset.share, source: preset.source || "SEC" } : null,
+    const [model, setModel] = useState(seed?.model ?? "");
+    const [maxSteps, setMaxSteps] = useState(seed?.max_steps ? String(seed.max_steps) : "");
+    const [entity, setEntity] = useState<Entity | null>(() =>
+        port
+            ? { share: `PORTFOLIO-MANAGER:${port.name}`, shareName: port.name, source: "NSE" }
+            : seed
+            ? { share: seed.symbol, shareName: seed.share_name || seed.symbol, source: seed.source || "SEC" }
+            : preset?.share
+              ? { share: preset.share, shareName: preset.shareName || preset.share, source: preset.source || "SEC" }
+              : null,
     );
     const [pickedGroup, setPickedGroup] = useState<{ key: string; name: string } | null>(null);
     const [pickerOpen, setPickerOpen] = useState(false);
     const [busy, setBusy] = useState(false);
-    const s = useScheduleDraft();
+    const s = useScheduleDraft(job ? draftFromSpec(job.schedule) : undefined);
 
     useEffect(() => {
         if (!open) return;
         AgentService.list()
             .then((l) => {
                 const list = Array.isArray(l) ? l : [];
-                setAgents(list);
-                // Prefer preset agent if valid
-                if (presetAgentId && list.some((a) => a.id === presetAgentId)) {
-                    setAgentId(presetAgentId);
+                // A portfolio schedule only ever runs a portfolio manager —
+                // anything else would be handed a portfolio it can't read.
+                setAgents(port ? list.filter((a) => a.type === "portfolio-manager") : list);
+                // Prefer the job's own agent, then the preset, then the first.
+                const wanted = seed?.agent_id ?? presetAgentId;
+                if (wanted && list.some((a) => a.id === wanted)) {
+                    setAgentId(wanted);
                 } else if (!agentId || !list.some((a) => a.id === agentId)) {
                     setAgentId(list[0]?.id || "");
                 }
@@ -104,26 +131,31 @@ export function ScheduleDialog({
         });
     };
 
-    const canSave = !!entity?.share && !busy;
+    const canSave = (!!entity?.share || !!port) && !busy;
 
     const save = async () => {
-        if (!canSave) return;
+        if (!canSave || !entity) return;
         setBusy(true);
         try {
-            await AnalysisService.createCronJob({
-                schedule: s.spec(),
-                payload: {
-                    kind: "agentTurn",
-                    symbol: entity.share,
-                    share_name: entity.shareName || entity.share,
-                    source: entity.source || "SEC",
-                    agent_id: agentId,
-                    model: model.trim() || undefined,
-                    max_steps: maxSteps ? Number(maxSteps) : undefined,
-                },
-            });
+            const payload: PayloadSpec = {
+                kind: "agentTurn",
+                symbol: entity.share,
+                share_name: port ? port.name : entity.shareName || entity.share,
+                source: port ? "NSE" : entity.source || "SEC",
+                agent_id: agentId,
+                model: model.trim() || undefined,
+                max_steps: maxSteps ? Number(maxSteps) : undefined,
+                // The portfolio ride is its id — the server loads the
+                // holdings itself; nothing about them ships in the payload.
+                ...(port ? { inputs: { portfolio: port.id } } : {}),
+            };
+            if (job) {
+                await AnalysisService.updateCronJob(job.id, { schedule: s.spec(), payload });
+            } else {
+                await AnalysisService.createCronJob({ schedule: s.spec(), payload });
+            }
             toaster.create({
-                title: "Schedule created",
+                title: job ? "Schedule updated" : "Schedule created",
                 description: `${entity.shareName || entity.share} · ${s.label()}`,
                 type: "success",
             });
@@ -131,8 +163,8 @@ export function ScheduleDialog({
         } catch (error) {
             console.error("Schedule error:", error);
             toaster.create({
-                title: "Couldn’t set the schedule",
-                description: errorCopy(error, "The schedule could not be created."),
+                title: job ? "Couldn’t save the schedule" : "Couldn’t set the schedule",
+                description: errorCopy(error, job ? "The schedule could not be saved." : "The schedule could not be created."),
                 type: "error",
             });
         } finally {
@@ -144,14 +176,14 @@ export function ScheduleDialog({
         <Dialog open={open} onOpenChange={(o) => { if (!o) onOpenChange(false); }}>
             <DialogContent
                 showCloseButton={false}
-                className="gap-3.5 p-5 sm:max-w-2xl"
+                className="gap-4 p-5 sm:max-w-2xl"
                 data-testid="schedule-dialog"
             >
                 <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
                     <span className="flex size-6 items-center justify-center rounded-[6px] bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)]">
                         <CalendarDays size={14} className="text-[var(--accent-primary)]" aria-hidden />
                     </span>
-                    Schedule an agent
+                    {job ? "Edit schedule" : "Schedule an agent"}
                     <button
                         type="button"
                         aria-label="Close"
@@ -166,32 +198,49 @@ export function ScheduleDialog({
                     under the bar the same way it does on the run form. */}
                 <div className="flex flex-col gap-1.5">
                     <span className={LEGEND}>
-                        Entity <span className="text-[var(--signal-negative-text)]">*</span>
+                        {port ? "Portfolio" : <>Entity <span className="text-[var(--signal-negative-text)]">*</span></>}
                     </span>
-                    <EntitySearch
-                        open={pickerOpen}
-                        onOpenChange={setPickerOpen}
-                        onPick={pickEntity}
-                        placeholder={entity ? "Change company, sector or industry…" : "Search company, sector, industry…"}
-                        showTabs={false}
-                        picked={
-                            entity ? (
-                                <span className="truncate font-[family-name:var(--font-body)] text-body text-[var(--ink-primary)]">
-                                    {entity.shareName}
+                    {port ? (
+                        <>
+                            <div
+                                data-testid="schedule-portfolio"
+                                className="flex h-9 items-center rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-recessed)] px-3 font-app-body text-body text-[var(--ink-primary)]"
+                            >
+                                <span className="truncate">{port.name}</span>
+                            </div>
+                            <span className="font-app-body text-caption text-[var(--ink-tertiary)]">
+                                This portfolio · its manager reads the holdings
+                            </span>
+                        </>
+                    ) : (
+                        <>
+                            <EntitySearch
+                                open={pickerOpen}
+                                onOpenChange={setPickerOpen}
+                                onPick={pickEntity}
+                                placeholder={entity ? "Change company, sector or industry…" : "Search company, sector, industry…"}
+                                showTabs={false}
+                                picked={
+                                    entity ? (
+                                        <span className="truncate font-[family-name:var(--font-body)] text-body text-[var(--ink-primary)]">
+                                            {entity.shareName}
+                                        </span>
+                                    ) : undefined
+                                }
+                            />
+                            {pickedGroup && (
+                                <span className="font-app-body text-caption text-[var(--ink-tertiary)]">
+                                    {pickedGroup.name} · runs the whole group
                                 </span>
-                            ) : undefined
-                        }
-                    />
-                    {pickedGroup && (
-                        <span className="font-app-body text-caption text-[var(--ink-tertiary)]">
-                            {pickedGroup.name} · runs the whole group
-                        </span>
+                            )}
+                        </>
                     )}
                 </div>
 
-                {/* Agent + model — the card rides the schedule; the model is
-                    optional (empty = the card's own default). */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                {/* Agent + model + budget — what one fire actually runs.
+                    Three equal fields, one row, so the form reads top to
+                    bottom: entity, then the run's own settings, then when. */}
+                <div className="grid gap-3 sm:grid-cols-3">
                     <div className="flex flex-col gap-1.5">
                         <span className={LEGEND}>Agent</span>
                         <div data-testid="schedule-agent">
@@ -256,16 +305,8 @@ export function ScheduleDialog({
                             </MenuDropdown>
                         </div>
                     </div>
-                </div>
 
-                {/* Cadence — recessed one step so the popup reads as two
-                    halves: what runs, and when. */}
-                <div className="rounded-[10px] bg-[var(--surface-recessed)] p-3">
-                    <ScheduleFields s={s} />
-                </div>
-
-                {/* Budget — the run form's backstop, one line. */}
-                <div className="grid gap-3 sm:grid-cols-2">
+                    {/* Budget — the run form's backstop, one field. */}
                     <div className="flex flex-col gap-1.5">
                         <span className={LEGEND}>Max model rounds</span>
                         <input
@@ -276,10 +317,15 @@ export function ScheduleDialog({
                             placeholder="Agent default"
                             aria-label="Max model rounds"
                             data-testid="schedule-max-steps"
-                            className="h-8 w-full rounded-full border-0 bg-[var(--surface-raised)] px-3.5 font-app-body text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                            className={`${FIELD} h-9 w-full font-app-body`}
                         />
                     </div>
-                    <div className="hidden sm:block" />
+                </div>
+
+                {/* Cadence — its own bordered block, so the popup reads as
+                    two halves: what runs, and when. */}
+                <div className="rounded-[8px] border border-[var(--hairline)] p-3">
+                    <ScheduleFields s={s} />
                 </div>
 
                 {/* Action bar — status left, the one action right, same
@@ -289,18 +335,24 @@ export function ScheduleDialog({
                         {entity ? `${entity.shareName} · ${s.label()}` : "Pick an entity to schedule"}
                     </span>
                     <div className="flex shrink-0 items-center gap-2">
-                        <Button size="sm" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
+                        <Button size="sm" variant="ghost" className="rounded-[8px]" onClick={() => onOpenChange(false)} disabled={busy}>
                             Cancel
                         </Button>
                         <Button
                             size="sm"
-                            className="gap-1.5 px-4"
+                            className="gap-1.5 rounded-[8px] px-4"
                             disabled={!canSave}
                             aria-describedby={entity ? undefined : "sched-status"}
                             onClick={save}
                             data-testid="schedule-save"
                         >
-                            {busy ? "Scheduling…" : <><CalendarDays size={14} aria-hidden /> Create schedule</>}
+                            {busy ? (
+                                job ? "Saving…" : "Scheduling…"
+                            ) : (
+                                <>
+                                    <CalendarDays size={14} aria-hidden /> {job ? "Save changes" : "Create schedule"}
+                                </>
+                            )}
                         </Button>
                     </div>
                 </div>

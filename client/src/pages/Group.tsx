@@ -15,6 +15,7 @@ import { toaster, Spinner } from "@/compat/ui";
 import { shortCompanyName } from "@/lib/utils";
 import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
 import { GroupMark, TypeTag } from "@/components/search/EntitySearch";
+import { FIELD_SEARCH } from "@/lib/fields";
 
 const LEVEL_WORD: Record<string, string> = {
     sector: "Sector",
@@ -144,7 +145,7 @@ export default function Group() {
                             quiet header, hover-recessed; a filter for the
                             groups that run long. */}
                         <div className={`${CARD_CLS} mt-5 p-3`}>
-                            <div className="flex flex-wrap items-center justify-between gap-3 px-1">
+                            <div className="flex flex-wrap items-center justify-between gap-3 px-3">
                                 <h2 className="flex items-center gap-2 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                                     Constituents
                                     <span
@@ -165,30 +166,26 @@ export default function Group() {
                                         onChange={(e) => setFilter(e.target.value)}
                                         placeholder="Filter companies…"
                                         aria-label="Filter companies"
-                                        className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)] pr-3 pl-8 font-app-body text-body-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] sm:w-56"
+                                        className={`${FIELD_SEARCH} h-8 w-full font-app-body sm:w-56`}
                                     />
                                 </div>
                             </div>
 
-                            <div className="mt-2 overflow-x-auto">
-                                <table className="w-full border-collapse text-left">
+                            <div className="mt-2 dt-scroll">
+                                <table className="dt" aria-label="Group constituents">
                                     <thead>
-                                        <tr className="border-b border-[var(--hairline)]">
-                                            <th scope="col" className="py-2 pr-2 micro-label font-app-body text-caption text-[var(--ink-tertiary)]">
-                                                Company
-                                            </th>
-                                            <th scope="col" className="py-2 text-right micro-label font-app-body text-caption text-[var(--ink-tertiary)]">
-                                                Symbol
-                                            </th>
+                                        <tr>
+                                            <th scope="col">Company</th>
+                                            <th scope="col" className="num">Symbol</th>
                                         </tr>
                                     </thead>
                                     <tbody>
                                         {rows.map((c) => (
                                             <tr
                                                 key={`${c.source}:${c.symbol}`}
-                                                className="group/row border-b border-[var(--hairline)] transition-colors last:border-b-0 hover:bg-[var(--surface-recessed)]"
+                                                className="group/row transition-colors"
                                             >
-                                                <td className="py-2.5 pr-2 align-middle">
+                                                <td>
                                                     <Link
                                                         to={`/stock/${encodeURIComponent(c.symbol)}?source=${c.source}`}
                                                         data-testid={`group-stock-${c.symbol}`}
@@ -201,7 +198,7 @@ export default function Group() {
                                                         </span>
                                                     </Link>
                                                 </td>
-                                                <td className="py-2.5 text-right align-middle">
+                                                <td className="num">
                                                     <span className="flex items-center justify-end gap-2 font-app-body text-body-sm font-normal tabular-nums text-[var(--ink-tertiary)]">
                                                         {c.symbol}
                                                         <ArrowUpRight
@@ -215,10 +212,7 @@ export default function Group() {
                                         ))}
                                         {rows.length === 0 && (
                                             <tr>
-                                                <td
-                                                    colSpan={2}
-                                                    className="py-6 text-center font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]"
-                                                >
+                                                <td colSpan={2} className="dt-message text-body-sm text-[var(--ink-tertiary)]">
                                                     {needle ? "No companies match your filter." : "No constituents in this group."}
                                                 </td>
                                             </tr>

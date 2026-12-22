@@ -18,6 +18,7 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import { toaster } from "@/compat/ui";
+import { FIELD_SEARCH } from "@/lib/fields";
 
 /**
  * Manage — the agent library as a marketplace. One horizontal lane per agent
@@ -34,8 +35,7 @@ import { toaster } from "@/compat/ui";
 /** The search bar's chrome — the same raised pill every page wears. Focus
  *  keeps the app's global ring; it used to be switched off, which left the
  *  field with no visible focus at all. */
-const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-[6px] border-0 bg-[var(--surface-raised)] pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none placeholder:text-[var(--ink-tertiary)] focus:outline-2 focus:outline-[var(--accent-primary)] focus:outline-offset-2";
+const SEARCH_CLS = `${FIELD_SEARCH} h-8 w-full font-app-body`;
 
 /** The count that leads the search strip and sits by each lane title. The
  *  caution *text* twin rather than the raw signal yellow: the raw value is

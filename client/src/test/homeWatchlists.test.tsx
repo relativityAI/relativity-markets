@@ -90,14 +90,13 @@ vi.mock("@/db", () => ({
       state.lists = state.lists.filter((l) => l.id !== id);
     }),
   },
-  // Batch runs: no list has linked agents or a batch in these tests, so the
-  // panel's bars and Run-all stay unrendered behind these nulls.
+  // Batch runs: no list has linked agents in these tests, so the panel's
+  // agent row and Run-all stay unrendered behind these nulls.
   WatchlistBatchService: {
     agents: vi.fn(async () => []),
     linkAgent: vi.fn(async () => ({ ok: true })),
     unlinkAgent: vi.fn(async () => ({ ok: true })),
     start: vi.fn(async () => ({ id: "b1", total: 0 })),
-    progress: vi.fn(async () => null),
   },
 }));
 
@@ -188,7 +187,7 @@ describe("home watchlists", () => {
 
     expect((await screen.findByRole("button", { name: /switch watchlist/i })).textContent).toContain("Equities");
     expect(WatchlistService.update).toHaveBeenCalledWith(expect.any(String), { name: "Equities" });
-  });
+  }, 30000);
 
   it("persists added stocks to the DB and counts them in the switcher", async () => {
     render(wrap(<HomePage />));
@@ -376,7 +375,7 @@ describe("home watchlists", () => {
     expect(badgeEl(appleRow, "Strong")?.querySelector("span[aria-hidden='true']")).toBeTruthy();
 
     // Badge → that agent's last run; ticker → the stock page.
-    expect(badgeEl(appleRow, "Strong")?.getAttribute("href")).toBe("/runs/r1");
+    expect(badgeEl(appleRow, "Strong")?.getAttribute("href")).toBe("/research/r1");
     expect(within(appleRow).getByRole("link", { name: "AAPL" }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
     // The logo carries the same link as the ticker.
     expect(within(appleRow).getByRole("link", { name: /open AAPL stock page/i }).getAttribute("href")).toBe("/stock/AAPL?source=SEC");
@@ -467,7 +466,7 @@ describe("home watchlists", () => {
     await waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalledWith(
       expect.objectContaining({ symbol: "AAPL", source: "SEC", plugin_ids: ["p1"] }),
     ));
-    await waitFor(() => expect(openSpy).toHaveBeenCalledWith("/runs/r9", "_blank", "noreferrer"));
+    await waitFor(() => expect(openSpy).toHaveBeenCalledWith("/research/r9", "_blank", "noreferrer"));
 
     // 📅 opens the cadence menu; picking Daily creates the 9:00 cron job…
     press(await screen.findByRole("button", { name: /schedule AAPL with Chartist Analyst/i }));

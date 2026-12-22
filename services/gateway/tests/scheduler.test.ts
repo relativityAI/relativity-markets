@@ -52,7 +52,6 @@ vi.mock("../../api/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), err
 
 import {
   BACKOFF_MS,
-  MAX_CONCURRENT_RUNS,
   backoffFor,
   computeNextRunAtMs,
   createCronJob,
@@ -312,9 +311,10 @@ describe("engine (tick → dispatch → finalize)", () => {
 
   // Keep the admission test last in this describe: it parks never-settling
   // runs in the module-level `active` set, so no later test can tick().
-  it("admission: the concurrency cap stops dispatching", async () => {
+  it("admission: every due job dispatches (no cap) and stays reserved", async () => {
     h.startAnalysisRun.mockImplementation(() => new Promise(() => {})); // runs never settle
-    for (let i = 0; i < MAX_CONCURRENT_RUNS + 2; i++) {
+    const N = 10;
+    for (let i = 0; i < N; i++) {
       await createCronJob("u1", {
         schedule: { kind: "every", intervalMs: 60_000 },
         payload: { kind: "agentTurn", symbol: `S${i}`, source: "SEC" },
@@ -324,13 +324,13 @@ describe("engine (tick → dispatch → finalize)", () => {
 
     await tick();
     await flush(); // dispatch lazy-loads runs.js before calling startAnalysisRun
-    expect(h.startAnalysisRun).toHaveBeenCalledTimes(MAX_CONCURRENT_RUNS);
-    expect(h.jobs.filter((j) => j.running_at_ms != null)).toHaveLength(MAX_CONCURRENT_RUNS);
+    expect(h.startAnalysisRun).toHaveBeenCalledTimes(N);
+    expect(h.jobs.filter((j) => j.running_at_ms != null)).toHaveLength(N);
 
     // Held jobs stay reserved — a second tick dispatches nothing more.
     await tick();
     await flush();
-    expect(h.startAnalysisRun).toHaveBeenCalledTimes(MAX_CONCURRENT_RUNS);
+    expect(h.startAnalysisRun).toHaveBeenCalledTimes(N);
   });
 });
 

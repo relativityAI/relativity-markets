@@ -34,9 +34,21 @@ export class TraceMapper {
   private lastThoughtText = "";
   /** The LAST AIMessage had no text and no tool calls — a silent model death. */
   endedEmpty = false;
+  /** The conversational answer: an AIMessage with text and NO tool calls ends
+   *  the loop, so the last one is the reply. Set only by chat-mode turns —
+   *  research runs answer through report.md, not through a message. */
+  private answer = "";
+  /** Any text the model emitted, tool calls included — the chat turn's
+   *  fallback when the loop stopped mid-gather (budget/abort) with no answer. */
+  private lastText = "";
   stats: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
 
-  constructor(private readonly emit: (e: TraceEvent) => void) {}
+  constructor(
+    private readonly emit: (e: TraceEvent) => void,
+    /** Chat turns render the model's answer themselves — pushing it as a
+     *  reasoning row would show it twice. Research keeps every line. */
+    private readonly opts: { answersAsThoughts?: boolean } = {},
+  ) {}
 
   /** Consume one updates-mode chunk (or any chunk shape carrying messages). */
   feed(chunk: unknown): void {
@@ -104,9 +116,17 @@ export class TraceMapper {
     } else {
       this.endedEmpty = false;
     }
+    if (text) {
+      this.lastText = text;
+      if (calls.length === 0) this.answer = text;
+    }
     if (text && text !== this.lastThoughtText) {
       this.lastThoughtText = text;
-      this.push({ type: "thought", text: text.slice(0, 4_000) });
+      // An answer-shaped message (text, no tool calls) ENDS the loop: in a
+      // chat it is the reply, which the caller renders as markdown.
+      if (this.opts.answersAsThoughts !== false || calls.length > 0) {
+        this.push({ type: "thought", text: text.slice(0, 4_000) });
+      }
     }
     for (const call of calls) {
       if (!call?.id || !call?.name) continue;
@@ -164,6 +184,12 @@ export class TraceMapper {
         userMessages: this.stats.userMessages,
       });
     }
+  }
+
+  /** The reply: the last answer-shaped message, else the last thing the model
+   *  said (a turn cut short by the budget still answers with what it had). */
+  finalAnswer(): string {
+    return (this.answer || this.lastText).trim();
   }
 }
 

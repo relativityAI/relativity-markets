@@ -102,14 +102,14 @@ describe("navbar ongoing badge", () => {
         <Routes><Route path="*" element={<><NavBar /><PathProbe /></>} /></Routes>
       </MemoryRouter>,
     );
-    const badge = await screen.findByRole("button", { name: /1 run ongoing — open runs/i });
+    const badge = await screen.findByRole("button", { name: /1 research ongoing — open research/i });
     expect(badge.querySelector(".animate-spin")).toBeTruthy();
     // Below sm the pill has no room in the bar, so the burger carries the
     // count in its own accessible name instead.
-    expect(screen.getByRole("button", { name: /Menu — 1 run ongoing/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Menu — 1 research ongoing/i })).toBeTruthy();
 
     fireEvent.click(badge);
-    expect(screen.getByTestId("path").textContent).toBe("/runs?ongoing=1");
+    expect(screen.getByTestId("path").textContent).toBe("/research?ongoing=1");
   });
 });
 
@@ -117,8 +117,8 @@ describe("runs list ?ongoing=1", () => {
   it("shows only unfinished runs, with a spinner where the verdict goes", async () => {
     state.runs = [RUNNING, DONE];
     render(
-      <MemoryRouter initialEntries={["/runs?ongoing=1"]}>
-        <Routes><Route path="/runs" element={<AnalysisList />} /></Routes>
+      <MemoryRouter initialEntries={["/research?ongoing=1"]}>
+        <Routes><Route path="/research" element={<AnalysisList />} /></Routes>
       </MemoryRouter>,
     );
 

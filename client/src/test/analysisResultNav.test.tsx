@@ -7,9 +7,6 @@ vi.mock("@/db", () => ({
     AgentService: { list: vi.fn(async () => []) },
     API_BASE: "/api",
 }));
-vi.mock("@/lib/skillLibrary", () => ({
-    useSkillLibrary: () => ({ library: [] }),
-}));
 vi.mock("../components/shared/AgentActivity", () => ({
     default: () => null,
     planFromTrace: () => null,
@@ -46,33 +43,49 @@ function wrap(ui: React.ReactElement) {
     );
 }
 
-async function expectRunInfoHasDuration() {
-    fireEvent.click(screen.getByRole("tab", { name: /run info/i }));
-    expect(await screen.findByText("Duration")).toBeTruthy();
-    expect(screen.getByText("42s")).toBeTruthy();
-}
-
-describe("AnalysisResult navbar", () => {
+describe("AnalysisResult — one layout for every run state", () => {
     beforeEach(() => vi.clearAllMocks());
 
-    it("legacy run: back link, pill tabs and download share one line", async () => {
+    it("a run with no report still renders the current layout, not the old tabs", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({ ...baseRun });
         render(wrap(<AnalysisResult />));
-        expect(await screen.findByText("Acme Ltd")).toBeTruthy();
-
-        expect(screen.getByRole("link", { name: /back to runs/i })).toBeTruthy();
-        for (const label of ["Report", "Reasoning", "Run Info"]) {
-            expect(screen.getByRole("tab", { name: new RegExp(`^${label}`, "i") })).toBeTruthy();
-        }
+        expect(await screen.findByRole("link", { name: /back to runs/i })).toBeTruthy();
         expect(screen.getByRole("button", { name: /download as pdf/i })).toBeTruthy();
+        // The three tabs are gone whatever the run did — one page, two sections.
+        expect(screen.queryByRole("tab")).toBeNull();
+        expect(screen.getByTestId("run-sidebar")).toBeTruthy();
+        // The run's subject is still identified (the Stock row in the sidebar).
+        const sidebar = await screen.findByTestId("run-sidebar");
+        expect(sidebar.textContent).toContain("ACME");
+        // Honest empty state instead of a verdict word for a verdict that
+        // never landed.
+        expect(await screen.findByText("No report was written for this run.")).toBeTruthy();
+        expect(screen.queryByText(/unscored/i)).toBeNull();
+    }, 30_000);
 
-        // Selected tab is wired to the pill state (variant="subtle" tints it).
-        expect(screen.getByRole("tab", { name: /^report/i }).getAttribute("aria-selected")).toBe("true");
-        expect(screen.getByRole("tab", { name: /^reasoning/i }).getAttribute("aria-selected")).toBe("false");
+    it("failed run with no report: cause on the page, ways out under it, no verdict hero", async () => {
+        vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
+            ...baseRun,
+            status: "failed",
+            error: "Server restarted while this run was in progress.",
+        });
+        render(wrap(<AnalysisResult />));
 
-        // Metadata lives on the Run Info tab, not under the report.
-        await expectRunInfoHasDuration();
-    });
+        const headline = await screen.findByRole("heading", { level: 1 });
+        expect(headline.textContent).toContain("Run failed");
+        // The cause is body copy on the page — never a hover-only title.
+        expect(screen.getByText("Server restarted while this run was in progress.")).toBeTruthy();
+
+        expect(screen.getByRole("button", { name: /^resume$/i })).toBeTruthy();
+        expect(screen.getByRole("button", { name: /^retry$/i })).toBeTruthy();
+
+        // Nothing from the old layout survives: no tabs, no stars, no
+        // "Unscored" headline, no verdict disclaimer.
+        expect(screen.queryByRole("tab")).toBeNull();
+        expect(screen.queryByText(/unscored/i)).toBeNull();
+        expect(screen.queryByText(/verdict as of/i)).toBeNull();
+        expect(screen.queryByText(/not investment advice/i)).toBeNull();
+    }, 30_000);
 
     it("harness run: report left, run facts right, no tabs, no column scrollbars", async () => {
         vi.mocked(AnalysisService.readAnalysis).mockResolvedValue({
@@ -197,6 +210,7 @@ describe("AnalysisResult navbar", () => {
             ...baseRun,
             status: "canceled",
             error: "Canceled by the user.",
+            report: { markdown: "# Partial" },
             report_document: { symbol: "ACME", verdict: "Fair", sections: [] },
         });
         render(wrap(<AnalysisResult />));

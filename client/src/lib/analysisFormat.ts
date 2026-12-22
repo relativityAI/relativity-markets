@@ -256,13 +256,39 @@ export function verdictInk(label: string | null | undefined): string | undefined
   }
 }
 
+/** Run lifecycle words — a STATUS, never a grade. A failed, stopped or
+ *  still-running run has no verdict, so it must not earn stars, a band, or
+ *  a slot in an average: "failed" reads as not rated, not as the worst
+ *  rating. Case-insensitive, matched against the label as written. */
+const STATUS_WORDS = new Set([
+  // died or stopped midway
+  "failed", "failure", "error", "errored", "crashed", "budget_exhausted",
+  "budget exhausted", "timeout", "timed_out", "timed out", "aborted",
+  "interrupted", "stopped", "killed", "incomplete", "partial",
+  // stopped by the user
+  "canceled", "cancelled",
+  // still going — no verdict yet, and none promised
+  "pending", "queued", "running", "processing", "in_progress", "in progress",
+  "started", "scheduled",
+  // settled with nothing to grade
+  "completed", "complete", "success", "succeeded", "done", "ok",
+  "unscored", "unrated", "unknown", "no verdict", "none", "null", "n/a", "na", "run",
+]);
+
+/** True when the label is run lifecycle text rather than a verdict. */
+export function statusWord(label: string | null | undefined): boolean {
+  return !!label && STATUS_WORDS.has(label.trim().toLowerCase());
+}
+
 /** How many of the five stars a verdict word fills — the same 1 (worst) …
  *  5 (best) band the radar plot and the insights timeline read, so a
  *  verdict always means the same number of stars wherever it shows. The
- *  vocabulary outside that scale (buy/sell, failed runs) falls back to its
- *  tone: good → 4, caution → 3, bad → 1. null = not a verdict this project
- *  knows — draw five empty stars rather than guess. */
+ *  vocabulary outside that scale (buy/sell) falls back to its tone:
+ *  good → 4, caution → 3, bad → 1. null = no rating this project knows —
+ *  a status ("failed", "running") and an unknown word alike draw five
+ *  EMPTY stars rather than guess: only a verdict earns a rating. */
 export function verdictStars(label: string | null | undefined): number | null {
+  if (statusWord(label)) return null;
   const band = verdictBandIndex(label);
   if (band != null) return band;
   switch (verdictTone(label)) {
@@ -343,4 +369,46 @@ export function runVerdict(a: VerdictSource): RunVerdict | null {  const score =
   if (!label) return null;
   const tone = verdictTone(label);
   return { label, tone, signal: tone === "good" ? "positive" : tone === "bad" ? "negative" : "caution" };
+}
+
+/** Statuses that mean the run is still working — on its way, not
+ *  incomplete, so no recovery affordance should nudge the reader yet. */
+const LIVE_STATUSES = new Set([
+  "pending", "queued", "running", "processing", "in_progress", "in progress", "started", "scheduled",
+]);
+
+/** Statuses that mean the user stopped the run on purpose. A cancel is a
+ *  decision, never a failure: it is never counted as incomplete. */
+const CANCEL_STATUSES = new Set(["canceled", "cancelled"]);
+
+/** Statuses that mean the run died or was stopped midway. */
+const DEAD_STATUSES = new Set([
+  "failed", "failure", "error", "errored", "crashed", "budget_exhausted", "budget exhausted",
+  "timeout", "timed_out", "timed out", "aborted", "interrupted", "stopped", "killed",
+  "incomplete", "partial",
+]);
+
+/**
+ * A run that never reached a verdict: it failed, was stopped midway, or
+ * settled with nothing written to grade. A run still live is NOT
+ * incomplete — it simply has not finished. One predicate for every surface
+ * that offers a way out (the run result page, the research table, the
+ * watchlist's batch banner), so "x/y incomplete" always means the same thing.
+ */
+export function runIncomplete(
+  a: (VerdictSource & { status?: string | null }) | null | undefined,
+): boolean {
+  if (!a) return false;
+  const st = String(a.status ?? a.verdict ?? "").trim().toLowerCase();
+  if (LIVE_STATUSES.has(st)) return false;
+  // Stopped by hand: the reader asked for it, so it is not a shortfall.
+  if (CANCEL_STATUSES.has(st)) return false;
+  if (DEAD_STATUSES.has(st)) return true;
+  // A grade landed — the harness word (never a status word posing as one).
+  const word = reportVerdictWord(a);
+  if (word && !statusWord(word)) return false;
+  // Skill-era rows grade off the score instead.
+  if (typeof a.total_score === "number" && Number.isFinite(a.total_score)) return false;
+  // Settled, terminal, and there is nothing to read: incomplete.
+  return true;
 }

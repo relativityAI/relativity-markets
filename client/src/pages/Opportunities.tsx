@@ -132,7 +132,7 @@ export default function Opportunities() {
             {/* Header — one title, the mark, one line of what this is. */}
             <div className="pt-8 pb-1">
                 <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="font-app-display text-[30px] leading-none font-light tracking-tight">
+                    <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
                         Opportunities
                     </h1>
                     <ComingSoonBadge className="px-2.5 py-1 text-caption" />

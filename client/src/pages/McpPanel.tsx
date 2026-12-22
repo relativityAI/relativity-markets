@@ -8,6 +8,7 @@ import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import { StatusBadge } from "@/components/shared/StatusBadge";
+import { FIELD, FIELD_SEARCH } from "@/lib/fields";
 
 /** One entry of prefs.mcp_servers: a preconfigured server's on/off state,
  *  or a user-added remote server (custom + url + optional key name). */
@@ -28,9 +29,10 @@ function parseMcpPrefs(prefs: Record<string, string>): McpPref[] {
     }
 }
 
-/** Shared by both dialogs: pill input field and small uppercase label. */
-const field =
-    "h-9 w-full rounded-full bg-[var(--surface-raised)] px-4 text-base md:text-sm font-normal text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-primary)] focus:ring-1 focus:ring-[var(--accent-primary)]";
+/** Shared by both dialogs: the field chrome (the dialog's own surface behind
+ *  --field-line, an ordinary 8px corner — no pill, no second fill) and the
+ *  small uppercase label above it. */
+const field = `${FIELD} h-9 w-full font-app-body`;
 const legend =
     "micro-label font-app-body text-caption text-[var(--ink-primary)]";
 
@@ -443,11 +445,17 @@ export function McpPanel({ prefs, savePrefs }: {
         const before = parseMcpPrefs(prefs);
         const kept = initial ? before.filter((e) => e.name !== initial.name) : before;
         const was = before.find((e) => e.name === name);
-        // keyName is minted once and survives renames — llm_keys hold the secret.
-        const keyName = was?.keyName ?? initial?.keyName ?? `mcpkey_${name}`;
-        kept.push({ name, url, custom: true, enabled: was?.enabled ?? initial?.enabled ?? true, keyName });
+        // keyName binds keyFrom, and the run SKIPS a server whose secret is
+        // missing — so only bind it when a secret exists. Blank key on edit =
+        // keep the stored one (hasKey); a keyless local server stays keyless.
+        const bound = key.trim()
+            ? (was?.keyName ?? initial?.keyName ?? `mcpkey_${name}`)
+            : initial?.hasKey
+              ? (was?.keyName ?? initial.keyName ?? undefined)
+              : undefined;
+        kept.push({ name, url, custom: true, enabled: was?.enabled ?? initial?.enabled ?? true, ...(bound ? { keyName: bound } : {}) });
         await write(kept);
-        if (key) await persistKey(keyName, key);
+        if (key.trim() && bound) await persistKey(bound, key);
     };
 
     const removeCustom = async (name: string) => {
@@ -482,7 +490,7 @@ export function McpPanel({ prefs, savePrefs }: {
                                 value={query}
                                 onChange={(e) => setQuery(e.target.value)}
                                 data-testid="mcp-search"
-                                className="h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0"
+                                className={`${FIELD_SEARCH} h-8 w-full font-app-body`}
                             />
                         </div>
                         <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
@@ -526,17 +534,13 @@ export function McpPanel({ prefs, savePrefs }: {
             )}
 
             {visible.length > 0 && (
-                <div className="pt-1 pb-3">
-                <table className="w-full border-collapse text-body">
+                <div className="dt-scroll pt-1 pb-3">
+                <table className="dt dt-inset" aria-label="MCP servers">
                     <thead>
                         <tr>
-                            <th scope="col" className="px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
-                                Name
-                            </th>
-                            <th scope="col" className="w-[180px] px-4 py-3 text-left align-bottom text-body-sm font-normal text-[var(--ink-primary)]">
-                                Status
-                            </th>
-                            <th scope="col" className="w-[52px] px-2" />
+                            <th scope="col">Name</th>
+                            <th scope="col" className="w-[180px]">Status</th>
+                            <th scope="col" className="num w-[52px]"><span className="sr-only">Actions</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -552,9 +556,9 @@ export function McpPanel({ prefs, savePrefs }: {
                                 <tr
                                     key={s.name}
                                     onClick={canConfigure ? configure : undefined}
-                                    className={canConfigure ? "cursor-pointer transition-colors hover:bg-[var(--surface-recessed)]" : ""}
+                                    className={canConfigure ? "cursor-pointer transition-colors" : ""}
                                 >
-                                    <td className="px-4 py-4">
+                                    <td>
                                         <div className="flex items-center gap-3">
                                             {MCP_LOGOS[s.name] ? (
                                                 <img
@@ -579,7 +583,7 @@ export function McpPanel({ prefs, savePrefs }: {
                                                 </div>
                                                 {s.tools.length > 0 && (
                                                     <span className="group relative w-fit">
-                                                        <span className="truncate font-app-body text-label font-normal text-[var(--signal-live-text)]">
+                                                        <span className="truncate font-app-body text-label font-normal text-[var(--ink-tertiary)]">
                                                             {s.tools.length} tool{s.tools.length === 1 ? "" : "s"} available
                                                         </span>
                                                         {/* Mini hover popup — floats over the table, the row never shifts. */}
@@ -596,13 +600,13 @@ export function McpPanel({ prefs, savePrefs }: {
                                         </div>
                                     </td>
 
-                                    <td className="px-4 py-4">
+                                    <td>
                                         <StatusBadge tone={connected ? "positive" : "quiet"}>
                                             {connected ? "Connected" : "Not connected yet"}
                                         </StatusBadge>
                                     </td>
 
-                                    <td className="px-2 py-4 text-right">
+                                    <td className="num">
                                         {canConfigure && (
                                             <button
                                                 type="button"

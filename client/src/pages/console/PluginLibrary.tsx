@@ -18,6 +18,7 @@ import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import { FIELD_SEARCH } from "@/lib/fields";
 
 /**
  * Knowledge — one table of every SKILL across every plugin
@@ -26,12 +27,8 @@ import { cn } from "@/lib/utils";
  * (search + origin filter), then the table on the card's rhythm.
  */
 
-const HEAD_CLS = "py-2.5 pr-3 align-bottom text-left font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]";
-const CELL_CLS = "py-3 pr-3 align-top font-app-body text-body font-normal text-[var(--ink-primary)]";
-const ROW_CLS = "transition-colors hover:bg-[var(--surface-recessed)]";
 /** The search bar's chrome — the same raised pill every page wears. */
-const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
+const SEARCH_CLS = `${FIELD_SEARCH} h-8 w-full font-app-body`;
 
 type Filter = "all" | "relativity" | "hub" | "custom";
 const FILTERS: { value: Filter; label: string; Icon: LucideIcon }[] = [
@@ -306,7 +303,7 @@ export default function PluginLibrary() {
                                 onKeyDown={(e) => { if (e.key === "Enter") void runImport(); }}
                                 placeholder="https://github.com/owner/repo"
                                 aria-label="Plugin repository URL"
-                                className="h-9 rounded-full bg-[var(--surface-raised)] px-4 text-sm text-[var(--ink-primary)] outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                                className="h-9"
                                 data-testid="plugin-url-input"
                             />
                             <Button size="sm" className="shrink-0 px-4" disabled={!importUrl.trim() || importing} onClick={runImport} data-testid="plugin-url-import">
@@ -347,8 +344,8 @@ export default function PluginLibrary() {
                         )}
                     </div>
                 ) : (
-                    <ScrollEdge label="skills" className="overflow-x-auto px-4 pt-1 pb-3">
-                        <table className="w-full min-w-[700px] table-fixed border-collapse text-body-lg">
+                    <ScrollEdge label="skills" className="dt-scroll pt-1 pb-3">
+                        <table className="dt dt-inset table-fixed" style={{ minWidth: 700 }} aria-label="Skills">
                             {/* Fixed rhythm: the skill name takes the slack, the
                                 rest hold their widths — rows line up no matter
                                 what each cell holds. */}
@@ -362,27 +359,27 @@ export default function PluginLibrary() {
                             </colgroup>
                             <thead>
                                 <tr className="border-b border-[var(--hairline)]">
-                                    <th scope="col" className={cn(HEAD_CLS, "pl-1")}>
+                                    <th scope="col">
                                         <span className="sr-only">Skill</span>
                                     </th>
-                                    <th scope="col" className={HEAD_CLS}>Name</th>
-                                    <th scope="col" className={HEAD_CLS}>Desc</th>
-                                    <th scope="col" className={HEAD_CLS}>Type</th>
-                                    <th scope="col" className={HEAD_CLS}>Updated</th>
-                                    <th scope="col" className={cn(HEAD_CLS, "pr-1 text-right")}>Source</th>
+                                    <th scope="col">Name</th>
+                                    <th scope="col">Description</th>
+                                    <th scope="col">Type</th>
+                                    <th scope="col">Updated</th>
+                                    <th scope="col" className="num">Source</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {rows.map((s) => (
-                                    <tr key={`${s.plugin.id}/${s.id}`} className={ROW_CLS}>
-                                        <td className={cn(CELL_CLS, "pl-1")}>
+                                    <tr key={`${s.plugin.id}/${s.id}`} className="transition-colors">
+                                        <td>
                                             <PluginAvatar
                                                 plugin={{ id: s.plugin.id, display_name: s.plugin.display_name, avatar: s.plugin.avatar }}
                                                 size={32}
                                                 animated={false}
                                             />
                                         </td>
-                                        <td className={CELL_CLS}>
+                                        <td>
                                             <div className="flex min-w-0 flex-col gap-0.5">
                                                 {/* In place — the skill renders in the workspace's
                                                     right area (SkillInPlace), never a new tab. */}
@@ -417,7 +414,7 @@ export default function PluginLibrary() {
                                                 {s.description}
                                             </span>
                                         </td>
-                                        <td className={CELL_CLS}>
+                                        <td>
                                             <span
                                                 className="card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption leading-none whitespace-nowrap"
                                                 style={{
@@ -436,10 +433,10 @@ export default function PluginLibrary() {
                                                 {s.plugin.origin === "relativity" ? "Built-in" : s.plugin.origin === "hub" ? "Hub" : "Custom"}
                                             </span>
                                         </td>
-                                        <td className={cn(CELL_CLS, "whitespace-nowrap font-app-body text-body-sm text-[var(--ink-secondary)]")}>
+                                        <td className="whitespace-nowrap text-body-sm text-[var(--ink-secondary)]">
                                             {s.plugin.version_date || s.plugin.updated_at?.slice(0, 10) || "—"}
                                         </td>
-                                        <td className={cn(CELL_CLS, "pr-1")}>
+                                        <td className="num">
                                             <span className="flex justify-end">
                                                 <SourceIcons row={s} />
                                             </span>

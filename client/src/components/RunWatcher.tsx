@@ -50,7 +50,7 @@ export default function RunWatcher() {
                         type: failed ? "error" : "success",
                         title: failed ? `${name} — run failed` : `${name} — run finished`,
                         description: failed ? "Open the run for the cause, or add a key in Settings → Model Providers." : undefined,
-                        action: { label: "Open", onClick: () => navigate(`/runs/${encodeURIComponent(id)}`) },
+                        action: { label: "Open", onClick: () => navigate(`/research/${encodeURIComponent(id)}`) },
                     });
                 }
             } catch {

@@ -557,6 +557,14 @@ html {
   outline-offset: 2px;
 }
 
+/* The route-change focus on <main> is scripted, not a keyboard stop — no
+   ring for it, or the accent draws a full-width line under the navbar every
+   time the path changes. The skip link clears the marker before it hands
+   focus over, so that one still rings. */
+#main-content[data-route-focus]:focus-visible {
+  outline: none;
+}
+
 /* Scrollbar styling */
 ::-webkit-scrollbar {
   width: 6px;
@@ -1124,6 +1132,20 @@ html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
   opacity: 1;
 }
 
+/* …and the mark's own rerun icon rides the mark's shoulder, revealed the
+   same way — hover THIS axis, get ITS rerun. Hidden with pointer-events
+   off, so a hover-reveal can never be clicked before it's seen. */
+[data-axis] > g[data-rerun] {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 150ms ease;
+}
+[data-axis]:hover > g[data-rerun],
+[data-axis]:focus-visible > g[data-rerun] {
+  opacity: 1;
+  pointer-events: all;
+}
+
 /* One micro-label spec — kickers, table headers and legends. */
 .micro-label {
   font-weight: 600;
@@ -1203,6 +1225,20 @@ table.dt {
 .dt thead th.dt-wrap-label {
   white-space: normal;
   overflow-wrap: break-word;
+}
+
+/* The watchlist table reads as plain body text: Inter at the body size, no
+   caps, no bold, no letterspacing — only the stock symbols keep their own
+   weight. Scoped to `.wl-dt` so every other table keeps the ruled header. */
+table.dt.wl-dt thead th {
+  font-family: var(--font-body);
+  font-weight: 400;
+  font-size: 0.875rem;
+  letter-spacing: normal;
+  text-transform: none;
+}
+table.dt.wl-dt thead th.dt-wrap-label {
+  text-align: center;
 }
 
 .dt th.num,

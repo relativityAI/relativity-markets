@@ -3,8 +3,9 @@
  *
  * POST /watchlists/:id/batch-runs inserts a batch_runs row, then fans the
  * (stock × agent) pairs through the SAME admission lanes a manual run rides:
- * the dispatcher loops the pairs, queueing behind lane slots (LANE_CAP), so a
- * 150-run batch never blocks the request, never 429s the caller, and never
+ * the dispatcher loops the pairs, taking a lane slot per pair (lanes no longer
+ * bound concurrency — they track in-flight runs), so a 150-run batch never
+ * blocks the request, never 429s the caller, and never
  * starves single runs. Runs carry analysis_runs.batch_id; progress is a
  * GROUP-style read over those rows — no summary table (Q1: ~50 p99 reads).
  *

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Boxes } from "lucide-react";
 import { LuNewspaper, LuGlobe, LuChartLine } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { API_BASE } from "@/db";
@@ -152,6 +153,39 @@ function isDarkMono(img: HTMLImageElement): boolean {
     }
 }
 
+/** A sector/industry/taxonomy group as a mark: an outline glyph under 24px,
+ *  the tinted tile above it. Lives here (not with the entity picker) so a
+ *  ticker cell can fall back to it without an import cycle. */
+export function GroupMark({ size = 32 }: { size?: number }) {
+    // Small slots (the picked chip, a table's logo column) drop the tile: an
+    // outline glyph under ~24px has nothing left to draw with.
+    if (size < 24) {
+        return <Boxes size={size} strokeWidth={2.5} aria-hidden="true" className="shrink-0 text-[var(--accent-primary)]" />;
+    }
+    return (
+        <span
+            aria-hidden="true"
+            style={{
+                width: size,
+                height: size,
+                borderRadius: Math.max(6, Math.round(size * 0.24)),
+            }}
+            className="flex shrink-0 items-center justify-center bg-[color-mix(in_srgb,var(--accent-primary)_13%,transparent)]"
+        >
+            <Boxes
+                size={Math.round(size * 0.54)}
+                strokeWidth={size >= 64 ? 1.6 : 2}
+                className="text-[var(--accent-primary)]"
+            />
+        </span>
+    );
+}
+
+/** A ticker, not a taxonomy key: no colon, no spaces, a sane length. The
+ *  keys (`IN:BASIC_INDUSTRY:IN070205004`, portfolio slugs) and anything else
+ *  that is not a symbol never reach a logo host. */
+const IS_TICKER = /^[A-Za-z0-9.^=-]{1,15}$/;
+
 export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: string; size?: number; shadow?: boolean }) {
     const sym = String(symbol || "").trim();
     const [failed, setFailed] = useState(false);
@@ -165,6 +199,10 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
     // border, no plate behind it.
     const radius = Math.max(3, Math.round(size * 0.2));
     if (!sym) return null;
+    // Not a ticker — a taxonomy key (`IN:BASIC_INDUSTRY:…`) or a portfolio
+    // slug. No logo host can resolve it and the first-letter fallback would
+    // paint a wrong "I" tile, so the group mark stands in.
+    if (!IS_TICKER.test(sym)) return <GroupMark size={size} />;
     if (failed) {
         return (
             <span
@@ -213,7 +251,7 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
                 // cached for a day, so a new logo source took a day to show.
                 // Also forces a fresh CORS fetch — a response cached before
                 // crossOrigin was added would taint the canvas and kill detection.
-                src={`${API_BASE}/logo/${encodeURIComponent(sym)}?v=4${alt ? "&alt=1" : ""}`}
+                src={`${API_BASE}/logo/${encodeURIComponent(sym)}?v=5${alt ? "&alt=1" : ""}`}
                 alt=""
                 aria-hidden="true"
                 title={sym}

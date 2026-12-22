@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { List, MoreHorizontal, Pause, Play, Plus, Search, Trash2, Zap } from "lucide-react";
+import { List, MoreHorizontal, Pause, Pencil, Play, Search, Trash2, Zap } from "lucide-react";
 import {
     AnalysisService,
     AgentService,
@@ -10,9 +10,11 @@ import {
     type AgentCardSummary,
     type CronJobRow,
 } from "@/db";
-import { timeUntil } from "@/lib/relativeTime";
 import AgentIcon from "@/components/shared/AgentIcon";
-import { Button } from "@/components/ui/button";
+import ScheduleAgentButton from "@/components/schedule/ScheduleAgentButton";
+import { LastRunLine, WhenChip } from "@/components/schedule/scheduleRow";
+import { lastRunFor } from "@/lib/scheduleFormat";
+import { TickerLogo } from "@/lib/sourceLogos";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import {
     DropdownMenu,
@@ -25,16 +27,15 @@ import { DeskPanel } from "@/components/shared/PageDesk";
 import ScheduleDialog from "./ScheduleDialog";
 import { toaster } from "@/compat/ui";
 import { cn, errorCopy } from "@/lib/utils";
+import { FIELD_SEARCH } from "@/lib/fields";
 
 /**
- * Schedule — every scheduled agent at full width: the homepage inbox's row
- * (mark, name, outcome · cadence in the accent, the time as a mini card),
- * grown into a manage surface with search, an active/paused filter and the
- * row's own controls. "Schedule agent" opens the cadence popup.
+ * Schedule — every scheduled agent at full width, in the same row language
+ * the homepage's overview card uses (mark, name, outcome · cadence in the
+ * accent, the time as a mini card), grown into a manage surface with search,
+ * an active/paused filter and the row's own controls. "Schedule agent" opens
+ * the cadence popup.
  */
-
-const PASSED = ["success", "complete", "completed", "ok"];
-const FAILED = ["error", "failed", "timeout", "canceled", "cancelled"];
 
 type StateFilter = "all" | "active" | "paused";
 const FILTERS: { value: StateFilter; label: string; Icon: typeof List }[] = [
@@ -43,18 +44,9 @@ const FILTERS: { value: StateFilter; label: string; Icon: typeof List }[] = [
     { value: "paused", label: "Paused", Icon: Pause },
 ];
 
-const SEARCH_CLS =
-    "h-8 w-full min-w-0 rounded-full border-0 bg-[var(--surface-raised)]! pl-8 pr-3 font-app-body text-sm text-[var(--ink-primary)] shadow-none outline-none placeholder:text-[var(--ink-tertiary)] focus-visible:ring-0";
-
-/** The row's time reads as a mini card — the homepage's tag, same shape:
- *  paused sits quiet and recessed, an armed schedule wears the accent, a live
- *  run the live signal. */
-function whenTone(job: CronJobRow) {
-    const running = job.state?.runningAtMs != null;
-    if (!job.enabled) return { bg: "var(--surface-recessed)", color: "var(--ink-secondary)" };
-    if (running) return { bg: "color-mix(in srgb, var(--signal-live) 14%, transparent)", color: "var(--signal-live-text)" };
-    return { bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-ink-strong)" };
-}
+/* 16px below `md`: iOS Safari zooms the page when an input's text is
+       smaller, and the panel is full-width on a phone (see fields.ts). */
+const SEARCH_CLS = `${FIELD_SEARCH} h-8 w-full font-app-body`;
 
 export default function ScheduledAgents() {
     const [searchParams, setSearchParams] = useSearchParams();
@@ -65,6 +57,8 @@ export default function ScheduledAgents() {
     const [busyId, setBusyId] = useState<string | null>(null);
     const [deleting, setDeleting] = useState<CronJobRow | null>(null);
     const [dialogOpen, setDialogOpen] = useState(false);
+    /** The job the dialog is open to edit — null = creating a new one. */
+    const [editing, setEditing] = useState<CronJobRow | null>(null);
 
     // The popup opens itself when a stock/watchlist cell sent ?symbol= here.
     const presetSymbol = searchParams.get("symbol");
@@ -175,6 +169,7 @@ export default function ScheduledAgents() {
 
     const closeDialog = (open: boolean) => {
         setDialogOpen(open);
+        if (!open) setEditing(null);
         if (!open && presetSymbol) {
             // The preset is spent: reloading the drawer must not re-open it.
             const next = new URLSearchParams(searchParams);
@@ -188,39 +183,29 @@ export default function ScheduledAgents() {
         <WorkspaceDesk section="agents" scheduleCount={jobs.length}>
             <DeskPanel
                 heading="Scheduled agents"
+                count={jobsLoaded ? `${rows.length} schedule${rows.length === 1 ? "" : "s"}` : undefined}
                 actions={
-                    <Button
-                        size="sm"
-                        className="h-8 gap-1.5 px-3.5"
+                    <ScheduleAgentButton
                         data-testid="schedule-agent"
                         onClick={() => setDialogOpen(true)}
-                    >
-                        <Plus className="size-4" /> Schedule agent
-                    </Button>
+                    />
                 }
                 strip={
                     <>
-                        <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
-                            <div className="relative w-52 sm:w-60">
-                                <Search
-                                    aria-hidden
-                                    className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
-                                />
-                                <input
-                                    type="search"
-                                    value={query}
-                                    onChange={(e) => setQuery(e.target.value)}
-                                    placeholder="Search schedules"
-                                    aria-label="Search schedules"
-                                    data-testid="schedule-search"
-                                    className={SEARCH_CLS}
-                                />
-                            </div>
-                            {jobsLoaded && (
-                                <span className="shrink-0 font-app-body text-body tabular-nums text-[var(--ink-tertiary)]">
-                                    {rows.length} schedule{rows.length === 1 ? "" : "s"}
-                                </span>
-                            )}
+                        <div className="relative w-52 sm:w-60">
+                            <Search
+                                aria-hidden
+                                className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-[var(--ink-tertiary)]"
+                            />
+                            <input
+                                type="search"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                placeholder="Search schedules"
+                                aria-label="Search schedules"
+                                data-testid="schedule-search"
+                                className={SEARCH_CLS}
+                            />
                         </div>
                         <div
                             role="group"
@@ -264,14 +249,12 @@ export default function ScheduledAgents() {
                                 <p className="mx-auto mt-1.5 max-w-[46ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                     Point an agent at a company and a cadence — it runs on its own and lands in Past runs.
                                 </p>
-                                <Button className="mt-4" size="sm" onClick={() => setDialogOpen(true)}>
-                                    <Plus className="size-4" /> Schedule agent
-                                </Button>
+                                <ScheduleAgentButton className="mt-4" onClick={() => setDialogOpen(true)} />
                             </>
                         )}
                     </div>
                 ) : (
-                    <ul className="py-1">
+                    <ul className="divide-y divide-[var(--hairline)]">
                         {rows.map((job) => {
                             const payload = job.payload;
                             const isAgent = payload.kind === "agentTurn";
@@ -280,31 +263,12 @@ export default function ScheduledAgents() {
                             const symbol = isAgent ? payload.symbol : null;
                             const running = job.state?.runningAtMs != null;
                             const paused = !job.enabled;
-                            const status = String(job.state?.lastStatus || "").toLowerCase();
-                            const outcome = running
-                                ? "Running now"
-                                : !status
-                                    ? "Waiting for the first run"
-                                    : PASSED.includes(status)
-                                        ? "Last run passed"
-                                        : FAILED.includes(status)
-                                            ? "Last run failed"
-                                            : `Last run ${job.state.lastStatus}`;
-                            const when = running
-                                ? "now"
-                                : paused
-                                    ? "Paused"
-                                    : job.state?.nextRunAtMs != null
-                                        ? timeUntil(job.state.nextRunAtMs, now)
-                                        : job.state?.lastRunAtMs != null
-                                            ? timeUntil(job.state.lastRunAtMs, now)
-                                            : "—";
+                            const lastRun = lastRunFor(job, now);
                             const href = job.state?.lastRunId
-                                ? `/runs/${encodeURIComponent(job.state.lastRunId)}`
+                                ? `/research/${encodeURIComponent(job.state.lastRunId)}`
                                 : agent
                                     ? `/workspace/agents/${encodeURIComponent(agent.id)}`
-                                    : "/runs?tab=new-run";
-                            const tone = whenTone(job);
+                                    : "/research?tab=new-run";
 
                             return (
                                 <li
@@ -314,19 +278,20 @@ export default function ScheduledAgents() {
                                 >
                                     <Link
                                         to={href}
-                                        aria-label={`${label} — ${outcome}`}
-                                        title={job.state?.lastError || `${outcome} · ${scheduleLabel(job.schedule)}`}
+                                        aria-label={`${label} — ${lastRun}`}
+                                        title={job.state?.lastError || `${lastRun} · ${scheduleLabel(job.schedule)}`}
                                         className="absolute inset-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                     />
                                     <AgentIcon name={label || "Agent"} icon={agent?.icon} size={40} />
 
-                                    <span className="flex min-w-0 flex-1 flex-col gap-1">
+                                    <div className="flex min-w-0 flex-1 flex-col gap-1">
                                         <span className="flex min-w-0 items-baseline gap-2">
-                                            <span className="truncate font-app-body text-body text-[var(--ink-primary)]">
+                                            <span className="truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                 {label || "Agent"}
                                             </span>
                                             {symbol && (
-                                                <span className="shrink-0 font-app-body text-label text-[var(--ink-tertiary)]">
+                                                <span className="flex shrink-0 items-center gap-1.5 font-app-body text-label font-normal text-[var(--ink-secondary)]">
+                                                    <TickerLogo symbol={symbol} size={16} />
                                                     {symbol}
                                                 </span>
                                             )}
@@ -338,30 +303,25 @@ export default function ScheduledAgents() {
                                                 />
                                             )}
                                         </span>
-                                        <span className="truncate font-app-body text-label text-[var(--ink-tertiary)]">
-                                            {outcome}
-                                            {/* The cadence is the line's live part — it wears the accent. */}
-                                            <span className="text-[var(--accent-primary)]">
-                                                {" · "}{scheduleLabel(job.schedule)}
-                                            </span>
-                                        </span>
+                                        {/* The past, under the name; the chip
+                                            to the right carries the future. */}
+                                        <LastRunLine job={job} now={now} />
                                         {job.state.consecutiveErrors >= 2 && (
                                             <span
-                                                className="truncate font-app-body text-label text-[var(--signal-negative-text)]"
+                                                className="truncate font-app-body text-label font-normal text-[var(--signal-negative-text)]"
                                                 title={job.state.lastError ?? undefined}
                                             >
                                                 {job.state.consecutiveErrors} consecutive failures —{" "}
                                                 {job.state.lastError || "see run history"}
                                             </span>
                                         )}
-                                    </span>
+                                    </div>
 
-                                    <span
-                                        className="card-shadow shrink-0 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption tabular-nums"
-                                        style={{ background: tone.bg, color: tone.color }}
-                                    >
-                                        {when}
-                                    </span>
+                                    {/* The clock: one chip, a column of its
+                                        own, so every time lines up down the
+                                        list instead of drifting with its
+                                        label's width. */}
+                                    <WhenChip job={job} now={now} className="min-w-[72px] text-center" />
 
                                     {/* z-10: the row's stretched link covers the card. */}
                                     <button
@@ -391,6 +351,22 @@ export default function ScheduledAgents() {
                                             align="end"
                                             className="min-w-[190px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
                                         >
+                                            {/* Only agent turns edit here: a
+                                                watchlist batch is edited on
+                                                its own panel, and a command
+                                                payload has no form. */}
+                                            {isAgent && (
+                                                <DropdownMenuItem
+                                                    className="gap-2.5 text-body"
+                                                    onSelect={(e) => {
+                                                        e.preventDefault();
+                                                        setEditing(job);
+                                                        setDialogOpen(true);
+                                                    }}
+                                                >
+                                                    <Pencil size={15} aria-hidden /> Edit schedule
+                                                </DropdownMenuItem>
+                                            )}
                                             <DropdownMenuItem
                                                 className="gap-2.5 text-body"
                                                 disabled={running}
@@ -420,15 +396,20 @@ export default function ScheduledAgents() {
                 )}
             </DeskPanel>
 
-            <ScheduleDialog
-                open={dialogOpen}
-                onOpenChange={closeDialog}
-                preset={
-                    presetSymbol
-                        ? { share: presetSymbol, shareName: presetSymbol, source: (presetSource || "SEC").toUpperCase() }
-                        : undefined
-                }
-            />
+            {/* Mounted per open: each visit starts from the job (or a clean
+                create form), never a stale draft. */}
+            {dialogOpen && (
+                <ScheduleDialog
+                    open
+                    onOpenChange={closeDialog}
+                    job={editing ?? undefined}
+                    preset={
+                        presetSymbol
+                            ? { share: presetSymbol, shareName: presetSymbol, source: (presetSource || "SEC").toUpperCase() }
+                            : undefined
+                    }
+                />
+            )}
 
             <ConfirmDialog
                 open={!!deleting}

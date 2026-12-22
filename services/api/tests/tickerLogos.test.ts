@@ -7,6 +7,16 @@ const PLACEHOLDER = '<svg viewBox="0 0 18 18"><path fill="#2248ff"/><text x="9" 
 const REAL_LOGO = '<svg viewBox="0 0 18 18"><path fill="#2248ff"/><path d="M0 0h18v18H0z"/></svg>';
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
 
+/** A real PNG header whose IHDR declares w×h — enough for the stub check. */
+function pngOf(w: number, h: number): Buffer {
+  const b = Buffer.alloc(24);
+  b.writeUInt32BE(0x89504e47, 0);
+  b.write("IHDR", 12);
+  b.writeUInt32BE(w, 16);
+  b.writeUInt32BE(h, 20);
+  return b;
+}
+
 function withFetch(handler: (url: string) => Response | null, fn: () => Promise<void>): Promise<void> {
   const orig = globalThis.fetch;
   globalThis.fetch = (async (input: any) =>
@@ -53,8 +63,42 @@ describe("logo source fallback", () => {
     );
   });
 
-  it("treats dharun's initials placeholder as a miss", async () => {
+  it("skips a favicon-grade PNG stub and keeps looking", async () => {
+    // BSE in the wild: logoapi 404s, FMP answers 16×16 grayscale, dharun
+    // has the real SVG. The stub must not win.
+    const stub = new Response(new Uint8Array(pngOf(16, 16)), {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
     await withFetch(
+      (url) =>
+        url.includes("logoapi")
+          ? null
+          : url.includes("financialmodelingprep")
+            ? stub
+            : ok(REAL_LOGO, "image/svg+xml"),
+      async () => {
+        expect(await tickerLogoUrl("RELIANCE")).toBe("https://api.dharun.dev/v1/logos/RELIANCE");
+      },
+    );
+  });
+
+  it("keeps a wide wordmark that is short but not small", async () => {
+    const wordmark = new Response(new Uint8Array(pngOf(128, 22)), {
+      status: 200,
+      headers: { "content-type": "image/png" },
+    });
+    await withFetch(
+      (url) => (url.includes("financialmodelingprep") ? wordmark : null),
+      async () => {
+        expect(await tickerLogoUrl("NVDA")).toBe(
+          "https://images.financialmodelingprep.com/symbol/NVDA.png",
+        );
+      },
+    );
+  });
+
+  it("treats dharun's initials placeholder as a miss", async () => {    await withFetch(
       (url) => (url.includes("dharun") ? ok(PLACEHOLDER, "image/svg+xml") : null),
       async () => {
         expect(await tickerLogoUrl("RELIANCE")).toBe(null);

@@ -20,11 +20,11 @@ import { createMiddleware, todoListMiddleware, summarizationMiddleware } from "l
 import { Command } from "@langchain/langgraph";
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
 import type { StructuredTool } from "@langchain/core/tools";
-import { HumanMessage, ToolMessage } from "@langchain/core/messages";
+import { HumanMessage, SystemMessage, ToolMessage } from "@langchain/core/messages";
 import { promptDoc, shouldSaveWorkspace } from "./config.js";
 import { datedPrompt, type SystemPrompt } from "./prompts.js";
-import { promptFile } from "./agents/promptFiles.js";
-import { modelLimits } from "./model-limits.js";
+import { promptFile, renderPrompt } from "./agents/promptFiles.js";
+import { modelLimits, contextLimitFor } from "./model-limits.js";
 import { pluginDir, pluginSkillsDir, stagePluginTools } from "./plugins.js";
 import { wrapUntrusted, getToolCatalog } from "./tools/index.js";
 import type { HarnessSkill } from "./skills.js";
@@ -75,6 +75,12 @@ export interface RunOptions {
   template: SystemPrompt | null;
   /** Named system prompt (agent.yaml prompts.<name>); absent/unknown → default. */
   systemPromptName?: string;
+  /** "analysis" (default) = the research harness: AGENTS.md, the dated task,
+   *  todos and a report.md the engine reads back. "chat" = a conversation:
+   *  the card's own instructions over a chat role, no report contract, and
+   *  the answer comes back as the last message (RunResult.report carries it).
+   *  The loop, the tools and the trace are identical either way. */
+  mode?: "analysis" | "chat";
   symbol: string;
   source: string;
   prompt: string;
@@ -222,7 +228,9 @@ function hydrateWorkspace(dir: string, snapshot: Record<string, string>): void {
  */
 function createSummarizationMiddleware(model: BaseChatModel, modelId?: string) {
   const id = modelId || (model as { modelName?: string; model?: string }).modelName || (model as { model?: string }).model || "";
-  const limit = modelLimits(id)?.contextLimit ?? 200_000;
+  // contextLimitFor, not the flat 200K heuristic: a custom/local model gets a
+  // conservative window so compaction fires BEFORE it overflows.
+  const limit = contextLimitFor(id);
   return summarizationMiddleware({
     model,
     trigger: { tokens: Math.round(limit * 0.4) },
@@ -399,9 +407,30 @@ export function buildSystemPrompt(o: {
   /** The card's free-text instructions — a section after AGENTS.md, never a
    *  replacement for it. */
   instructions?: string;
+  /** "chat" drops AGENTS.md, the task and the plan for a conversational role
+   *  (agents/prompts/portfolio-chat.md). */
+  mode?: "analysis" | "chat";
+  /** The agent's display name — the chat role speaks as it. */
+  agentName?: string;
 }): string {
-  const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
   const parts: string[] = [];
+  if (o.mode === "chat") {
+    // A conversation, not a research assignment: no AGENTS.md (its whole
+    // contract is "write report.md"), no ## Task, no ## Plan.
+    const role = renderPrompt("portfolio-chat", { agent: o.agentName || "your portfolio manager" });
+    if (role) parts.push(role);
+    if (o.instructions) parts.push("## Instructions\n" + o.instructions);
+    if (o.skills.length) {
+      parts.push(
+        "## Skills\n" +
+          `Available to you: ${o.skills.map((s) => s.id).join(", ")}. Each lives on the ` +
+          "filesystem under /plugins/<plugin>/skills/<skill>/ (or /local/<skill>/ for machine-local " +
+          "skills) — read one with read_file when the work calls for it; nothing is pre-loaded.",
+      );
+    }
+    return parts.join("\n\n");
+  }
+  const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
   if (agentsDoc) parts.push(agentsDoc);
   if (o.instructions) parts.push("## Instructions\n" + o.instructions);
   if (o.task) parts.push("## Task\n" + o.task);
@@ -427,8 +456,11 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
   const workspaceDir = runWorkspaceDir(o.runId);
   const { backend, skills } = backendFor(workspaceDir, o.pluginIds, o.skills, o.allowCodeExecution !== false);
   const interruptOn: InterruptOn | undefined = o.agent.interruptOn;
+  // A chat never plans in todos — the reply is the deliverable, and a todo
+  // list in a conversation reads as noise.
+  const todoList = o.mode === "chat" ? false : o.todoList;
   const middleware = [
-    ...(o.todoList !== false ? [todoListMiddleware()] : []),
+    ...(todoList !== false ? [todoListMiddleware()] : []),
     toolErrorGuard,
     toolDupGuard(new Map()),
     createSummarizationMiddleware(o.model, o.modelId),
@@ -437,7 +469,16 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
   ];
   const agent = createDeepAgent({
     model: o.model,
-    systemPrompt: buildSystemPrompt({ template: o.template, systemPromptName: o.systemPromptName, skills: o.skills, task: o.task, todoList: o.todoList, instructions: o.instructions }),
+    systemPrompt: buildSystemPrompt({
+      template: o.template,
+      systemPromptName: o.systemPromptName,
+      skills: o.skills,
+      task: o.task,
+      todoList,
+      instructions: o.instructions,
+      mode: o.mode,
+      agentName: o.agent.name,
+    }),
     tools: o.tools,
     backend,
     ...(skills.length ? { skills } : {}),
@@ -496,6 +537,68 @@ function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal
 
 // ── The run ─────────────────────────────────────────────────────────────────
 
+/**
+ * The chat's bounded answer round. A research run that runs out of rounds
+ * still has whatever it wrote to report.md; a conversation has nothing to
+ * fall back on — so when the loop ends with no answer (round budget, a
+ * silent model death), ONE extra model call answers from the evidence
+ * already gathered. No tools, no loop, one shot, and its tokens are counted.
+ */
+async function answerNow(
+  o: RunOptions,
+  mapper: TraceMapper,
+  emit: (e: TraceEvent) => void,
+): Promise<{ text: string; usage?: { input: number; output: number } }> {
+  try {
+    const system = buildSystemPrompt({
+      template: null,
+      skills: o.skills,
+      instructions: o.instructions,
+      mode: "chat",
+      agentName: o.agent.name,
+    });
+    const evidence = mapper.events
+      .filter((e) => e.type === "tool_result")
+      .slice(-6)
+      .map((e) => `${e.tool ?? "tool"}: ${typeof e.result === "string" ? e.result : JSON.stringify(e.result ?? "")}`)
+      .join("\n\n")
+      .slice(0, 9_000);
+    const reply = await o.model.invoke([
+      new SystemMessage(system),
+      new HumanMessage(
+        `${o.prompt}\n\n${evidence ? `Evidence you gathered:\n${evidence}\n\n` : ""}` +
+          "Answer the user's message now, in chat, using only what you have. Do not call any more tools.",
+      ),
+    ]);
+    const usage = (reply as { usage_metadata?: { input_tokens?: number; output_tokens?: number } }).usage_metadata;
+    const content = reply.content;
+    const text = (
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((b) =>
+                b && typeof b === "object" && (b as { type?: string }).type === "text"
+                  ? String((b as { text?: unknown }).text ?? "")
+                  : "",
+              )
+              .join("")
+          : ""
+    ).trim();
+    if (!text) return { text: "" };
+    emit({ type: "log", text: "Answered in one bounded round after the tool budget ran out" });
+    return {
+      text,
+      ...(usage
+        ? { usage: { input: Number(usage.input_tokens ?? 0), output: Number(usage.output_tokens ?? 0) } }
+        : {}),
+    };
+  } catch (e: any) {
+    emit({ type: "log", text: `The final answer round failed — ${friendlyError(e?.message || String(e))}` });
+    return { text: "" };
+  }
+}
+
 export async function runAgent(o: RunOptions): Promise<RunResult> {
   const trace: TraceEvent[] = [];
   const emit = (e: TraceEvent) => {
@@ -508,17 +611,26 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     hydrateWorkspace(workspaceDir, o.initialWorkspace);
   }
   stagePluginTools(workspaceDir, o.pluginIds);
-  const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
-  const agentsPath = join(workspaceDir, "AGENTS.md");
-  if (agentsDoc && !existsSync(agentsPath)) {
-    try {
-      writeFileSync(agentsPath, agentsDoc);
-    } catch {
-      // seeding is best-effort
+  const chat = o.mode === "chat";
+  // AGENTS.md is the research contract ("write report.md") — a chat turn is
+  // told its rules by the chat role instead, and gets no file to write.
+  if (!chat) {
+    const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
+    const agentsPath = join(workspaceDir, "AGENTS.md");
+    if (agentsDoc && !existsSync(agentsPath)) {
+      try {
+        writeFileSync(agentsPath, agentsDoc);
+      } catch {
+        // seeding is best-effort
+      }
     }
   }
 
-  emit({ type: "phase", phase: "run", label: "Agent", detail: "One deep agent loop: gather evidence, plan with todos, write report.md" });
+  emit(
+    chat
+      ? { type: "phase", phase: "run", label: "Agent", detail: "One agent turn: read the context, use the tools it needs, answer in chat" }
+      : { type: "phase", phase: "run", label: "Agent", detail: "One deep agent loop: gather evidence, plan with todos, write report.md" },
+  );
   // The run's configured limits + the model's real windows (config/models.yaml)
   // — the UI's gauges, the context meter and the summarizer all read this.
   const modelId = o.modelId || (o.model as { modelName?: string; model?: string }).modelName || (o.model as { model?: string }).model || "";
@@ -527,20 +639,26 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     type: "budget",
     maxSteps: o.budget.maxSteps,
     ...(o.budget.maxMs ? { maxMs: o.budget.maxMs } : {}),
-    ...(limits?.contextLimit ? { contextLimit: limits.contextLimit } : {}),
+    // Same window the summarizer uses, so the gauge's denominator matches it.
+    ...(modelId ? { contextLimit: contextLimitFor(modelId) } : {}),
     ...(limits?.maxOutput ? { maxOutput: limits.maxOutput } : {}),
   });
 
   const baseTools: StructuredTool[] = applyToolAllowlist(o.tools, o.allowedTools);
 
-  const mapper = new TraceMapper(emit);
-  const userPrompt = datedPrompt(
-    `Analyze ${o.symbol} (${o.source}). Gather enough evidence with the tools, then write the report to /report.md in your workspace.`,
-  );
-  const agent = await createRunAgent({ ...o, tools: baseTools, task: userPrompt });
+  const mapper = new TraceMapper(emit, { answersAsThoughts: !chat });
+  // Research opens on the dated assignment (also its SYSTEM `## Task`); chat
+  // opens on whatever the user typed — the caller has already wrapped it with
+  // the portfolio context and the thread.
+  const userPrompt = chat
+    ? ""
+    : datedPrompt(
+        `Analyze ${o.symbol} (${o.source}). Gather enough evidence with the tools, then write the report to /report.md in your workspace.`,
+      );
+  const agent = await createRunAgent({ ...o, tools: baseTools, task: chat ? undefined : userPrompt });
 
   const input = {
-    messages: [{ role: "user" as const, content: o.prompt || userPrompt }],
+    messages: [{ role: "user" as const, content: o.prompt || userPrompt || "Hello" }],
   };
 
   const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
@@ -608,9 +726,24 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     if (!aborted && !stoppedByUser && !recursion && e?.stack) console.error("[engine] crash stack:", e.stack);
   }
   if (wallClockTimer) clearTimeout(wallClockTimer);
-  Object.assign(budgetUsed, mapper.stats);
 
-  const report = readReport(workspaceDir);
+  // A chat always answers: if the loop ended without one (round budget, a
+  // silent model death), take the bounded answer round over the evidence it
+  // already gathered — research falls back to report.md, chat has no file.
+  const chatAnswer = chat ? mapper.finalAnswer() : "";
+  const fallback = chat && !chatAnswer ? await answerNow(o, mapper, emit) : null;
+
+  Object.assign(budgetUsed, mapper.stats);
+  if (fallback?.usage) {
+    budgetUsed.inputTokens += fallback.usage.input;
+    budgetUsed.tokens += fallback.usage.output;
+    budgetUsed.lastInput = fallback.usage.input;
+    if (fallback.usage.input > budgetUsed.peakInput) budgetUsed.peakInput = fallback.usage.input;
+  }
+
+  // Research reads the file the agent wrote; a chat has no file — its answer
+  // is the last message the model produced (RunResult.report carries it).
+  const report = chat ? chatAnswer || (fallback?.text ?? "") : readReport(workspaceDir);
   const status: RunStatus = endedOnInterrupt
     ? "partial"
     : report.trim()
@@ -626,11 +759,15 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   if (!report.trim() && !endedOnInterrupt && !stoppedByUser) {
     errors.push(
       mapper.endedEmpty
-        ? "the model ended on an empty reply — its whole reply budget went to hidden reasoning (no text, no tool call), so the loop ended before report.md was written"
-        : "the model stopped without writing report.md",
+        ? chat
+          ? "the model ended on an empty reply — its whole reply budget went to hidden reasoning (no text, no tool call)"
+          : "the model ended on an empty reply — its whole reply budget went to hidden reasoning (no text, no tool call), so the loop ended before report.md was written"
+        : chat
+          ? "the model stopped without answering"
+          : "the model stopped without writing report.md",
     );
   }
-  if (report.trim()) emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
+  if (report.trim() && !chat) emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
 
   const saveFull = shouldSaveWorkspace(o.saveWorkspace);
   const workspace = compactWorkspace(workspaceDir);
@@ -719,6 +856,19 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     o.onEvent?.(e);
   };
   const continued = !decisions?.length;
+  // A resume can only continue what the thread actually holds. If this run's
+  // thread has no saved state (the process died before the graph wrote one,
+  // or the state was cleared), the continuation below IS a fresh start — say
+  // so in the timeline rather than quietly redoing the run.
+  let priorState = true;
+  try {
+    const tuple = await (await getCheckpointer()).getTuple({ configurable: { thread_id: o.runId } } as never);
+    priorState = tuple != null;
+  } catch {
+    // A saver hiccup must not block the resume — assume there is state and
+    // let the stream prove it.
+    priorState = true;
+  }
   const workspaceDir = runWorkspaceDir(o.runId);
   mkdirSync(workspaceDir, { recursive: true });
   const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
@@ -763,13 +913,19 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     type: "phase",
     phase: "run",
     label: "Resumed",
-    detail: continued ? "Continuing the run — finishing the report" : "Human decisions applied — continuing the run",
+    detail: !priorState
+      ? "No saved state on this run — starting over"
+      : continued
+        ? "Continuing the run — finishing the report"
+        : "Human decisions applied — continuing the run",
   });
   emit({
     type: "log",
-    text: continued
-      ? "▶️ Resumed by the user — the agent continues the run and finishes the report."
-      : `▶️ Resumed by the user — ${decisions!.length} human decision(s) applied, the run continues.`,
+    text: !priorState
+      ? "⚠️ Resumed by the user — this run has no saved state to continue from, so the agent starts over."
+      : continued
+        ? "▶️ Resumed by the user — the agent continues the run and finishes the report."
+        : `▶️ Resumed by the user — ${decisions!.length} human decision(s) applied, the run continues.`,
   });
   const mapperResume = new TraceMapper(emit);
   const resumeInput: unknown = continued

@@ -7,8 +7,9 @@
  *
  * `keyFrom` binds a per-run credential into the connection's Authorization
  * header (e.g. a custom server's API key) — never into the url or this
- * config file. When keyFrom is set and the run has no such key, the source
- * is skipped instead of connected keyless.
+ * config file. A missing secret no longer skips the source: the connection
+ * goes out without the header (keyless servers run), and an auth-required
+ * server fails 401 and lands in `skipped` with the real error.
  *
  * URLs stay in env: the config holds the env var NAME (urlEnv), not the url.
  * All transports are streamable HTTP — compose overrides stdio entrypoints
@@ -124,12 +125,13 @@ export async function buildRunTools(
     let connection: StreamableHTTPConnection = { url, transport: "http" };
     if (entry.keyFrom) {
       const key = (ctx as unknown as Record<string, unknown>)[entry.keyFrom];
-      if (typeof key !== "string" || !key.trim()) {
-        skipped.push(entry.name);
-        failOrSkip(false, `MCP source "${entry.name}" skipped — no ${entry.keyFrom} key for this run`);
-        continue;
+      // No stored secret → connect WITHOUT the header: a keyName can outlive
+      // its llm_keys entry (older prefs minted one unconditionally), and a
+      // keyless server must still run. An auth-required server answers 401
+      // and lands in `skipped` below with the provider's real error.
+      if (typeof key === "string" && key.trim()) {
+        connection = { ...connection, headers: { Authorization: `Bearer ${key}` } };
       }
-      connection = { ...connection, headers: { Authorization: `Bearer ${key}` } };
     }
 
     try {

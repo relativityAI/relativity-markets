@@ -28,6 +28,15 @@ import {
   deleteRunRow,
   getMeta,
   failStaleRunRows,
+  listChatSessionRows,
+  getChatSessionRow,
+  insertChatSessionRow,
+  deleteChatSessionRow,
+  listChatMessageRows,
+  insertChatMessageRow,
+  chatSessionHasLiveTurn,
+  touchChatSessionRow,
+  backfillRunTokens,
 } from "../db/repo.js";
 import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
@@ -38,18 +47,17 @@ import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
-import { getMetricsCatalog, getFlatCatalog, mergeCatalogFields, normalizeQuantRules, type MetricDef } from "./metrics.js";
+import { normalizeQuantRules } from "./metrics.js";
 import { keyPool } from "./keypool.js";
-import type { LlmKeys } from "../harness/model.js";
+import { customProviders, type LlmKeys } from "../harness/model.js";
 import { classifyModelError } from "./modelcheck.js";
-import type { BuilderRequest, SkillDraftRequest } from "../harness/drafts.js";
+import type { SkillDraftRequest } from "../harness/drafts.js";
 import { getToolCatalog, MCP_LABELS } from "../harness/tools/catalog.js";
 import { providerCatalogue } from "../harness/tools/web/providers.js";
 import { credentialFor, resolvePin, resolveSearchProviders, searchConfigured, type WebSearchConfig } from "../harness/tools/web/runtime.js";
 // Artifact files render workbooks per request — lazy so a bad workbook can't
 // take the whole server down.
 import type { WorkbookRecipe } from "../harness/artifacts/types.js";
-import { getPreset, listPresets } from "./presets.js";
 import { defaultPortfolioData } from "./portfolioSeed.js";
 import { fetchGoldCandles, fetchMfCandles } from "./altPrices.js";
 import { z } from "zod";
@@ -59,7 +67,6 @@ import {
   parseSkillMarkdown, slugifySkillName,
   type SkillFiles,
 } from "../harness/skills.js";
-import { fetchSkillMarkdown, listRepoSkills, listSkillRepos, resolveSkillPath } from "../harness/skill-repos.js";
 import { discoverLocalSkills } from "../harness/agents/skill-paths.js";
 
 // Light harness modules imported directly — NOT via the harness barrel, which
@@ -94,8 +101,7 @@ import { createGateway } from "../gateway/index.js";
 import { laneAcquire, laneRelease } from "../gateway/lanes.js";
 import { publish } from "../gateway/hub.js";
 import { resourceUsage } from "../gateway/health.js";
-import { extractText } from "./upload.js";
-import { startWatchlistBatch, batchProgressFor } from "./batch.js"; // light: repo + lanes, harness loads lazily inside
+import { startWatchlistBatch } from "./batch.js"; // light: repo + lanes, harness loads lazily inside
 import multer from "multer";
 import { requireAuth, resolveUserFromToken, type AuthedRequest } from "./auth.js";
 import { log, paint } from "./logger.js";
@@ -107,6 +113,15 @@ await bootTracing();
 // Plugins: move legacy custom skills, seed metadata rows, backfill run/rule
 // plugin references. Idempotent; cheap after the first run.
 await initPlugins();
+// Token columns (v14): copy the usage event off every pre-v14 trace once,
+// so the insights tab's history isn't blank. Deferred — it reads traces.
+setTimeout(() => {
+  try {
+    backfillRunTokens();
+  } catch (e: any) {
+    console.warn(`[runs] token backfill failed: ${e?.message || e}`);
+  }
+}, 0).unref();
 // Local-skill scan: ~1s of frontmatter parsing across ~770 SKILL.md files on a
 // loaded machine. Warm it on a later tick — after the port is bound — so the
 // first /api/skills of a fresh process isn't the one that pays for it. The
@@ -748,6 +763,7 @@ app.get("/mcp-sources", requireAuth, async (req, res) => {
     const probes = await probeAll(entries, {
       keys: llmKeys,
       fresh: req.query.refresh === "1",
+      scope: userId,
     });
     const off = disabledMcpNames(prefs);
     const catalog = getToolCatalog();
@@ -814,7 +830,7 @@ app.post("/mcp-sources/test", requireAuth, async (req, res) => {
     res.json(
       await probeEntry(
         { name: "test", url, ...(key ? { keyFrom: "testKey" } : {}) },
-        { keys: { testKey: key }, fresh: true },
+        { keys: { testKey: key }, fresh: true, scope: (req as AuthedRequest).user.id },
       ),
     );
   } catch (e: any) {
@@ -843,53 +859,6 @@ app.get("/skills", requireAuth, async (req, res) => {
         return summary;
       }),
     );
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-// ---- GitHub skill sources (config/skill-repos.json) ----
-// Registered before GET /skills/:id so "repos" is never read as a skill id.
-
-/** The configured GitHub repositories skills can be downloaded from. */
-app.get("/skills/repos", requireAuth, (_req, res) => {
-  res.json(listSkillRepos());
-});
-
-/** SKILL.md files a repo ships — name and description peeked from frontmatter. */
-app.get("/skills/repos/:id/skills", requireAuth, async (req, res) => {
-  try {
-    res.json(await listRepoSkills(String(req.params.id)));
-  } catch (e: any) {
-    res.status(e?.status || 503).json({ error: e.message });
-  }
-});
-
-/** Download one SKILL.md from a repo into the signed-in user's library. */
-app.post("/skills/repos/:id/import", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const path = String(req.body?.path || "");
-    const target = await resolveSkillPath(String(req.params.id), path);
-    if (!target) return res.status(404).json({ error: "That skill file was not found in the repository." });
-
-    const markdown = await fetchSkillMarkdown(target.repo, target.branch, target.path);
-    let { skill, issues } = await saveCustomSkill(userId, markdown);
-    let repaired = false;
-    if (!skill) {
-      // Foreign skills occasionally trip our spec (name case, long description)
-      // — repair with the directory name as fallback, same as validate does.
-      const dirName = slugifySkillName(target.path.split("/").at(-2) || "skill");
-      const fixed = fixSkillMarkdown(markdown, dirName);
-      if (fixed) {
-        ({ skill, issues } = await saveCustomSkill(userId, fixed));
-        repaired = !!skill;
-      }
-    }
-    if (!skill) {
-      return res.status(400).json({ error: "That skill file failed validation.", issues });
-    }
-    res.json({ skill, issues, repaired });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1382,8 +1351,7 @@ app.delete("/watchlists/:id", requireAuth, async (req, res) => {
 
 // ── Watchlist agents + batch runs ────────────────────────────────────────────
 // A watchlist links the user's global agent cards; "run all" fans one batch
-// (stock × agent) through the manual-run lanes, and batch-progress feeds the
-// watchlist + per-stock progress bars (aggregate read over analysis_runs).
+// (stock × agent) through the manual-run lanes.
 
 app.get("/watchlists/:id/agents", requireAuth, async (req, res) => {
   try {
@@ -1435,18 +1403,6 @@ app.post("/watchlists/:id/batch-runs", requireAuth, async (req, res) => {
     res.status(202).json(out);
   } catch (e: any) {
     res.status(e?.status || 503).json({ error: e?.message || "Could not start the batch" });
-  }
-});
-
-/** Latest batch + completed/ongoing/failed counts, whole-list and per stock. */
-app.get("/watchlists/:id/batch-progress", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const id = String(req.params.id);
-    if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
-    res.json(batchProgressFor(userId, id));
-  } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not read batch progress" });
   }
 });
 
@@ -1710,6 +1666,118 @@ app.delete("/analysis/:id", requireAuth, async (req, res) => {
   }
 });
 
+// ── portfolio chat ──────────────────────────────────────────────────────────
+// Conversations with the portfolio manager, deliberately their own resource:
+// nothing here touches /analysis or `analysis_runs`. A message POST returns
+// immediately with a pending assistant row; the turn runs in the background
+// and the panel polls GET /chat/sessions/:id for its status and trace.
+
+/** The session's own title (first question), capped for the menu. */
+const chatTitle = (text: string) => text.replace(/\s+/g, " ").trim().slice(0, 80);
+
+app.get("/chat/sessions", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const portfolioId = String(req.query.portfolio || "").trim();
+    if (!portfolioId) return res.status(400).json({ error: "portfolio is required" });
+    res.json(await listChatSessionRows(userId, portfolioId));
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+app.post("/chat/sessions", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const portfolioId = String(req.body?.portfolio_id || "").trim();
+    if (!portfolioId) return res.status(400).json({ error: "portfolio_id is required" });
+    // Ownership check: a session may only hang off the caller's own row.
+    if (!(await getPortfolioRow(userId, portfolioId))) {
+      return res.status(404).json({ error: "Portfolio not found" });
+    }
+    res.json(await insertChatSessionRow({ user_id: userId, portfolio_id: portfolioId }));
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+app.get("/chat/sessions/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const id = String(req.params.id);
+    const session = await getChatSessionRow(userId, id);
+    if (!session) return res.status(404).json({ error: "Session not found" });
+    res.json({ session, messages: await listChatMessageRows(id) });
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+app.delete("/chat/sessions/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const deleted = await deleteChatSessionRow(userId, String(req.params.id));
+    if (!deleted) return res.status(404).json({ error: "Session not found" });
+    res.json({ deleted: true });
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+app.post("/chat/sessions/:id/messages", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const sessionId = String(req.params.id);
+    const text = String(req.body?.text || "").trim();
+    if (!text) return res.status(400).json({ error: "text is required" });
+    if (text.length > 4000) return res.status(400).json({ error: "message is too long (4000 chars max)" });
+
+    const session = await getChatSessionRow(userId, sessionId);
+    if (!session) return res.status(404).json({ error: "Session not found" });
+    // One turn at a time per session — the second send would race the first
+    // for the same thread and the same history.
+    if (await chatSessionHasLiveTurn(sessionId)) {
+      return res.status(409).json({ error: "This session already has a reply in flight." });
+    }
+
+    const agentId = req.body?.agent_id ? String(req.body.agent_id) : undefined;
+    const model = req.body?.model ? String(req.body.model) : undefined;
+
+    const userMessage = await insertChatMessageRow({
+      session_id: sessionId,
+      user_id: userId,
+      role: "user",
+      text,
+    });
+    const assistantMessage = await insertChatMessageRow({
+      session_id: sessionId,
+      user_id: userId,
+      role: "assistant",
+      status: "pending",
+      model: model ?? null,
+      agent_id: agentId ?? null,
+    });
+    if (!session.title) await touchChatSessionRow(userId, sessionId, { title: chatTitle(text) });
+
+    // Lazy import: the harness graph loads with the first chat, not at boot.
+    const { runChatTurn } = await import("./runs.js");
+    void runChatTurn({
+      userId,
+      sessionId,
+      messageId: assistantMessage.id,
+      portfolioId: session.portfolio_id,
+      agentId,
+      model,
+      text,
+    });
+
+    res.json({ user_message: userMessage, assistant_message: assistantMessage });
+  } catch (e: any) {
+    console.error("POST /chat/sessions/:id/messages ERROR:", e);
+    res.status(503).json({ error: e.message || "The message could not be sent" });
+  }
+});
+
 // Server-generated PDF export of the analysis report (same plots as the UI).
 app.get("/analysis/:id/pdf", requireAuth, async (req, res) => {
   try {
@@ -1863,6 +1931,9 @@ app.post("/models/validate", requireAuth, async (req, res) => {
 
     const provider = modelId.split("/")[0];
     const { llmKeys } = await fetchUserKeys(userId);
+    // A local/custom endpoint may be loading the model into memory on first
+    // request — give it longer than a cloud gateway before blocking Start.
+    const custom = customProviders(llmKeys).some((c) => c.id === provider);
 
     // Resolve the key (user key, else server pool) — rejects when no key exists.
     const { apiKey } = keyPool.pickKey(modelId, llmKeys);
@@ -1870,7 +1941,7 @@ app.post("/models/validate", requireAuth, async (req, res) => {
     // Try a minimal model call to validate the key + model access.
     const { buildModel } = await import("../harness/model-build.js");
     const model = buildModel(modelId, llmKeys as any, apiKey);
-    await model.invoke("Hi", { signal: AbortSignal.timeout(15_000) });
+    await model.invoke("Hi", { signal: AbortSignal.timeout(custom ? 45_000 : 15_000) });
 
     res.json({ valid: true });
   } catch (e: any) {
@@ -2194,22 +2265,6 @@ app.get("/logo/:symbol", async (req, res) => {
   }
 });
 
-app.get("/metrics", (req, res) => {
-  const source = String(req.query.source || "");
-  res.json(getMetricsCatalog(source || undefined));
-});
-
-// ── metric fields (drives the agent criteria builder) ──────────────────
-// Static catalog only — the live sampling path went away with the REST
-// client. Merged so fields the snapshot never exposed still appear.
-function loadMetricFields(): MetricDef[] {
-  return mergeCatalogFields(getFlatCatalog());
-}
-
-app.get("/metrics/fields", requireAuth, (_req, res) => {
-  res.json({ fields: loadMetricFields() });
-});
-
 // ── builder agent routes ──────────────────────────────────────────────
 
 // Read-only catalog of the tools a run's skills can call, with their
@@ -2237,153 +2292,6 @@ app.get("/harness/system-prompts", requireAuth, async (_req, res) => {
   }
 });
 
-app.get("/harness/runs/:id", requireAuth, async (req, res) => {
-  try {
-    const data = await getRunRow((req as AuthedRequest).user.id, String(req.params.id));
-    if (!data) return res.status(404).json({ error: "Run not found" });
-    refreshReportFigures(data as Record<string, any>);
-    res.json({ ...withoutWorkspace(data), report_document: data.report });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-app.get("/builder/presets", (_req, res) => {
-  res.json(listPresets());
-});
-
-app.get("/builder/preset/:key", (req, res) => {
-  const preset = getPreset(req.params.key);
-  if (!preset) return res.status(404).json({ error: "Preset not found" });
-  res.json(preset);
-});
-
-app.post("/builder/draft", requireAuth, async (req, res) => {
-  let requestedModel = "";
-  try {
-    // Lazy: drafts (LangChain) + the trace hub pull the heavy graph.
-    const [{ processBuilderTurn }, { traceHub, nextSeq }] = await Promise.all([
-      import("../harness/drafts.js"),
-      import("../harness/trace.js"),
-    ]);
-    const userId = (req as AuthedRequest).user.id;
-    const { llmKeys, prefs } = await fetchUserKeys(userId);
-
-    const body = req.body || {};
-    requestedModel = body.model_id || keyPool.getDefaultModel(llmKeys);
-
-    const builderReq: BuilderRequest = {
-      session_id: body.session_id ? String(body.session_id) : undefined,
-      user_id: userId,
-      model_id: requestedModel,
-      llm_keys: llmKeys as LlmKeys,
-      web_provider: prefs.web_search_provider || undefined,
-      messages: Array.isArray(body.messages) ? body.messages : [],
-      agent_draft: body.agent_draft || {},
-      metrics: Array.isArray(body.metrics) ? body.metrics : [],
-      document_texts: Array.isArray(body.document_texts) ? body.document_texts : [],
-      user_response: body.user_response || undefined,
-    };
-
-    // Stream the turn's trace events (thinking, tool calls) to the same SSE hub
-    // the analysis pipeline uses, so the builder UI shows live agent activity.
-    const builderSessionKey = builderReq.session_id ? `builder:${builderReq.session_id}` : undefined;
-    if (builderSessionKey) traceHub.reset(builderSessionKey);
-    const response = await processBuilderTurn(builderReq, {
-      onTrace: (ev) => {
-        if (!builderSessionKey) return;
-        const base = { seq: nextSeq(), ts: Date.now(), key: "builder" } as const;
-        const emit = (event: TraceRowEvent) => traceHub.publish(builderSessionKey, event);
-        switch (ev.type) {
-          case "thought":
-            emit({ ...base, type: "thought", text: ev.text });
-            break;
-          case "tool_call":
-            emit({ ...base, type: "tool_call", tool: ev.tool, args: ev.args });
-            break;
-          case "tool_result":
-            emit({ ...base, type: "tool_result", tool: ev.tool, status: ev.status === "ok" ? "OK" : "ERR", result: ev.result, duration_ms: ev.durationMs });
-            break;
-        }
-      },
-    });
-    if (builderSessionKey) {
-      traceHub.publish(builderSessionKey, {
-        seq: nextSeq(), ts: Date.now(), type: "log", key: "builder", text: "turn complete",
-      });
-    }
-    res.json(response);
-  } catch (e: any) {
-    console.error("[builder/draft] FAILED:", e?.name, e?.message);
-    if (e?.cause) console.error("[builder/draft] cause:", e.cause?.message || e.cause);
-    if (e?.stack) console.error("[builder/draft] stack:", e.stack);
-    const detail = e?.message || "Builder draft failed";
-    res.status(502).json({ error: `Model "${requestedModel}": ${detail}` });
-  }
-});
-
-// Live SSE stream of the builder agent's trace events (thinking, tool calls)
-// for one conversational session. Replays events already buffered.
-app.get("/builder/:sessionId/stream", requireAuth, async (req, res) => {
-  const { traceHub } = await import("../harness/trace.js"); // lazy: langchain-core messages
-  const sessionId = String(req.params.sessionId);
-  res.setHeader("Content-Type", "text/event-stream");
-  res.setHeader("Cache-Control", "no-cache, no-transform");
-  res.setHeader("Connection", "keep-alive");
-  res.setHeader("X-Accel-Buffering", "no");
-  res.flushHeaders?.();
-
-  const key = `builder:${sessionId}`;
-  const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
-  const heartbeat = setInterval(() => res.write(": ping\n\n"), 15000);
-
-  const unsubscribe = traceHub.subscribe(key, (event) => send({ type: "trace", event }));
-  send({ type: "ready", sessionId });
-
-  req.on("close", () => {
-    clearInterval(heartbeat);
-    unsubscribe();
-    res.end();
-  });
-});
-
-const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
-
-app.post("/builder/upload", requireAuth, upload.array("files", 10), async (req, res) => {
-  try {
-    const files = req.files as Express.Multer.File[] | undefined;
-    if (!files || files.length === 0) {
-      return res.status(400).json({ error: "No files uploaded" });
-    }
-    const results = await Promise.all(
-      files.map((f) => extractText(f.buffer, f.originalname, f.mimetype)),
-    );
-    res.json({ documents: results });
-  } catch (e: any) {
-    res.status(500).json({ error: e?.message || "Document extraction failed" });
-  }
-});
-
-app.post("/builder/extract-signals", requireAuth, async (req, res) => {
-  try {
-    const { extractDocumentSignals } = await import("../harness/drafts.js"); // lazy: LangChain
-    const userId = (req as AuthedRequest).user.id;
-    const { llmKeys } = await fetchUserKeys(userId);
-    const modelId = keyPool.getDefaultModel(llmKeys);
-
-    const documents = req.body?.documents;
-    if (!Array.isArray(documents) || documents.length === 0) {
-      return res.status(400).json({ error: "No documents provided" });
-    }
-
-    const signals = await extractDocumentSignals(modelId, llmKeys as LlmKeys, documents);
-    res.json(signals);
-  } catch (e: any) {
-    res.status(502).json({ error: e?.message || "Signal extraction failed" });
-  }
-});
-
-// Draft qualitative parameters from an investor's persona text via their LLM key.
 // Serve the built web app when present — the docker image ships UI+API as one
 // process on :7649. Bare dev (vite:5173 + `npm run dev`) is unaffected: this is
 // a no-op unless client/dist exists.

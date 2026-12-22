@@ -36,13 +36,14 @@ describe("RunsInsights plots", () => {
             <RunsInsights runs={RUNS} labelPlugin={(a: any) => String(a.agent_name || "—")} />
         );
 
-        // The overview calendar: one cell a day, square, whole weeks wide.
+        // The overview calendar: the chosen year, one cell a day, whole weeks wide.
         const calendar = container.querySelector('div[aria-label^="Calendar of"]');
         expect(calendar).toBeTruthy();
-        const cells = [...calendar!.querySelectorAll("rect")].filter(
-            (c) => c.getAttribute("width") === "15",
-        );
-        expect(cells.length).toBeGreaterThanOrEqual(7);
+        const cells = [...calendar!.querySelectorAll("rect")];
+        // Jan 1 → today of the current year, so at least the days so far.
+        const daysSoFar =
+            Math.floor((Date.now() - new Date(new Date().getFullYear(), 0, 1).getTime()) / 86_400_000) + 1;
+        expect(cells.length).toBeGreaterThanOrEqual(daysSoFar);
         // The headline numbers the calendar sits beside.
         const summary = container.querySelector('[data-testid="insights-summary"]');
         expect(summary).toBeTruthy();
@@ -61,7 +62,7 @@ describe("RunsInsights plots", () => {
         for (const t of barCounts) expect(t.getAttribute("y")).toBe("-12");
 
         // Every scored run as one dot on the score axis.
-        const swarm = container.querySelector('div[aria-label^="Scores per knowledge source"]');
+        const swarm = container.querySelector('div[aria-label^="Scores per agent"]');
         expect(swarm).toBeTruthy();
         expect(swarm!.querySelectorAll("circle").length).toBe(SCORED_RUNS);
 

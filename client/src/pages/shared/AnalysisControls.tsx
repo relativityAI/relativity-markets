@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import { MdCheck } from "react-icons/md";
+import { FIELD_TRIGGER } from "@/lib/fields";
 
 const font = "var(--font-body)";
 const ink1 = "var(--ink-primary)";
@@ -21,9 +22,9 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
     logo?: ReactNode;
     /** Multi-select picks, rendered on their own line INSIDE the trigger, so
      *  they stay visible while the panel is open over them. Passing chips
-     *  grows the trigger; passing none keeps the fixed one-line pill. */
+     *  grows the trigger; passing none keeps the fixed one-line field. */
     chips?: ReactNode;
-    /** Grow the trigger to a tall pill — room for a big leading logo (the
+    /** Grow the trigger to a tall field — room for a big leading logo (the
      *  agent picker wears the card's mark at 40px instead of the 16px chip). */
     tall?: boolean;
     disabled?: boolean;
@@ -31,6 +32,10 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
 }) {
     const [open, setOpen] = useState(false);
     const [refocusTick, setRefocusTick] = useState(0);
+    // The panel's id: the search trigger is a combobox, so aria-expanded on
+    // it needs a listbox to point at (aria-controls), and axe rejects
+    // aria-expanded on a plain textbox.
+    const panelId = useId();
     // Set while we return focus after a selection: that focus event must not
     // re-open the panel (a picked value would show as an empty search box).
     const skipNextOpenRef = useRef(false);
@@ -150,10 +155,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
                 whileTap={{ scale: 0.96 }}
-                className={`flex gap-x-1.5 gap-y-2 ${chips ? "min-h-8 flex-wrap rounded-[16px] py-1" : tall ? "min-h-14 rounded-[28px] py-2" : "h-8 rounded-full"} items-center bg-[var(--surface-raised)] px-3.5 dark:bg-[var(--surface-raised-hover)] ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
-                style={{
-                    outline: "none",
-                }}
+                className={`${FIELD_TRIGGER} flex ${chips ? "min-h-9 flex-wrap py-1.5" : tall ? "min-h-14 py-2" : "h-9"} items-center gap-x-1.5 gap-y-2 ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
             >
                 {logo && <span style={{ display: "inline-flex", flexShrink: 0, marginRight: 2 }}>{logo}</span>}
                 {search ? (
@@ -169,8 +171,12 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                             if (!disabled) setOpen(true);
                         }}
                         aria-label={placeholder}
+                        role="combobox"
                         aria-expanded={open}
+                        aria-controls={open ? panelId : undefined}
+                        aria-autocomplete="list"
                         aria-haspopup="listbox"
+                        className="text-base md:text-sm"
                         style={{
                             flex: 1,
                             minWidth: 0,
@@ -178,7 +184,6 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                             outline: "none",
                             background: "transparent",
                             padding: 0,
-                            fontSize: "var(--text-body)",
                             fontFamily: font,
                             fontWeight: 400,
                             color: ink1,
@@ -216,6 +221,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                 {open && (
                     <motion.div
                         ref={setPanelEl}
+                        id={panelId}
                         role="listbox"
                         tabIndex={-1}
                         initial={{ opacity: 0, scale: 0.985, y: -3 }}
@@ -233,9 +239,11 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                             background: canvas,
                             border: `1px solid ${hairline}`,
                             borderRadius: "12px",
-                            padding: "4px 0",
+                            padding: "4px",
                             maxHeight: "320px",
                             overflowY: "auto",
+                            // The list scrolls; never let its tail spin the page behind it.
+                            overscrollBehavior: "contain",
                             outline: "none",
                         }}
                         className="listbox-panel"
@@ -271,7 +279,8 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
         textAlign: "left",
         padding: "8px 10px",
         border: "none",
-        borderRadius: "12px",
+        // Inner radius: the panel's 12px is this plus its 4px padding.
+        borderRadius: "8px",
         background: active ? "var(--surface-recessed)" : "transparent",
         cursor: "pointer",
     };
@@ -309,7 +318,7 @@ export function DropdownItem({ label, sub, tag, selected, logo, onClick, id, act
                         style={{
                             display: "block",
                             fontSize: "var(--text-caption)",
-                            fontWeight: 300,
+                            fontWeight: 400,
                             fontFamily: font,
                             color: ink3,
                             overflow: "hidden",

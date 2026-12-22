@@ -67,7 +67,7 @@ export type Payload =
       /** Agent card to ride — absent = the built-in default agent. */
       agent_id?: string | null;
       /** The agent type's own inputs, keyed by the spec's `key` — a
-       *  portfolio run carries `portfolio` (and its objective) here. */
+       *  portfolio run carries `portfolio` here. */
       inputs?: Record<string, string>;
     }
   | { kind: "command"; command: string; timeoutMs?: number }

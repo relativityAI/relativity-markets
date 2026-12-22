@@ -104,8 +104,8 @@ vi.mock("@/db", () => ({
       id: "screener",
       description: "Screen / filter stocks",
       inputs: [
-        { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"], required: true },
-        { key: "criteria", kind: "text", label: "Screen criteria", required: true },
+        { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"] },
+        { key: "criteria", kind: "text", label: "Screen criteria" },
       ],
     },
     {
@@ -120,7 +120,7 @@ vi.mock("@/db", () => ({
       id: "macro-analyst",
       description: "Studies economies, interest rates and global markets",
       inputs: [
-        { key: "region", kind: "text", label: "Country / region", required: true },
+        { key: "region", kind: "text", label: "Country / region" },
         { key: "topic", kind: "text", label: "Topic" },
       ],
     },
@@ -144,8 +144,8 @@ vi.mock("@/db", () => ({
       id: "investor-clone",
       description: "Modelled after famous investors",
       inputs: [
-        { key: "investor", kind: "text", label: "Investor", required: true },
-        { key: "entity", kind: "entity", label: "Company" },
+        { key: "investor", kind: "text", label: "Investor" },
+        { key: "entity", kind: "entity", label: "Company", required: true },
       ],
     },
   ]),
@@ -180,7 +180,7 @@ const renderForm = (entry = "/new-run") =>
     <MemoryRouter initialEntries={[entry]}>
       <Routes>
         <Route path="/new-run" element={<Analysis />} />
-        <Route path="/runs/:id" element={<div />} />
+        <Route path="/research/:id" element={<div />} />
       </Routes>
     </MemoryRouter>,
   );
@@ -293,7 +293,9 @@ describe("new run form", { timeout: 30000 }, () => {
     // A macro run asks for a country, never a company.
     expect(await screen.findByLabelText("Country / region")).toBeInTheDocument();
     expect(screen.queryByPlaceholderText("Search company, sector, industry…")).not.toBeInTheDocument();
-    expect(await screen.findByText("Country / region is required")).toBeInTheDocument();
+    // Nothing in a macro run is required — the country is optional.
+    expect(await screen.findByText("Choose a model")).toBeInTheDocument();
+    expect(screen.queryByText(/is required/)).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText("Country / region"), "India");
     await pickModel(user);
@@ -317,7 +319,9 @@ describe("new run form", { timeout: 30000 }, () => {
     await user.click(screen.getAllByTestId("agent-cell-market-screener")[0]);
 
     expect(screen.queryByPlaceholderText("Search company, sector, industry…")).not.toBeInTheDocument();
-    expect(await screen.findByText("Market is required")).toBeInTheDocument();
+    // The screener asks for nothing: no market, no criteria required.
+    expect(await screen.findByText("Choose a model")).toBeInTheDocument();
+    expect(screen.queryByText(/is required/)).not.toBeInTheDocument();
 
     await user.selectOptions(screen.getByLabelText("Market"), "NSE");
     await user.type(screen.getByLabelText("Screen criteria"), "ROE > 15%");

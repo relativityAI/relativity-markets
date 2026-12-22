@@ -26,8 +26,3 @@ export function hasRequiredKeys(settings: { llm_keys?: Record<string, string> })
     return { hasLlm };
 }
 
-export function agentDisplayName(raw: string | undefined, agents: any[]): string {
-    if (!raw) return "";
-    const hit = agents.find((a) => a.name === raw || a._id === raw || a.id === raw);
-    return hit?.name || raw;
-}

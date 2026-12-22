@@ -1,6 +1,7 @@
 import axios from "axios";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
 import type { ReportDocument } from "@/lib/reportContract";
+import type { TraceEvent } from "@/lib/traceTypes";
 import type { PortfolioData } from "@/lib/portfolio/types";
 
 export const API_BASE = import.meta.env.VITE_RELATIVITY_API || "/api";
@@ -58,7 +59,7 @@ export type PayloadSpec =
           /** Agent card this schedule rides — absent = the built-in default. */
           agent_id?: string;
           /** The agent type's own inputs (a portfolio run carries the
-           *  portfolio id and its objective here). */
+           *  portfolio id here). */
           inputs?: Record<string, string>;
       }
     | { kind: "command"; command: string; timeoutMs?: number }
@@ -194,34 +195,8 @@ export const WatchlistService = {
     },
 };
 
-/** Batch-run progress — one aggregate read over the batch's run rows. */
-export interface BatchCounts {
-    total: number;
-    completed: number;
-    ongoing: number;
-    failed: number;
-    pending: number;
-}
-
-/** One dispatched (stock × agent) run — feeds the per-stock agent strip. */
-export interface BatchRunEntry {
-    run_id: string;
-    symbol: string;
-    agent_id: string | null;
-    status: string | null;
-    verdict: string | null;
-}
-
-export interface BatchProgress extends BatchCounts {
-    id: string;
-    status: string;
-    created_at: string;
-    by_symbol: Record<string, BatchCounts>;
-    runs: BatchRunEntry[];
-}
-
-/** Watchlist agents (linked global cards) + batch runs — CRUD and progress
- *  for the per-list "run every agent on every stock" feature. */
+/** Watchlist agents (linked global cards) + batch runs — CRUD for the
+ *  per-list "run every agent on every stock" feature. */
 export const WatchlistBatchService = {
     async agents(id: string): Promise<AgentCardSummary[]> {
         const response = await axios.get(`${API_BASE}/watchlists/${encodeURIComponent(id)}/agents`);
@@ -245,11 +220,6 @@ export const WatchlistBatchService = {
         const response = await axios.post(`${API_BASE}/watchlists/${encodeURIComponent(id)}/batch-runs`, {
             ...(agentIds?.length ? { agent_ids: agentIds } : {}),
         });
-        return response.data;
-    },
-
-    async progress(id: string): Promise<BatchProgress | null> {
-        const response = await axios.get(`${API_BASE}/watchlists/${encodeURIComponent(id)}/batch-progress`);
         return response.data;
     },
 };
@@ -859,6 +829,77 @@ export const AnalysisService = {
 };
 
 /**
+ * Portfolio chat — its own resource, deliberately separate from
+ * `AnalysisService`: a conversation is saved as a session of messages and
+ * never becomes a research run.
+ */
+export interface ChatSession {
+    id: string;
+    user_id: string;
+    portfolio_id: string;
+    /** First question, trimmed — the session menu's label. */
+    title: string;
+    created_at: string;
+    updated_at: string;
+    message_count?: number;
+}
+
+/** One thread line. An assistant row carries its trace, so a reopened thread
+ *  replays the same reasoning/tool steps the live turn showed. */
+export interface ChatMessage {
+    id: string;
+    session_id: string;
+    user_id: string;
+    seq: number;
+    role: "user" | "assistant";
+    text: string;
+    /** pending → running → complete | error (assistant rows only). */
+    status: "pending" | "running" | "complete" | "error";
+    error: string | null;
+    trace: TraceEvent[];
+    model: string | null;
+    agent_id: string | null;
+    created_at: string;
+    updated_at: string;
+}
+
+export const ChatService = {
+    /** Threads for one portfolio, newest activity first. */
+    async listSessions(portfolioId: string): Promise<ChatSession[]> {
+        const response = await axios.get(`${API_BASE}/chat/sessions`, { params: { portfolio: portfolioId } });
+        return response.data;
+    },
+
+    async createSession(portfolioId: string): Promise<ChatSession> {
+        const response = await axios.post(`${API_BASE}/chat/sessions`, { portfolio_id: portfolioId });
+        return response.data;
+    },
+
+    async getSession(id: string): Promise<{ session: ChatSession; messages: ChatMessage[] }> {
+        const response = await axios.get(`${API_BASE}/chat/sessions/${encodeURIComponent(id)}`);
+        return response.data;
+    },
+
+    async deleteSession(id: string): Promise<{ deleted: boolean }> {
+        const response = await axios.delete(`${API_BASE}/chat/sessions/${encodeURIComponent(id)}`);
+        return response.data;
+    },
+
+    /**
+     * Send one message: the server stores it plus a pending assistant row and
+     * starts the turn in the background — poll `getSession` until the
+     * assistant row leaves pending/running.
+     */
+    async sendMessage(
+        sessionId: string,
+        body: { text: string; agent_id?: string; model?: string },
+    ): Promise<{ user_message: ChatMessage; assistant_message: ChatMessage }> {
+        const response = await axios.post(`${API_BASE}/chat/sessions/${encodeURIComponent(sessionId)}/messages`, body);
+        return response.data;
+    },
+};
+
+/**
  * Skill library — built-ins plus the user's own custom skills.
  * A SkillSummary is the list payload (no markdown); readSkill returns the
  * full document for editors. Mirrors the API's SkillDefinition.
@@ -922,67 +963,9 @@ export const SkillService = {
     }
 };
 
-/** A GitHub repository configured as a skill source (services/config/skill-repos.json). */
-export interface SkillRepo {
-    id: string;
-    label: string;
-    owner: string;
-    repo: string;
-    branch?: string;
-    pathPrefix?: string;
-}
-
-/** One downloadable SKILL.md in a configured repo. */
-export interface RepoSkill {
-    id: string;
-    name: string;
-    description: string;
-    path: string;
-    html_url: string;
-}
-
-export const SkillRepoService = {
-    async listRepos(): Promise<SkillRepo[]> {
-        const response = await axios.get(`${API_BASE}/skills/repos`);
-        return response.data;
-    },
-
-    async listRepoSkills(repoId: string): Promise<RepoSkill[]> {
-        const response = await axios.get(`${API_BASE}/skills/repos/${encodeURIComponent(repoId)}/skills`);
-        return response.data;
-    },
-
-    async importSkill(repoId: string, path: string): Promise<{ skill: SkillSummary; issues?: { line: number; message: string; severity: string }[]; repaired?: boolean }> {
-        const response = await axios.post(`${API_BASE}/skills/repos/${encodeURIComponent(repoId)}/import`, { path });
-        return response.data;
-    },
-};
-
 export const ToolService = {
     async getCatalog(): Promise<{ name: string; description: string }[]> {
         const response = await axios.get(`${API_BASE}/tool-catalog`);
-        return response.data;
-    }
-};
-
-/**
- * Providers offered as server-side free-tier keys / pools. With no user keys,
- * these are the models worth showing; everything else needs a user key first.
- */
-const SERVER_FREE_PROVIDERS = new Set(["groq", "gemini", "cerebras", "openrouter", "mistral", "nvidia", "cohere", "zai"]);
-
-export function isServerFreeModel(modelId: string): boolean {
-    return SERVER_FREE_PROVIDERS.has(String(modelId).split("/")[0]);
-}
-
-export const VoyagerService = {
-    async getAvailableMetrics(source: string) {
-        const response = await axios.get(`${API_BASE}/metrics/fields?source=${encodeURIComponent(source)}`);
-        return response.data;
-    },
-
-    async draftParameters(payload: { persona: string; section: string }): Promise<{ parameters: { parameter: string; content: string; weightage: number }[] }> {
-        const response = await axios.post(`${API_BASE}/agents/draft-parameters`, payload);
         return response.data;
     }
 };
@@ -1043,64 +1026,3 @@ export const SettingsService = {
         return response.data;
     }
 };
-
-export const BuilderService = {
-    async getSchema() {
-        const response = await axios.get(`${API_BASE}/agent-schema`);
-        return response.data;
-    },
-
-    async getPresets() {
-        const response = await axios.get(`${API_BASE}/builder/presets`);
-        return response.data;
-    },
-
-    async getPreset(key: string) {
-        const response = await axios.get(`${API_BASE}/builder/preset/${encodeURIComponent(key)}`);
-        return response.data;
-    },
-
-    async draft(params: {
-        session_id: string;
-        messages: { role: string; content: string }[];
-        agent_draft: Record<string, unknown>;
-        metrics: { id: string; name: string; type: string }[];
-        document_texts: { filename: string; text: string }[];
-        user_response?: string;
-        model_id?: string;
-    }) {
-        const response = await axios.post(`${API_BASE}/builder/draft`, params);
-        return response.data as {
-            message: string;
-            options?: { id: string; label: string; description?: string }[];
-            agent_draft_update?: Record<string, unknown>;
-            sources?: string[];
-            search_results?: { query: string; title: string; url: string }[];
-            annotations?: { what: string; basis: string }[];
-        };
-    },
-
-    async uploadDocuments(files: File[]) {
-        const form = new FormData();
-        files.forEach((f) => form.append("files", f));
-        const response = await axios.post(`${API_BASE}/builder/upload`, form, {
-            headers: { "Content-Type": "multipart/form-data" },
-        });
-        return response.data as {
-            documents: { filename: string; mime_type: string; text: string; char_count: number }[];
-        };
-    },
-
-    async extractSignals(documents: { filename: string; text: string }[]) {
-        const response = await axios.post(`${API_BASE}/builder/extract-signals`, { documents });
-        return response.data as {
-            style: string;
-            philosophy: string;
-            horizon: string;
-            risk: number;
-            qualitative_params: { parameter: string; content: string; weightage: number }[];
-            quantitative_rules: { metric: string; metric_name: string; metric_type: string; operator: string; value: number; weightage: number }[];
-        };
-    },
-};
-

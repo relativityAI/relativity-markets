@@ -4,11 +4,10 @@ import { BookOpen, CalendarClock, List, Plus } from "lucide-react";
 import { PageDesk, type DeskTab } from "@/components/shared/PageDesk";
 
 /**
- * The Workspace's desk: one rail for the whole workspace — Create (the agent
- * form), Manage (the agents table), Schedule (every scheduled agent) and
- * Knowledge (the skills table, which is also its route). Both
- * sections render this shell, so the rail never moves and the title bar names
- * where you are.
+ * The Workspace's desk: one tab strip for the whole workspace — Create (the
+ * agent form), Manage (the agents table), Schedule (every scheduled agent)
+ * and Knowledge (the skills table, which is also its route). Both sections
+ * render this shell, so the tabs never move and the head names where you are.
  */
 
 export type WorkspaceSection = "agents" | "knowledge";
@@ -59,6 +58,11 @@ export default function WorkspaceDesk({
     return (
         <PageDesk
             title={section === "agents" ? "Agents" : "Knowledge"}
+            subtitle={
+                section === "agents"
+                    ? "Create the agents that run your research, manage them, and schedule when they fire."
+                    : "The skills and plugins your agents can call — inspect them, install more, remove what you don’t use."
+            }
             tabs={workspaceTabs({ schedule: scheduleCount })}
             active={active}
             railLabel="Workspace sections"

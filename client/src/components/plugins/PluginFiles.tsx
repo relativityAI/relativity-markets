@@ -7,6 +7,7 @@ import { buildTree, deletePath, parentDir, type SkillFiles, type TreeNode } from
 import { SkillMarkdown } from "@/components/skills/SkillMarkdown";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import { FIELD } from "@/lib/fields";
 
 /**
  * The plugin navigator — the skill workspace's file tree, plugin-scoped.
@@ -310,7 +311,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             onBlur={() => setAdding(null)}
                             placeholder="path/to/file.md"
                             aria-label="New file path"
-                            className="h-7 w-full rounded-[6px] border border-[color:var(--hairline)] bg-[var(--surface-floating)] px-2 font-app-mono text-base md:text-sm text-console-ink outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent-primary)]"
+                            className={`${FIELD} h-7 w-full font-app-mono`}
                         />
                     </div>
                 )}
@@ -390,7 +391,7 @@ export default function PluginFiles({ pluginId, editable, initialPath }: PluginF
                             onChange={(e) => setContents((prev) => ({ ...prev, [active]: e.target.value }))}
                             spellCheck={false}
                             aria-label={`Editing ${active}`}
-                            className="min-h-[420px] w-full resize-none bg-transparent px-4 py-3 font-app-mono text-label leading-relaxed text-console-ink-2 focus:outline-none"
+                            className="min-h-[420px] w-full resize-none bg-transparent px-4 py-3 font-app-mono text-label leading-relaxed text-console-ink-2"
                         />
                     ) : (
                         <pre className="min-h-[420px] whitespace-pre-wrap px-4 py-3 font-app-mono text-label leading-relaxed text-console-ink-2">

@@ -25,6 +25,9 @@ export interface ProbeOptions {
   keys?: Record<string, string | undefined>;
   /** Skip the cache read (Retry / test-connection want a fresh answer). */
   fresh?: boolean;
+  /** Cache namespace (the probing user) — two users probing the same url must
+   *  not read each other's cached status/tools. Absent = shared (public). */
+  scope?: string;
 }
 
 const TIMEOUT_MS = 10_000;
@@ -69,7 +72,7 @@ export async function probeEntry(entry: McpSourceConfig, opts: ProbeOptions = {}
   if (entry.keyFrom && !opts.keys?.[entry.keyFrom]?.trim())
     return { status: "needs-key", error: `no ${entry.keyFrom} for this user`, tools: [], at: now };
 
-  const key = `${entry.name}|${url}`;
+  const key = `${opts.scope ?? ""}|${entry.name}|${url}`;
   const hit = cache.get(key);
   if (!opts.fresh && hit && now - hit.at < TTL_MS) return { ...hit.body, at: hit.at };
 

@@ -1,5 +1,4 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Flex } from "@/compat/ui";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import * as db from "@/db";
 
@@ -87,9 +86,9 @@ export function SkillChips({ ids, size = 20 }: { ids: string[]; size?: number })
     const known = ids.map((id) => ({ id, entry: idx.get(id) })).filter((x) => x.entry);
     if (!known.length) return null;
     return (
-        <Flex direction="column" gap={1} mt={1} minW={0}>
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2">
             {known.map(({ id, entry }) => (
-                <Flex key={id} align="center" gap={2} minW={0}>
+                <span key={id} className="flex min-w-0 items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] py-1 pl-2 pr-2.5">
                     <PluginAvatar plugin={entry!.pluginId} size={size} />
                     <a
                         href={skillHref(entry!.pluginId, id)}
@@ -105,9 +104,9 @@ export function SkillChips({ ids, size = 20 }: { ids: string[]; size?: number })
                     >
                         {entry!.name}
                     </a>
-                </Flex>
+                </span>
             ))}
-        </Flex>
+        </div>
     );
 }
 

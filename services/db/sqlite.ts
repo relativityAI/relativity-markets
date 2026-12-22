@@ -1,7 +1,5 @@
 /**
  * Local-first storage — a single SQLite file (node:sqlite, zero native deps).
- * Mirrors the Supabase/local-Postgres tables the app used; those clients
- * (db.ts) stays untouched for the cloud path.
  */
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
@@ -162,6 +160,10 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   skill_outputs         TEXT,
   market_snapshot       TEXT,
   duration              REAL,
+  -- The run's LLM token tally, denormalised off the trace's final usage
+  -- event so the insights tab can sum a period without reading every trace.
+  tokens_in             INTEGER NOT NULL DEFAULT 0,
+  tokens_out            INTEGER NOT NULL DEFAULT 0,
   error                 TEXT,
   total_score           REAL,
   quantitative_score    REAL,
@@ -262,6 +264,31 @@ CREATE TABLE IF NOT EXISTS batch_runs (
 CREATE INDEX IF NOT EXISTS batch_runs_watchlist_idx ON batch_runs (watchlist_id, created_at DESC);
 ALTER TABLE analysis_runs ADD COLUMN batch_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_batch ON analysis_runs(batch_id);
+CREATE TABLE IF NOT EXISTS chat_sessions (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  portfolio_id TEXT NOT NULL,
+  title        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_sessions_portfolio_idx ON chat_sessions (user_id, portfolio_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  role       TEXT NOT NULL,
+  text       TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'complete',
+  error      TEXT,
+  trace      TEXT NOT NULL DEFAULT '[]',
+  model      TEXT,
+  agent_id   TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_messages_session_idx ON chat_messages (session_id, seq);
 `;
 
 function ensureSchema(d: DatabaseSync): void {
@@ -283,7 +310,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 14;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -474,6 +501,45 @@ CREATE INDEX IF NOT EXISTS idx_analysis_runs_batch ON analysis_runs(batch_id);`,
   {
     version: 12,
     sql: "ALTER TABLE analysis_runs ADD COLUMN inputs TEXT;",
+  },
+  // v13: portfolio chat, kept OUT of analysis_runs on purpose — a chat turn is
+  // a conversation, not a research report. Sessions are per portfolio; a
+  // message carries its own trace so a reopened thread shows the same steps
+  // the run page did, without ever becoming a run.
+  {
+    version: 13,
+    sql: `CREATE TABLE IF NOT EXISTS chat_sessions (
+  id           TEXT PRIMARY KEY,
+  user_id      TEXT NOT NULL,
+  portfolio_id TEXT NOT NULL,
+  title        TEXT NOT NULL DEFAULT '',
+  created_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at   TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_sessions_portfolio_idx ON chat_sessions (user_id, portfolio_id, updated_at DESC);
+CREATE TABLE IF NOT EXISTS chat_messages (
+  id         TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL,
+  user_id    TEXT NOT NULL,
+  seq        INTEGER NOT NULL,
+  role       TEXT NOT NULL,
+  text       TEXT NOT NULL DEFAULT '',
+  status     TEXT NOT NULL DEFAULT 'complete',
+  error      TEXT,
+  trace      TEXT NOT NULL DEFAULT '[]',
+  model      TEXT,
+  agent_id   TEXT,
+  created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+);
+CREATE INDEX IF NOT EXISTS chat_messages_session_idx ON chat_messages (session_id, seq);`,
+  },
+  // v14: per-run token tallies (input/output) copied off the trace's usage
+  // event — the insights tab sums them per period without reading traces.
+  {
+    version: 14,
+    sql: `ALTER TABLE analysis_runs ADD COLUMN tokens_in INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE analysis_runs ADD COLUMN tokens_out INTEGER NOT NULL DEFAULT 0;`,
   },
 ];
 
