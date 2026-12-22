@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.26.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.25.0...relativity-markets-v0.26.0) (2026-12-22)
+
+
+### Features
+
+* /research rename, portfolio chat sessions, radar watchlists, knip purge ([#283](https://github.com/relativityAI/relativity-markets/issues/283)) ([ecffdd4](https://github.com/relativityAI/relativity-markets/commit/ecffdd4b28518d25715a8cc73b3d3009bd7f7eba))
+
 ## [0.25.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.24.0...relativity-markets-v0.25.0) (2026-12-20)
 
 
