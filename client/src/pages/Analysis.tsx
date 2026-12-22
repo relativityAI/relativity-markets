@@ -1,4 +1,4 @@
-import { Flex, Text, Spinner, Box } from "@/compat/ui";
+import { Flex, Text, Spinner, Box, Switch } from "@/compat/ui";
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -10,7 +10,7 @@ import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress
 import AgentActivity from "@/components/shared/AgentActivity";
 import { motion, AnimatePresence } from "motion/react";
 import { dur, ease } from "@/lib/motion";
-import { TickerLogo } from "@/lib/sourceLogos";
+import { TickerLogo, SourceMark } from "@/lib/sourceLogos";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
 import { Play, Asterisk, Info, SquareArrowOutUpRight, Check, Search, ChevronLeft, ChevronRight } from "lucide-react";
@@ -26,6 +26,21 @@ import { FIELD, FIELD_SEARCH } from "@/lib/fields";
 import { errorCopy } from "@/lib/utils";
 
 const MAX_POLL_RETRIES = 600;
+
+/** One line per yfinance tool — what the info icon's hover card lists. */
+const YAHOO_TOOL_BLURBS: Record<string, string> = {
+    search: "Search Yahoo instruments, companies and news",
+    quote: "Real-time quotes for one or more symbols",
+    quoteSummary: "Valuation, key stats, holders and earnings",
+    chart: "Price, dividend and split history for charting",
+    historical: "Raw historical price, dividend and split records",
+    options: "Options chain — strikes, IV, open interest",
+    screener: "Screen stocks by predefined or custom criteria",
+    trendingSymbols: "Trending symbols for a region",
+    recommendationsBySymbol: "Similar-stock recommendations",
+    insights: "Analyst insights, reports and events",
+    fundamentalsTimeSeries: "Income, balance sheet and cash-flow series",
+};
 
 type StatusType = "EMPTY" | "PENDING" | "COMPLETED" | "ERROR";
 
@@ -588,6 +603,8 @@ type NewRunDraft = {
     /** null = never chosen (fall back to the Settings → MCP defaults);
      *  [] = the user turned every server off. */
     mcp: string[] | null;
+    /** yfinance toolbox for this run — absent/true = on (the default). */
+    yahoo?: boolean;
     /** The picked agent type's own input values, keyed by the spec's key. */
     inputs?: Record<string, string>;
 };
@@ -683,6 +700,8 @@ export function NewRunPanel({ preset, onStarted }: {
     // Default MCP allowlist = every configured server enabled. The toggles UI
     // moved to Settings; the list still seeds what a scheduled run may use.
     const [mcpEnabled, setMcpEnabled] = useState<string[]>(() => draft?.mcp ?? []);
+    // yfinance toolbox — ON by default; the draft restores a saved off.
+    const [yahoo, setYahoo] = useState<boolean>(() => draft?.yahoo ?? true);
     // True once the server list has landed — until then an empty mcpEnabled
     // means "not asked yet", not "nothing on", so the draft isn’t written yet.
     const mcpLoaded = useRef(false);
@@ -798,6 +817,14 @@ export function NewRunPanel({ preset, onStarted }: {
         [],
     );
 
+    /** The bar's ✕ with a selection showing — drop the entity so the form
+     *  goes back to "universe required". */
+    const clearEntity = useCallback(() => {
+        setPickedGroup(null);
+        setPickedStock(null);
+        setConfig((prev) => ({ ...prev, share: "", shareName: "" }));
+    }, []);
+
     // ?group=<key> preselects a group — the group page's "Run analysis" button.
     const groupPresetApplied = useRef(false);
     useEffect(() => {
@@ -904,6 +931,7 @@ export function NewRunPanel({ preset, onStarted }: {
               agent: agentId,
               // Until the server list lands an empty list means "not asked yet".
               mcp: mcpLoaded.current ? mcpEnabled : null,
+              yahoo,
               inputs,
           };
     useEffect(() => {
@@ -970,6 +998,7 @@ export function NewRunPanel({ preset, onStarted }: {
                 // undefined so the server applies its default allowlist instead
                 // of disabling every MCP server for this run.
                 mcp_enabled: mcpLoaded.current ? mcpEnabled : undefined,
+                yahoo_enabled: yahoo,
                 max_steps: maxSteps ? Number(maxSteps) : undefined,
                 ...(Object.keys(filled).length ? { inputs: filled } : {}),
             });
@@ -1249,7 +1278,13 @@ export function NewRunPanel({ preset, onStarted }: {
                                                 open={pickerOpen}
                                                 onOpenChange={setPickerOpen}
                                                 onPick={pickEntity}
-                                                placeholder={config.share ? "Change company, sector or industry…" : "Search company, sector, industry…"}
+                                                groupsOnly={agent?.type === "screener"}
+                                                onClear={clearEntity}
+                                                placeholder={
+                                                    config.share
+                                                        ? `Change ${s.label.toLowerCase()}…`
+                                                        : `Search ${s.label.toLowerCase()} — index, sector or industry…`
+                                                }
                                                 showTabs={false}
                                                 picked={
                                                     config.share ? (
@@ -1423,6 +1458,60 @@ export function NewRunPanel({ preset, onStarted }: {
                                             <SquareArrowOutUpRight className="size-3" aria-hidden />
                                         </Link>
                                     </div>
+                                </div>
+                                {/* The yfinance toolbox — on by default, under the
+                                    section's own heading. The info icon hovers
+                                    open a card naming every tool it brings;
+                                    switching it off warns what the run loses.
+                                    Persisted, so a rerun reproduces it. */}
+                                <div className="px-4 pt-1 pb-3">
+                                    <div className="flex items-center gap-2.5">
+                                        <Switch
+                                            checked={yahoo}
+                                            onCheckedChange={setYahoo}
+                                            aria-label="Yahoo Finance tools"
+                                            data-testid="run-yahoo-toggle"
+                                        />
+                                        <SourceMark source="yahoo" size={16} />
+                                        <span className="font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
+                                            Yahoo Finance tools
+                                        </span>
+                                        <span className="group relative inline-flex">
+                                            <Info
+                                                className="size-3.5 shrink-0 cursor-help text-console-ink-3"
+                                                aria-label="Which tools"
+                                            />
+                                            <span
+                                                role="tooltip"
+                                                className="invisible absolute left-0 top-full z-50 mt-2 w-[19.5rem] rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-3 opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                                            >
+                                                <span className="mb-1.5 block font-app-body text-caption font-normal uppercase tracking-[0.08em] text-[var(--ink-tertiary)]">
+                                                    Yahoo Finance tools
+                                                </span>
+                                                <span className="block">
+                                                    {Object.entries(YAHOO_TOOL_BLURBS).map(([name, blurb]) => (
+                                                        <span key={name} className="flex gap-2 py-[3px] leading-[1.4]">
+                                                            <span className="w-[9.5rem] shrink-0 font-app-mono text-caption text-[var(--ink-primary)]">
+                                                                {name}
+                                                            </span>
+                                                            <span className="min-w-0 font-app-body text-caption text-console-ink-3">
+                                                                {blurb}
+                                                            </span>
+                                                        </span>
+                                                    ))}
+                                                </span>
+                                            </span>
+                                        </span>
+                                    </div>
+                                    {!yahoo && (
+                                        <p
+                                            role="status"
+                                            className="mt-2 font-app-body text-caption font-normal text-[var(--signal-warn-text,#b58105)]"
+                                        >
+                                            It’s recommended to keep yfinance on — otherwise the agent takes more
+                                            time to figure out how to get data.
+                                        </p>
+                                    )}
                                 </div>
                             </FormSection>
                         </div>

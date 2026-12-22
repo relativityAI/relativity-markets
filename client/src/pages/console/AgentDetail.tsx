@@ -33,6 +33,7 @@ import {
 import { errorCopy } from "@/lib/utils";
 import { toaster, useColorMode } from "@/compat/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
+import { sourceForTool } from "@/lib/sourceLogos";
 import ScheduleDialog from "./ScheduleDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
@@ -1016,9 +1017,14 @@ export default function AgentDetail() {
                                         </dl>
                                     </div>
                                     <div>
-                                        <p className="font-app-body text-label text-[var(--ink-secondary)]">Tools</p>
+                                        <p className="font-app-body text-label text-[var(--ink-secondary)]">Default tools</p>
                                         <div className="mt-2.5">
-                                            <Chips values={card.tools} empty="Every configured tool" />
+                                            {/* yfinance rides every run via the New Run
+                                                toggle — not card config, so not listed. */}
+                                            <Chips
+                                                values={card.tools.filter((t) => sourceForTool(t) !== "yahoo")}
+                                                empty="Every configured tool"
+                                            />
                                         </div>
                                     </div>
                                     {card.instructions && (

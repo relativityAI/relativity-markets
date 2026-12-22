@@ -79,7 +79,18 @@ const LEVEL_LABEL: Record<EntityLevel, string> = {
     industry: "INDUSTRY",
     basic_industry: "BASIC INDUSTRY",
     sub_industry: "SUB-INDUSTRY",
+    index: "INDEX",
 };
+
+/** The universe picker's browse order — broadest first, indices on top. */
+const BROWSE_LEVELS: { level: EntityLevel; label: string }[] = [
+    { level: "index", label: "Indices" },
+    { level: "sector", label: "Sectors" },
+    { level: "industry_group", label: "Industry groups" },
+    { level: "industry", label: "Industries" },
+    { level: "basic_industry", label: "Basic industries" },
+    { level: "sub_industry", label: "Sub-industries" },
+];
 
 /** The "logo" slot for a group row: one scheme for every level and market —
  *  a tinted tile carrying the group glyph. It replaces the NSE wordmark and
@@ -166,7 +177,11 @@ function Row({
                 </span>
                 <span className="mt-0.5 flex items-center gap-2 truncate font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     <span className="truncate">
-                        {isGroup ? `${LEVEL_LABEL[hit.level || "sector"].toLowerCase()} · ${hit.count ?? 0} stocks` : hit.name}
+                        {isGroup
+                            ? hit.level === "index"
+                                ? `index · ${hit.symbol || ""}`
+                                : `${LEVEL_LABEL[hit.level || "sector"].toLowerCase()} · ${hit.count ?? 0} stocks`
+                            : hit.name}
                     </span>
                     {isGroup ? <TypeTag>{LEVEL_LABEL[hit.level || "sector"]}</TypeTag> : <TypeTag>STOCK</TypeTag>}
                 </span>
@@ -211,9 +226,11 @@ export default function EntitySearch({
     onPick,
     placeholder = "Search company, sector, industry…",
     showTabs = true,
+    groupsOnly = false,
     hotkey = false,
     autoFocus = false,
     picked,
+    onClear,
 }: {
     open: boolean;
     /** Focus opens the dropdown; outside click / Escape / ✕ close it. */
@@ -221,6 +238,11 @@ export default function EntitySearch({
     onPick: (pick: EntityPick) => void;
     placeholder?: string;
     showTabs?: boolean;
+    /** A universe picker (screener): groups and indices only, never stocks. */
+    groupsOnly?: boolean;
+    /** Clears the parent's picked entity — what the bar's ✕ does when a
+     *  selection is showing and the query is empty. */
+    onClear?: () => void;
     hotkey?: boolean;
     autoFocus?: boolean;
     /** Current selection chip — sits inside the bar while the query is empty
@@ -229,10 +251,12 @@ export default function EntitySearch({
 }) {
     const [query, setQuery] = useState("");
     const [tab, setTab] = useState<"symbols" | "plugins" | "runs">("symbols");
-    const [pill, setPill] = useState<"all" | "stocks" | "sectors" | "industries" | "subs">("all");
+    const [pill, setPill] = useState<"all" | "indices" | "stocks" | "sectors" | "industries" | "subs">("all");
     const [hits, setHits] = useState<EntityHit[]>([]);
     const [searching, setSearching] = useState(false);
     const [recents, setRecents] = useState<EntityHit[]>([]);
+    // Universe picker, nothing typed: every group on offer, loaded once.
+    const [browse, setBrowse] = useState<EntityHit[] | null>(null);
     const [pcts, setPcts] = useState<Record<string, number>>({});
     const [pluginHits, setPluginHits] = useState<{ id: string; name: string }[]>([]);
     const [runHits, setRunHits] = useState<{ id: string; label: string; symbol?: string; status?: string }[]>([]);
@@ -250,6 +274,33 @@ export default function EntitySearch({
     useEffect(() => {
         if (open) setRecents(loadRecents());
     }, [open]);
+
+    // A universe picker must show what it can offer before you type — a bare
+    // recents list hid every other option. One fetch, cached for the page.
+    useEffect(() => {
+        if (!groupsOnly || browse !== null) return;
+        let alive = true;
+        TaxonomyService.browse()
+            .then((rows) => {
+                if (!alive || !Array.isArray(rows)) return;
+                setBrowse(
+                    rows.map((g) => ({
+                        type: "group" as const,
+                        key: g.key,
+                        name: g.name,
+                        source: g.market,
+                        level: g.level,
+                        count: g.count,
+                        symbol: g.symbol,
+                        sub: g.level === "index" ? `INDEX · ${g.symbol || ""}` : undefined,
+                    })),
+                );
+            })
+            .catch(() => {});
+        return () => {
+            alive = false;
+        };
+    }, [groupsOnly, browse]);
 
     // Viewport fit — the list never drops off the bottom of the screen:
     // cap its height to the room below the bar, and flip it above the bar
@@ -416,27 +467,40 @@ export default function EntitySearch({
     const querying = query.trim() !== "";
     const filteredRows: EntityHit[] = useMemo(() => {
         if (!querying) return [];
+        const pool = groupsOnly ? hits.filter((h) => h.type === "group") : hits;
         switch (pill) {
+            case "indices":
+                return pool.filter((h) => h.level === "index");
             case "stocks":
-                return hits.filter((h) => h.type === "stock");
+                return pool.filter((h) => h.type === "stock");
             case "sectors":
-                return hits.filter((h) => h.level === "sector");
+                return pool.filter((h) => h.level === "sector");
             case "industries":
-                return hits.filter((h) => h.level === "industry_group" || h.level === "industry");
+                return pool.filter((h) => h.level === "industry_group" || h.level === "industry");
             case "subs":
-                return hits.filter((h) => h.level === "basic_industry" || h.level === "sub_industry");
+                return pool.filter((h) => h.level === "basic_industry" || h.level === "sub_industry");
             default:
-                return hits;
+                return pool;
         }
-    }, [querying, hits, pill]);
-    // Default view: recents first — but Popular always stays listed too.
+    }, [querying, hits, pill, groupsOnly]);
+    // Default view: recents first, then what's on offer — Popular for a stock
+    // picker, every group level for a universe picker (which has no stocks).
     const defaultSections: { label: string; rows: EntityHit[]; clearable?: boolean }[] = useMemo(() => {
         if (querying) return [];
+        const recent = groupsOnly ? recents.filter((h) => h.type === "group") : recents;
+        const browseSections = groupsOnly
+            ? browse === null
+                ? [{ label: "Loading groups…", rows: [] as EntityHit[] }]
+                : BROWSE_LEVELS.flatMap(({ level, label }) => {
+                      const rows = browse.filter((h) => h.level === level);
+                      return rows.length ? [{ label, rows }] : [];
+                  })
+            : [{ label: "Popular", rows: POPULAR }];
         return [
-            ...(recents.length ? [{ label: "Recent searches", rows: recents, clearable: true }] : []),
-            { label: "Popular", rows: POPULAR },
+            ...(recent.length ? [{ label: "Recent searches", rows: recent, clearable: true }] : []),
+            ...browseSections,
         ];
-    }, [querying, recents]);
+    }, [querying, recents, groupsOnly, browse]);
 
     // Flat cursor order across whatever list is showing.
     const flat: { id: string; pick: () => void }[] = useMemo(() => {
@@ -473,7 +537,9 @@ export default function EntitySearch({
 
     const PILLS: { id: typeof pill; label: string }[] = [
         { id: "all", label: "All" },
-        { id: "stocks", label: "Stocks" },
+        { id: "indices", label: "Indices" },
+        // A universe picker never offers stocks.
+        ...(groupsOnly ? [] : [{ id: "stocks" as const, label: "Stocks" }]),
         { id: "sectors", label: "Sectors" },
         { id: "industries", label: "Industries" },
         { id: "subs", label: "Sub-industries" },
@@ -528,25 +594,25 @@ export default function EntitySearch({
                             Ctrl + K
                         </kbd>
                     )}
-                    {querying && (
+                    {/* One ✕, three jobs: clear the query, clear the picked
+                        entity, then close. Without the middle one the bar's ✕
+                        looked dead — it only closed a dropdown that was
+                        already closed. */}
+                    {(querying || picked || open) && (
                         <button
                             type="button"
+                            aria-label={querying ? "Clear search" : picked ? "Clear selection" : "Close search"}
                             onClick={() => {
-                                setQuery("");
-                                inputRef.current?.focus();
-                            }}
-                            className="text-[var(--ink-primary)] hover:text-[var(--ink-primary)]"
-                            aria-label="Clear search"
-                        >
-                            <X size={14} aria-hidden />
-                        </button>
-                    )}
-                    {querying && <span aria-hidden className="h-3.5 w-px bg-[var(--hairline)]" />}
-                    {(open || querying) && (
-                        <button
-                            type="button"
-                            aria-label="Close search"
-                            onClick={() => {
+                                if (querying) {
+                                    setQuery("");
+                                    inputRef.current?.focus();
+                                    return;
+                                }
+                                if (picked && onClear) {
+                                    onClear();
+                                    onOpenChange(false);
+                                    return;
+                                }
                                 onOpenChange(false);
                                 setQuery("");
                             }}

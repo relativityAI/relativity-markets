@@ -421,12 +421,7 @@ export function buildSystemPrompt(o: {
     if (role) parts.push(role);
     if (o.instructions) parts.push("## Instructions\n" + o.instructions);
     if (o.skills.length) {
-      parts.push(
-        "## Skills\n" +
-          `Available to you: ${o.skills.map((s) => s.id).join(", ")}. Each lives on the ` +
-          "filesystem under /plugins/<plugin>/skills/<skill>/ (or /local/<skill>/ for machine-local " +
-          "skills) — read one with read_file when the work calls for it; nothing is pre-loaded.",
-      );
+      parts.push("## Skills\n" + renderPrompt("skills", { skills: o.skills.map((s) => s.id).join(", ") }));
     }
     return parts.join("\n\n");
   }
@@ -435,19 +430,13 @@ export function buildSystemPrompt(o: {
   if (o.instructions) parts.push("## Instructions\n" + o.instructions);
   if (o.task) parts.push("## Task\n" + o.task);
   if (o.skills.length) {
-    parts.push(
-      "## Skills\n" +
-        `Your skills for this run: ${o.skills.map((s) => s.id).join(", ")}. Each lives on the ` +
-        "filesystem under /plugins/<plugin>/skills/<skill>/ (or /local/<skill>/ for machine-local " +
-        "skills) — SKILL.md plus reference files. Read them with read_file when the work calls for " +
-        "them — nothing is pre-loaded.",
-    );
+    parts.push("## Skills\n" + renderPrompt("skills", { skills: o.skills.map((s) => s.id).join(", ") }));
   }
   // The round/wall-clock budget is enforced by the loop, never narrated to the
   // model: "no time pressure, 500 rounds" reads as permission to burn turns,
   // which is the waste we're avoiding.
   if (o.todoList !== false) {
-    parts.push("## Plan\nKeep the plan current with write_todos as you go.");
+    parts.push("## Plan\n" + renderPrompt("plan"));
   }
   return parts.join("\n\n");
 }
@@ -566,8 +555,7 @@ async function answerNow(
     const reply = await o.model.invoke([
       new SystemMessage(system),
       new HumanMessage(
-        `${o.prompt}\n\n${evidence ? `Evidence you gathered:\n${evidence}\n\n` : ""}` +
-          "Answer the user's message now, in chat, using only what you have. Do not call any more tools.",
+        `${o.prompt}\n\n${evidence ? `Evidence you gathered:\n${evidence}\n\n` : ""}` + renderPrompt("answer-now"),
       ),
     ]);
     const usage = (reply as { usage_metadata?: { input_tokens?: number; output_tokens?: number } }).usage_metadata;
@@ -652,9 +640,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   // the portfolio context and the thread.
   const userPrompt = chat
     ? ""
-    : datedPrompt(
-        `Analyze ${o.symbol} (${o.source}). Gather enough evidence with the tools, then write the report to /report.md in your workspace.`,
-      );
+    : datedPrompt(o.prompt || renderPrompt("task-research", { symbol: o.symbol, source: o.source }));
   const agent = await createRunAgent({ ...o, tools: baseTools, task: chat ? undefined : userPrompt });
 
   const input = {
@@ -898,9 +884,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     prompt: "",
     // Resumes re-anchor the assignment in the system message — the thread
     // being resumed may have summarized its task away.
-    task: datedPrompt(
-      `Analyze ${o.symbol} (${o.source}). Wrap up: enough evidence, then write the report to /report.md in your workspace.`,
-    ),
+    task: datedPrompt(renderPrompt("wrap-up", { symbol: o.symbol, source: o.source })),
     budget: o.budget,
     ...(o.permissions?.length ? { permissions: o.permissions } : {}),
     ...(o.subagents?.length ? { subagents: o.subagents } : {}),

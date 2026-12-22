@@ -21,6 +21,7 @@ import { pluginsForSkills } from "./plugins.js";
 import { buildRunTools, type ToolSourcesConfig } from "./tools/index.js";
 import { loadRunFileConfig, resolveRunConfig } from "./run-config.js";
 import { getSystemPrompt } from "./prompts.js";
+import { renderPrompt } from "./agents/promptFiles.js";
 import { clampBudget } from "./types.js";
 import { agentSeed } from "./identity.js";
 
@@ -117,7 +118,7 @@ async function main(): Promise<void> {
     systemPromptName,
     symbol,
     source,
-    prompt: `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`,
+    prompt: renderPrompt("task-research", { symbol, source }),
     budget: profile.budget,
     saveWorkspace: flags["save-workspace"] === true,
     onEvent: (e) => {

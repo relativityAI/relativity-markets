@@ -21,6 +21,7 @@ import type { TraceRowEvent } from "../harness/trace.js";
 import { TraceCollector } from "../harness/trace.js";
 import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
 import { formatRunInputs, validateRunInputs, type AgentCard } from "../harness/agents/schema.js";
+import { renderPrompt } from "../harness/agents/promptFiles.js";
 import {
   insertRunRow,
   updateRunRow,
@@ -186,6 +187,8 @@ interface RunHarnessOptions {
   skillIds?: string[];
   /** Per-run MCP allowlist (server names); absent = every configured source. */
   mcpEnabled?: string[];
+  /** Off = the run gets no yfinance tools. Absent/true = default toolbox on. */
+  yahooEnabled?: boolean;
   budgetOverride?: { maxSteps?: number };
   /** The agent card this run rides — resolved by startAnalysisRun. */
   agentCard?: AgentCard;
@@ -249,7 +252,7 @@ export async function abortRun(runId: string): Promise<boolean> {
  * the typed document.
  */
 /** Group keys ride the same `symbol` field — detect and resolve them once. */
-const GROUP_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY):.+/;
+const GROUP_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):.+/;
 
 export async function runHarnessSymbol(
   userId: string,
@@ -398,6 +401,7 @@ export async function runHarnessSymbol(
         webProvider: prefs.web_search_provider || undefined,
         webKeys: llmKeys,
         mcpEnabled,
+        yahooEnabled: o.yahooEnabled,
       });
       toolsSkipped = skipped;
       try {
@@ -416,15 +420,21 @@ export async function runHarnessSymbol(
         instructions: cardInputs?.instructions,
         symbol,
         source,
-        // The prompt the agent opens with: the entity, plus whatever the form
-        // handed this type (screen criteria, region, portfolio, investor…).
+        // The prompt the agent opens with: the type's own objective (a screener
+        // runs its skill, everything else writes a research report), plus
+        // whatever the form handed it (screen criteria, region, portfolio…).
         prompt:
           o.promptOverride ||
-          (group
-            ? `Analyze the ${group.level.replace(/_/g, " ")} "${group.name}" (${source}, ${group.count} constituents). ` +
-              `First call resolve_group with key "${group.key}" for the constituent list, then use the tools to gather the evidence a rigorous sector research report needs for ${group.name}, ` +
-              `then write the report to report.md in your workspace.`
-            : `Analyze ${symbol} (${source}). Use the tools to gather the evidence a rigorous research report needs for ${symbol}, then write the report to report.md in your workspace.`) +
+          renderPrompt(o.agentCard?.type === "screener" ? "task-screener" : "task-research", {
+            symbol,
+            source,
+            skill: compiled.skills[0]?.id ?? "the assigned skill",
+            group: group ? "1" : "",
+            level: group?.level.replace(/_/g, " "),
+            name: group?.name,
+            count: group?.count,
+            key: group?.key,
+          }) +
             formatRunInputs(o.agentCard?.type, o.inputs) + portfolioBlock + historyBlock(o.history),
         budget,
         // Agent-card knobs — absent fields keep deepagents' own defaults.
@@ -532,6 +542,7 @@ export async function runHarnessSymbol(
     plugin_ids: pluginIds,
     skill_ids: compiled.skills.map((s) => s.id),
     mcp_enabled: o.mcpEnabled ?? null,
+    yahoo_enabled: o.yahooEnabled == null ? null : o.yahooEnabled ? 1 : 0,
     system_prompt: systemPrompt ?? null,
     created_at: new Date().toISOString(),
   };
@@ -620,6 +631,7 @@ async function resumeRun(
     webProvider: prefs.web_search_provider || undefined,
     webKeys: llmKeys,
     mcpEnabled: row.mcp_enabled ?? defaultMcpEnabled(mcpEntries, prefs),
+    yahooEnabled: row.yahoo_enabled == null ? undefined : row.yahoo_enabled !== 0,
   });
   if (skipped.length) {
     log.warn("harness", `resume ${runId} continuing without: ${skipped.join(", ")}`);
@@ -717,6 +729,8 @@ export interface StartAnalysisRunOpts {
   skillIds?: string[];
   /** Per-run MCP allowlist (server names); absent = all configured. */
   mcpEnabled?: string[];
+  /** Off = the run starts without the yfinance toolbox. Absent = on. */
+  yahooEnabled?: boolean;
   model?: string;
   systemPrompt?: string;
   prompt?: string;
@@ -813,6 +827,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     skill_ids: skillIds.length ? skillIds : (o.skillIds ?? null),
     plugin_ids: pluginIds,
     mcp_enabled: o.mcpEnabled ?? null,
+    yahoo_enabled: o.yahooEnabled == null ? null : o.yahooEnabled ? 1 : 0,
     system_prompt: o.systemPrompt ?? null,
     inputs,
     started_at: new Date().toISOString(),
@@ -827,7 +842,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history },
+    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, yahooEnabled: o.yahooEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);
@@ -1102,6 +1117,7 @@ export async function rerunRun(
     pluginIds: pluginIds.length ? pluginIds : undefined,
     skillIds: row.skill_ids ?? undefined,
     mcpEnabled: row.mcp_enabled ?? undefined,
+    yahooEnabled: row.yahoo_enabled == null ? undefined : row.yahoo_enabled !== 0,
     model: (row.model as string) || undefined,
     systemPrompt: (row.system_prompt as string | null) ?? undefined,
     agentId: row.agent_id ? String(row.agent_id) : undefined,

@@ -478,7 +478,7 @@ export async function listAgentTypes(): Promise<AgentTypeMeta[]> {
 
 // ── Taxonomy: sectors, industries, groups ───────────────────────────────────
 
-export type EntityLevel = "sector" | "industry_group" | "industry" | "basic_industry" | "sub_industry";
+export type EntityLevel = "sector" | "industry_group" | "industry" | "basic_industry" | "sub_industry" | "index";
 
 /** One row of /entities/search — a stock or a sector/industry group. */
 export interface EntityHit {
@@ -526,6 +526,8 @@ export interface StockGroup {
     name: string;
     path: string[];
     count: number;
+    /** Index groups only — the Yahoo symbol to chart (^NSEI, ^GSPC). */
+    symbol?: string;
 }
 
 export const TaxonomyService = {
@@ -540,6 +542,12 @@ export const TaxonomyService = {
     async group(key: string): Promise<GroupDetail> {
         const response = await axios.get(`${API_BASE}/groups/${encodeURIComponent(key)}`);
         return response.data as GroupDetail;
+    },
+
+    /** Every group, members stripped — the universe picker's browse list. */
+    async browse(): Promise<StockGroup[]> {
+        const response = await axios.get(`${API_BASE}/groups`);
+        return response.data as StockGroup[];
     },
 
     async sectors(market?: string, level?: string): Promise<SectorRow[]> {
@@ -739,6 +747,8 @@ export const AnalysisService = {
         share_name?: string;
         /** Per-run MCP allowlist (server names); omitted = all configured. */
         mcp_enabled?: string[];
+        /** New Run's yfinance toggle; omitted = on (the default toolbox). */
+        yahoo_enabled?: boolean;
         max_steps?: number;
         /** Named system prompt (agent.yaml prompts.<name>); omitted = default. */
         system_prompt?: string;

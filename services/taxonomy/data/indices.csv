@@ -1,0 +1,18 @@
+market,name,symbol
+NSE,Nifty 50,^NSEI
+NSE,Nifty Bank,^NSEBANK
+NSE,Nifty Financial Services,^CNXFIN
+NSE,Nifty IT,^CNXIT
+NSE,Nifty Auto,^CNXAUTO
+NSE,Nifty Pharma,^CNXPHARMA
+NSE,Nifty FMCG,^CNXFMCG
+NSE,Nifty Metal,^CNXMETAL
+NSE,Nifty Energy,^CNXENERGY
+NSE,Nifty Realty,^CNXREALTY
+NSE,BSE Sensex,^BSESN
+NSE,India VIX,^INDIAVIX
+SEC,S&P 500,^GSPC
+SEC,Nasdaq 100,^NDX
+SEC,Nasdaq Composite,^IXIC
+SEC,Dow Jones Industrial Average,^DJI
+SEC,Russell 2000,^RUT

@@ -27,16 +27,20 @@ export function resolveGroupTool(): StructuredTool {
         market: g.market,
         level: g.level,
         path: g.path,
+        // An index ships no constituent list — quote `symbol` and screen the
+        // market yourself.
+        ...(g.symbol ? { symbol: g.symbol } : {}),
         constituents: g.constituents.map((c) => ({ symbol: c.symbol, name: c.name, source: c.source })),
       };
     },
     {
       name: "resolve_group",
       description:
-        "Resolve a sector/industry group key to its name, breadcrumb path and constituent stocks. " +
-        "Use this FIRST on group runs (when the symbol is a group key like IN:SECTOR:IN01) to see what the group covers.",
+        "Resolve a group key (sector/industry/index) to its name, breadcrumb path and constituent stocks. " +
+        "Use this FIRST on group runs (when the symbol is a group key like IN:SECTOR:IN01 or IN:INDEX:nifty-50) " +
+        "to see what the universe covers. Index groups return a `symbol` (^NSEI, ^GSPC) and no constituents.",
       schema: z.object({
-        key: z.string().describe("Group key, e.g. IN:SECTOR:IN01 or US:SECTOR:technology"),
+        key: z.string().describe("Group key, e.g. IN:SECTOR:IN01, IN:INDEX:nifty-50, US:SECTOR:technology"),
       }),
     },
   );

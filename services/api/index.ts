@@ -44,7 +44,7 @@ import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
 import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
-import { searchEntities, listLevel, getGroup, groupsForSymbol, type GroupLevel } from "./taxonomy.js";
+import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
 import { normalizeQuantRules } from "./metrics.js";
@@ -1033,6 +1033,8 @@ app.post("/analysis", requireAuth, async (req, res) => {
 
     // Main lane: manual runs hold their own admission pool, so a burst of
     // scheduled fires can never starve this button. Released when the run
+    // New Run's yfinance toggle — default ON when the client omits it.
+    const yahooEnabled = typeof body.yahoo_enabled === "boolean" ? body.yahoo_enabled : undefined;
     // settles (onDone fires exactly once — runs.ts contract).
     const slot = randomUUID();
     if (!laneAcquire("main", slot)) {
@@ -1085,6 +1087,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
             error: err?.message ?? null,
           });
         },
+        yahooEnabled,
       });
     } catch (e) {
       release();
@@ -2093,6 +2096,15 @@ app.get("/market/chart/:symbol", async (req, res) => {
 // here (options-greeks), never fabricated when a field is missing.
 const optionsCache = new Map<string, { at: number; data: unknown }>();
 const OPTIONS_TTL_MS = 15 * 60_000;
+
+// Every group, members stripped — the picker's browse list (a universe
+// picker shows what it can offer before you type). Resolve a pick through
+// /groups/:key.
+app.get("/groups", (_req, res) => {
+  res.json(
+    allGroups().map(({ constituents: _drop, ...g }) => g),
+  );
+});
 
 app.get("/options/:symbol", async (req, res) => {
   const raw = String(req.params.symbol || "").trim();

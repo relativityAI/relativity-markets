@@ -8,11 +8,11 @@ describe("agent type inputs", () => {
       topic: "rates",
     });
 
-    // The screener asks for nothing: its market and criteria are both optional.
-    expect(validateRunInputs("screener", { market: "NSE" })).toEqual({ market: "NSE" });
+    // The screener's universe is an entity — it rides `symbol`, never inputs —
+    // so only its optional criteria field survives validation.
+    expect(validateRunInputs("screener", { criteria: "ROE > 15%" })).toEqual({ criteria: "ROE > 15%" });
     expect(validateRunInputs("screener", {})).toEqual({});
-
-    expect(() => validateRunInputs("screener", { criteria: "ROE > 15%", market: "ASX" })).toThrow(/must be one of/);
+    expect(validateRunInputs("screener", { market: "NSE" })).toEqual({});
 
     // A required field still rejects when it is missing — portfolio keeps its own.
     let err: any;
@@ -30,8 +30,9 @@ describe("agent type inputs", () => {
   });
 
   it("formats the inputs as the run prompt's block", () => {
-    expect(formatRunInputs("screener", { market: "NSE", criteria: "ROE > 15%" })).toBe(
-      "\n\nRun inputs:\n- Market: NSE\n- Screen criteria: ROE > 15%",
+    // The screener's universe rides `symbol`, so only its criteria is spelled out.
+    expect(formatRunInputs("screener", { criteria: "ROE > 15%" })).toBe(
+      "\n\nRun inputs:\n- Screen criteria: ROE > 15%",
     );
     // The entity rides `symbol`, so it is never spelled out here.
     expect(formatRunInputs("equity-analyst", { focus: "margins" })).toBe("\n\nRun inputs:\n- Focus: margins");
