@@ -17,7 +17,7 @@ describe("agent types", () => {
     // form renders, so a type with no fields would render no form at all.
     for (const t of types) expect(t.inputs.length).toBeGreaterThan(0);
     expect(types.find((t) => t.id === "equity-analyst")!.inputs.map((i) => i.key)).toEqual(["entity", "focus"]);
-    expect(types.find((t) => t.id === "screener")!.inputs.map((i) => i.kind)).toEqual(["select", "text"]);
+    expect(types.find((t) => t.id === "screener")!.inputs.map((i) => i.kind)).toEqual(["entity", "text"]);
     expect(isValidAgentType("investor-clone")).toBe(true);
     expect(isValidAgentType("crypto")).toBe(false);
     expect(isValidAgentType(undefined)).toBe(false);

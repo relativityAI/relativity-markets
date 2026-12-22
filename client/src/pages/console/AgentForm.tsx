@@ -19,6 +19,7 @@ import { useDefaultModel } from "@/lib/useDefaultModel";
 import { ModelLogo, modelProvider, providerDisplayName } from "@/lib/modelLogos";
 import { MenuDropdown, DropdownItem } from "@/pages/shared/AnalysisControls";
 import { FIELD, FIELD_AREA } from "@/lib/fields";
+import { sourceForTool } from "@/lib/sourceLogos";
 import { Switch, toaster } from "@/compat/ui";
 import { Button } from "@/components/ui/button";
 import { cn, errorCopy } from "@/lib/utils";
@@ -640,7 +641,9 @@ export default function AgentForm() {
         let alive = true;
         ToolService.getCatalog()
             .then((rows) => {
-                if (alive) setCatalog(Array.isArray(rows) ? rows : []);
+                // yfinance tools are the run's own default toolbox — the New
+                // Run form's toggle gates them, so they are not card config.
+                if (alive) setCatalog(Array.isArray(rows) ? rows.filter((t) => sourceForTool(t.name) !== "yahoo") : []);
             })
             .catch(() => {
                 if (alive) setCatalog([]);
@@ -1168,7 +1171,7 @@ export default function AgentForm() {
                                 </>
                             </Field>
 
-                            <Field label="Tools" meta={<span className={COUNT_CLS}>{toolMeta}</span>}>
+                            <Field label="Default tools" meta={<span className={COUNT_CLS}>{toolMeta}</span>}>
                                 <p className={QUIET_CLS} role="status">
                                     {catalog === null
                                         ? "Loading tools…"

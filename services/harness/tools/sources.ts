@@ -59,6 +59,9 @@ export interface RunToolContext {
   webProvider?: string;
   /** llm_keys — search/fetch provider credentials. */
   webKeys?: Record<string, string>;
+  /** Off = the run gets no yfinance tools (quote/chart/screener/…). Absent or
+   *  true = the default toolbox — agents ship with them on. */
+  yahooEnabled?: boolean;
   /** keyFrom credentials are spread in as extra fields (e.g. mcpkey_notes). */
   [key: string]: unknown;
 }
@@ -160,10 +163,12 @@ export async function buildRunTools(
   // entirely when no provider is configured — OpenClaw's contract: the model
   // gets no dead tool, and the navbar's "setup needed" tag points at
   // Settings → Web Search instead.
-  try {
-    for (const t of await yahooFinanceTools()) push("yahoo", t);
-  } catch (e: any) {
-    log.warn("tools", `yahoo tools unavailable — ${e?.message || e}`);
+  if (ctx.yahooEnabled !== false) {
+    try {
+      for (const t of await yahooFinanceTools()) push("yahoo", t);
+    } catch (e: any) {
+      log.warn("tools", `yahoo tools unavailable — ${e?.message || e}`);
+    }
   }
   const webCfg: WebSearchConfig = {
     // The saved choice → what runs use: "auto" stays auto, nothing saved

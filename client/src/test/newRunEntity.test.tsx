@@ -92,6 +92,7 @@ vi.mock("@/db", () => ({
     search: vi.fn(async () => []),
     group: vi.fn(async () => GROUP),
     sectors: vi.fn(async () => []),
+    browse: vi.fn(async () => [GROUP]),
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
   AgentService: {
@@ -104,7 +105,7 @@ vi.mock("@/db", () => ({
       id: "screener",
       description: "Screen / filter stocks",
       inputs: [
-        { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"] },
+        { key: "entity", kind: "entity", label: "Universe", hint: "index, sector or industry", required: true },
         { key: "criteria", kind: "text", label: "Screen criteria" },
       ],
     },
@@ -318,22 +319,31 @@ describe("new run form", { timeout: 30000 }, () => {
     expect(bar).toBeInTheDocument();
     await user.click(screen.getAllByTestId("agent-cell-market-screener")[0]);
 
-    expect(screen.queryByPlaceholderText("Search company, sector, industry…")).not.toBeInTheDocument();
-    // The screener asks for nothing: no market, no criteria required.
-    expect(await screen.findByText("Choose a model")).toBeInTheDocument();
-    expect(screen.queryByText(/is required/)).not.toBeInTheDocument();
+    // The screener now asks for a universe (index/sector/industry), not a market.
+    const picker = await screen.findByPlaceholderText(/Search universe/i);
+    expect(picker).toBeInTheDocument();
+    // Required — Start stays disabled until a universe is picked, and the
+    // hint names the entity first (agent → inputs → entity → model).
+    expect(await screen.findByText("Pick a company, sector or industry first")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Start run/i })).toBeDisabled();
 
-    await user.selectOptions(screen.getByLabelText("Market"), "NSE");
-    await user.type(screen.getByLabelText("Screen criteria"), "ROE > 15%");
+    const { TaxonomyService } = await import("@/db");
+    (TaxonomyService.search as ReturnType<typeof vi.fn>).mockResolvedValue([
+      { type: "group", key: GROUP.key, name: GROUP.name, source: "NSE", level: "sector", count: GROUP.count },
+    ]);
+    await user.click(picker);
+    await user.click(await screen.findByTestId(`entity-row-group-${GROUP.key}`));
+
+    await user.type(await screen.findByLabelText("Screen criteria"), "ROE > 15%");
     await pickModel(user);
     await user.click(await screen.findByRole("button", { name: /Start run/i }));
     await vi.waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalled());
 
     const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.inputs).toEqual({ market: "NSE", criteria: "ROE > 15%" });
-    expect(payload.symbol).toBe("SCREENER:nse");
-    expect(payload.share_name).toBe("NSE");
-    // The market select is the run's exchange when no entity carries one.
+    expect(payload.inputs).toEqual({ criteria: "ROE > 15%" });
+    // The picked group carries the symbol; its market is the run's source.
+    expect(payload.symbol).toBe(GROUP.key);
+    expect(payload.share_name).toBe(GROUP.name);
     expect(payload.source).toBe("NSE");
   });
 });

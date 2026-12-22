@@ -41,7 +41,13 @@ export const AGENT_TYPES = [
     id: "screener",
     description: "Screen / filter stocks",
     inputs: [
-      { key: "market", kind: "select", label: "Market", options: ["NSE", "SEC"] },
+      {
+        key: "entity",
+        kind: "entity",
+        label: "Universe",
+        hint: "index, sector or industry",
+        required: true,
+      },
       {
         key: "criteria",
         kind: "text",

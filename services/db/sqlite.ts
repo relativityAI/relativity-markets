@@ -152,6 +152,7 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   skill_ids             TEXT,
   plugin_ids            TEXT,
   mcp_enabled           TEXT,
+  yahoo_enabled         INTEGER,
   system_prompt         TEXT,
   inputs                TEXT,
   report                TEXT,
@@ -310,7 +311,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 16;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -541,6 +542,9 @@ CREATE INDEX IF NOT EXISTS chat_messages_session_idx ON chat_messages (session_i
     sql: `ALTER TABLE analysis_runs ADD COLUMN tokens_in INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE analysis_runs ADD COLUMN tokens_out INTEGER NOT NULL DEFAULT 0;`,
   },
+  // v16: the New Run form's yfinance toggle — 0 = the run started without the
+  // yfinance toolbox, so a rerun/resume reproduces the same toolbox.
+  { version: 16, sql: "ALTER TABLE analysis_runs ADD COLUMN yahoo_enabled INTEGER;" },
 ];
 
 export function migrateSqlite(

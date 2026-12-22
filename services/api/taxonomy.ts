@@ -10,7 +10,7 @@ import path from "node:path";
 import { config } from "./config.js";
 import { parseCsv, editDistance, searchStocks } from "./discovery.js";
 
-export type GroupLevel = "sector" | "industry_group" | "industry" | "basic_industry" | "sub_industry";
+export type GroupLevel = "sector" | "industry_group" | "industry" | "basic_industry" | "sub_industry" | "index";
 
 export interface GroupConstituent {
   symbol: string;
@@ -30,6 +30,8 @@ export interface GroupDef {
   path: string[];
   count: number;
   constituents: GroupConstituent[];
+  /** Index groups only — the Yahoo symbol to chart/quote (^NSEI, ^GSPC). */
+  symbol?: string;
 }
 
 export interface EntityHit {
@@ -134,6 +136,22 @@ function load(): void {
       }
     }
   }
+
+  // Indices — a screener's universe when it isn't a sector/industry. No
+  // bundled constituents: the agent quotes the index symbol and screens the
+  // market itself, so `symbol` is what resolve_group hands back.
+  const indices = parseCsv(path.join(config.taxonomyDir, "indices.csv")).rows;
+  for (const r of indices) {
+    const name = (r.name || "").trim();
+    const symbol = (r.symbol || "").trim();
+    const market = r.market === "SEC" ? "SEC" : "NSE";
+    if (!name || !symbol) continue;
+    const key = `${market === "SEC" ? "US" : "IN"}:INDEX:${slug(name)}`;
+    addGroup({
+      key, market, level: "index", code: slug(name), name,
+      path: [name], count: 0, constituents: [], symbol,
+    });
+  }
 }
 
 /** All top-level sectors (optionally one market), most constituents first. */
@@ -141,7 +159,7 @@ export function listSectors(market?: string): (GroupDef & { children: number })[
   return listLevel(market, "sector");
 }
 
-const LEVEL_ORDER: GroupLevel[] = ["sector", "industry_group", "industry", "basic_industry", "sub_industry"];
+const LEVEL_ORDER: GroupLevel[] = ["sector", "industry_group", "industry", "basic_industry", "sub_industry", "index"];
 
 export function listLevel(market: string | undefined, level: GroupLevel): (GroupDef & { children: number })[] {
   load();
@@ -237,6 +255,7 @@ const LEVEL_LABEL: Record<GroupLevel, string> = {
   industry: "INDUSTRY",
   basic_industry: "BASIC INDUSTRY",
   sub_industry: "SUB-INDUSTRY",
+  index: "INDEX",
 };export function levelLabel(level: GroupLevel): string {
   return LEVEL_LABEL[level];
 }
@@ -321,7 +340,11 @@ export function searchEntities(query: string, market?: string): EntityHit[] {
     if (singleWord && score >= 70) score += 5; // general term -> group intent
     hits.push({
       type: "group", key: g.key, name: g.name, source: g.market, level: g.level,
-      sub: `${LEVEL_LABEL[g.level]} · ${g.count} stocks`, count: g.count, score,
+      symbol: g.symbol,
+      sub: g.level === "index"
+        ? `INDEX · ${g.symbol || ""}`
+        : `${LEVEL_LABEL[g.level]} · ${g.count} stocks`,
+      count: g.count, score,
     });
   }
 

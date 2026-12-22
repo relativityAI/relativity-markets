@@ -161,6 +161,8 @@ export interface RunRow {
   skill_ids?: string[] | null;
   plugin_ids?: string[] | null;
   mcp_enabled?: string[] | null;
+  /** 0 = the run started without the yfinance toolbox; null = pre-v16 / on. */
+  yahoo_enabled?: number | null;
   system_prompt?: string | null;
   /** The run's per-type inputs (the New Run form's fields) — null for runs
    *  that predate them or rode a type that declares none. */
