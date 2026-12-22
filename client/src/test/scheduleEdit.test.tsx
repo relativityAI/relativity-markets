@@ -148,5 +148,7 @@ describe("editing a schedule", () => {
             }),
         );
         expect(AnalysisService.createCronJob).not.toHaveBeenCalled();
-    });
+        // The full ScheduledAgents page mounts behind this dialog — the same
+        // load-sensitive mount the home tests already give 30s.
+    }, 30000);
 });

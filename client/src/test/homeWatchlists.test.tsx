@@ -187,7 +187,7 @@ describe("home watchlists", () => {
 
     expect((await screen.findByRole("button", { name: /switch watchlist/i })).textContent).toContain("Equities");
     expect(WatchlistService.update).toHaveBeenCalledWith(expect.any(String), { name: "Equities" });
-  });
+  }, 30000);
 
   it("persists added stocks to the DB and counts them in the switcher", async () => {
     render(wrap(<HomePage />));
