@@ -6,8 +6,7 @@
   "skills": [
     "minervini-vcp",
     "sepa-strategy",
-    "vcp-screener",
-    "stop-slop"
+    "vcp-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

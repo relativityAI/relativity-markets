@@ -13,7 +13,7 @@ const hairline = "var(--hairline)";
 const positive = "var(--signal-positive)";
 const canvas = "var(--surface-canvas)";
 
-export function MenuDropdown({ value, placeholder, search, logo, chips, tall, disabled, children }: {
+export function MenuDropdown({ value, placeholder, search, logo, chips, tall, compact, disabled, children }: {
     value: string | null;
     placeholder: string;
     /** In-place search: the trigger itself is the text input — no header block in the panel. */
@@ -27,6 +27,8 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
     /** Grow the trigger to a tall field — room for a big leading logo (the
      *  agent picker wears the card's mark at 40px instead of the 16px chip). */
     tall?: boolean;
+    /** 28px instead of the form's 36 — the compact control rhythm. */
+    compact?: boolean;
     disabled?: boolean;
     children: (close: () => void) => ReactNode;
 }) {
@@ -155,7 +157,7 @@ export function MenuDropdown({ value, placeholder, search, logo, chips, tall, di
                 }
                 onKeyDown={disabled ? undefined : onTriggerKeyDown}
                 whileTap={{ scale: 0.96 }}
-                className={`${FIELD_TRIGGER} flex ${chips ? "min-h-9 flex-wrap py-1.5" : tall ? "min-h-14 py-2" : "h-9"} items-center gap-x-1.5 gap-y-2 ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
+                className={`${FIELD_TRIGGER} flex ${chips ? "min-h-9 flex-wrap py-1.5" : tall ? "min-h-14 py-2" : compact ? "h-7" : "h-9"} items-center gap-x-1.5 gap-y-2 ${disabled ? "cursor-not-allowed opacity-40" : "cursor-pointer"}`}
             >
                 {logo && <span style={{ display: "inline-flex", flexShrink: 0, marginRight: 2 }}>{logo}</span>}
                 {search ? (

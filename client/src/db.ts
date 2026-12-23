@@ -632,6 +632,21 @@ export interface AgentInsightPrice {
     to_date: string;
 }
 
+/** The window a rating accuracy score is read over: after the verdict. */
+export type AgentHorizon = "1w" | "1m" | "3m";
+
+/** How well a set of verdicts lined up with what the stock did next.
+ *  `ic` is the rank correlation (−1 backwards … +1 perfect); `hit_rate`
+ *  is the share of directional calls that landed. null = not enough
+ *  verdicts to say anything honest. */
+export interface AgentAccuracy {
+    ic: number | null;
+    hit_rate: number | null;
+    hits: number;
+    calls: number;
+    n: number;
+}
+
 /** One stock's insight row: latest verdict + the history behind its plot. */
 export interface AgentInsightStock {
     symbol: string;
@@ -641,11 +656,14 @@ export interface AgentInsightStock {
     last_verdict_date: string | null;
     history: AgentInsightPoint[];
     price: AgentInsightPrice | null;
+    accuracy: Record<AgentHorizon, AgentAccuracy>;
 }
 
 export interface AgentInsights {
     stocks_analyzed: number;
     stocks: AgentInsightStock[];
+    /** The agent's verdicts pooled across stocks, per horizon. */
+    accuracy: Record<AgentHorizon, AgentAccuracy>;
 }
 
 export const AgentService = {
@@ -658,6 +676,21 @@ export const AgentService = {
     /** Per-stock verdict history + price move since the latest verdict. */
     async insights(id: string): Promise<AgentInsights> {
         const response = await axios.get(`${API_BASE}/agents/${encodeURIComponent(id)}/insights`);
+        return response.data;
+    },
+
+    /** The prompt this agent would open with — the editor's read-only
+     *  "Agent default" preview (task template + run inputs). */
+    async defaultPrompt(
+        id: string,
+        o: { entity?: string; skills?: string[]; inputs?: Record<string, string> },
+    ): Promise<{ prompt: string }> {
+        const q = new URLSearchParams();
+        if (o.entity) q.set("entity", o.entity);
+        if (o.skills?.length) q.set("skills", o.skills.join(","));
+        if (o.inputs && Object.keys(o.inputs).length) q.set("inputs", JSON.stringify(o.inputs));
+        const qs = q.toString();
+        const response = await axios.get(`${API_BASE}/agents/${encodeURIComponent(id)}/default-prompt${qs ? `?${qs}` : ""}`);
         return response.data;
     },
 
@@ -722,6 +755,19 @@ export const AnalysisService = {
             { responseType: "blob" },
         );
         return response.data as Blob;
+    },
+
+    /** Start a fresh run from a card/panel — same contract as the New Run
+     *  form's POST /analysis (agent_id + symbol + source + inputs). */
+    async startRun(body: {
+        symbol: string;
+        source?: string;
+        share_name?: string;
+        agent_id?: string;
+        inputs?: Record<string, string>;
+    }): Promise<{ id: string; status: string }> {
+        const response = await axios.post(`${API_BASE}/analysis`, body);
+        return response.data;
     },
 
     async createAnalysis() {
@@ -1035,4 +1081,155 @@ export const SettingsService = {
         const response = await axios.get(`${API_BASE}/models/catalog`);
         return response.data;
     }
+};
+
+// ── Workflows + opportunity cards ────────────────────────────────────────────
+
+export interface WorkflowSummary {
+    slug: string;
+    name: string;
+    description: string | null;
+    schedule: string | null;
+    builtin?: boolean;
+    nodes: { id: string; kind: string; label: string | null; after?: string[]; format?: string | null }[];
+}
+
+/** One node of a full definition (GET /workflows/:slug) — config included. */
+export interface WorkflowNode {
+    id: string;
+    kind: "input" | "agent" | "output";
+    label?: string;
+    after?: string[];
+    config: Record<string, any>;
+}
+
+export interface WorkflowDef {
+    slug: string;
+    name: string;
+    description?: string | null;
+    schedule?: string | null;
+    nodes: WorkflowNode[];
+    builtin?: boolean;
+    /** Client-only: opened via New workflow, POSTed on first save. */
+    isNew?: boolean;
+}
+
+export interface WorkflowStep {
+    id: string;
+    seq: number;
+    node_id: string;
+    /** Legacy rows (pre-DAG) say agent-run/card — the timeline handles both. */
+    kind: "input" | "agent" | "output" | "agent-run" | "card";
+    label: string;
+    status: string;
+    config?: Record<string, any>;
+    entity: string | null;
+    analysis_run_id: string | null;
+    output: Record<string, any> | null;
+    error: string | null;
+    started_at: string | null;
+    finished_at: string | null;
+    /** Detail reads: the linked run's display fields + report excerpt. */
+    share_name?: string | null;
+    agent_name?: string | null;
+    run_status?: string | null;
+    verdict?: string | { label?: string } | null;
+    excerpt?: string | null;
+}
+
+export interface WorkflowRun {
+    id: string;
+    workflow_slug: string;
+    name: string;
+    status: string;
+    trigger: string;
+    total_steps: number;
+    error: string | null;
+    created_at: string;
+    started_at: string | null;
+    finished_at: string | null;
+    /** List payload only: { done, total } instead of step rows. */
+    steps?: { done: number; total: number };
+    /** Collective metrics — every child agent run's tokens, summed. */
+    tokens?: { tokens_in: number; tokens_out: number; runs: number };
+    /** The per-node config the run was started with — Rerun re-fires it. */
+    context?: Record<string, Record<string, unknown>>;
+}
+
+export interface OpportunityCard {
+    id: string;
+    kind: "sector" | "stock" | "portfolio";
+    workflow_run_id: string | null;
+    analysis_run_id: string | null;
+    title: string;
+    one_liner: string;
+    payload: { entity?: string; name?: string; source?: string | null };
+    created_at: string;
+    verdict?: string | { label?: string } | null;
+    run_status?: string | null;
+    agent_name?: string | null;
+    agent_id?: string | null;
+    symbol?: string | null;
+    share_name?: string | null;
+    source?: string | null;
+}
+
+export const WorkflowService = {
+    async list(): Promise<WorkflowSummary[]> {
+        const response = await axios.get(`${API_BASE}/workflows`);
+        return response.data;
+    },
+
+    /** Fire a workflow run — resolves as soon as the chain is queued.
+     *  `config` = the run dialog's per-node picks ({ nodeId: { group, agent } }). */
+    async run(slug: string, config?: Record<string, Record<string, unknown>>): Promise<{ id: string; status: string }> {
+        const response = await axios.post(`${API_BASE}/workflows/${encodeURIComponent(slug)}/run`, config ? { config } : {});
+        return response.data;
+    },
+
+    /** One workflow's full definition (configs the list omits). */
+    async get(slug: string): Promise<WorkflowDef> {
+        const response = await axios.get(`${API_BASE}/workflows/${encodeURIComponent(slug)}`);
+        return response.data;
+    },
+
+    /** Create a user workflow; 409 when the slug is a built-in's. */
+    async create(def: WorkflowDef): Promise<WorkflowDef> {
+        const response = await axios.post(`${API_BASE}/workflows`, def);
+        return response.data;
+    },
+
+    async update(slug: string, def: WorkflowDef): Promise<WorkflowDef> {
+        const response = await axios.put(`${API_BASE}/workflows/${encodeURIComponent(slug)}`, def);
+        return response.data;
+    },
+
+    async remove(slug: string): Promise<{ deleted: boolean }> {
+        const response = await axios.delete(`${API_BASE}/workflows/${encodeURIComponent(slug)}`);
+        return response.data;
+    },
+
+    async runs(): Promise<WorkflowRun[]> {
+        const response = await axios.get(`${API_BASE}/workflow-runs`);
+        return response.data;
+    },
+
+    /** One run + its steps (the decisions timeline). */
+    async read(id: string): Promise<WorkflowRun & { steps: WorkflowStep[] }> {
+        const response = await axios.get(`${API_BASE}/workflow-runs/${encodeURIComponent(id)}`);
+        return response.data;
+    },
+
+    async abort(id: string): Promise<{ aborted: boolean }> {
+        const response = await axios.post(`${API_BASE}/workflow-runs/${encodeURIComponent(id)}/abort`);
+        return response.data;
+    },
+};
+
+export const OpportunityService = {
+    /** The feed. kind: "sector" | "stock" | "portfolio" — absent = all. */
+    async list(kind?: "sector" | "stock" | "portfolio"): Promise<OpportunityCard[]> {
+        const response = await axios.get(`${API_BASE}/opportunities`, { params: kind ? { kind } : {} });
+        return response.data;
+    },
 };

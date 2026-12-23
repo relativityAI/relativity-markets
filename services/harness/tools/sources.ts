@@ -23,6 +23,7 @@ import { log } from "../../api/logger.js";
 import { yahooFinanceTools } from "./yahoo.js";
 import { webSearchTool, webReadTool, searchConfigured, resolvePin, type WebSearchConfig } from "./search.js";
 import { resolveGroupTool } from "./taxonomy.js";
+import { portfolioTools } from "../portfolio.js";
 
 export const McpSourceSchema = z
   .object({
@@ -52,16 +53,19 @@ export type ToolSourcesConfig = z.infer<typeof ToolSourcesSchema>;
 export interface RunToolContext {
   symbol: string;
   source: string;
+  /** The run's owner — bound into the portfolio chat's own tools. Absent on
+   *  paths that don't know it (CLI, drafts); those simply get no such tools. */
+  userId?: string;
   /** Per-run MCP allowlist (server names). Absent = every configured source
    *  connects (CLI/back-compat); a list = only those names are considered. */
   mcpEnabled?: string[];
+  /** Off = the run gets no yfinance tools (quote/chart/screener/…). Absent or
+   *  true = the default toolbox — agents ship with them on. */
+  yahooEnabled?: boolean;
   /** Pinned web-search provider ("" / absent = credential auto-detect). */
   webProvider?: string;
   /** llm_keys — search/fetch provider credentials. */
   webKeys?: Record<string, string>;
-  /** Off = the run gets no yfinance tools (quote/chart/screener/…). Absent or
-   *  true = the default toolbox — agents ship with them on. */
-  yahooEnabled?: boolean;
   /** keyFrom credentials are spread in as extra fields (e.g. mcpkey_notes). */
   [key: string]: unknown;
 }
@@ -153,6 +157,14 @@ export async function buildRunTools(
       skipped.push(entry.name);
       failOrSkip(required, `MCP source "${entry.name}" unreachable at ${url} — start the server or fix the url\n  ${e?.message || e}`);
     }
+  }
+
+  // The manager chat's own tools — trade log + live quotes. Gated on the
+  // synthetic portfolio symbol AND a known user (only the chat passes one),
+  // so research runs over the same symbol keep the toolbox they had.
+  const pm = /^PORTFOLIO-MANAGER:(.+)$/.exec(String(ctx.symbol));
+  if (pm && typeof ctx.userId === "string" && ctx.userId) {
+    for (const t of portfolioTools(ctx.userId, pm[1], ctx.source)) push("local", t);
   }
 
   // Built-in tools — in-process, no container: market data (yahoo-finance2's

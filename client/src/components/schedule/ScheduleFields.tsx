@@ -166,7 +166,7 @@ export type ScheduleControls = ReturnType<typeof useScheduleDraft>;
  *  ordinary 8px corner — no fill of its own, so a field never reads as a
  *  different material than the popup it sits in. Height matches the entity
  *  bar and the dropdowns in the same row. */
-const FIELD_BAR = `${FIELD} h-9 min-w-0 font-app-body`;
+const FIELD_BAR = `${FIELD} h-7 min-w-0 font-app-body`;
 const FIELD_INPUT = `${FIELD_BAR} w-full`;
 const SELECT_CLS = `${FIELD_BAR} w-full cursor-pointer appearance-none pr-8 [option]:bg-[var(--surface-raised)] [option]:text-[var(--ink-primary)]`;
 /** Field label sitting above its control — sentence case, like the rest of

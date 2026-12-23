@@ -20,7 +20,7 @@ import {
   type CronJobRow,
 } from "@/db";
 import { toaster } from "@/compat/ui";
-import { AgentSelect, ModelSelect } from "./picks";
+import { AgentSelect } from "./picks";
 import PortfolioChat from "./PortfolioChat";
 import ScheduleDialog from "@/pages/console/ScheduleDialog";
 import { managerSymbol } from "./tabs";
@@ -167,8 +167,6 @@ export default function PortfolioManager({
             ariaLabel={`Change portfolio manager (currently ${manager.name})`}
           />
         )}
-
-        {manager && <ModelSelect value={model} onChange={(id) => void pickModel(id)} ariaLabel="Change the manager's model" />}
       </div>
 
       <div className="pf-agent-row" aria-busy={busy}>

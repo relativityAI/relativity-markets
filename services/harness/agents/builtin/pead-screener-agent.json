@@ -5,8 +5,7 @@
   "description": "Post-earnings gap-up stocks for PEAD drift patterns",
   "icon": "https://www.google.com/s2/favicons?domain=investors.com&sz=128",
   "skills": [
-    "pead-screener",
-    "stop-slop"
+    "pead-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

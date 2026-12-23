@@ -5,8 +5,7 @@
   "description": "Holdings, allocation, risk and rebalance plan",
   "icon": "https://alpaca.markets/favicon.ico",
   "skills": [
-    "portfolio-manager",
-    "stop-slop"
+    "portfolio-manager"
   ],
   "llm": "default_llm",
   "instructions": "",

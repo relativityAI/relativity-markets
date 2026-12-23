@@ -12,6 +12,10 @@ import { parseCsv, editDistance, searchStocks } from "./discovery.js";
 
 export type GroupLevel = "sector" | "industry_group" | "industry" | "basic_industry" | "sub_industry" | "index";
 
+/** Group keys ride the same `symbol` field as tickers — detect them once,
+ *  shared by the run path and the prompt preview. */
+export const GROUP_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):.+/;
+
 export interface GroupConstituent {
   symbol: string;
   name: string;

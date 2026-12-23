@@ -131,6 +131,66 @@ export interface PortfolioData {
   navSeries: Record<string, NavPoint[]>;
   /** Per-symbol real-feed routing for non-listed assets. */
   priceSources?: Record<string, PriceSource>;
+  /** The facts sheet — computed on every save (facts.ts) and read by the
+   *  manager chat instead of this whole payload. Absent on rows saved
+   *  before the feature; the server falls back to the raw dump for those. */
+  facts?: PortfolioFacts;
+}
+
+/**
+ * One page of portfolio numbers, written on save. Deliberately flat and
+ * short: this is what the model re-reads every chat turn, so it carries
+ * derived figures only — never the raw trades, never a chart payload.
+ */
+export interface PortfolioFacts {
+  /** ISO time of the save that produced it — the model's staleness cue. */
+  as_of: string;
+  /** Display currency of every figure below. */
+  ccy: string;
+  totals: {
+    value: number;
+    invested: number;
+    pnl: number;
+    pnlPct: number;
+    cash: number;
+    equity: number;
+    netDeposits: number;
+    today: number;
+    todayPct: number;
+    dividends: number;
+    bookedFY: number;
+  };
+  risk: {
+    maxDrawdown: number;
+    ddFrom: string | null;
+    ddTo: string | null;
+    sharpe: number | null;
+    best: number | null;
+    from: string | null;
+    to: string | null;
+  };
+  holdings: {
+    sym: string;
+    name: string;
+    kind: string;
+    qty: number;
+    avg: number;
+    price: number | null;
+    value: number;
+    /** Weight in % of total value. */
+    w: number;
+    pnl: number;
+    pnlPct: number;
+  }[];
+  allocKind: { label: string; pct: number }[];
+  allocIndustry: { label: string; pct: number }[];
+  /** Daily portfolio value, downsampled to ≤120 points. */
+  series: { d: string; v: number }[];
+  benchmarks: { sym: string; label: string }[];
+  /** Newest first, ≤10. */
+  lastTrades: { d: string; side: string; sym: string; qty: number; price: number }[];
+  /** Newest first, ≤5. */
+  lastDividends: { d: string; sym: string; shares: number; per: number }[];
 }
 
 export interface PortfolioRow {

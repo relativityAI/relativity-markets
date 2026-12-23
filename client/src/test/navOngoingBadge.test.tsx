@@ -43,6 +43,7 @@ vi.mock("@/db", () => ({
   },
   AgentService: { list: vi.fn(async () => []) },
   SkillService: { listSkills: vi.fn(async () => []) },
+  WorkflowService: { runs: vi.fn(async () => []) },
   TaxonomyService: {
     search: vi.fn(async () => []),
     group: vi.fn(),

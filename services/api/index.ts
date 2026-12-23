@@ -44,7 +44,7 @@ import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
 import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
-import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, type GroupLevel } from "./taxonomy.js";
+import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, GROUP_KEY, type GroupLevel } from "./taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
 import { normalizeQuantRules } from "./metrics.js";
@@ -75,8 +75,12 @@ import { discoverLocalSkills } from "../harness/agents/skill-paths.js";
 // trace imports below), so a tsx-watch restart binds the port in ~1s instead
 // of re-importing LangChain on every save.
 import { listAgents as listHarnessAgents } from "../harness/store.js"; // legacy read only: resolves old UUID agent_name in PDF exports
-import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
+import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId, resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
+import { renderPrompt } from "../harness/agents/promptFiles.js"; // light: reads prompt docs off disk
+import { formatRunInputs } from "../harness/agents/schema.js"; // light: zod spec
+import { selectRunSkills, pluginsForSkills } from "../harness/plugins.js"; // light: fs, no graph
 import { verdictForRun, priceChangeSince } from "../harness/agents/insights.js";
+import { HORIZONS, samplesAt, score, type Accuracy, type Horizon, type Sample } from "../harness/agents/accuracy.js";
 import { loadSystemPrompts } from "../harness/prompts.js";
 import {
   listPlugins,
@@ -484,6 +488,7 @@ app.get("/agents/:id/insights", requireAuth, async (req, res) => {
       list.push(r);
       groups.set(key, list);
     }
+    const pooled = { "1w": [], "1m": [], "3m": [] } as Record<Horizon, Sample[]>;
     const stocks = await Promise.all(
       [...groups.values()].map(async (runs) => {
         runs.sort((a, b) => +new Date(a.created_at || 0) - +new Date(b.created_at || 0));
@@ -492,6 +497,14 @@ app.get("/agents/:id/insights", requireAuth, async (req, res) => {
           .map((r) => ({ date: r.created_at || "", verdict: verdictForRun(r) }))
           .filter((p): p is { date: string; verdict: string } => !!p.date && !!p.verdict);
         const prices = await getPriceHistory(String(last.symbol), "2y", last.source || undefined).catch(() => null);
+        const candles = prices?.candles ?? [];
+        // The same candles score every horizon — no extra fetches.
+        const accuracy = {} as Record<Horizon, Accuracy>;
+        for (const horizon of Object.keys(HORIZONS) as Horizon[]) {
+          const samples = samplesAt(runs, candles, HORIZONS[horizon]);
+          pooled[horizon].push(...samples);
+          accuracy[horizon] = score(samples);
+        }
         return {
           symbol: String(last.symbol || ""),
           share_name: String(last.share_name || last.symbol || ""),
@@ -500,11 +513,55 @@ app.get("/agents/:id/insights", requireAuth, async (req, res) => {
           last_verdict_date: last.created_at || null,
           history,
           price: prices ? priceChangeSince(prices.candles, last.created_at) : null,
+          accuracy,
         };
       }),
     );
     stocks.sort((a, b) => +new Date(b.last_verdict_date || 0) - +new Date(a.last_verdict_date || 0));
-    res.json({ stocks_analyzed: stocks.length, stocks });
+    // The agent's own score: every stock's verdicts pooled per horizon.
+    const accuracy = Object.fromEntries(
+      (Object.keys(HORIZONS) as Horizon[]).map((h) => [h, score(pooled[h])]),
+    ) as Record<Horizon, Accuracy>;
+    res.json({ stocks_analyzed: stocks.length, stocks, accuracy });
+  } catch (e: any) {
+    res.status(503).json({ error: e.message });
+  }
+});
+
+/** The prompt an agent step opens with — the editor node card's read-only
+ *  "Agent default" preview. Mirrors startAnalysisRun's composition (task
+ *  template: screener vs research, resolved group, skill pick, run inputs);
+ *  runtime-only blocks (portfolio/history/prior research) aren't previewed. */
+app.get("/agents/:id/default-prompt", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const card = await resolveAgentCardForRun(userId, String(req.params.id));
+    const entity = String(req.query.entity || "");
+    const qSkills = String(req.query.skills || "").split(",").filter(Boolean);
+    let inputs: Record<string, string> = {};
+    try {
+      inputs = JSON.parse(String(req.query.inputs || "{}")) || {};
+    } catch {
+      // unparseable inputs → preview without them, never a 500
+    }
+    const group = GROUP_KEY.test(entity) ? getGroup(entity) : null;
+    const source = entity.startsWith("US:") ? "SEC" : "NSE";
+    // The same skill pick the run makes: request → card → the plugins' skills.
+    const cardInputs = cardToRunInputs(card);
+    const requested = qSkills.length ? qSkills : cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
+    const skillIds = selectRunSkills(pluginsForSkills(requested ?? []), requested);
+    const prompt =
+      renderPrompt(card.type === "screener" ? "task-screener" : "task-research", {
+        symbol: entity,
+        source,
+        skill: skillIds[0] ?? "the assigned skill",
+        group: group ? "1" : "",
+        level: group?.level.replace(/_/g, " "),
+        name: group?.name,
+        count: group?.count,
+        key: group?.key,
+      }) + formatRunInputs(card.type, inputs);
+    res.json({ prompt });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1018,6 +1075,8 @@ app.post("/analysis", requireAuth, async (req, res) => {
       return res.status(400).json({ error: "agent_id, plugin_ids or skills is required — pick an agent or a plugin" });
     }
     const mcpEnabled = Array.isArray(body.mcp_enabled) ? body.mcp_enabled.map(String).filter(Boolean) : undefined;
+    // New Run's yfinance toggle — default ON when the client omits it.
+    const yahooEnabled = typeof body.yahoo_enabled === "boolean" ? body.yahoo_enabled : undefined;
     const prompt = typeof body.prompt === "string" && body.prompt.trim() ? body.prompt.trim() : undefined;
     // Prior turns of a portfolio chat — plain text, capped (runs.ts appends
     // it to the prompt after the portfolio block).
@@ -1033,8 +1092,6 @@ app.post("/analysis", requireAuth, async (req, res) => {
 
     // Main lane: manual runs hold their own admission pool, so a burst of
     // scheduled fires can never starve this button. Released when the run
-    // New Run's yfinance toggle — default ON when the client omits it.
-    const yahooEnabled = typeof body.yahoo_enabled === "boolean" ? body.yahoo_enabled : undefined;
     // settles (onDone fires exactly once — runs.ts contract).
     const slot = randomUUID();
     if (!laneAcquire("main", slot)) {
@@ -1072,6 +1129,7 @@ app.post("/analysis", requireAuth, async (req, res) => {
         pluginIds: pluginIds.length ? pluginIds : undefined,
         skillIds,
         mcpEnabled,
+        yahooEnabled,
         model: body.model ? String(body.model) : undefined,
         systemPrompt: body.system_prompt ? String(body.system_prompt) : undefined,
         prompt,
@@ -1087,7 +1145,6 @@ app.post("/analysis", requireAuth, async (req, res) => {
             error: err?.message ?? null,
           });
         },
-        yahooEnabled,
       });
     } catch (e) {
       release();
@@ -1409,6 +1466,164 @@ app.post("/watchlists/:id/batch-runs", requireAuth, async (req, res) => {
   }
 });
 
+// ── Workflows + opportunity cards ────────────────────────────────────────────
+// A workflow run chains typed steps (input → agent-run → card) over the same
+// run engine; cards are the thin pointers the opportunities feed renders.
+// Definitions live as JSON on disk (services/workflows/definitions/) — the
+// list endpoint reads them, no table to keep in sync.
+
+app.get("/workflows", requireAuth, async (_req, res) => {
+  try {
+    const { listWorkflowDefs } = await import("../workflows/engine.js"); // light: fs + zod
+    res.json(
+      listWorkflowDefs().map((d) => ({
+        slug: d.slug,
+        name: d.name,
+        description: d.description ?? null,
+        schedule: d.schedule ?? null,
+        builtin: !!d.builtin,
+        nodes: d.nodes.map((n) => ({
+          id: n.id,
+          kind: n.kind,
+          label: n.label ?? null,
+          after: n.kind === "input" ? [] : n.after,
+          format: n.kind === "output" ? n.config.format : null,
+        })),
+      })),
+    );
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list workflows" });
+  }
+});
+
+/** One workflow's full definition — the editor reads the configs the list omits. */
+app.get("/workflows/:slug", requireAuth, async (req, res) => {
+  try {
+    const { getWorkflowDef } = await import("../workflows/engine.js");
+    const def = getWorkflowDef(String(req.params.slug));
+    if (!def) return res.status(404).json({ error: "Workflow not found" });
+    res.json(def);
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not load the workflow" });
+  }
+});
+
+/** Create a user workflow (JSON in the data dir; built-in slugs refused). */
+app.post("/workflows", requireAuth, async (req, res) => {
+  try {
+    const { saveWorkflowDef } = await import("../workflows/engine.js");
+    res.status(201).json(saveWorkflowDef(req.body));
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || "Could not save the workflow" });
+  }
+});
+
+/** Replace a user workflow — slug comes from the URL, never the body. */
+app.put("/workflows/:slug", requireAuth, async (req, res) => {
+  try {
+    const { saveWorkflowDef } = await import("../workflows/engine.js");
+    res.json(saveWorkflowDef({ ...(req.body as object), slug: String(req.params.slug) }));
+  } catch (e: any) {
+    res.status(e?.status || 400).json({ error: e?.message || "Could not save the workflow" });
+  }
+});
+
+app.delete("/workflows/:slug", requireAuth, async (req, res) => {
+  try {
+    const { deleteWorkflowDef } = await import("../workflows/engine.js");
+    const result = deleteWorkflowDef(String(req.params.slug));
+    if (result === "builtin") return res.status(403).json({ error: "Built-in workflows can’t be deleted." });
+    if (result === "missing") return res.status(404).json({ error: "Workflow not found" });
+    res.json({ deleted: true });
+  } catch (e: any) {
+    res.status(e?.status || 500).json({ error: e?.message || "Could not delete the workflow" });
+  }
+});
+
+/** Start a workflow run — 202: the chain runs on its own (fire-and-forget).
+ *  `config` carries the run dialog's per-node picks (group, agent). */
+app.post("/workflows/:slug/run", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { startWorkflowRun } = await import("../workflows/engine.js");
+    let config: Record<string, Record<string, unknown>> | undefined;
+    const raw = (req.body as any)?.config;
+    if (raw != null) {
+      const parsed = z.record(z.string(), z.record(z.string(), z.unknown())).safeParse(raw);
+      if (!parsed.success) return res.status(400).json({ error: "Invalid run config" });
+      config = parsed.data;
+    }
+    const id = await startWorkflowRun({ userId, slug: String(req.params.slug), config });
+    res.status(202).json({ id, status: "QUEUED" });
+  } catch (e: any) {
+    res.status(e?.status || 503).json({ error: e?.message || "Could not start the workflow" });
+  }
+});
+
+app.get("/workflow-runs", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { listWorkflowRunRows, listWorkflowStepRows, workflowTokenTotals } = await import("../db/repo.js");
+    const runs = listWorkflowRunRows(userId, 100);
+    // Step counts per run in one extra pass — the list renders x/y without N reads.
+    const counts = new Map<string, { total: number; done: number }>();
+    for (const run of runs) {
+      const steps = listWorkflowStepRows(run.id);
+      counts.set(run.id, { total: Math.max(steps.length, run.total_steps), done: steps.filter((s) => s.status === "DONE").length });
+    }
+    // Collective metrics: every child agent run's tokens summed per flow run.
+    const totals = workflowTokenTotals(runs.map((r) => r.id));
+    res.json(
+      runs.map((r) => ({
+        ...r,
+        steps: counts.get(r.id) ?? { total: r.total_steps, done: 0 },
+        tokens: totals.get(r.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 },
+      })),
+    );
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list workflow runs" });
+  }
+});
+
+/** One workflow run + its steps (the run view: nodes, working history, outputs). */
+app.get("/workflow-runs/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { getWorkflowRunRowForUser, listWorkflowStepDetails, workflowTokenTotals } = await import("../db/repo.js");
+    const run = getWorkflowRunRowForUser(userId, String(req.params.id));
+    if (!run) return res.status(404).json({ error: "Workflow run not found" });
+    const tokens = workflowTokenTotals([run.id]).get(run.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 };
+    res.json({ ...run, steps: listWorkflowStepDetails(run.id), tokens });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not load the workflow run" });
+  }
+});
+
+app.post("/workflow-runs/:id/abort", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { abortWorkflowRun } = await import("../workflows/engine.js");
+    const ok = await abortWorkflowRun(userId, String(req.params.id));
+    res.json({ aborted: ok });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not abort the workflow" });
+  }
+});
+
+/** The opportunities feed — cards with the source run's LIVE verdict/status
+ *  (the background grade may land minutes after the card was written). */
+app.get("/opportunities", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const kind = typeof req.query.kind === "string" ? req.query.kind : undefined;
+    if (kind && !["sector", "stock", "portfolio"].includes(kind)) return res.status(400).json({ error: "kind must be sector, stock or portfolio" });
+    const { listOpportunityCardRows } = await import("../db/repo.js");
+    res.json(listOpportunityCardRows(userId, kind));
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not list opportunities" });
+  }
+});
+
 // ── Portfolios ────────────────────────────────────────────────────────────────
 // Named portfolios of trades/dividends — one JSON payload per row. Holdings,
 // XIRR, P&L and every chart series are computed client-side from that payload
@@ -1575,13 +1790,34 @@ app.delete("/portfolios/:id", requireAuth, async (req, res) => {
   }
 });
 
+// A run's `share_name` is written as the symbol when nothing better rode the
+// insert — so lists show raw keys (`IN:BASIC_INDUSTRY:IN070205004`,
+// `SCREENER:nse`). Resolve a display name for those two shapes.
+const TAXONOMY_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY):/i;
+function runShareName(row: Record<string, any>): string | undefined {
+  const sym = String(row.symbol || "");
+  const stored = row.share_name ? String(row.share_name) : "";
+  if (stored && stored !== sym) return stored;
+  if (TAXONOMY_KEY.test(sym)) return getGroup(sym)?.name || stored || undefined;
+  // Synthetic key — the slug after the colon is the entity (an exchange, a
+  // country); short ones are codes and read better uppercased.
+  const slug = sym.includes(":") ? String(sym.split(":").pop() || "").trim() : "";
+  if (slug) return slug.length <= 4 ? slug.toUpperCase() : slug;
+  return stored || undefined;
+}
+
 app.get("/analysis", apiOnly, requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
     // Summary columns only — the full report/trace stay in the DB; the list
     // surfaces the verdict extracted from the report json.
     const docs = await listRunSummaries(userId);
-    res.json(docs);
+    res.json(
+      docs.map((d: any) => {
+        const name = runShareName(d);
+        return name ? { ...d, share_name: name } : d;
+      }),
+    );
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1652,7 +1888,9 @@ app.get("/analysis/:id", apiOnly, requireAuth, async (req, res) => {
     // Harness runs store their typed ReportDocument in `report`; the result
     // view reads `report_document`, so surface it under that name.
     if ((data as any).report?.schema === "relativity/report.v1" || (data as any).report?.schema === "relativity/report.v2") (data as any).report_document = (data as any).report;
-    res.json(withoutWorkspace(data));
+    const out = withoutWorkspace(data) as Record<string, any>;
+    const name = runShareName(out);
+    res.json(name ? { ...out, share_name: name } : out);
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -1992,6 +2230,15 @@ app.get("/sectors", (req, res) => {
   res.json(listLevel(market, level as GroupLevel));
 });
 
+// Every group, members stripped — the picker's browse list (a universe
+// picker shows what it can offer before you type). Resolve a pick through
+// /groups/:key.
+app.get("/groups", (_req, res) => {
+  res.json(
+    allGroups().map(({ constituents: _drop, ...g }) => g),
+  );
+});
+
 app.get("/groups/:key", (req, res) => {
   const g = getGroup(String(req.params.key || ""));
   if (!g) return res.status(404).json({ error: "Group not found" });
@@ -2096,15 +2343,6 @@ app.get("/market/chart/:symbol", async (req, res) => {
 // here (options-greeks), never fabricated when a field is missing.
 const optionsCache = new Map<string, { at: number; data: unknown }>();
 const OPTIONS_TTL_MS = 15 * 60_000;
-
-// Every group, members stripped — the picker's browse list (a universe
-// picker shows what it can offer before you type). Resolve a pick through
-// /groups/:key.
-app.get("/groups", (_req, res) => {
-  res.json(
-    allGroups().map(({ constituents: _drop, ...g }) => g),
-  );
-});
 
 app.get("/options/:symbol", async (req, res) => {
   const raw = String(req.params.symbol || "").trim();

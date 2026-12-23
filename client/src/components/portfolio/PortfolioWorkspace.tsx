@@ -18,6 +18,7 @@ import { toaster } from "@/compat/ui";
 import { usePortfolios } from "@/lib/portfolio/usePortfolios";
 import { usePriceSeries } from "@/lib/portfolio/usePrices";
 import { buildSummary } from "@/lib/portfolio/math";
+import { buildFacts } from "@/lib/portfolio/facts";
 import { downloadRows } from "@/lib/portfolio/importer";
 import { fmtDate, setDisplayCurrency, type DisplayCurrency } from "@/lib/portfolio/format";
 import { FX_SOURCE_URL, fxReady, loadFx } from "@/lib/portfolio/fx";
@@ -40,7 +41,7 @@ const DividendsTab = lazy(() => import("./tabs/DividendsTab"));
 const TradesTab = lazy(() => import("./tabs/TradesTab"));
 
 export default function PortfolioWorkspace() {
-  const { portfolios, active, loading, error, select, create, rename, remove, save } = usePortfolios();
+  const { portfolios, active, loading, error, select, create, rename, remove, save: persist } = usePortfolios();
   const [sp, setSp] = useSearchParams();
   const tab = normalizeTab(sp.get("tab"));
   const [addTradeOpen, setAddTradeOpen] = useState(false);
@@ -126,6 +127,16 @@ export default function PortfolioWorkspace() {
   const optSeries = useOptionPrices(optionTerms);
   const mergedSeries = useMemo(() => ({ ...series, ...optSeries }), [series, optSeries]);
   const summary = useMemo(() => (active ? buildSummary(active.data, mergedSeries) : null), [active, mergedSeries, disp]);
+
+  /**
+   * Full-payload save that also writes the facts sheet the manager chat
+   * reads (every child already takes `save`, so the sheet lands on any edit
+   * — rename, trade, manager pick — with no call-site changes).
+   * ponytail: a symbol priced moments after this save lands in the sheet
+   * only on the next save, once usePriceSeries has refetched it.
+   */
+  const save = (data: PortfolioRow["data"]) =>
+    persist({ ...data, facts: buildFacts(data, buildSummary(data, mergedSeries)) });
 
   const setTab = (id: string) => {
     const next = new URLSearchParams(sp);

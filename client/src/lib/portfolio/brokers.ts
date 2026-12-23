@@ -36,9 +36,21 @@ export const BROKERS: BrokerSteps[] = [
     name: "Groww",
     domain: "groww.in",
     region: "IN",
+    // Groww's menus are the same on phone and desktop — one list, the
+    // dialog falls back to desktop when the platform key is absent.
     steps: {
-      phone: ["Profile → Reports → Order History", "Choose Stocks or F&O and a period", "Download the report"],
-      desktop: ["Open groww.in and go to your profile", "Reports → Order History", "Pick Stocks or F&O and the date range", "Download as CSV or Excel"],
+      desktop: [
+        "Profile → Reports",
+        "Under Transactions, pick Order History (stocks) and a date range",
+        "Download the Excel file — if it asks for a password, it is your PAN in capitals",
+      ],
+    },
+    ledger: {
+      desktop: [
+        "Profile → Reports → Groww Balance Statement",
+        "Pick a financial year or dates",
+        "Choose Excel (not PDF) and download — password is your PAN in capitals",
+      ],
     },
   },
   {

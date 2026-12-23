@@ -271,7 +271,7 @@ export async function listRunSummaries(userId: string): Promise<RunRow[]> {
     .prepare(
       `SELECT id, user_id, symbol, share_name, agent_name, agent_id, run_mode, skill_id, skill_ids, plugin_ids, mcp_enabled, system_prompt, inputs,
               status, total_score, quantitative_score, qualitative_score, coverage, fit_low, fit_high,
-              duration, tokens_in, tokens_out, model, source, error, started_at, created_at, updated_at,
+              duration, tokens_in, tokens_out, model, source, error, workflow_run_id, started_at, created_at, updated_at,
               json_extract(report, '$.verdict') AS verdict
        FROM analysis_runs WHERE user_id = ? ORDER BY created_at DESC`,
     )
@@ -968,4 +968,264 @@ export function setMeta(key: string, value: string): void {
   getSqlite()
     .prepare("INSERT INTO app_meta (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value")
     .run(key, value);
+}
+
+// ── Workflows — chains of runs (input → agent-run → card steps) ─────────────
+
+export interface WorkflowRunRow {
+  id: string;
+  user_id: string;
+  workflow_slug: string;
+  name: string;
+  status: string;
+  trigger: string;
+  context: Record<string, unknown>;
+  total_steps: number;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+}
+
+export interface WorkflowStepRow {
+  id: string;
+  workflow_run_id: string;
+  seq: number;
+  node_id: string;
+  kind: string;
+  label: string;
+  status: string;
+  config: Record<string, unknown>;
+  entity: string | null;
+  analysis_run_id: string | null;
+  output: Record<string, unknown> | null;
+  error: string | null;
+  created_at: string;
+  started_at: string | null;
+  finished_at: string | null;
+  /** Detail reads only: the linked run's display fields + report excerpt. */
+  share_name?: string | null;
+  agent_name?: string | null;
+  run_status?: string | null;
+  verdict?: Record<string, unknown> | null;
+  excerpt?: string | null;
+}
+
+export interface OpportunityCardRow {
+  id: string;
+  user_id: string;
+  kind: string;
+  workflow_run_id: string | null;
+  analysis_run_id: string | null;
+  title: string;
+  one_liner: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+  /** Joined off analysis_runs (graded in the background — always live). */
+  verdict?: Record<string, unknown> | null;
+  run_status?: string | null;
+  agent_name?: string | null;
+  agent_id?: string | null;
+  symbol?: string | null;
+  share_name?: string | null;
+  source?: string | null;
+}
+
+function workflowRunOut(r: any): WorkflowRunRow {
+  return { ...r, context: fromJson<Record<string, unknown>>(r.context, {}) };
+}
+
+function workflowStepOut(r: any): WorkflowStepRow {
+  const out = { ...r, config: fromJson<Record<string, unknown>>(r.config, {}), output: fromJson<Record<string, unknown> | null>(r.output, null) };
+  if ("verdict" in out) out.verdict = fromJson<Record<string, unknown> | null>(out.verdict, null);
+  return out;
+}
+
+export function insertWorkflowRunRow(row: {
+  id: string;
+  user_id: string;
+  workflow_slug: string;
+  name: string;
+  status?: string;
+  trigger?: string;
+  total_steps?: number;
+}): void {
+  getSqlite()
+    .prepare(
+      `INSERT INTO workflow_runs (id, user_id, workflow_slug, name, status, trigger, total_steps, started_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, CASE WHEN ? = 'RUNNING' THEN strftime('%Y-%m-%dT%H:%M:%fZ','now') ELSE NULL END)`,
+    )
+    .run(row.id, row.user_id, row.workflow_slug, row.name, row.status ?? "QUEUED", row.trigger ?? "manual", row.total_steps ?? 0, row.status ?? "QUEUED");
+}
+
+export function updateWorkflowRunRow(id: string, patch: Record<string, any>): void {
+  const cols = Object.keys(patch);
+  if (!cols.length) return;
+  getSqlite()
+    .prepare(`UPDATE workflow_runs SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
+    .run(...cols.map((c) => (patch[c] === undefined ? null : patch[c])), id);
+}
+
+export function getWorkflowRunRow(id: string): WorkflowRunRow | null {
+  const r = getSqlite().prepare("SELECT * FROM workflow_runs WHERE id = ?").get(id) as any;
+  return r ? workflowRunOut(r) : null;
+}
+
+export function getWorkflowRunRowForUser(userId: string, id: string): WorkflowRunRow | null {
+  const r = getSqlite().prepare("SELECT * FROM workflow_runs WHERE id = ? AND user_id = ?").get(id, userId) as any;
+  return r ? workflowRunOut(r) : null;
+}
+
+export function listWorkflowRunRows(userId: string, limit = 100): WorkflowRunRow[] {
+  return (getSqlite()
+    .prepare("SELECT * FROM workflow_runs WHERE user_id = ? ORDER BY created_at DESC, rowid DESC LIMIT ?")
+    .all(userId, limit) as any[]).map(workflowRunOut);
+}
+
+/** Live RUNNING steps of a workflow run — the abort path's run ids. */
+export function runningAnalysisRunIds(workflowRunId: string): string[] {
+  return (getSqlite()
+    .prepare(`SELECT id FROM analysis_runs WHERE workflow_run_id = ? AND status IN ('PENDING','RUNNING','PROCESSING')`)
+    .all(workflowRunId) as any[]).map((r) => r.id as string);
+}
+
+/** Collective token totals per workflow run — one GROUP BY over the child
+ *  analysis runs, so a flow run's row shows the real cost of every node. */
+export function workflowTokenTotals(
+  runIds: string[],
+): Map<string, { tokens_in: number; tokens_out: number; runs: number }> {
+  const out = new Map<string, { tokens_in: number; tokens_out: number; runs: number }>();
+  if (!runIds.length) return out;
+  const marks = runIds.map(() => "?").join(",");
+  const rows = getSqlite()
+    .prepare(
+      `SELECT workflow_run_id AS id, COALESCE(SUM(tokens_in),0) AS tokens_in,
+              COALESCE(SUM(tokens_out),0) AS tokens_out, COUNT(*) AS runs
+       FROM analysis_runs WHERE workflow_run_id IN (${marks}) GROUP BY workflow_run_id`,
+    )
+    .all(...runIds) as any[];
+  for (const r of rows) out.set(r.id, { tokens_in: r.tokens_in, tokens_out: r.tokens_out, runs: r.runs });
+  return out;
+}
+
+export function insertWorkflowStepRow(row: {
+  id: string;
+  workflow_run_id: string;
+  seq: number;
+  node_id: string;
+  kind: string;
+  label: string;
+  status?: string;
+  config?: Record<string, unknown>;
+  entity?: string | null;
+  analysis_run_id?: string | null;
+  output?: Record<string, unknown> | null;
+  started_at?: string | null;
+}): void {
+  getSqlite()
+    .prepare(
+      `INSERT INTO workflow_steps (id, workflow_run_id, seq, node_id, kind, label, status, config, entity, analysis_run_id, output, started_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.workflow_run_id,
+      row.seq,
+      row.node_id,
+      row.kind,
+      row.label,
+      row.status ?? "PENDING",
+      toJson(row.config ?? {}),
+      row.entity ?? null,
+      row.analysis_run_id ?? null,
+      row.output != null ? toJson(row.output) : null,
+      row.started_at ?? new Date().toISOString(),
+    );
+}
+
+export function updateWorkflowStepRow(id: string, patch: Record<string, any>): void {
+  const out: Record<string, any> = {};
+  for (const [k, v] of Object.entries(patch)) {
+    if (v === undefined) continue;
+    out[k] = k === "config" || k === "output" ? (v == null ? null : toJson(v)) : v;
+  }
+  const cols = Object.keys(out);
+  if (!cols.length) return;
+  getSqlite()
+    .prepare(`UPDATE workflow_steps SET ${cols.map((c) => `${c} = ?`).join(", ")} WHERE id = ?`)
+    .run(...cols.map((c) => out[c]), id);
+}
+
+export function listWorkflowStepRows(workflowRunId: string): WorkflowStepRow[] {
+  return (getSqlite()
+    .prepare("SELECT * FROM workflow_steps WHERE workflow_run_id = ? ORDER BY seq")
+    .all(workflowRunId) as any[]).map(workflowStepOut);
+}
+
+/** Steps + the linked run's display fields and a report excerpt — one read
+ *  feeds the whole "summary of decisions" timeline. */
+export function listWorkflowStepDetails(workflowRunId: string): WorkflowStepRow[] {
+  return (getSqlite()
+    .prepare(
+      `SELECT s.*, r.share_name, r.agent_name, r.status AS run_status,
+              json_extract(r.report, '$.verdict') AS verdict,
+              substr(json_extract(r.report, '$.markdown'), 1, 280) AS excerpt
+       FROM workflow_steps s
+       LEFT JOIN analysis_runs r ON r.id = s.analysis_run_id
+       WHERE s.workflow_run_id = ? ORDER BY s.seq`,
+    )
+    .all(workflowRunId) as any[])
+    .map((r) => {
+      const out = workflowStepOut(r);
+      out.verdict = fromJson<Record<string, unknown> | null>(r.verdict, null);
+      out.excerpt = r.excerpt ?? null;
+      return out;
+    });
+}
+
+export function insertOpportunityCardRow(row: {
+  id: string;
+  user_id: string;
+  kind: string;
+  workflow_run_id?: string | null;
+  analysis_run_id?: string | null;
+  title: string;
+  one_liner?: string;
+  payload?: Record<string, unknown>;
+}): void {
+  getSqlite()
+    .prepare(
+      `INSERT INTO opportunity_cards (id, user_id, kind, workflow_run_id, analysis_run_id, title, one_liner, payload)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    )
+    .run(
+      row.id,
+      row.user_id,
+      row.kind,
+      row.workflow_run_id ?? null,
+      row.analysis_run_id ?? null,
+      row.title,
+      row.one_liner ?? "",
+      toJson(row.payload ?? {}),
+    );
+}
+
+/** Cards for the opportunities feed, verdict/status live off the source run
+ *  (the background grade may land long after the card was written). */
+export function listOpportunityCardRows(userId: string, kind?: string): OpportunityCardRow[] {
+  return (getSqlite()
+    .prepare(
+      `SELECT c.*, json_extract(r.report, '$.verdict') AS verdict,
+              r.status AS run_status, r.agent_name, r.agent_id, r.symbol, r.share_name, r.source
+       FROM opportunity_cards c
+       LEFT JOIN analysis_runs r ON r.id = c.analysis_run_id
+       WHERE c.user_id = ? AND (? = '' OR c.kind = ?)
+       ORDER BY c.created_at DESC, c.rowid DESC`,
+    )
+    .all(userId, kind ?? "", kind ?? "") as any[])
+    .map((r) => {
+      const out = { ...r, payload: fromJson<Record<string, unknown>>(r.payload, {}) } as OpportunityCardRow;
+      out.verdict = fromJson<Record<string, unknown> | null>(r.verdict, null);
+      return out;
+    });
 }

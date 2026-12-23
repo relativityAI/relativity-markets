@@ -5,8 +5,7 @@
   "icon": "https://images.squarespace-cdn.com/content/v1/677c19a116d70c308da04022/636f05ef-bef9-434e-befe-0c788f540407/Peter-Lynch-Headshot-Who-We-Are-Bio.jpg?format=1500w",
   "skills": [
     "lynch-growth",
-    "us-undervalued-growth-screener",
-    "stop-slop"
+    "us-undervalued-growth-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

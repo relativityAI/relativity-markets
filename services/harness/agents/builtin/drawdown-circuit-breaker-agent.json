@@ -5,8 +5,7 @@
   "description": "Account-level drawdown gate for new risk",
   "icon": "https://upload.wikimedia.org/wikipedia/commons/1/14/NYSE_logo_med_250x130.png",
   "skills": [
-    "drawdown-circuit-breaker",
-    "stop-slop"
+    "drawdown-circuit-breaker"
   ],
   "llm": "default_llm",
   "instructions": "",

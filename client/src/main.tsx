@@ -6,6 +6,8 @@ import { Provider } from "@/components/ui/provider"
 
 import './index.css'
 import './console.css'
+// React Flow after tailwind (v4 ordering rule) — canvas styles for the editor.
+import '@xyflow/react/dist/style.css'
 import App from './App.tsx'
 
 const router = createBrowserRouter([

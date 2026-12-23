@@ -11,7 +11,7 @@
 
 import { randomUUID } from "node:crypto";
 import { keyPool } from "./keypool.js";
-import { getGroup } from "./taxonomy.js";
+import { getGroup, GROUP_KEY } from "./taxonomy.js";
 import { fetchUserKeys } from "./provision.js";
 import { runMcpEntries, defaultMcpEnabled, mcpKeyContext } from "./mcp.js";
 import { log } from "./logger.js";
@@ -49,6 +49,8 @@ import {
   resolveRunConfig,
   getSystemPrompt,
   gradeReport,
+  portfolioFactsFor,
+  isFastQuestion,
   RETRYABLE_ERROR,
   type Budget,
   type RunResult,
@@ -73,18 +75,38 @@ function pickSmallModel(provider: string, fallback: string): string {
 
 /** Verdict AFTER the report is already persisted — the titler pattern: one
  *  background call on the provider's smallest model, off the critical path.
- *  Fire-and-forget; failures only cost the badge. */
-async function gradeInBackground(markdown: string, modelId: string, llmKeys: Record<string, string>, runId: string): Promise<void> {
+ *  Fire-and-forget; failures only cost the badge. Returns the verdict (null
+ *  on any failure) so callers can await the same grading themselves. */
+async function gradeInBackground(markdown: string, modelId: string, llmKeys: Record<string, string>, runId: string): Promise<Verdict | null> {
   try {
     const id = pickSmallModel(keyPool.modelProvider(modelId), modelId);
     const { apiKey } = keyPool.pickKey(id, llmKeys);
     const verdict = await gradeReport({ text: markdown, model: buildModel(id, llmKeys as LlmKeys, apiKey) });
-    if (!verdict) return;
+    if (!verdict) return null;
     await updateRunRow(runId, { report: { markdown, verdict } }).catch((e: any) =>
       log.warn("harness", `background verdict failed for run ${runId}: ${e?.message || e}`),
     );
+    return verdict;
   } catch (e: any) {
     log.warn("harness", `background verdict error for run ${runId}: ${e?.message || e}`);
+    return null;
+  }
+}
+
+/** Grade arbitrary markdown on demand (a workflow's verdict output step) —
+ *  same cheap call as the background grade, minus the write. Exported for
+ *  services/workflows/outputs.ts; null on any failure, never a fake grade. */
+export async function gradeMarkdown(userId: string, markdown: string): Promise<Verdict | null> {
+  if (!markdown.trim()) return null;
+  try {
+    const { llmKeys } = await fetchUserKeys(userId);
+    const base = keyPool.getDefaultModel(llmKeys);
+    if (!base) return null;
+    const id = pickSmallModel(keyPool.modelProvider(base), base);
+    const { apiKey } = keyPool.pickKey(id, llmKeys);
+    return await gradeReport({ text: markdown, model: buildModel(id, llmKeys as LlmKeys, apiKey) });
+  } catch {
+    return null;
   }
 }
 
@@ -201,6 +223,20 @@ interface RunHarnessOptions {
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
+  /** Off = the background verdict step never fires — a workflow whose output
+   *  chain grades itself (verdict output node) is the run's only grader. */
+  skipGrade?: boolean;
+  /** Extra research context appended after the composed prompt (a chained
+   *  workflow agent hands its predecessor's report along). */
+  extraContext?: string;
+  /** Workflow agent runs ride chat mode: no report contract, the answer comes
+   *  back as the run's final message (see harness RunOptions.mode). */
+  mode?: "analysis" | "chat";
+  /** Chat-mode role doc (agents/prompts/) — workflow agents ride flow-agent. */
+  rolePrompt?: string;
+  /** Task prompt doc (agents/prompts/) — absent = the card type's default
+   *  (task-screener for screeners, task-research otherwise). */
+  promptFile?: string;
 }
 
 /** Agent-card max_retry_limit → the model client's retry ladder (langchain
@@ -251,8 +287,8 @@ export async function abortRun(runId: string): Promise<boolean> {
  * the deepagents loop with key/model fallback, persist the run, and return
  * the typed document.
  */
-/** Group keys ride the same `symbol` field — detect and resolve them once. */
-const GROUP_KEY = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):.+/;
+/** Group keys ride the same `symbol` field — detect and resolve them once
+ *  (GROUP_KEY lives in taxonomy.ts, shared with the prompt preview). */
 
 export async function runHarnessSymbol(
   userId: string,
@@ -424,19 +460,25 @@ export async function runHarnessSymbol(
         // runs its skill, everything else writes a research report), plus
         // whatever the form handed it (screen criteria, region, portfolio…).
         prompt:
-          o.promptOverride ||
-          renderPrompt(o.agentCard?.type === "screener" ? "task-screener" : "task-research", {
-            symbol,
-            source,
-            skill: compiled.skills[0]?.id ?? "the assigned skill",
-            group: group ? "1" : "",
-            level: group?.level.replace(/_/g, " "),
-            name: group?.name,
-            count: group?.count,
-            key: group?.key,
-          }) +
-            formatRunInputs(o.agentCard?.type, o.inputs) + portfolioBlock + historyBlock(o.history),
+          (o.promptOverride ||
+            renderPrompt(
+              o.promptFile || (o.agentCard?.type === "screener" ? "task-screener" : "task-research"),
+              {
+                symbol,
+                source,
+                skill: compiled.skills[0]?.id ?? "the assigned skill",
+                group: group ? "1" : "",
+                level: group?.level.replace(/_/g, " "),
+                name: group?.name,
+                count: group?.count,
+                key: group?.key,
+              },
+            ) +
+              formatRunInputs(o.agentCard?.type, o.inputs) + portfolioBlock + historyBlock(o.history)) +
+          (o.extraContext ? `\n\n${o.extraContext}` : ""),
         budget,
+        mode: o.mode,
+        rolePrompt: o.rolePrompt,
         // Agent-card knobs — absent fields keep deepagents' own defaults.
         ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
         ...(cardInputs?.subagents.length ? { subagents: cardInputs.subagents } : {}),
@@ -530,7 +572,7 @@ export async function runHarnessSymbol(
     } catch (e: any) {
       log.warn("harness", `final run write failed for ${o.existingRunId}: ${e?.message || e}`);
     }
-    if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, o.existingRunId);
+    if (!o.skipGrade && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, o.existingRunId);
     finish();
     return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId: o.existingRunId };
   }
@@ -552,7 +594,7 @@ export async function runHarnessSymbol(
     finish();
     throw new Error(`run persist failed: ${e?.message || e}`);
   }
-  if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, runId);
+  if (!o.skipGrade && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, runId);
   finish();
   return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId };
 }
@@ -746,6 +788,19 @@ export interface StartAnalysisRunOpts {
   agentId?: string;
   /** Watchlist batch this run belongs to — drives the batch progress bars. */
   batchId?: string;
+  /** Workflow run this run is a step of — the research table's "Workflow →". */
+  workflowRunId?: string;
+  /** Off = no background verdict — the workflow's verdict output step grades. */
+  skipGrade?: boolean;
+  /** Predecessor research appended after the prompt (chained workflow agents). */
+  extraContext?: string;
+  /** Workflow agent runs ride chat mode (no report contract; the final
+   *  message is the run's report — see harness RunOptions.mode). */
+  mode?: "analysis" | "chat";
+  /** Chat-mode role doc (agents/prompts/) — workflow agents ride flow-agent. */
+  rolePrompt?: string;
+  /** Task prompt doc (agents/prompts/) — absent = the card type's default. */
+  promptFile?: string;
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
   onDone?: (err: Error | null, runId?: string) => void;
@@ -822,6 +877,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     agent_name: label,
     agent_id: card.id,
     batch_id: o.batchId ?? null,
+    workflow_run_id: o.workflowRunId ?? null,
     model: o.model || cardInputs.model || null,
     source: o.source,
     skill_ids: skillIds.length ? skillIds : (o.skillIds ?? null),
@@ -842,7 +898,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, yahooEnabled: o.yahooEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history },
+    { existingRunId: runId, promptOverride: o.prompt, promptFile: o.promptFile, mode: o.mode, rolePrompt: o.rolePrompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, yahooEnabled: o.yahooEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history, skipGrade: o.skipGrade, extraContext: o.extraContext },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);
@@ -911,13 +967,19 @@ export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
     const modelId = o.model?.trim() || cardInputs.model || keyPool.getDefaultModel(llmKeys);
     const { config: cliCfg } = loadRunFileConfig();
     const resolved = resolveRunConfig(process.env, cliCfg);
-    const budget = clampBudget({ ...compiled.budget, ...resolved.budget, maxSteps: CHAT_MAX_STEPS });
+    // Pure portfolio questions are answered from the facts sheet alone — for
+    // those no toolbox is built at all, so the turn starts without waiting on
+    // any connection and burns one model round instead of sixteen.
+    const fast = isFastQuestion(o.text);
+    const budget = clampBudget({ ...compiled.budget, ...resolved.budget, maxSteps: fast ? 1 : CHAT_MAX_STEPS });
 
     // The same MCP/web toolbox a research run gets — the steps a chat shows
     // are the steps the agent really took.
     const mcpEntries = runMcpEntries(resolved.tools?.mcp ?? [], prefs);
     const toolsCfg: ToolSourcesConfig = { ...(resolved.tools ?? {}), mcp: mcpEntries };
-    const mcpEnabled = defaultMcpEnabled(mcpEntries, prefs);
+    // A chat never connects an MCP source: each one costs a connection per
+    // turn, and a conversation reads its own portfolio from the facts sheet.
+    const mcpEnabled: string[] = [];
 
     // Live trace → the message row (throttled, like a run row), so the panel
     // polls one GET and watches the steps land.
@@ -929,25 +991,33 @@ export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
       }
     });
 
-    const { tools, close, skipped } = await buildRunTools(toolsCfg, process.env, {
-      symbol,
-      source,
-      ...mcpKeyContext(mcpEntries, llmKeys),
-      webProvider: prefs.web_search_provider || undefined,
-      webKeys: llmKeys,
-      mcpEnabled,
-    });
+    const built = fast
+      ? null
+      : await buildRunTools(toolsCfg, process.env, {
+          symbol,
+          source,
+          userId: o.userId,
+          ...mcpKeyContext(mcpEntries, llmKeys),
+          webProvider: prefs.web_search_provider || undefined,
+          webKeys: llmKeys,
+          mcpEnabled,
+        });
+    const tools = built?.tools ?? [];
+    const skipped = built?.skipped ?? [];
 
     let result: RunResult;
     try {
       const portfolio = await getPortfolioRow(o.userId, o.portfolioId);
       if (!portfolio) throw new Error("This portfolio no longer exists.");
       const prior = await listChatMessageRows(o.sessionId);
-      // History, then the portfolio, then the question last — the newest
-      // thing in context is the thing being asked.
+      // The facts sheet first — the same bytes every turn of a session, so a
+      // prefix-caching provider reads it once instead of re-paying for it
+      // behind the history. History next, the question last: the newest thing
+      // in context is the thing being asked. Rows saved before the sheet
+      // existed render "" and fall back to the raw payload until their next save.
       const prompt = [
+        portfolioFactsFor(portfolio) || portfolioContextFor(portfolio),
         historyBlock(chatThread(prior, o.messageId)),
-        portfolioContextFor(portfolio),
         `\n\nThe user's latest message:\n${o.text}`,
       ]
         .join("")
@@ -988,7 +1058,7 @@ export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
       });
       keyPool.recordUsage({ provider, keyRef, modelId, requests: 1, tokensOut: result.budgetUsed.tokens });
     } finally {
-      await close();
+      await built?.close();
     }
 
     if (skipped.length) {

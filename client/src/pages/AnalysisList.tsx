@@ -1,6 +1,6 @@
 import { useEffect, useState, useMemo } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { AnalysisService, AgentService, PluginService, PortfolioService, runPluginLabel, type AgentCardSummary, type PluginSummary } from "@/db";
+import { AnalysisService, AgentService, PluginService, PortfolioService, WorkflowService, runPluginLabel, type AgentCardSummary, type PluginSummary } from "@/db";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import AgentIcon from "@/components/shared/AgentIcon";
 import PortfolioAvatar from "@/components/shared/PortfolioAvatar";
@@ -32,8 +32,7 @@ import { ClockIcon } from "@/components/icons/clock";
 import { BrainIcon } from "@/components/icons/brain";
 import { RailTab } from "@/components/shared/PageDesk";
 import StatusTag from "@/components/shared/StatusTag";
-import VerdictStars from "@/components/VerdictStars";
-import { NewRunPanel } from "./Analysis";
+import ModePanel from "./ModePanel";
 import { FIELD_SEARCH } from "@/lib/fields";
 
 type SortKey = "share" | "created_at" | "score" | "status" | "agent" | "model" | "duration";
@@ -48,6 +47,18 @@ interface AnalysisItem {
     agent?: string;
     plugin_ids?: string[] | null;
     inputs?: Record<string, string> | null;
+    /** Set when the run was a mode step — its Mode cell links to the graph. */
+    workflow_run_id?: string | null;
+    status?: string;
+    model?: string;
+    created_at?: string;
+    updated_at?: string;
+    duration?: number | null;
+    /** Collective metrics — every child agent run's tokens, summed. */
+    tokens_in?: number;
+    tokens_out?: number;
+    /** A flow-run row (one row per run, not per agent). */
+    __flow?: boolean;
 }
 
 /* ── Run type ─────────────────────────────────────────────────────────── */
@@ -272,7 +283,7 @@ function GroupHeaderRow({
             onClick={onToggle}
             aria-expanded={expanded}
         >
-            <td colSpan={6} className="dt-group">
+            <td colSpan={7} className="dt-group">
                 <div className="flex min-w-0 items-center gap-2">
                     <ChevronDown
                         aria-hidden
@@ -323,10 +334,23 @@ export default function AnalysisList() {
     const [statusFilter, setStatusFilter] = useState(ongoingQuery ? ONGOING : ALL);
     const [deleteTarget, setDeleteTarget] = useState<AnalysisItem | null>(null);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
+    /** workflow run id → mode name, for the Mode column. */
+    const [wfNames, setWfNames] = useState<Record<string, string>>({});
+    useEffect(() => {
+        WorkflowService.runs()
+            .then((rows) =>
+                setWfNames(
+                    Array.isArray(rows)
+                        ? Object.fromEntries(rows.map((r) => [r.id, r.name || r.workflow_slug]))
+                        : {},
+                ),
+            )
+            .catch(() => {});
+    }, []);
     const [viewMode, setViewMode] = useState<GroupMode>("individual");
     const [query, setQuery] = useState(symbolQuery);
 
-    // The three drawers — New run / Past runs / Insights. The active drawer
+    // The three drawers — New research / Past runs / Insights. The active drawer
     // lives in the URL (?tab=) so a re-share lands in the same one; the deep
     // links (?q= from stock pages, ?ongoing=1 from the navbar badge) are list
     // filters, so with no explicit tab they open Past runs.
@@ -442,9 +466,36 @@ export default function AnalysisList() {
     const fetchUniqueAnalysis = async (silent = false) => {
         try {
             if (!silent) setLoading(true);
-            const data = await AnalysisService.listAnalyses();
+            const [data, flows] = await Promise.all([
+                AnalysisService.listAnalyses(),
+                WorkflowService.runs().catch(() => [] as any[]),
+            ]);
             if (Array.isArray(data)) {
-                setUniqueAnalysis(data);
+                // One row per RUN: a flow's child agent runs never list on
+                // their own — the flow gets ONE row wearing its first child's
+                // entity and the collective token totals of every node.
+                const children = data.filter((r: any) => r.workflow_run_id);
+                const orphans = data.filter((r: any) => !r.workflow_run_id);
+                const flowItems: AnalysisItem[] = (Array.isArray(flows) ? flows : []).map((wf: any) => {
+                    const first = children.find((r: any) => r.workflow_run_id === wf.id);
+                    return {
+                        id: wf.id,
+                        workflow_run_id: wf.id,
+                        share_name: first?.share_name || wf.name,
+                        symbol: first?.symbol,
+                        agent_name: first?.agent_name,
+                        model: first?.model,
+                        inputs: first?.inputs ?? null,
+                        status: wf.status,
+                        created_at: wf.created_at,
+                        updated_at: wf.finished_at ?? wf.created_at,
+                        duration: null,
+                        tokens_in: wf.tokens?.tokens_in ?? 0,
+                        tokens_out: wf.tokens?.tokens_out ?? 0,
+                        __flow: true,
+                    };
+                });
+                setUniqueAnalysis([...flowItems, ...orphans]);
                 setFetchError(false);
             } else if (!silent) {
                 setUniqueAnalysis([]);
@@ -509,16 +560,26 @@ export default function AnalysisList() {
 
     // Kill switch — the same control as the result page's: cancel the run,
     // toast the copy, stay disabled until the poll reflects the stop.
-    const stopRun = async (id: string) => {
+    // A flow row stops its whole chain (the workflow's abort endpoint).
+    const stopRun = async (id: string, flow = false) => {
         if (stoppingIds.has(id)) return;
         setStoppingIds((prev) => new Set(prev).add(id));
         try {
-            await AnalysisService.cancelAnalysis(id);
+            if (flow) await WorkflowService.abort(id);
+            else await AnalysisService.cancelAnalysis(id);
             toaster.create({ title: "Stopping the run", description: "Everything written so far is kept.", type: "info" });
         } catch (e: any) {
             setStoppingIds((prev) => { const next = new Set(prev); next.delete(id); return next; });
             toaster.create({ title: "Couldn’t stop the run", description: e?.message || "Try again.", type: "error" });
         }
+    };
+
+    /** Collective tokens as the row prints them — "12.4k in / 3.1k out". */
+    const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+    const tokensLabel = (item: AnalysisItem) => {
+        const i = item.tokens_in ?? 0;
+        const o = item.tokens_out ?? 0;
+        return i || o ? `${tok(i)} in / ${tok(o)} out` : "—";
     };
 
     const sorted = useMemo(() => {
@@ -727,8 +788,9 @@ export default function AnalysisList() {
                                 exit={{ opacity: 0, y: -4, transition: { duration: dur.fast, ease } }}
                                 transition={{ duration: 0.15, ease }}
                             >
-                                {/* New run — the form, embedded whole */}
-                                {tab === "new-run" && <NewRunPanel />}
+                                {/* New research — the mode cards over the
+                                    selected mode's surface */}
+                                {tab === "new-run" && <ModePanel />}
 
                                 {/* Insights — the charts, one floating card */}
                                 {tab === "insights" && (
@@ -811,7 +873,7 @@ export default function AnalysisList() {
                                                     align="end"
                                                 />
                                                 <MenuButton
-                                                    label="Verdict"
+                                                    label="Rating"
                                                     icon={Gavel}
                                                     value={verdictFilter}
                                                     items={verdictOptions.map((v) => ({ value: v, label: v }))}
@@ -841,7 +903,7 @@ export default function AnalysisList() {
                         </div>
                     ) : (
                             <ScrollEdge label="runs" className="dt-scroll pt-1 pb-3">
-                                <table className="dt dt-inset table-fixed" style={{ minWidth: 960 }} aria-label="Runs">
+                                <table className="dt dt-inset dt-plain dt-roomy table-fixed" style={{ minWidth: 1200 }} aria-label="Runs">
                                     {/* Fixed rhythm: the run column takes the
                                         slack, every other column holds its
                                         width — rows line up no matter what
@@ -854,10 +916,13 @@ export default function AnalysisList() {
                                         neighbour. */}
                                     <colgroup>
                                         <col />
-                                        <col className="w-[104px]" />
+                                        {/* Tokens: the run's collective in/out. */}
+                                        <col className="w-[168px]" />
+                                        {/* Flow: which chain ran this. */}
+                                        <col className="w-[168px]" />
                                         <col className="w-[128px]" />
-                                        <col className="w-[196px]" />
-                                        <col className="w-[176px]" />
+                                        {/* When: the full stamp, no ellipsis. */}
+                                        <col className="w-[200px]" />
                                         {/* Actions: room for a failed run's
                                             own Rerun beside the delete. */}
                                         <col className="w-[150px]" />
@@ -865,16 +930,18 @@ export default function AnalysisList() {
                                     {/* The columns name themselves — a reader
                                         scanning sideways must never have to
                                         guess which word sits above which
-                                        value. */}
+                                        value. Plain Inter (dt-plain), never
+                                        caps: these read as labels, not
+                                        shouting. */}
                                     <thead>
                                         <tr>
                                             <th scope="col">Run</th>
-                                            <th scope="col">Type</th>
+                                            <th scope="col">Tokens</th>
+                                            <th scope="col">Flow</th>
                                             <th scope="col">Status</th>
-                                            <th scope="col">Verdict</th>
                                             <th scope="col">When</th>
                                             <th scope="col" className="num">
-                                                <span className="sr-only">Actions</span>
+                                                Actions
                                             </th>
                                         </tr>
                                     </thead>
@@ -990,7 +1057,6 @@ export default function AnalysisList() {
                                                 // grade inside report.verdict (list selects it as
                                                 // the flat `verdict` key via report->verdict);
                                                 // skill-era rows fall back to the score-band label.
-                                                const verdict = runVerdict(item);
                                                 // duration is written by harness runs; older rows
                                                 // fall back to created→updated wall time.
                                                 const durSec =
@@ -1006,8 +1072,6 @@ export default function AnalysisList() {
                                                 // The run's agent: the card's
                                                 // name, then the stored label,
                                                 // then the plugins/prompt.
-                                                const agentLabel = runAgentLabel(item);
-                                                const agentCard = cardFor(item);
                                                 const kind = runKind(item);
                                                 const isPortfolio = kind === "portfolio";
 
@@ -1038,9 +1102,9 @@ export default function AnalysisList() {
                                                         }}
                                                         className="group cursor-pointer transition-colors duration-[160ms] hover:bg-[var(--surface-recessed)]"
                                                     >
-                                                        {/* Run: the stock leads (logo, name, ticker
-                                                            beside it); the knowledge (agent) and the
-                                                            model each get their own line beneath */}
+                                                        {/* Run: the stock leads — logo and name
+                                                            only. The agent and the model live in
+                                                            the Agent column beside it. */}
                                                         <td>
                                                             <div className="flex min-w-0 items-center gap-2">
                                                                 {isPortfolio ? (
@@ -1054,56 +1118,48 @@ export default function AnalysisList() {
                                                                 >
                                                                     {isPortfolio ? portfolioName(item) : item.share_name || item.symbol || "—"}
                                                                 </Link>
-                                                                {!isPortfolio &&
-                                                                    item.share_name &&
-                                                                    item.symbol &&
-                                                                    item.share_name !== item.symbol && (
-                                                                        <span className="shrink-0 text-body-sm font-normal text-[var(--gh-muted)]">
-                                                                            {item.symbol}
-                                                                        </span>
-                                                                    )}
+                                                                {/* The type badge rides with the name
+                                                                    it describes — what was analyzed
+                                                                    reads next to what it was. */}
+                                                                <span className="shrink-0">
+                                                                    <KindTag kind={kind} />
+                                                                </span>
                                                             </div>
-                                                            {agentLabel && agentLabel !== "—" && (
-                                                                <div className="mt-1 flex min-w-0 items-center gap-1.5 text-body-sm font-normal text-[var(--gh-muted)]">
-                                                                    {agentCard ? (
-                                                                        <AgentIcon
-                                                                            name={agentCard.name}
-                                                                            icon={agentCard.icon}
-                                                                            size={16}
-                                                                            className="shrink-0"
-                                                                        />
-                                                                    ) : (
-                                                                        <PluginAvatar
-                                                                            plugin={
-                                                                                item.plugin_ids?.[0] ||
-                                                                                item.agent_name ||
-                                                                                item.system_prompt
-                                                                            }
-                                                                            size={16}
-                                                                        />
-                                                                    )}
-                                                                    <span className="truncate" title={agentLabel}>
-                                                                        {agentLabel}
-                                                                    </span>
-                                                                </div>
-                                                            )}
-                                                            {item.model && (
-                                                                <div className="mt-0.5 flex min-w-0 items-center gap-1.5 text-body-sm font-normal text-[var(--gh-muted)]">
-                                                                    <ModelLogo model={item.model} size={14} />
-                                                                    <span
-                                                                        className="truncate"
-                                                                        title={item.model}
-                                                                    >
-                                                                        {item.model}
-                                                                    </span>
-                                                                </div>
-                                                            )}
                                                         </td>
 
-                                                        {/* Type — equity / sector / portfolio,
-                                                            the badge that says what was analyzed */}
+                                                        {/* Tokens — the run's collective
+                                                            in/out across every node. */}
                                                         <td>
-                                                            <KindTag kind={kind} />
+                                                            <span
+                                                                className="block truncate text-body-sm font-normal tabular-nums text-[var(--gh-muted)]"
+                                                                title={`${item.tokens_in ?? 0} in / ${item.tokens_out ?? 0} out tokens`}
+                                                            >
+                                                                {tokensLabel(item)}
+                                                            </span>
+                                                        </td>
+
+                                                        {/* Flow — which chain produced this run:
+                                                            the mode's own name, a door back to
+                                                            its graph; the default mode for runs
+                                                            that never rode one. */}
+                                                        <td>
+                                                            {item.workflow_run_id ? (
+                                                                <Link
+                                                                    to={`/research/workflows/${item.workflow_run_id}`}
+                                                                    onClick={(e) => e.stopPropagation()}
+                                                                    title={wfNames[item.workflow_run_id] || "Loading…"}
+                                                                    className="block truncate text-body-sm font-normal text-[var(--gh-muted)] transition-colors hover:text-[var(--accent-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                                >
+                                                                    {wfNames[item.workflow_run_id] || "…"}
+                                                                </Link>
+                                                            ) : (
+                                                                <span
+                                                                    title="Analyst Report"
+                                                                    className="block truncate text-body-sm font-normal text-[var(--gh-muted)]"
+                                                                >
+                                                                    Analyst Report
+                                                                </span>
+                                                            )}
                                                         </td>
 
                                                         {/* Status — the mini-card badge, right
@@ -1112,85 +1168,52 @@ export default function AnalysisList() {
                                                             <StatusTag status={item.status} />
                                                         </td>
 
-                                                        {/* Verdict — tinted word, no pill. A run still
-                                                            in flight has no verdict yet: show the spinner
-                                                            where the verdict will land instead of a dash.
-                                                            Same for the seconds a finished agent run
-                                                            waits on its background grade. */}
+                                                        {/* When + duration — icon-stamped block,
+                                                            two bounded rows: the long stamp
+                                                            ellipsizes inside the column instead
+                                                            of reaching into its neighbour. */}
                                                         <td>
-                                                            {isOngoingStatus(itemStatus) ? (
-                                                                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-body-lg font-normal text-[var(--gh-muted)]">
-                                                                    <Spinner className="text-[var(--ink-tertiary)]" />
-                                                                    Analyzing…
-                                                                </span>
-                                                            ) : verdictPending(item) ? (
-                                                                <span className="inline-flex flex-wrap items-center gap-x-2 gap-y-1 text-body-lg font-normal text-[var(--gh-muted)]">
-                                                                    <Spinner className="text-[var(--ink-tertiary)]" />
-                                                                    Generating verdict…
-                                                                </span>
-                                                            ) : verdict ? (
-                                                                // Word over stars when the column is
-                                                                // tight — the two never collide, and
-                                                                // the pair always fits the cell.
-                                                                <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                                                                    <span
-                                                                        className="gh-chip text-body-lg"
-                                                                        data-tone={verdict.tone}
-                                                                    >
-                                                                        {verdict.label}
-                                                                    </span>
-                                                                    <VerdictStars
-                                                                        label={verdict.label}
-                                                                        size={13}
+                                                            <div className="flex flex-col gap-1">
+                                                                <div className="flex w-fit max-w-full items-center gap-2">
+                                                                    <Calendar
+                                                                        aria-hidden
+                                                                        className="size-4 shrink-0 text-[var(--gh-muted)]"
                                                                     />
+                                                                    <span
+                                                                        className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-fg)]"
+                                                                        title={
+                                                                            item.created_at
+                                                                                ? new Date(
+                                                                                      item.created_at
+                                                                                  ).toLocaleString()
+                                                                                : undefined
+                                                                        }
+                                                                    >
+                                                                        {item.created_at
+                                                                            ? whenLabel(item.created_at)
+                                                                            : "—"}
+                                                                    </span>
                                                                 </div>
-                                                            ) : (
-                                                                <span className="text-body-lg font-normal text-[var(--gh-muted)]">
-                                                                    —
-                                                                </span>
-                                                            )}
-                                                        </td>
-
-                                                        {/* When + duration — icon-stamped block. Each
-                                                            label sits in its own min-w-0 track, so a
-                                                            long stamp ellipsizes inside the column
-                                                            instead of reaching into the actions cell. */}
-                                                        <td>
-                                                            <div className="grid grid-cols-[16px_minmax(0,1fr)] items-center gap-x-2 gap-y-1">
-                                                                <Calendar
-                                                                    aria-hidden
-                                                                    className="size-4 text-[var(--gh-muted)]"
-                                                                />
-                                                                <span
-                                                                    className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-fg)]"
-                                                                    title={
-                                                                        item.created_at
-                                                                            ? new Date(
-                                                                                  item.created_at
-                                                                              ).toLocaleString()
-                                                                            : undefined
-                                                                    }
-                                                                >
-                                                                    {item.created_at
-                                                                        ? whenLabel(item.created_at)
-                                                                        : "—"}
-                                                                </span>
-                                                                <Clock
-                                                                    aria-hidden
-                                                                    className="size-4 text-[var(--gh-muted)]"
-                                                                />
-                                                                <span className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-muted)] tabular-nums">
-                                                                    {durSec != null && durSec >= 0
-                                                                        ? formatDuration(durSec)
-                                                                        : "—"}
-                                                                </span>
+                                                                <div className="flex w-fit max-w-full items-center gap-2">
+                                                                    <Clock
+                                                                        aria-hidden
+                                                                        className="size-4 shrink-0 text-[var(--gh-muted)]"
+                                                                    />
+                                                                    <span className="min-w-0 truncate text-body-lg font-normal text-[var(--gh-muted)] tabular-nums">
+                                                                        {durSec != null && durSec >= 0
+                                                                            ? formatDuration(durSec)
+                                                                            : "—"}
+                                                                    </span>
+                                                                </div>
                                                             </div>
                                                         </td>
 
-                                                        {/* Row actions — no menu: Stop for ongoing
-                                                            runs, trash for the rest. The Stop
-                                                            control mirrors the result page's
-                                                            kill switch exactly. */}
+                                                        {/* Row actions — Stop for ongoing runs,
+                                                            Rerun for dead ones, trash for the
+                                                            rest: all of it right here in the
+                                                            Actions column, always visible. The
+                                                            Stop control mirrors the result
+                                                            page's kill switch exactly. */}
                                                         <td className="num">
                                                             {(itemStatus === "pending" ||
                                                                 itemStatus === "running" ||
@@ -1200,7 +1223,7 @@ export default function AnalysisList() {
                                                                     size="sm"
                                                                     onClick={(e: React.MouseEvent) => {
                                                                         e.stopPropagation();
-                                                                        void stopRun(id);
+                                                                        void stopRun(id, !!item.__flow);
                                                                     }}
                                                                     disabled={stoppingIds.has(id)}
                                                                     aria-label="Stop the run"
@@ -1220,8 +1243,10 @@ export default function AnalysisList() {
                                                                         per dead run, in the portfolio
                                                                         Add button's shape and the alert's
                                                                         bright red. Gone once fired — a
-                                                                        cancel never earns one. */}
-                                                                    {!verdictPending(item) &&
+                                                                        cancel never earns one. Flow rows
+                                                                        have no rerun/delete endpoint. */}
+                                                                    {!item.__flow &&
+                                                                        !verdictPending(item) &&
                                                                         runIncomplete(item) &&
                                                                         !rerunIds.has(String(id)) && (
                                                                         <span className="pf inline-flex">
@@ -1240,17 +1265,19 @@ export default function AnalysisList() {
                                                                             </button>
                                                                         </span>
                                                                     )}
-                                                                    <button
-                                                                        type="button"
-                                                                        aria-label="Delete run"
-                                                                        onClick={(e) => {
-                                                                            e.stopPropagation();
-                                                                            setDeleteTarget(item);
-                                                                        }}
-                                                                        className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-opacity hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:opacity-100 md:opacity-0 md:group-hover:opacity-100"
-                                                                    >
-                                                                        <Trash2 aria-hidden className="size-4" />
-                                                                    </button>
+                                                                    {!item.__flow && (
+                                                                        <button
+                                                                            type="button"
+                                                                            aria-label="Delete run"
+                                                                            onClick={(e) => {
+                                                                                e.stopPropagation();
+                                                                                setDeleteTarget(item);
+                                                                            }}
+                                                                            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                                        >
+                                                                            <Trash2 aria-hidden className="size-4" />
+                                                                        </button>
+                                                                    )}
                                                                 </div>
                                                             )}
                                                         </td>

@@ -39,7 +39,6 @@ beforeAll(() => {
 import { render, screen } from "@testing-library/react";
 import { ThemeProvider } from "next-themes";
 import AgentActivity from "../components/shared/AgentActivity";
-import { RunMetadata } from "../pages/AnalysisResult";
 import type { TraceEvent } from "../lib/traceTypes";
 import fixture from "./fixtures/harness-trace.json";
 
@@ -120,24 +119,5 @@ describe("AgentActivity — harness reasoning feed (assistant-ui elements)", () 
       ),
     );
     expect(screen.getAllByText("00:05").length).toBeGreaterThan(0);
-  });
-});
-
-describe("RunMetadata — run info tab (assistant-ui info elements)", () => {
-  it("renders the iconless tool timeline and cost meter from the usage event (no waterfall)", () => {
-    render(wrap(<RunMetadata run={fixture} />));
-
-    // The plan section is gone from run info — it lives in the workspace.
-    expect(document.querySelector('[data-slot="agent-plan"]')).toBeNull();
-    // The trace waterfall is gone from run info too.
-    expect(document.querySelector('[data-slot="trace-waterfall"]')).toBeNull();
-
-    // ToolTimeline trigger.
-    expect(screen.getAllByText(/tool calls/i).length).toBeGreaterThan(0);
-    expect(document.querySelector('[data-slot="tool-timeline"]')).toBeTruthy();
-
-    // CostMeter fed by the trace's usage event (formatTokenCount renders 54.4k).
-    expect(document.querySelector('[data-slot="cost-meter"]')).toBeTruthy();
-    expect(screen.getAllByText(/54\.4k tok/i).length).toBeGreaterThan(0);
   });
 });

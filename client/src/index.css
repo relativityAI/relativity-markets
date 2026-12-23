@@ -248,6 +248,13 @@ html.dark .section-toggle {
 /* Watchlist verdict badge colours come from the docs' custom-color recipes
    (see VerdictBadge in WatchlistPanel) — no per-badge CSS needed here. */
 
+/* The schedule dialog's fields wear the portfolio bar's hairline rather than
+   the brighter --field-line the other forms use: one edge colour for the
+   whole popup. Scoped to the dialog so no other form changes. */
+[data-testid="schedule-dialog"] .border-\[var\(--field-line\)\] {
+  border-color: var(--hairline);
+}
+
 /* ── GitHub Primer accents ──────────────────────────────────────────────────
    Used by the runs page (insights cards + runs table). Flat and borderless —
    colour lives in glyphs and words, never in boxes. The "blue" is the app's
@@ -1227,18 +1234,30 @@ table.dt {
   overflow-wrap: break-word;
 }
 
-/* The watchlist table reads as plain body text: Inter at the body size, no
-   caps, no bold, no letterspacing — only the stock symbols keep their own
-   weight. Scoped to `.wl-dt` so every other table keeps the ruled header. */
-table.dt.wl-dt thead th {
+/* The watchlist and research-runs tables read as plain body text: Inter at
+   the body size, no caps, no bold, no letterspacing — only the stock symbols
+   keep their own weight. Scoped to `.dt-plain` so every other table keeps
+   the ruled header. */
+table.dt.dt-plain thead th {
   font-family: var(--font-body);
   font-weight: 400;
   font-size: 0.875rem;
   letter-spacing: normal;
   text-transform: none;
 }
-table.dt.wl-dt thead th.dt-wrap-label {
+table.dt.dt-plain thead th.dt-wrap-label {
   text-align: center;
+}
+
+/* The research-runs table: a step more air per row than the default
+   rhythm. Content stays left-aligned — the reading line every other
+   table shares. Scoped here so the watchlist (dt-plain too) keeps its
+   density. */
+table.dt.dt-roomy thead th {
+  padding-block: 12px;
+}
+table.dt.dt-roomy tbody td {
+  padding-block: 14px;
 }
 
 .dt th.num,

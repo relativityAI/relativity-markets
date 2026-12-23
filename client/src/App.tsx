@@ -18,7 +18,7 @@ import Watchlists from "./pages/Watchlists";
 import Portfolios from "./pages/Portfolios";
 import AnalysisList from "./pages/AnalysisList";
 import Analysis from "./pages/Analysis";
-import AnalysisResult from "./pages/AnalysisResult";
+import RunView from "./pages/RunView";
 import Stock from "./pages/Stock";
 import Group from "./pages/Group";
 import Opportunities from "./pages/Opportunities";
@@ -77,6 +77,12 @@ function AgentRedirect() {
 
 /** Old run-result URLs → /research/:id (same result page). */
 function LegacyRunResultRedirect() {
+  const { id } = useParams();
+  return <Navigate to={`/research/${encodeURIComponent(id ?? "")}`} replace />;
+}
+
+/** The old workflow-run URL → the one run view (/research/:id resolves it). */
+function WorkflowRedirect() {
   const { id } = useParams();
   return <Navigate to={`/research/${encodeURIComponent(id ?? "")}`} replace />;
 }
@@ -265,7 +271,16 @@ function AppRoutes() {
                       path="/research/:id"
                       element={
                         <Protected>
-                          <AnalysisResult />
+                          <RunView />
+                        </Protected>
+                      }
+                    />
+                    {/* The old workflow-run URL folds into the one run view. */}
+                    <Route
+                      path="/research/workflows/:id"
+                      element={
+                        <Protected>
+                          <WorkflowRedirect />
                         </Protected>
                       }
                     />

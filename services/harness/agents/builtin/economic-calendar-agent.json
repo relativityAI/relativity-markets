@@ -5,8 +5,7 @@
   "description": "Upcoming central-bank, inflation, jobs and GDP releases",
   "icon": "https://www.google.com/s2/favicons?domain=financialmodelingprep.com&sz=128",
   "skills": [
-    "economic-calendar-fetcher",
-    "stop-slop"
+    "economic-calendar-fetcher"
   ],
   "llm": "default_llm",
   "instructions": "",

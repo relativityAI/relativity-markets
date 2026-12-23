@@ -5,8 +5,7 @@
   "description": "NYSE/Nasdaq/NYSE American for undervalued-growth/GARP, auditable candidate reports",
   "icon": "https://upload.wikimedia.org/wikipedia/commons/2/2a/Benjamin_Graham_%281894-1976%29_portrait_on_23_March_1950.jpg",
   "skills": [
-    "us-undervalued-growth-screener",
-    "stop-slop"
+    "us-undervalued-growth-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

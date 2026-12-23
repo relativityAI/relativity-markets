@@ -5,8 +5,7 @@
   "description": "Builds/opens FinViz screener URLs from natural language (EN + JP)",
   "icon": "https://finviz.com/favicon_2x.png",
   "skills": [
-    "finviz-screener",
-    "stop-slop"
+    "finviz-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

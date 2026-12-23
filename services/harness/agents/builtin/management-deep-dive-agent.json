@@ -5,8 +5,7 @@
   "description": "Management quality, incentives, capital allocation and governance",
   "icon": "https://upload.wikimedia.org/wikipedia/commons/5/56/Charlie_Munger_%28cropped%29.jpg",
   "skills": [
-    "management-deep-dive",
-    "stop-slop"
+    "management-deep-dive"
   ],
   "llm": "default_llm",
   "instructions": "",

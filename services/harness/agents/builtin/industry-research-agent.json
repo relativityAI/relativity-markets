@@ -5,8 +5,7 @@
   "description": "Industry chain map and four-master company lens",
   "icon": "https://www.google.com/s2/favicons?domain=statista.com&sz=128",
   "skills": [
-    "industry-research",
-    "stop-slop"
+    "industry-research"
   ],
   "llm": "default_llm",
   "instructions": "",

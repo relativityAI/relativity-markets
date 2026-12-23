@@ -1,0 +1,35 @@
+{
+  "slug": "analyst-report",
+  "name": "Analyst Report",
+  "description": "Generate a research report",
+  "schedule": null,
+  "nodes": [
+    {
+      "id": "input",
+      "kind": "input",
+      "label": "Input",
+      "config": {}
+    },
+    {
+      "id": "run",
+      "kind": "agent",
+      "after": ["input"],
+      "label": "Analyst",
+      "config": { "fanout": "entity", "promptFile": "task-analyst" }
+    },
+    {
+      "id": "out",
+      "kind": "output",
+      "after": ["run"],
+      "label": "Report",
+      "config": { "format": "report" }
+    },
+    {
+      "id": "rating",
+      "kind": "output",
+      "after": ["run"],
+      "label": "Rating",
+      "config": { "format": "rating" }
+    }
+  ]
+}

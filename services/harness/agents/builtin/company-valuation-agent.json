@@ -5,8 +5,7 @@
   "description": "DCF, peer-multiple and SOTP fair value for a named company",
   "icon": "https://www.stern.nyu.edu/sites/default/files/media/adamodar.jpg",
   "skills": [
-    "company-valuation",
-    "stop-slop"
+    "company-valuation"
   ],
   "llm": "default_llm",
   "instructions": "",

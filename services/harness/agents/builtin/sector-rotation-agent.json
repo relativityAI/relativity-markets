@@ -5,8 +5,7 @@
   "description": "Cyclical vs defensive sector positioning and cycle phase",
   "icon": "https://www.google.com/s2/favicons?domain=invesco.com&sz=128",
   "skills": [
-    "sector-analyst",
-    "stop-slop"
+    "sector-analyst"
   ],
   "llm": "default_llm",
   "instructions": "",

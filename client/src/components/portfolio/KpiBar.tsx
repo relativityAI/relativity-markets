@@ -1,17 +1,23 @@
 import type { PortfolioSummary } from "@/lib/portfolio/types";
-import { currentFYLabel, fmtINRCompact, fmtPct, fmtSignedINR } from "@/lib/portfolio/format";
+import { fmtINRCompact, fmtPct, fmtSignedINR } from "@/lib/portfolio/format";
 import { InfoTip } from "./ui";
 
 const tone = (v: number) => (v > 0 ? "pos" : v < 0 ? "neg" : "");
 
+/** The research-runs badge shape, tinted by sign: a soft pill, not bare ink. */
+const pctPill = (v: number) => ({
+  background: `color-mix(in srgb, var(--signal-${v >= 0 ? "positive" : "negative"}) 14%, transparent)`,
+  color: `var(--signal-${v >= 0 ? "positive" : "negative"}-text)`,
+});
+
 /**
  * The KPI row — no cells, no panel: the account's equity leads on the
- * left, the supporting stats sit right-aligned beside it. Cash and the
- * risk pair (drawdown, Sharpe) sit here because they change how you read
- * the headline: what's uninvested, and how bumpy the ride was.
+ * left, the supporting stats sit right-aligned beside it. Cash sits here
+ * because it changes how you read the headline: what's uninvested. The
+ * risk pair and booked profit live in Analytics, with the rest of the
+ * measurement deck.
  */
 export default function KpiBar({ summary }: { summary: PortfolioSummary }) {
-  const fy = currentFYLabel(summary.dateTo ?? undefined);
   const cashKnown = summary.netDeposits !== 0 || summary.cash !== 0;
   return (
     <section className="pf-kpis" role="region" aria-label="Portfolio summary">
@@ -45,7 +51,12 @@ export default function KpiBar({ summary }: { summary: PortfolioSummary }) {
           </span>
           <span className="pf-kpi-stat-row">
             <span className={`pf-kpi-val ${tone(summary.totalPnl)}`}>{fmtSignedINR(summary.totalPnl)}</span>
-            <span className={`pf-kpi-pct ${tone(summary.totalPnlPct)}`}>{fmtPct(summary.totalPnlPct)}</span>
+            <span
+              className="inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal leading-none whitespace-nowrap"
+              style={pctPill(summary.totalPnlPct)}
+            >
+              {fmtPct(summary.totalPnlPct)}
+            </span>
           </span>
         </div>
 
@@ -59,43 +70,6 @@ export default function KpiBar({ summary }: { summary: PortfolioSummary }) {
             </InfoTip>
           </span>
           <span className="pf-kpi-val pf-nums">{cashKnown ? fmtINRCompact(summary.cash) : "—"}</span>
-        </div>
-
-        <div className="pf-kpi-stat">
-          <span className="pf-kicker">
-            Max drawdown
-            <InfoTip label="About max drawdown">
-              {summary.maxDrawdownFrom && summary.maxDrawdownTo
-                ? `Worst peak-to-trough fall of your account: ${summary.maxDrawdownFrom} → ${summary.maxDrawdownTo}. Deposits and withdrawals are excluded.`
-                : "Worst peak-to-trough fall of your account. Deposits and withdrawals are excluded."}
-            </InfoTip>
-          </span>
-          <span className={`pf-kpi-val pf-nums ${summary.maxDrawdown > 0 ? "neg" : ""}`}>
-            {summary.dateTo && summary.grid.length > 1 ? `${summary.maxDrawdown.toFixed(2)}%` : "—"}
-          </span>
-        </div>
-
-        <div className="pf-kpi-stat">
-          <span className="pf-kicker">
-            Sharpe
-            <InfoTip label="About Sharpe">
-              Return per unit of risk, annualised from daily moves, risk-free rate 0. Above 1 is good; below 0 means
-              cash would have done better.
-            </InfoTip>
-          </span>
-          <span className={`pf-kpi-val pf-nums ${summary.sharpe == null ? "" : tone(summary.sharpe)}`}>
-            {summary.sharpe == null ? "—" : summary.sharpe.toFixed(2)}
-          </span>
-        </div>
-
-        <div className="pf-kpi-stat">
-          <span className="pf-kicker">
-            Booked {fy}
-            <InfoTip label="About booked profit">
-              Realised gains and dividends whose record or sale date falls in this financial year.
-            </InfoTip>
-          </span>
-          <span className={`pf-kpi-val ${tone(summary.bookedCurrentFY)}`}>{fmtSignedINR(summary.bookedCurrentFY)}</span>
         </div>
       </div>
     </section>

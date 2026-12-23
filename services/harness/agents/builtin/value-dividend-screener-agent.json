@@ -5,8 +5,7 @@
   "description": "P/E <20, P/B <2, yield ≥3%, 3-yr growth; two-stage FINVIZ Elite screening",
   "icon": "https://www.google.com/s2/favicons?domain=financialmodelingprep.com&sz=128",
   "skills": [
-    "value-dividend-screener",
-    "stop-slop"
+    "value-dividend-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

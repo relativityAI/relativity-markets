@@ -356,7 +356,7 @@ html.dark .pf {
     grid-template-columns: auto minmax(0, max-content);
     justify-content: space-between;
     gap: 18px 40px;
-    align-items: start;
+    align-items: center;
     padding: 10px 2px 4px;
 }
 
@@ -392,7 +392,7 @@ html.dark .pf {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
-    align-items: baseline;
+    align-items: center;
 }
 
 .pf-kpi-val {

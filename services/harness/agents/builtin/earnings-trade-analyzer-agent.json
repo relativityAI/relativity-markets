@@ -5,8 +5,7 @@
   "description": "Post-earnings stocks scored 0–100 (gap, trend, volume, MA200/MA50)",
   "icon": "https://www.google.com/s2/favicons?domain=nasdaq.com&sz=128",
   "skills": [
-    "earnings-trade-analyzer",
-    "stop-slop"
+    "earnings-trade-analyzer"
   ],
   "llm": "default_llm",
   "instructions": "",

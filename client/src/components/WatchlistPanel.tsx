@@ -2299,7 +2299,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                         spacing, not by lines. */}
                     <ScrollEdge label="watchlist" className="dt-scroll">
                     <table
-                        className="dt table-fixed wl-dt"
+                        className="dt table-fixed dt-plain"
                         style={{ minWidth: 260 + (page ? 120 : 0) + agentCols.length * 120 }}
                         aria-label={active ? `Watchlist ${active.name}` : "Watchlist"}
                     >

@@ -5,8 +5,7 @@
   "description": "US stocks via O'Neil's CANSLIM growth methodology",
   "icon": "https://upload.wikimedia.org/wikipedia/en/b/b3/William_J._O%27Neil_%281933-2023%29_in_2018.jpg",
   "skills": [
-    "canslim-screener",
-    "stop-slop"
+    "canslim-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

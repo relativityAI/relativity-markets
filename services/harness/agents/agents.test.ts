@@ -82,43 +82,43 @@ describe("agent cards", () => {
     const expected: Record<string, { name: string; skills: string[] }> = {
       "buffett-agent": {
         name: "Buffett Agent",
-        skills: ["buffett", "investment-checklist", "stop-slop"],
+        skills: ["buffett", "investment-checklist"],
       },
       "burry-agent": {
         name: "Burry Agent",
-        skills: ["burry-asymmetric-contrarian", "stop-slop"],
+        skills: ["burry-asymmetric-contrarian"],
       },
       "dalio-agent": {
         name: "Dalio Agent",
-        skills: ["dalio-principles-allweather", "stop-slop"],
+        skills: ["dalio-principles-allweather"],
       },
       "druckenmiller-agent": {
         name: "Druckenmiller Agent",
-        skills: ["druckenmiller", "stanley-druckenmiller-investment", "stop-slop"],
+        skills: ["druckenmiller", "stanley-druckenmiller-investment"],
       },
       "graham-agent": {
         name: "Graham Agent",
-        skills: ["graham-net-net", "stop-slop"],
+        skills: ["graham-net-net"],
       },
       "klarman-agent": {
         name: "Klarman Agent",
-        skills: ["klarman-deep-value", "stop-slop"],
+        skills: ["klarman-deep-value"],
       },
       "lynch-agent": {
         name: "Lynch Agent",
-        skills: ["lynch-growth", "us-undervalued-growth-screener", "stop-slop"],
+        skills: ["lynch-growth", "us-undervalued-growth-screener"],
       },
       "minervini-agent": {
         name: "Minervini Agent",
-        skills: ["minervini-vcp", "sepa-strategy", "vcp-screener", "stop-slop"],
+        skills: ["minervini-vcp", "sepa-strategy", "vcp-screener"],
       },
       "munger-agent": {
         name: "Munger Agent",
-        skills: ["munger", "stop-slop"],
+        skills: ["munger"],
       },
       "soros-agent": {
         name: "Soros Agent",
-        skills: ["soros-reflexivity", "stop-slop"],
+        skills: ["soros-reflexivity"],
       },
     };
     const cards = builtinAgentCards().filter((c) => c.type === "investor-clone");
@@ -128,7 +128,6 @@ describe("agent cards", () => {
       expect(card.name).toBe(want.name);
       expect(card.type).toBe("investor-clone"); // every built-in is a famous investor
       expect(card.skills).toEqual(want.skills);
-      expect(card.skills).toContain("stop-slop"); // every card writes clean prose
       expect(card.icon).toMatch(/^https:\/\//); // face photo URL, not a monogram
       expect(card.llm).toBe(DEFAULT_LLM);
       expect(card.instructions ?? "").toBe(""); // AGENTS.md stays the base
@@ -140,7 +139,7 @@ describe("agent cards", () => {
     expect(cards.some((c) => ["warren-buffett", "canslim-screener", "default"].includes(c.id))).toBe(false);
   });
 
-  it("the seventeen screener built-ins each carry their skill and the anti-slop skill", () => {
+  it("the seventeen screener built-ins each carry their skill", () => {
     // Real people/brand images, sourced from the authority behind each method
     // or tool — never generic glyph badges.
     const expected: Record<string, { name: string; description: string; skill: string; icon: string }> = {
@@ -168,14 +167,14 @@ describe("agent cards", () => {
       const card = cards.find((c) => c.id === id)!;
       expect(card.name).toBe(want.name);
       expect(card.description).toBe(want.description);
-      expect(card.skills).toEqual([want.skill, "stop-slop"]);
+      expect(card.skills).toEqual([want.skill]);
       expect(card.icon).toBe(want.icon);
       expect(card.llm).toBe(DEFAULT_LLM);
       expect(isBuiltinAgentId(id)).toBe(true);
     }
   });
 
-  it("the sixteen core built-ins for the remaining types ship one skill each plus stop-slop", () => {
+  it("the sixteen core built-ins for the remaining types ship one skill each", () => {
     // One goal per card; no screening skills in the equity-analyst lane.
     const expected: Record<string, { type: string; skill: string; icon: string }> = {
       "company-valuation-agent": { type: "equity-analyst", skill: "company-valuation", icon: "https://www.stern.nyu.edu/sites/default/files/media/adamodar.jpg" },
@@ -200,7 +199,7 @@ describe("agent cards", () => {
     for (const [id, want] of Object.entries(expected)) {
       const card = cards.find((c) => c.id === id)!;
       expect(card.type).toBe(want.type);
-      expect(card.skills).toEqual([want.skill, "stop-slop"]);
+      expect(card.skills).toEqual([want.skill]);
       expect(card.icon).toBe(want.icon);
       expect(card.llm).toBe(DEFAULT_LLM);
       expect(isBuiltinAgentId(id)).toBe(true);

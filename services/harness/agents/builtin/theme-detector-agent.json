@@ -5,8 +5,7 @@
   "description": "Trending market themes and sector rotation leaders",
   "icon": "https://www.google.com/s2/favicons?domain=seekingalpha.com&sz=128",
   "skills": [
-    "theme-detector",
-    "stop-slop"
+    "theme-detector"
   ],
   "llm": "default_llm",
   "instructions": "",

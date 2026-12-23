@@ -5,8 +5,7 @@
   "description": "S&P 500 / all US-listed for Minervini Volatility Contraction Pattern, Focus List + breakouts-today",
   "icon": "https://cdn.prod.website-files.com/685b82c3380282133dbbe345/695bc4292d0a2b5160efa90b_mark_career.jpg",
   "skills": [
-    "vcp-screener",
-    "stop-slop"
+    "vcp-screener"
   ],
   "llm": "default_llm",
   "instructions": "",
