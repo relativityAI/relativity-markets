@@ -270,7 +270,9 @@ describe("new run form", { timeout: 30000 }, () => {
 
   it("preselects a group from ?group=", async () => {
     renderForm("/new-run?group=IN:SECTOR:IN08");
-    expect(await screen.findByText("Information Technology")).toBeInTheDocument();
+    // The name lands in more than one place — the field's picked display and
+    // the node preview that mirrors the form — so match every instance.
+    expect((await screen.findAllByText("Information Technology")).length).toBeGreaterThan(0);
   });
 
   it("runs a group through the Analyst Report mode with the taxonomy key as the input", async () => {
@@ -278,7 +280,7 @@ describe("new run form", { timeout: 30000 }, () => {
     const user = userEvent.setup();
     renderForm("/new-run?group=IN:SECTOR:IN08");
 
-    await screen.findByText("Information Technology");
+    await screen.findAllByText("Information Technology");
 
     // The default card is an investor clone: its own required input first.
     await user.type(await screen.findByLabelText("Investor"), "Warren Buffett");
@@ -361,7 +363,10 @@ describe("new run form", { timeout: 30000 }, () => {
       { type: "group", key: GROUP.key, name: GROUP.name, source: "NSE", level: "sector", count: GROUP.count },
     ]);
     await user.click(picker);
-    await user.click(await screen.findByTestId(`entity-row-group-${GROUP.key}`));
+    // Empty query shows only the Popular seed (stocks) — the picker lists a
+    // group once the typed query debounces into the mocked taxonomy search.
+    await user.type(picker, "Information");
+    await user.click(await screen.findByTestId(`entity-row-group-${GROUP.key}`, {}, { timeout: 3000 }));
 
     await user.type(await screen.findByLabelText("Screen criteria"), "ROE > 15%");
     await pickModel(user);

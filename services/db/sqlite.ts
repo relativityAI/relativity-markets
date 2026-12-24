@@ -358,7 +358,7 @@ function ensureSchema(d: DatabaseSync): void {
  * When the schema changes: append a {version, sql} entry (never edit old
  * ones), bump SCHEMA_VERSION to match, and cover it in db/tests.
  */
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 17;
 
 // v2: scheduled-run frequencies (daily/weekly/biweekly/monthly) — frequency
 // plus the first-run date the recurrence is anchored to. Existing rows keep
@@ -589,12 +589,17 @@ CREATE INDEX IF NOT EXISTS chat_messages_session_idx ON chat_messages (session_i
     sql: `ALTER TABLE analysis_runs ADD COLUMN tokens_in INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE analysis_runs ADD COLUMN tokens_out INTEGER NOT NULL DEFAULT 0;`,
   },
-  // v15: workflows — a workflow run chains typed steps (input → agent-run →
+  // v16: the New Run form's yfinance toggle — 0 = the run started without the
+  // yfinance toolbox, so a rerun/resume reproduces the same toolbox.
+  { version: 16, sql: "ALTER TABLE analysis_runs ADD COLUMN yahoo_enabled INTEGER;" },
+  // v17: workflows — a workflow run chains typed steps (input → agent-run →
   // card) over analysis_runs; each finished card lands in opportunity_cards.
   // The run↔workflow link rides analysis_runs.workflow_run_id (the batch_id
   // pattern), so the research table can jump from a run to its workflow.
+  // Appended past v16, never slotted below it: every database that already
+  // shipped sits at user_version 16 and would skip a v15 entry entirely.
   {
-    version: 15,
+    version: 17,
     sql: `CREATE TABLE IF NOT EXISTS workflow_runs (
   id            TEXT PRIMARY KEY,
   user_id       TEXT NOT NULL,
@@ -643,9 +648,6 @@ CREATE INDEX IF NOT EXISTS idx_opportunity_cards_user ON opportunity_cards(user_
 ALTER TABLE analysis_runs ADD COLUMN workflow_run_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_workflow ON analysis_runs(workflow_run_id);`,
   },
-  // v16: the New Run form's yfinance toggle — 0 = the run started without the
-  // yfinance toolbox, so a rerun/resume reproduces the same toolbox.
-  { version: 16, sql: "ALTER TABLE analysis_runs ADD COLUMN yahoo_enabled INTEGER;" },
 ];
 
 export function migrateSqlite(
