@@ -2504,7 +2504,7 @@ app.get("/market/movers", async (req, res) => {
         const r: any = await (yf as any)
           .screener(scrId, { count: 25, region, lang: inIndia ? "en-IN" : "en-US" })
           .catch(() => null);
-        rows = (Array.isArray(r?.quotes) ? r.quotes : []).map(mapQuote).filter((q) => q.symbol);
+        rows = (Array.isArray(r?.quotes) ? r.quotes : []).map(mapQuote).filter((q: any) => q.symbol);
       }
       return marketOk(rows) ? rows : [];
     };

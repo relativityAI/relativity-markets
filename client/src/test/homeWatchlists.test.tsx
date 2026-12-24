@@ -203,21 +203,31 @@ describe("home watchlists", () => {
   }, 30000);
 
   it("persists added stocks to the DB and counts them in the switcher", async () => {
+    // A brand-new list ships seeded (DEFAULT_ITEMS, AAPL among them), so the
+    // panel rightly skips the write for a symbol it already holds — add one
+    // it doesn't.
+    vi.stubGlobal("fetch", vi.fn(async (url: string) => {
+      if (String(url).includes("/stocks/search")) {
+        return { ok: true, json: async () => [{ ticker: "TSLA", name: "Tesla Inc.", source: "SEC" }] };
+      }
+      return { ok: false, status: 503, json: async () => ({}) };
+    }));
     render(wrap(<HomePage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     fireEvent.click(screen.getByRole("button", { name: /add stock/i }));
-    fireEvent.change(screen.getByLabelText("Search stocks to add"), { target: { value: "app" } });
-    fireEvent.click(await screen.findByRole("option", { name: /AAPL/i }));
+    fireEvent.change(screen.getByLabelText("Search stocks to add"), { target: { value: "tsla" } });
+    fireEvent.click(await screen.findByRole("option", { name: /TSLA/i }));
 
     await toTable();
-    expect(await panel().findByRole("rowheader", { name: /AAPL/ })).toBeTruthy();
+    expect(await panel().findByRole("rowheader", { name: /TSLA/ })).toBeTruthy();
     const menu = await openSwitcher();
-    expect(within(menu as HTMLElement).getByRole("menuitem", { name: /my watchlist/i })).toHaveTextContent("1");
-    expect(WatchlistService.update).toHaveBeenCalledWith(
-      expect.any(String),
-      { items: [{ symbol: "AAPL", source: "SEC", name: "Apple Inc." }] },
-    );
+    // Five seeded names plus the one just added.
+    expect(within(menu as HTMLElement).getByRole("menuitem", { name: /my watchlist/i })).toHaveTextContent("6");
+    const call = (WatchlistService.update as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(call[0]).toEqual(expect.any(String));
+    expect(call[1].items).toHaveLength(6);
+    expect(call[1].items.at(-1)).toEqual({ symbol: "TSLA", source: "SEC", name: "Tesla Inc." });
   });
 
   it("picks a search result with the keyboard (arrows + Enter)", async () => {
@@ -253,6 +263,11 @@ describe("home watchlists", () => {
   });
 
   it("nudges a fresh, empty list toward the + and stops once a stock lands", async () => {
+    // New accounts are seeded with DEFAULT_ITEMS now, so the nudge's premise
+    // is a list the user has emptied — seed that state directly.
+    state.lists = [
+      { id: "w0", user_id: "u1", name: "My Watchlist", items: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
+    ];
     render(wrap(<HomePage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 

@@ -80,6 +80,7 @@ vi.mock("@/db", async (importOriginal) => {
 });
 
 import Portfolios from "@/pages/Portfolios";
+import { setMarketRegion } from "@/lib/marketRegion";
 
 const seedRow = () => ({
   id: "p1",
@@ -113,6 +114,11 @@ beforeEach(() => {
   state.rows = [seedRow()];
   state.nextId = 1;
   localStorage.clear();
+  // The workspace renders ₹ and skips the "Loading exchange rates…" gate only
+  // when the app's market is India; the module reads its default ("us") at
+  // import time, and the blanket fetch stub below can't satisfy frankfurter —
+  // so pin the region the assertions below assume.
+  setMarketRegion("in");
   globalThis.fetch = vi.fn(async (url: string) => {
     const from = url.includes("BBB") ? 200 : 100;
     return { ok: true, json: async () => ({ symbol: "X", candles: fakeCloses(from) }) } as any;
