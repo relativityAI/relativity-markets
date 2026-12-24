@@ -399,7 +399,7 @@ async function runWorkflow(runId: string, runConfig?: Record<string, Record<stri
           output: { entities: [{ key: ent.key, name: ent.name }] },
           finished_at: now(),
         });
-        results.set(node.id, [{ entity: ent.key, name: ent.name, source: ent.source, markdown: "", data: {} }]);
+        results.set(node.id, [{ entity: ent.key, name: ent.name, source: ent.source, analysisRunId: null, markdown: "", data: {} }]);
       } catch (e: any) {
         failures++;
         fatal = String(e?.message || e);
@@ -633,7 +633,7 @@ async function runWorkflow(runId: string, runConfig?: Record<string, Record<stri
           name: group[0].name,
           markdown,
           runIds,
-          config: outCfg,
+          config: outCfg as { format: string; cardKind?: string },
         });
         // Write-side contract: a handler returning the wrong shape fails the
         // step loudly instead of shipping garbage the UI can't render.

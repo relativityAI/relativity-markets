@@ -115,7 +115,7 @@ describe("navbar ongoing badge", () => {
 });
 
 describe("runs list ?ongoing=1", () => {
-  it("shows only unfinished runs, with a spinner where the verdict goes", async () => {
+  it("shows only unfinished runs, with the status badge where the verdict went", async () => {
     state.runs = [RUNNING, DONE];
     render(
       <MemoryRouter initialEntries={["/research?ongoing=1"]}>
@@ -126,8 +126,8 @@ describe("runs list ?ongoing=1", () => {
     const row = (await screen.findByText("NVIDIA Corporation")).closest("tr")!;
     // The status is the mini-card badge (shared StatusTag), not a glyph.
     expect(within(row).getByText("Running")).toBeTruthy();
-    // Spinner in place of the verdict — no verdict chip, no dash.
-    expect(row.querySelector(".animate-spin")).toBeTruthy();
+    // The verdict column left with the one-row-per-run redesign: the status
+    // badge carries the state, and no verdict chip rides the row.
     expect(within(row).queryByText("Good")).toBeNull();
 
     // The finished run is filtered out entirely.
