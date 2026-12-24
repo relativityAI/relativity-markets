@@ -71,6 +71,19 @@ const LEGACY_WATCH_KEY = "relativity.watchlist";
 /** Last-switched list — survives reloads, like the heatmap's market key. */
 const ACTIVE_KEY = "relativity.watchlist.active";
 
+/** What a brand-new account opens with: three US names, two Indian ones.
+ *  `name` is what the row shows until a run brings back its own. */
+const DEFAULT_ITEMS: WatchlistItem[] = [
+    { symbol: "AAPL", source: "SEC", name: "Apple Inc." },
+    { symbol: "MSFT", source: "SEC", name: "Microsoft Corp." },
+    { symbol: "NVDA", source: "SEC", name: "NVIDIA Corp." },
+    { symbol: "RELIANCE", source: "NSE", name: "Reliance Industries Ltd" },
+    { symbol: "TCS", source: "NSE", name: "Tata Consultancy Services Ltd" },
+];
+/** …and the agents that list starts linked to, so the radar has its
+ *  axes before the first click. */
+const DEFAULT_AGENTS = ["buffett-agent", "company-valuation-agent", "burry-agent"];
+
 function legacyWatchSymbols(): string[] {
     try {
         const raw = localStorage.getItem(LEGACY_WATCH_KEY);
@@ -1235,7 +1248,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
     const [cursor, setCursor] = useState(-1);
     /** Cron jobs — so a scheduled cell shows its check instead of re-asking. */
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
-    /** Agents linked to the active list — what "Run all" fans out over. */
+    /** Agents linked to the active list — what "Run all agents" fans out over. */
     const [linkedAgents, setLinkedAgents] = useState<AgentCardSummary[]>([]);
     /** Every card the user owns — the pool the link menu offers. */
     const [allAgents, setAllAgents] = useState<AgentCardSummary[]>([]);
@@ -1315,7 +1328,13 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                 // then delete them in the background.
                 const emptyDefaults = rows.filter((r) => r.name === "My Watchlist" && r.items.length === 0);
                 const duplicates = emptyDefaults.slice(1);
-                if (!rows.length) rows = [await WatchlistService.create("My Watchlist")];
+                if (!rows.length) {
+                    const seeded = await WatchlistService.create("My Watchlist", DEFAULT_ITEMS);
+                    // Linked before first paint — the radar draws only the
+                    // list's own agents, so a new account sees its axes.
+                    await Promise.allSettled(DEFAULT_AGENTS.map((agentId) => WatchlistBatchService.linkAgent(seeded.id, agentId)));
+                    rows = [seeded];
+                }
                 rows = rows.filter((r) => !duplicates.some((d) => d.id === r.id));
                 setLists(rows);
                 // Keep the remembered list when it still exists; else first.
@@ -2098,9 +2117,9 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
                             title={`Run ${linkedAgents.length} agent${linkedAgents.length === 1 ? "" : "s"} on ${rows.length} stocks`}
                             className="pf-btn primary"
                         >
-                            <Play size={13} aria-hidden="true" /> Run all
+                            <Play size={13} aria-hidden="true" /> Run all agents
                         </button>
-                        {/* h-7, not the default h-8: next to Run all the
+                        {/* h-7, not the default h-8: next to Run all agents the
                             pair has to sit flush. */}
                         <ScheduleAgentButton onClick={() => setScheduleOpen(true)} className="h-7" />
                     </div>

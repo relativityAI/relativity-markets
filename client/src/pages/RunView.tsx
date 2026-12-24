@@ -37,6 +37,7 @@ import FlowDiagram, { type DiagramNode, type NodeState } from "@/components/work
 import { toaster } from "@/components/ui/toaster";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import { isOngoingStatus } from "@/lib/runStatus";
 
 type FlowRun = WorkflowRun & { steps: WorkflowStep[]; tokens?: { tokens_in: number; tokens_out: number; runs: number } };
 
@@ -232,7 +233,15 @@ export default function RunView() {
     // Legacy run: its own def/step/status, so every panel path below is shared.
     const view = useMemo(() => {
         if (orphan) {
-            const status = orphan.status === "RUNNING" || orphan.status === "PENDING" ? "RUNNING" : orphan.status === "COMPLETED" ? "COMPLETED" : "FAILED";
+            // Anything the server can still move reads as running — a queued
+            // health check must not render as failed just because it hasn't
+            // picked up a worker yet.
+            const status =
+                orphan.status === "COMPLETED"
+                    ? "COMPLETED"
+                    : isOngoingStatus(orphan.status)
+                      ? "RUNNING"
+                      : "FAILED";
             const stepStatus = status === "COMPLETED" ? "DONE" : status === "RUNNING" ? "RUNNING" : "ERROR";
             const odef: WorkflowDef = {
                 slug: "run",
@@ -263,7 +272,7 @@ export default function RunView() {
                 error: orphan.error ?? null,
                 created_at: orphan.created_at,
                 started_at: orphan.started_at ?? null,
-                finished_at: orphan.status === "RUNNING" ? null : orphan.updated_at ?? null,
+                finished_at: isOngoingStatus(orphan.status) ? null : orphan.updated_at ?? null,
                 tokens: { tokens_in: orphan.tokens_in ?? 0, tokens_out: orphan.tokens_out ?? 0, runs: 1 },
                 steps: [ostep],
             };
@@ -274,7 +283,7 @@ export default function RunView() {
     }, [orphan, run, def]);
 
     // ── live polling while the run moves ──
-    const ongoing = !!view && ["QUEUED", "RUNNING"].includes(view.run.status);
+    const ongoing = !!view && isOngoingStatus(view.run.status);
     useEffect(() => {
         if (!ongoing) return;
         const t = setInterval(load, 4_000);
@@ -419,10 +428,14 @@ export default function RunView() {
     const parentRun = parentRunId ? runRows[parentRunId] : null;
 
     const abort = async () => {
-        if (!id || orphan) return;
+        if (!id) return;
         setAborting(true);
         try {
-            await WorkflowService.abort(id);
+            // An orphan is an analysis run with no workflow row behind it
+            // (a portfolio health check, a card run): it stops through the
+            // analysis endpoint, which is the one that owns it.
+            if (orphan) await AnalysisService.cancelAnalysis(id);
+            else await WorkflowService.abort(id);
             toaster.create({ title: "Run stopped", description: "Finished steps and reports are kept.", type: "info" });
             load();
         } catch (e: any) {
@@ -532,8 +545,8 @@ export default function RunView() {
                             {reruning ? "Starting…" : "Rerun"}
                         </Button>
                     )}
-                    {ongoing && !orphan && (
-                        <Button variant="outline" size="sm" onClick={() => void abort()} disabled={aborting} className="mt-1">
+                    {ongoing && (
+                        <Button variant="outline" size="sm" onClick={() => void abort()} disabled={aborting} className="mt-1" data-testid="run-stop">
                             {aborting ? "Stopping…" : "Stop run"}
                         </Button>
                     )}

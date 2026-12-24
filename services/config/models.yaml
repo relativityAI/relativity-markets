@@ -1,11 +1,14 @@
-# Curated model priority list — displayed first in the UI dropdown.
-# Live model discovery happens via provider /v1/models APIs (models.ts).
-# Models here get nice display names and priority ordering; any model not
-# here still appears if a provider's live API returns it.
+# Curated model priority list — displayed FIRST in the UI dropdown, with nice
+# display names and real per-model token limits.
+#
+# COVERAGE DOES NOT LIVE HERE. Every keyed provider's full, current model list
+# is discovered live from its /v1/models API (services/api/models.ts, cached
+# an hour), and user-added endpoints (Ollama, vLLM…) are re-probed at their
+# own baseURL — so a new model release shows up on its own, no edit needed.
+# Add an entry here only to pin a model to the top of the picker.
 #
 # Every provider needs an API key added in Settings. With no keys at all the
-# dropdown is empty. Model IDs below were checked against the provider docs /
-# public catalogs (Nov 2026).
+# dropdown is empty.
 #
 # context_limit / max_output — REAL per-model token limits, read by the run
 # engine (summarizer trigger, output cap) and the UI's context meter. Fill
@@ -41,17 +44,12 @@ models:
     priority: 5
 
   # ── OpenRouter free models — key from Settings (free signup, no card) ──
-  # Current :free catalog (Nov 2026). models.ts also discovers the free tier
-  # hourly. thinkingmachines/inkling-2-small:free and guardrail models are
-  # excluded there because they aren't usable regular chat models.
-  - id: "openrouter/inclusionai/ling-3.2-flash:free"
-    provider: openrouter
-    name: "Ling 3.2 Flash (OpenRouter, free)"
-    priority: 6
-  - id: "openrouter/baidu/ernie-5.5-flash-preview:free"
-    provider: openrouter
-    name: "ERNIE 5.5 Flash Preview (OpenRouter, free)"
-    priority: 7
+  # The `:free` catalog churns weekly and models.ts discovers it live, so this
+  # block only PINNS the free picks worth showing first — it is not coverage.
+  # Prune dead ids here when discovery stops returning them (five were dropped
+  # Dec 2026: ling-3.2-flash, ernie-5.5-flash-preview, flint-v1.0,
+  # dots-3-note-preview, north-mini-code). Guardrail/unusable `:free` models
+  # are excluded in models.ts (OPENROUTER_FREE_EXCLUDED).
   - id: "openrouter/liquid/lfm-3-1.7b:free"
     provider: openrouter
     name: "LFM3 1.7B (OpenRouter, free)"
@@ -60,26 +58,14 @@ models:
     provider: openrouter
     name: "Particle 1 (OpenRouter, free)"
     priority: 9
-  - id: "openrouter/recursive/flint-v1.0:free"
-    provider: openrouter
-    name: "Flint v1 (OpenRouter, free)"
-    priority: 10
   - id: "openrouter/nvidia/nemotron-3.5-super-vl:free"
     provider: openrouter
     name: "Nemotron 3.5 Super VL (OpenRouter, free)"
     priority: 11
-  - id: "openrouter/dots-studio/dots-3-note-preview:free"
-    provider: openrouter
-    name: "Dots3 Note Preview (OpenRouter, free)"
-    priority: 12
   - id: "openrouter/nvidia/nemotron-3.5-lightning:free"
     provider: openrouter
     name: "Nemotron 3.5 Lightning (OpenRouter, free)"
     priority: 13
-  - id: "openrouter/cohere/north-mini-code:free"
-    provider: openrouter
-    name: "North Mini Code (OpenRouter, free)"
-    priority: 14
   - id: "openrouter/nvidia/nemotron-3-ultra-550b-a55b:free"
     provider: openrouter
     name: "Nemotron 3 Ultra (OpenRouter, free)"

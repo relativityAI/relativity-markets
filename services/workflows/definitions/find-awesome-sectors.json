@@ -1,0 +1,39 @@
+{
+  "slug": "find-awesome-sectors",
+  "name": "Find awesome sectors",
+  "description": "Screen the market's sectors and rank the strongest ones",
+  "schedule": null,
+  "nodes": [
+    {
+      "id": "universe",
+      "kind": "input",
+      "label": "Input",
+      "config": { "entity": "group" }
+    },
+    {
+      "id": "screen",
+      "kind": "agent",
+      "after": ["universe"],
+      "label": "Sector screener",
+      "config": {
+        "agent": "sector-rotation-agent",
+        "agentTypes": ["screener", "sector-analyst"],
+        "promptFile": "task-screen-flow"
+      }
+    },
+    {
+      "id": "candidates",
+      "kind": "output",
+      "after": ["screen"],
+      "label": "Sector table",
+      "config": { "format": "screener-table", "cardKind": "sector" }
+    },
+    {
+      "id": "ranking",
+      "kind": "output",
+      "after": ["screen"],
+      "label": "Ranking",
+      "config": { "format": "ranking" }
+    }
+  ]
+}

@@ -33,6 +33,12 @@ describe("key-aware model list", () => {
       "openrouter/poolside/laguna-xs-2.1:free",
       "openrouter/xingchen-agi/xing4.0-29b-a4b:free",
       "openrouter/liquid/lfm-2.5-2.6b:free",
+      // Dropped Dec 2026 — gone from the live `:free` catalog.
+      "openrouter/inclusionai/ling-3.2-flash:free",
+      "openrouter/baidu/ernie-5.5-flash-preview:free",
+      "openrouter/recursive/flint-v1.0:free",
+      "openrouter/dots-studio/dots-3-note-preview:free",
+      "openrouter/cohere/north-mini-code:free",
     ];
     expect(ids.filter((id) => stale.includes(id))).toEqual([]);
     // Current verified IDs are present.

@@ -1,0 +1,39 @@
+{
+  "slug": "screen-awesome-stocks",
+  "name": "Screen awesome stocks",
+  "description": "Screen a universe on your criteria and return the table — no per-stock analysis",
+  "schedule": null,
+  "nodes": [
+    {
+      "id": "universe",
+      "kind": "input",
+      "label": "Input",
+      "config": { "entity": "group" }
+    },
+    {
+      "id": "screen",
+      "kind": "agent",
+      "after": ["universe"],
+      "label": "Screener",
+      "config": {
+        "agent": "finviz-screener-agent",
+        "agentTypes": ["screener"],
+        "promptFile": "task-screener"
+      }
+    },
+    {
+      "id": "candidates",
+      "kind": "output",
+      "after": ["screen"],
+      "label": "Screener table",
+      "config": { "format": "screener-table", "cardKind": "stock" }
+    },
+    {
+      "id": "ranking",
+      "kind": "output",
+      "after": ["candidates"],
+      "label": "Ranking",
+      "config": { "format": "ranking" }
+    }
+  ]
+}

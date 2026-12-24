@@ -234,7 +234,7 @@ function AppRoutes() {
         {/* One natural page scroller for every route — no inner scroll boxes.
             This is the app's single <main> landmark (the console's inner
             container is a plain div so there is never a second one). */}
-        <Box as="main" id="main-content" ref={scrollRef} tabIndex={-1} w="100%" flex={1} overflowY="auto" overflowX="hidden" paddingX={0}>
+        <Box as="main" id="main-content" ref={scrollRef} tabIndex={-1} w="100%" flex={1} overflowY="auto" overflowX="hidden" paddingX={0} style={{ position: "relative" }}>
               {/* Width cap shared with the NavBar's mast (max-w-[1400px]
                   there) so page content and navbar content stay aligned on
                   every page. */}

@@ -7,7 +7,12 @@
  * INR amounts, Apr–Mar financial years, FIFO lots, equity >12 months = LTCG.
  */
 
-/** The asset kinds the allocation donut counts (incl. option contracts). */
+/**
+ * The asset kinds the allocation donut counts (incl. option contracts).
+ * Only the classes Yahoo can quote are offered in the Add-trade dialog —
+ * see `lib/portfolio/yfSymbols.ts`. `bond` and `other` remain in the union
+ * so payloads saved before that cut (and broker imports) still typecheck.
+ */
 export type AssetKind = "stock" | "mutual_fund" | "etf" | "bond" | "other" | "option";
 
 export type TradeSide = "buy" | "sell";
@@ -124,6 +129,9 @@ export interface PortfolioData {
    *  GET /models. Absent/"" = the server's default model. The manager row
    *  and the chat composer both read and write it, so the two stay in step. */
   managerModel?: string;
+  /** The health check's own knobs — model rounds and the yfinance toolbox.
+   *  Absent = server defaults (default rounds, toolbox on). */
+  managerConfig?: { maxSteps?: number; yahoo?: boolean };
   /**
    * Hand-entered price series for assets with no feed (manual valuations).
    * The seed does not use this — seeded holdings price from real feeds.

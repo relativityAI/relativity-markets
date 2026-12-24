@@ -13,21 +13,17 @@ import { useState } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { toaster } from "@/compat/ui";
 import type { AssetKind, PortfolioData, Trade, TradeSide, TradeSource } from "@/lib/portfolio/types";
+import { YF_KINDS, yfExample, yfHint } from "@/lib/portfolio/yfSymbols";
+import { getMarketRegion } from "@/lib/marketRegion";
 import { Chips } from "./ui";
-
-const KINDS: { value: AssetKind; label: string }[] = [
-  { value: "stock", label: "Stock" },
-  { value: "mutual_fund", label: "Mutual fund" },
-  { value: "etf", label: "ETF" },
-  { value: "bond", label: "Bond" },
-  { value: "option", label: "Option" },
-  { value: "other", label: "Other" },
-];
 
 const CCY_CHIPS = [
   { value: "INR", label: "₹ INR" },
   { value: "USD", label: "$ USD" },
 ];
+
+/** Labels for kinds the picker no longer offers but old rows still carry. */
+const LEGACY_KINDS: Record<string, string> = { bond: "Bond", other: "Other" };
 
 const OPT_SIDE_CHIPS = [
   { value: "call", label: "Call" },
@@ -286,7 +282,7 @@ export default function AddTradeDialog({
           ) : (
             <label style={{ display: "grid", gap: 5 }}>
               <span className={labelCls}>Symbol</span>
-              <input className={field} placeholder="RELIANCE" value={draft.symbol} onChange={(e) => set("symbol", e.target.value)} />
+              <input className={field} placeholder={yfExample(draft.kind, getMarketRegion())} value={draft.symbol} onChange={(e) => set("symbol", e.target.value)} />
             </label>
           )}
 
@@ -318,11 +314,16 @@ export default function AddTradeDialog({
                   set("kind", k);
                 }}
               >
-                {KINDS.map((k) => (
+                {YF_KINDS.map((k) => (
                   <option key={k.value} value={k.value}>
                     {k.label}
                   </option>
                 ))}
+                {/* Kinds saved before the picker dropped them still edit —
+                    they just can't be picked fresh. */}
+                {YF_KINDS.some((k) => k.value === draft.kind) ? null : (
+                  <option value={draft.kind}>{LEGACY_KINDS[draft.kind] ?? draft.kind}</option>
+                )}
               </select>
             </label>
             <label style={{ display: "grid", gap: 5 }}>
@@ -334,6 +335,12 @@ export default function AddTradeDialog({
               <input className={field} inputMode="decimal" placeholder="2850" value={draft.price} onChange={(e) => set("price", e.target.value)} />
             </label>
           </div>
+
+          {/* The Yahoo ticker convention for the picked class and market —
+              the symbol field can only resolve what it is asked for. */}
+          <p className="pf-kicker" style={{ margin: "-4px 0 0" }}>
+            {yfHint(draft.kind)}
+          </p>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 12 }}>
             <label style={{ display: "grid", gap: 5 }}>

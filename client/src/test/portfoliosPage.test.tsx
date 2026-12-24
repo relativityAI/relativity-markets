@@ -172,13 +172,16 @@ describe("Portfolios workspace shell", () => {
 
     // The section names the agent, defaults the pick to the first
     // Portfolio Manager card, and offers one Health Check action.
-    await screen.findByRole("region", { name: /portfolio manager/i }, { timeout: 15000 });
+    await screen.findByRole("region", { name: /portfolio assistant/i }, { timeout: 15000 });
     const pick = await screen.findByRole("button", { name: /change portfolio manager/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(pick).toHaveTextContent("Portfolio Review Agent"));
 
     const health = await screen.findByRole("button", { name: /run a health check/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(health).toBeEnabled());
     await user.click(health);
+    // Run opens its own popup — model, rounds, toolbox — and Start runs it.
+    await screen.findByTestId("health-run-dialog", {}, { timeout: 15000 });
+    await user.click(await screen.findByTestId("health-run-start"));
     await waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(1), { timeout: 15000 });
 
     const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];

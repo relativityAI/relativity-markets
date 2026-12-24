@@ -938,6 +938,19 @@ export function NewRunPanel({ preset, onStarted, flow = "analyst-report" }: {
         setConfig((prev) => ({ ...prev, share: "", shareName: "" }));
     }, []);
 
+    // A deep link owns the entity: drop the saved draft's leftover pick
+    // FIRST, so the group/symbol presets below always win — and a finder
+    // link (?fresh=1, no entity of its own) never lands on last session's
+    // group. One guard here instead of one in every preset.
+    const entityLink =
+        searchParams.get("group") || searchParams.get("symbol") || (searchParams.get("fresh") === "1" ? "fresh" : "");
+    useEffect(() => {
+        if (!entityLink) return;
+        setPickedGroup(null);
+        setPickedStock(null);
+        setConfig((prev) => ({ ...prev, share: "", shareName: "" }));
+    }, [entityLink]);
+
     // ?group=<key> preselects a group — the group page's "Run analysis" button.
     const groupPresetApplied = useRef(false);
     useEffect(() => {

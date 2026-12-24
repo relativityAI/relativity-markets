@@ -66,6 +66,19 @@ vi.mock("@/db", () => ({
   },
   PluginService: { list: vi.fn(async () => []) },
   AgentService: { list: vi.fn(async () => []) },
+  // The home market board — empty baskets keep these tests off Yahoo.
+  MarketService: {
+    movements: vi.fn(async () => []),
+    movers: vi.fn(async () => ({ region: "us", gainers: [], losers: [], actives: [], fetched_at: "" })),
+  },
+  TaxonomyService: {
+    search: vi.fn(async () => []),
+    group: vi.fn(async () => null),
+    fundamentals: vi.fn(async () => []),
+    sectors: vi.fn(async () => []),
+    browse: vi.fn(async () => []),
+    groupsFor: vi.fn(async () => []),
+  },
   runPluginLabel: (ids: string[] | null | undefined, plugins: { id: string; display_name: string }[], fallback?: string | null) =>
     ids?.length ? ids.map((i) => plugins?.find((p) => p.id === i)?.display_name ?? i).join(", ") : fallback || "",
   scheduleLabel: (s: { kind: string; expression?: string }) =>

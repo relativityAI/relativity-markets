@@ -1,8 +1,10 @@
 /**
- * Fundamentals tab — median strip across stock holdings plus the sortable
- * per-stock table (PE, sales growth TTM, PAT growth TTM, ROE from Yahoo's
- * quote + financialData; ROCE is not published by Yahoo and renders "—"
- * rather than a fabricated number).
+ * Fundamentals tab — median strip across every holding Yahoo can quote
+ * (stocks, ETFs, mutual funds) plus the sortable per-holding table (PE,
+ * sales growth TTM, PAT growth TTM, ROE from Yahoo's quote + financialData;
+ * ROCE is not published by Yahoo and renders "—" rather than a fabricated
+ * number). Every symbol is resolved to its Yahoo ticker first, so a bare
+ * NSE code in an INR book reaches the same feed the US tickers do.
  */
 
 import { useEffect, useMemo, useState } from "react";
@@ -11,6 +13,7 @@ import DataTable, { RowHead, SortTh } from "../DataTable";
 import { EmptyState, InfoTip, Loading } from "../ui";
 import { API_BASE } from "@/db";
 import type { Holding, PortfolioSummary } from "@/lib/portfolio/types";
+import { yfTicker } from "@/lib/portfolio/yfSymbols";
 import { fmtPct, fmtWeight } from "@/lib/portfolio/format";
 
 interface Fundamentals {
@@ -20,15 +23,20 @@ interface Fundamentals {
   earningsGrowth: number | null;
 }
 
+/** Keyed by source+symbol: RELIANCE on NSE is not RELIANCE on Yahoo US. */
 const capCache = new Map<string, Fundamentals>();
 
 const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
 
-async function fetchFundamentals(symbol: string): Promise<Fundamentals> {
-  const hit = capCache.get(symbol);
+async function fetchFundamentals(symbol: string, source = ""): Promise<Fundamentals> {
+  const key = `${source}|${symbol}`;
+  const hit = capCache.get(key);
   if (hit) return hit;
   try {
-    const res = await fetch(`${API_BASE}/stocks/${encodeURIComponent(symbol)}/overview`);
+    // The client resolves the ticker (yfSymbols) — the server then sees a
+    // final Yahoo symbol and never has to guess the exchange again.
+    const yahoo = yfTicker(symbol, source);
+    const res = await fetch(`${API_BASE}/stocks/${encodeURIComponent(yahoo)}/overview`);
     const json = res.ok ? await res.json() : {};
     const out: Fundamentals = {
       pe: num(json.pe),
@@ -36,16 +44,23 @@ async function fetchFundamentals(symbol: string): Promise<Fundamentals> {
       revenueGrowth: num(json.revenue_growth_ttm),
       earningsGrowth: num(json.earnings_growth_ttm),
     };
-    capCache.set(symbol, out);
+    capCache.set(key, out);
     return out;
   } catch {
     const empty: Fundamentals = { pe: null, roe: null, revenueGrowth: null, earningsGrowth: null };
-    capCache.set(symbol, empty);
+    capCache.set(key, empty);
     return empty;
   }
 }
 
-function useFundamentals(symbols: string[]) {
+/** One symbol's market: a USD listing in an INR book must never take the
+ *  `.NS` suffix the book's own default source would give it. */
+const srcOf = (s: string, source: string, ccy?: Record<string, "INR" | "USD">): string => {
+  const native = ccy?.[s];
+  return native ? (native === "USD" ? "" : "nse") : source;
+};
+
+function useFundamentals(symbols: string[], source: string, ccy?: Record<string, "INR" | "USD">) {
   const [map, setMap] = useState<Record<string, Fundamentals>>({});
   const [loadedKey, setLoadedKey] = useState<string | null>(null);
   const key = symbols.join(",");
@@ -53,15 +68,17 @@ function useFundamentals(symbols: string[]) {
     const uniq = [...new Set(key.split(",").filter(Boolean))];
     if (!uniq.length) return;
     let cancelled = false;
-    Promise.all(uniq.map(async (s) => [s, await fetchFundamentals(s)] as const)).then((entries) => {
-      if (cancelled) return;
-      setMap(Object.fromEntries(entries));
-      setLoadedKey(key);
-    });
+    Promise.all(uniq.map(async (s) => [s, await fetchFundamentals(s, srcOf(s, source, ccy))] as const)).then(
+      (entries) => {
+        if (cancelled) return;
+        setMap(Object.fromEntries(entries));
+        setLoadedKey(key);
+      },
+    );
     return () => {
       cancelled = true;
     };
-  }, [key]);
+  }, [key, source, ccy]);
   // Loading = requested but not yet answered for this key (no setState-in-effect).
   return { map, loading: Boolean(key) && loadedKey !== key };
 }
@@ -84,25 +101,44 @@ function MedianStat({ label, value }: { label: string; value: string }) {
   );
 }
 
-export default function FundamentalsTab({ summary, symbols }: { summary: PortfolioSummary; symbols: string[] }) {
+/** The classes the Add-trade dialog offers — everything Yahoo can quote. */
+const PRICED_KINDS: ReadonlySet<string> = new Set(["stock", "etf", "mutual_fund"]);
+
+export default function FundamentalsTab({
+  summary,
+  symbols,
+  source = "",
+  ccy,
+}: {
+  summary: PortfolioSummary;
+  symbols: string[];
+  /** Market hint for the Yahoo lookup — "nse" for an INR book. */
+  source?: string;
+  /** Per-symbol native currency; absent symbols fall back to `source`. */
+  ccy?: Record<string, "INR" | "USD">;
+}) {
   const [query, setQuery] = useState("");
-  const stocks = useMemo(() => summary.holdings.filter((h) => h.kind === "stock"), [summary.holdings]);
-  const { map: fund, loading: fundLoading } = useFundamentals(stocks.map((s) => s.symbol));
+  const quoted = useMemo(() => summary.holdings.filter((h) => PRICED_KINDS.has(h.kind)), [summary.holdings]);
+  const { map: fund, loading: fundLoading } = useFundamentals(
+    quoted.map((s) => s.symbol),
+    source,
+    ccy,
+  );
 
   const rows = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return stocks.filter((h) => !q || h.name.toLowerCase().includes(q) || h.symbol.toLowerCase().includes(q));
-  }, [stocks, query]);
+    return quoted.filter((h) => !q || h.name.toLowerCase().includes(q) || h.symbol.toLowerCase().includes(q));
+  }, [quoted, query]);
 
   const medians = useMemo(
     () => ({
-      pe: medianOf(stocks.map((s) => fund[s.symbol]?.pe ?? null)),
-      sales: medianOf(stocks.map((s) => fund[s.symbol]?.revenueGrowth ?? null)),
-      pat: medianOf(stocks.map((s) => fund[s.symbol]?.earningsGrowth ?? null)),
+      pe: medianOf(quoted.map((s) => fund[s.symbol]?.pe ?? null)),
+      sales: medianOf(quoted.map((s) => fund[s.symbol]?.revenueGrowth ?? null)),
+      pat: medianOf(quoted.map((s) => fund[s.symbol]?.earningsGrowth ?? null)),
       roce: medianOf([]), // not published by Yahoo — stays null → "—"
-      roe: medianOf(stocks.map((s) => fund[s.symbol]?.roe ?? null)),
+      roe: medianOf(quoted.map((s) => fund[s.symbol]?.roe ?? null)),
     }),
-    [stocks, fund],
+    [quoted, fund],
   );
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any -- TanStack's column-value generic; cells narrow with getValue<T>()
@@ -110,7 +146,7 @@ export default function FundamentalsTab({ summary, symbols }: { summary: Portfol
     () => [
       {
         accessorKey: "name",
-        header: ({ column }) => <SortTh column={column}>Stock</SortTh>,
+        header: ({ column }) => <SortTh column={column}>Holding</SortTh>,
         cell: ({ row }) => <RowHead row={row} name={row.original.name} sub={row.original.symbol} />,
       },
       {
@@ -164,13 +200,13 @@ export default function FundamentalsTab({ summary, symbols }: { summary: Portfol
     <div className="pf-sec">
       <div className="pf-panel pf-panel-pad" style={{ marginBottom: 14 }}>
         <span className="pf-kicker">
-          Median across your stocks
+          Median across your holdings
           <InfoTip label="About medians">
-            The middle value across every stock holding, robust to one outlier. ROCE is not published by Yahoo Finance,
-            so it shows "—".
+            The middle value across every holding Yahoo quotes — stocks, ETFs and funds — robust to one outlier. ROCE is
+            not published by Yahoo Finance, so it shows "—".
           </InfoTip>
         </span>
-        {fundLoading && stocks.length ? (
+        {fundLoading && quoted.length ? (
           <div style={{ marginTop: 10 }}>
             <Loading label="Loading fundamentals…" />
           </div>
@@ -202,7 +238,7 @@ export default function FundamentalsTab({ summary, symbols }: { summary: Portfol
           onChange={(e) => setQuery(e.target.value)}
         />
         <span className="pf-sec-sub" aria-live="polite">
-          {rows.length} {rows.length === 1 ? "stock" : "stocks"}
+          {rows.length} {rows.length === 1 ? "holding" : "holdings"}
         </span>
       </div>
 
@@ -212,7 +248,7 @@ export default function FundamentalsTab({ summary, symbols }: { summary: Portfol
         data={rows}
         getRowId={(h) => h.symbol}
         minWidth={900}
-        empty={<EmptyState>{stocks.length ? "No stocks match." : "No stock holdings yet."}</EmptyState>}
+        empty={<EmptyState>{quoted.length ? "No holdings match." : "No quoted holdings yet."}</EmptyState>}
       />
     </div>
   );

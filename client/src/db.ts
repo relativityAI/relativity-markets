@@ -544,6 +544,15 @@ export const TaxonomyService = {
         return response.data as GroupDetail;
     },
 
+    /** The group page's fundamentals table — the group's constituents (an
+     *  index resolves its members here) plus market cap, P/E, EPS, revenue,
+     *  sector and industry for the first N of them. */
+    async fundamentals(key: string): Promise<{ constituents: GroupConstituent[]; rows: FundamentalsRow[] }> {
+        const response = await axios.get(`${API_BASE}/groups/${encodeURIComponent(key)}/fundamentals`);
+        const data = response.data as { constituents?: GroupConstituent[]; rows?: FundamentalsRow[] };
+        return { constituents: data.constituents ?? [], rows: data.rows ?? [] };
+    },
+
     /** Every group, members stripped — the universe picker's browse list. */
     async browse(): Promise<StockGroup[]> {
         const response = await axios.get(`${API_BASE}/groups`);
@@ -574,6 +583,65 @@ export async function fetchQuoteChanges(symbols: string[]): Promise<Record<strin
         params: { symbols: symbols.join(",") },
     });
     return response.data as Record<string, number>;
+}
+
+/** One index/ETF row of /market/movements — % move over each window. */
+export interface MovementRow {
+    symbol: string;
+    price: number;
+    d1: number | null;
+    w1: number | null;
+    m1: number | null;
+    m3: number | null;
+}
+
+/** One row of /market/movers — a day gainer, loser or most-active. */
+export interface MoverRow {
+    symbol: string;
+    name: string;
+    price: number | null;
+    change_pct: number | null;
+    volume: number | null;
+    market_cap: number | null;
+}
+
+export interface MoversFeed {
+    region: string;
+    gainers: MoverRow[];
+    losers: MoverRow[];
+    actives: MoverRow[];
+    fetched_at: string;
+}
+
+export const MarketService = {
+    /** % moves for a fixed basket — one round trip, server-side cached. */
+    async movements(symbols: string[]): Promise<MovementRow[]> {
+        if (!symbols.length) return [];
+        const response = await axios.get(`${API_BASE}/market/movements`, {
+            params: { symbols: symbols.join(",") },
+        });
+        return response.data as MovementRow[];
+    },
+
+    /** The day's gainers / losers / most actives for one market. */
+    async movers(region: "us" | "in"): Promise<MoversFeed> {
+        const response = await axios.get(`${API_BASE}/market/movers`, { params: { region } });
+        return response.data as MoversFeed;
+    },
+};
+
+/** One industry's fundamentals — the group page's table. */
+export interface FundamentalsRow {
+    symbol: string;
+    name: string;
+    source: "NSE" | "SEC";
+    market_cap: number | null;
+    trailing_pe: number | null;
+    forward_pe: number | null;
+    trailing_eps: number | null;
+    total_revenue: number | null;
+    sector: string;
+    industry: string;
 }
 
 /** Display label for a run's plugin selection — legacy rows fall back to the

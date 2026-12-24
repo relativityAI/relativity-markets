@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import YAML from "yaml";
 import { config } from "./config.js";
 import { log } from "./logger.js";
-import { CUSTOM_KEY, customProviders } from "../harness/model.js";
+import { CUSTOM_KEY, customProviders, type CustomProvider } from "../harness/model.js";
 
 export interface ModelEntry {
   id: string;
@@ -148,6 +148,20 @@ const PROVIDER_ENDPOINTS: Record<string, ProviderEndpoint> = {
         .filter(Boolean),
     prefix: "zai",
   },
+  // OpenCode Go — OpenAI list shape, key optional (with one it returns what
+  // the workspace may call). Base mirrors model-build.ts. Only models that
+  // expose the chat-completions API are listed: the gateway calls ChatOpenAI
+  // against `.../go/openai/v1`, so a model served solely over the anthropic /
+  // google / systemone protocol would never answer it.
+  opencode: {
+    url: `${(process.env.OPENCODE_BASE_URL || "https://opencode.ai/inference/go").replace(/\/+$/, "")}/v1/models`,
+    headers: (k) => ({ Authorization: `Bearer ${k}` }),
+    extractModels: (d) =>
+      (d?.data || [])
+        .filter((m: any) => m?.id && m.type === "chat" && m.api?.["chat-completions"])
+        .map((m: any) => m.id),
+    prefix: "opencode",
+  },
 };
 
 async function fetchProviderModels(
@@ -208,12 +222,95 @@ async function fetchProviderModels(
 }
 
 /**
+ * One user-added endpoint (Ollama, vLLM, LM Studio…) — `${baseURL}/models`,
+ * ids prefixed. Cached an hour; any failure returns [] so the saved snapshot
+ * still covers the provider. The server already POSTs to this exact baseURL
+ * for inference, so probing it reaches nothing new.
+ */
+async function probeCustomProvider(c: CustomProvider, apiKey?: string): Promise<string[]> {
+  const cacheKey = `custom:${c.id}`;
+  const cached = providerModelCache.get(cacheKey);
+  if (cached && Date.now() - cached.fetchedAt < PROVIDER_CACHE_TTL_MS) return cached.models;
+  try {
+    // 3s, not the 10s built-ins get: local endpoints answer in milliseconds,
+    // so a dead one should cost the first list load a moment, not a stall —
+    // the saved snapshot still covers the provider either way.
+    const res = await fetch(`${c.baseURL.replace(/\/+$/, "")}/models`, {
+      headers: apiKey ? { Authorization: `Bearer ${apiKey}` } : {},
+      signal: AbortSignal.timeout(3_000),
+    });
+    if (!res.ok) throw new Error(String(res.status));
+    const ids = ((await res.json())?.data || [])
+      .map((m: any) => m?.id)
+      .filter(Boolean)
+      .map((id: string) => (id.startsWith(`${c.id}/`) ? id : `${c.id}/${id}`));
+    providerModelCache.set(cacheKey, { models: ids, fetchedAt: Date.now() });
+    log.info("[models]", `${cacheKey}: discovered ${ids.length} models`);
+    return ids;
+  } catch (e: any) {
+    log.warn("[models]", `${cacheKey} /models failed: ${e?.message || e}`);
+    return [];
+  }
+}
+
+/**
+ * Live model ids PER PROVIDER for one user: every provider holding a key
+ * (the user's key first, else the server pool's), plus a fresh probe of each
+ * user-added endpoint — a model pulled into Ollama after the provider was
+ * saved shows up without a re-save. Cached an hour per provider, so new
+ * vendor releases arrive on their own; no hand-edited list involved.
+ */
+export async function getLiveModelsForUser(
+  llmKeys: Record<string, string>,
+): Promise<Record<string, string[]>> {
+  const out: Record<string, string[]> = {};
+
+  type Query = { provider: string; key: string; filter?: (id: string) => boolean; cacheKey?: string };
+  const queries: Query[] = [];
+  for (const [provider, key] of Object.entries(llmKeys)) {
+    if (provider !== CUSTOM_KEY && key) queries.push({ provider, key });
+  }
+  for (const [provider, keys] of Object.entries(config.serverKeys)) {
+    if (!keys?.length || queries.some((q) => q.provider === provider)) continue;
+    if (provider === "openrouter") {
+      // The server OpenRouter pool is free-tier: discover only `:free` models
+      // it can actually call. An explicit OPENROUTER_MODELS env list wins.
+      if (config.serverModels.openrouter?.length) continue;
+      queries.push({
+        provider,
+        key: keys[0],
+        cacheKey: "openrouter:free",
+        filter: (id) => id.endsWith(":free") && !OPENROUTER_FREE_EXCLUDED.has(id),
+      });
+    } else {
+      queries.push({ provider, key: keys[0] });
+    }
+  }
+
+  const fetched = await Promise.all(
+    queries.map((q) => fetchProviderModels(q.provider, q.key, { filter: q.filter, cacheKey: q.cacheKey })),
+  );
+  queries.forEach((q, i) => {
+    if (fetched[i]?.length) out[q.provider] = fetched[i];
+  });
+
+  const customs = customProviders(llmKeys);
+  const probed = await Promise.all(customs.map((c) => probeCustomProvider(c, llmKeys[c.id])));
+  customs.forEach((c, i) => {
+    const prefix = (m: string) => (m.startsWith(`${c.id}/`) ? m : `${c.id}/${m}`);
+    const ids = [...new Set([...c.models.map(prefix), ...probed[i]])];
+    if (ids.length) out[c.id] = ids;
+  });
+
+  return out;
+}
+
+/**
  * Get available models for a user based on the keys they added in Settings.
- * With no keys, the list is empty. Each keyed provider contributes its curated
- * models plus live discovery from that provider's /models API. Curated models
- * come first (priority order), then live-only models (alphabetical).
- * Server-side key pools are still supported when configured via env, but this
- * deployment keeps no default keys.
+ * With no keys, the list is empty. Each keyed provider contributes its
+ * declared/env list and curated models (priority order) plus live discovery
+ * from that provider's /models API. Curated models come first (priority
+ * order), then live-only models (alphabetical).
  */
 export async function getAvailableModelsForUser(
   llmKeys: Record<string, string>,
@@ -256,31 +353,10 @@ export async function getAvailableModelsForUser(
     );
   }
 
-  // Live discovery only for providers the USER is keyed for (their key queries the API).
-  const fetches = userProviders.map(async (provider) => {
-    const key = llmKeys[provider];
-    if (!key) return [];
-    return fetchProviderModels(provider, key);
-  });
-
-  // If a server-side OpenRouter key is configured via env, also discover its
-  // `:free` catalog (it churns weekly while models.yaml is hand-maintained).
-  // This deployment keeps no server key, so users with their own OpenRouter key
-  // get discovery from the full catalog fetch above. Unusable models are
-  // filtered out (OPENROUTER_FREE_EXCLUDED); an explicit OPENROUTER_MODELS env
-  // list wins over discovery.
-  const serverOpenrouterKey = config.serverKeys.openrouter?.[0];
-  if (serverOpenrouterKey && !userProviders.includes("openrouter") && !config.serverModels.openrouter?.length) {
-    fetches.push(
-      fetchProviderModels("openrouter", serverOpenrouterKey, {
-        filter: (id) => id.endsWith(":free") && !OPENROUTER_FREE_EXCLUDED.has(id),
-        cacheKey: "openrouter:free",
-      }),
-    );
-  }
-
-  const liveResults = await Promise.all(fetches);
-  const liveModels = new Set(liveResults.flat());
+  // Live discovery for every keyed provider, incl. a re-probe of user-added
+  // endpoints — this is where new model releases come from.
+  const live = await getLiveModelsForUser(llmKeys);
+  const liveModels = new Set(Object.values(live).flat());
 
   // Dedupe and keep ordering: explicit env models first, curated by priority,
   // live-only models alphabetical.

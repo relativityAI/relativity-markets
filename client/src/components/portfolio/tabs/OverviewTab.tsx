@@ -45,6 +45,7 @@ import {
   getDisplayCurrency,
 } from "@/lib/portfolio/format";
 import { convert, fxReady, loadFx } from "@/lib/portfolio/fx";
+import { TickerLogo } from "@/lib/sourceLogos";
 import { API_BASE } from "@/db";
 
 const MOVER_KINDS = [
@@ -591,9 +592,12 @@ export default function OverviewTab({
   const moverRow = (h: (typeof movers.gainers)[number]) => (
     <div className="pf-mover" key={h.symbol}>
       <div className="m-left">
-        <span className="m-name">{h.name}</span>
-        <span className="m-meta">
-          <span className="m-sym">{h.symbol}</span> · {fmtWeight(h.weight)} weight
+        <TickerLogo symbol={h.symbol} size={22} />
+        <span className="m-stack">
+          <span className="m-name">{h.name}</span>
+          <span className="m-meta">
+            <span className="m-sym">{h.symbol}</span> · {fmtWeight(h.weight)} weight
+          </span>
         </span>
       </div>
       <div className="m-right">
@@ -684,7 +688,7 @@ export default function OverviewTab({
               )}
             </div>
             <div className="pf-alloc-table">
-              <table className="dt dense" aria-label={`Allocation by ${allocBy}`}>
+              <table className="dt dt-flat dense" aria-label={`Allocation by ${allocBy}`}>
                 <thead>
                   <tr>
                     <th scope="col">{allocBy === "kind" ? "Kind" : "Industry"}</th>
@@ -949,8 +953,11 @@ export default function OverviewTab({
                   {stats.movers.slice(0, 5).map((m) => (
                     <div key={m.symbol} style={{ marginTop: 8 }}>
                       <div style={{ display: "flex", justifyContent: "space-between", gap: 10, fontSize: "0.8rem" }}>
-                        <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                          {m.name}
+                        <span style={{ display: "flex", gap: 8, alignItems: "center", minWidth: 0 }}>
+                          <TickerLogo symbol={m.symbol} size={16} />
+                          <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                            {m.name}
+                          </span>
                         </span>
                         <span className={`pf-nums ${m.contribution > 0 ? "pos" : "neg"}`}>
                           {fmtSignedINR(m.contribution)}
