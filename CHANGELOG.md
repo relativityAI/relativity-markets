@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.28.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.27.0...relativity-markets-v0.28.0) (2026-12-24)
+
+
+### Features
+
+* **research:** flow-based runs, node diagram run view, one-row past research ([#290](https://github.com/relativityAI/relativity-markets/issues/290)) ([d95eab4](https://github.com/relativityAI/relativity-markets/commit/d95eab4f6092d1aba8027425aa1823ac19ef7bd0))
+
 ## [0.27.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.26.0...relativity-markets-v0.27.0) (2026-12-22)
 
 
