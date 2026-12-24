@@ -5,8 +5,7 @@
   "description": "Screens 65 CFTC futures markets for crowded positioning",
   "icon": "https://www.crowdedmarketreport.com/wp-content/uploads/2025/10/Jason_Shapiro_sm.jpg",
   "skills": [
-    "cot-contrarian-detector",
-    "stop-slop"
+    "cot-contrarian-detector"
   ],
   "llm": "default_llm",
   "instructions": "",

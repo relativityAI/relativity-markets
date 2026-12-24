@@ -8,11 +8,15 @@ import {
     agentTypeLabel,
     AnalysisService,
     listAgentTypes,
+    type AgentAccuracy,
     type AgentCardSummary,
+    type AgentHorizon,
+    type AgentInsights,
     type AgentTypeId,
     type CronJobRow,
 } from "@/db";
 import AgentIcon from "@/components/shared/AgentIcon";
+import { HORIZON_LABEL, accView } from "@/lib/accuracyView";
 import { Button } from "@/components/ui/button";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
@@ -37,10 +41,9 @@ import { FIELD_SEARCH } from "@/lib/fields";
  *  field with no visible focus at all. */
 const SEARCH_CLS = `${FIELD_SEARCH} h-8 w-full font-app-body`;
 
-/** The count that leads the search strip and sits by each lane title. The
- *  caution *text* twin rather than the raw signal yellow: the raw value is
- *  ~1.9:1 on the light panel, so it washed out in light mode. */
-const COUNT_CLS = "shrink-0 font-app-body text-body-sm font-semibold text-[var(--signal-caution-text)]";
+/** The count that sits by each lane title — ink, not a signal colour: it is
+ *  structure, not an alert. */
+const COUNT_CLS = "shrink-0 font-app-body text-body-sm font-semibold text-[var(--ink-tertiary)]";
 
 /** Fixed card width keeps the icon large and the lane scannable. */
 const CARD_W = 176;
@@ -105,35 +108,58 @@ function statIndex(rows: RunRow[]): Map<string, Omit<RunStat, "schedules">> {
     return new Map([...tally].map(([id, e]) => [id, { runs: e.runs, stocks: e.keys.size }]));
 }
 
+/** The window a card's accuracy is read over: the biggest one that actually
+ *  has a figure — 1M first, then 1W, then 3M. */
+const ACC_ORDER: AgentHorizon[] = ["1m", "1w", "3m"];
+
+/** The first window with something honest to say, or null while the
+ *  insights call has not answered (or the agent has no verdicts yet). */
+function pickAccuracy(
+    ins?: AgentInsights,
+): { horizon: AgentHorizon; acc: AgentAccuracy } | null {
+    if (!ins) return null;
+    for (const h of ACC_ORDER) {
+        const a = ins.accuracy?.[h];
+        if (a && (a.ic != null || a.hit_rate != null)) return { horizon: h, acc: a };
+    }
+    return null;
+}
+
 /** One marketplace card: the agent's mark, its name and what it does, then
- *  its run / schedule / stock counts. An unearned count — zero, or a run
- *  list that never arrived — reads as an em dash rather than a zero it has
- *  not earned. Press and hover feedback lives in `.agent-card` (index.css):
- *  the global no-hover-fill rule strips hover utilities. */
+ *  its rating accuracy and run / schedule / stock counts. An unearned count
+ *  — zero, or a run list that never arrived — reads as an em dash rather
+ *  than a zero it has not earned. Press and hover feedback lives in
+ *  `.agent-card` (index.css): the global no-hover-fill rule strips hover
+ *  utilities. */
 function AgentCard({
     agent,
     stat,
+    acc,
     onDelete,
 }: {
     agent: AgentCardSummary;
     /** null until the run list answers. */
     stat: RunStat | null;
+    /** null until the insights call answers, or if it has no score. */
+    acc: { horizon: AgentHorizon; acc: AgentAccuracy } | null;
     onDelete: (a: AgentCardSummary) => void;
 }) {
     const href = `/workspace/agents/${encodeURIComponent(agent.id)}`;
     /** One row of the ledger: label left, value right. Zero and unknown both
      *  read as an em dash — a zero here means "nothing happened", not a
-     *  number worth printing. */
+     *  number worth printing. Values are tabular so the column never jitters
+     *  as a count changes. */
     const row = (label: string, value: number | undefined) => (
         <div key={label} className="flex items-baseline justify-between gap-2">
-            <dt className="truncate font-app-body text-micro font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
+            <dt className="truncate font-app-body text-label font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
                 {label}
             </dt>
-            <dd className="shrink-0 font-app-body text-label font-semibold text-[var(--signal-caution-text)]">
+            <dd className="shrink-0 font-app-body text-label font-semibold tabular-nums text-[var(--ink-primary)]">
                 {value === undefined || value === 0 ? "—" : value}
             </dd>
         </div>
     );
+    const view = acc ? accView(acc.acc) : null;
     return (
         <li
             data-testid={`agent-card-${agent.id}`}
@@ -147,7 +173,7 @@ function AgentCard({
                 {/* Identity — mark first, then the name it belongs to. The
                     raised plate behind it keeps a transparent logo from
                     showing the card through it. */}
-                <span className="mx-auto block aspect-square w-[80%] overflow-hidden rounded-full bg-[var(--surface-raised)]">
+                <span className="mx-auto block aspect-square w-full overflow-hidden rounded-full bg-[var(--surface-raised)]">
                     <AgentIcon
                         name={agent.name || "Agent"}
                         icon={agent.icon}
@@ -155,7 +181,10 @@ function AgentCard({
                         className="!size-full !rounded-full object-cover"
                     />
                 </span>
-                <span className="mt-2.5 w-full text-center font-app-body text-body-sm leading-[1.3] font-medium tracking-[-0.005em] text-[var(--ink-primary)]">
+                <span
+                    title={agent.name}
+                    className="mt-2.5 line-clamp-2 w-full text-center font-app-body text-body leading-[1.3] font-medium tracking-[-0.005em] text-[var(--ink-primary)]"
+                >
                     {agent.name}
                 </span>
                 {agent.description && (
@@ -167,8 +196,25 @@ function AgentCard({
                     </span>
                 )}
                 {/* Ledger — pushed to the foot so cards of different
-                    description lengths still line their numbers up. */}
+                    description lengths still line their numbers up. Rating
+                    accuracy leads it, cut off from the counts by a hairline
+                    so it reads as the headline figure. */}
                 <dl className="mt-auto w-full space-y-1 pt-3">
+                    <div className="flex items-baseline justify-between gap-2 border-b border-[var(--hairline)] pb-1.5">
+                        <dt className="truncate font-app-body text-label font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
+                            {acc ? `Accuracy · ${HORIZON_LABEL[acc.horizon]}` : "Accuracy"}
+                        </dt>
+                        <dd
+                            title={
+                                view?.title ??
+                                "Not enough verdicts yet to score this window"
+                            }
+                            className="shrink-0 font-app-body text-label font-semibold tabular-nums"
+                            style={{ color: view?.color ?? "var(--ink-tertiary)" }}
+                        >
+                            {view?.text ?? "—"}
+                        </dd>
+                    </div>
                     {row("Runs", stat?.runs)}
                     {row("Schedules", stat?.schedules)}
                     {row("Stocks analyzed", stat?.stocks)}
@@ -246,12 +292,14 @@ function AgentLane({
     description,
     agents,
     statOf,
+    accOf,
     onDelete,
 }: {
     title: string;
     description?: string;
     agents: AgentCardSummary[];
     statOf: (a: AgentCardSummary) => RunStat | null;
+    accOf: (a: AgentCardSummary) => { horizon: AgentHorizon; acc: AgentAccuracy } | null;
     onDelete: (a: AgentCardSummary) => void;
 }) {
     const track = useRef<HTMLUListElement>(null);
@@ -364,7 +412,13 @@ function AgentLane({
                     className="flex snap-x snap-mandatory gap-3 overflow-x-auto px-1 pt-1 pb-3 [-ms-overflow-style:none] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
                 >
                     {agents.map((a) => (
-                        <AgentCard key={a.id} agent={a} stat={statOf(a)} onDelete={onDelete} />
+                        <AgentCard
+                            key={a.id}
+                            agent={a}
+                            stat={statOf(a)}
+                            acc={accOf(a)}
+                            onDelete={onDelete}
+                        />
                     ))}
                 </ul>
             </div>
@@ -438,6 +492,36 @@ export default function AgentLibrary() {
     );
 
     const mineCount = useMemo(() => agents.filter((a) => !a.built_in).length, [agents]);
+
+    // Rating accuracy per agent — one insights call each, but only for the
+    // agents that actually have runs to score; the rest would answer with
+    // nothing. Late and silent: a failed call just leaves the figure as a
+    // dash, the same as "not enough verdicts".
+    const [insights, setInsights] = useState<Record<string, AgentInsights>>({});
+    useEffect(() => {
+        if (!stats) return;
+        const ids = agents
+            .filter((a) => (stats.get(a.id)?.runs ?? 0) > 0)
+            .map((a) => a.id);
+        let live = true;
+        Promise.allSettled(ids.map((id) => AgentService.insights(id))).then((done) => {
+            if (!live) return;
+            const next: Record<string, AgentInsights> = {};
+            ids.forEach((id, i) => {
+                const r = done[i];
+                if (r.status === "fulfilled") next[id] = r.value;
+            });
+            setInsights(next);
+        });
+        return () => {
+            live = false;
+        };
+    }, [agents, stats]);
+
+    const accOf = useCallback(
+        (a: AgentCardSummary) => pickAccuracy(insights[a.id]),
+        [insights],
+    );
 
     const lower = query.trim().toLowerCase();
     const rows = useMemo(() => {
@@ -514,11 +598,6 @@ export default function AgentLibrary() {
                 strip={
                     <>
                         <div className="flex min-w-0 flex-1 items-center gap-x-3">
-                            {!loading && (
-                                <span className={COUNT_CLS}>
-                                    {rows.length} agent{rows.length === 1 ? "" : "s"}
-                                </span>
-                            )}
                             {/* flex-1 (capped) so the strip holds one row at
                                 every width instead of wrapping when the
                                 switch and button arrive. */}
@@ -613,6 +692,7 @@ export default function AgentLibrary() {
                                     description={lane.description}
                                     agents={lane.agents}
                                     statOf={statOf}
+                                    accOf={accOf}
                                     onDelete={setDeleting}
                                 />
                             ))}

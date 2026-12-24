@@ -1,0 +1,1 @@
+Analyze {{#group}}{{name}} ({{key}}){{/group}}{{^group}}{{symbol}}{{/group}} using your skill. Gather the evidence your analysis needs with your tools, then deliver your complete analysis as your final message — every claim backed by a tool result you actually saw.

@@ -5,8 +5,7 @@
   "description": "Bond, credit, duration and yield-curve setup via the Gundlach lens",
   "icon": "https://doubleline.com/wp-content/uploads/Gundlach.png",
   "skills": [
-    "gundlach-bonds",
-    "stop-slop"
+    "gundlach-bonds"
   ],
   "llm": "default_llm",
   "instructions": "",

@@ -4,8 +4,7 @@
   "type": "investor-clone",
   "icon": "https://forbes.it/wp-content/uploads/2023/03/michael-burry.jpg",
   "skills": [
-    "burry-asymmetric-contrarian",
-    "stop-slop"
+    "burry-asymmetric-contrarian"
   ],
   "llm": "default_llm",
   "instructions": "",

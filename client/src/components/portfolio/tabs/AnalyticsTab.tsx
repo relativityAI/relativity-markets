@@ -20,7 +20,7 @@ import { API_BASE } from "@/db";
 import { allocationSlices, bestWorstDay, displayTrades, windowReturn, xirr } from "@/lib/portfolio/math";
 import type { ECOption } from "@/lib/echarts";
 import type { DailyPoint, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
-import { fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtPct, fmtWeight } from "@/lib/portfolio/format";
+import { currentFYLabel, fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtPct, fmtSignedINR, fmtWeight } from "@/lib/portfolio/format";
 
 /* ── window helpers ───────────────────────────────────────────────────────── */
 
@@ -374,10 +374,13 @@ export default function AnalyticsTab({
     series: [{ type: "bar", data: bars, barMaxWidth: 14 }],
   });
 
+  const sliceInk = (i: number) => [p.c, cssVar("--signal-caution", "#B8935A"), p.pos, p.neg, p.ink][i % 5];
+
+  /* Outside labels are off: each donut now carries its own legend table
+     beside it, so the ring stays clean and the numbers live in one place. */
   const donutOption = (
     slices: { key: string; label?: string; weight: number; value: number }[],
     centerWord: string,
-    total = summary.currentValue,
   ): ECOption => ({
     animation: false,
     series: [
@@ -387,17 +390,10 @@ export default function AnalyticsTab({
         data: slices.map((s, i) => ({
           name: s.label ?? s.key,
           value: Math.round(s.value),
-          itemStyle: { color: [p.c, cssVar("--signal-caution", "#B8935A"), p.pos, p.neg, p.ink][i % 5], borderColor: p.panel, borderWidth: 2 },
+          itemStyle: { color: sliceInk(i), borderColor: p.panel, borderWidth: 2 },
         })),
-        label: {
-          show: true,
-          position: "outside",
-          formatter: (x: { name: string; value: number }) => `${x.name} ${fmtWeight(x.value / Math.max(1, total))}`,
-          fontSize: 10,
-          color: p.ink,
-        },
-        labelLine: { lineStyle: { color: p.line } },
-        labelLayout: { hideOverlap: true },
+        label: { show: false },
+        labelLine: { show: false },
       },
       {
         type: "pie",
@@ -454,32 +450,39 @@ export default function AnalyticsTab({
 
   return (
     <div>
+      {/* First row: trailing returns and returns by year, side by side. */}
+      <div className="pf-grid two">
       {/* ── trailing returns ── */}
-      <Section
-        title="Trailing returns"
-        sub={
-          <>
-            Money-weighted and time-weighted, net of capital added
-            <InfoTip label="About trailing returns">
-              XIRR weights each rupee by when it was invested; TWRR neutralises deposits and withdrawals; absolute and
-              gain are plain value change over the window.
-            </InfoTip>
-          </>
-        }
-      >
-        <DataTable
-          ariaLabel="Trailing returns"
-          columns={trailingTable}
-          data={trailingRows}
-          getRowId={(r) => r.period}
-          empty={loading ? <Loading label="Loading prices…" /> : <EmptyState>Not enough history yet.</EmptyState>}
-        />
-      </Section>
-
-      {/* ── risk & return ── */}
-      <Section title="Risk & return" sub="All-time from the flow-adjusted account index">
+      <section className="pf-sec" aria-label="Trailing returns">
         <div className="pf-panel pf-panel-pad">
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: "10px 22px" }}>
+          <div className="pf-card-head">
+            <h2 className="pf-sec-title" style={{ display: "flex", gap: 7, alignItems: "center" }}>
+              Trailing Returns
+              <InfoTip label="About trailing returns">
+                Money-weighted and time-weighted, net of capital added. XIRR weights each rupee by when it was invested;
+                TWRR neutralises deposits and withdrawals; absolute and gain are plain value change over the window.
+              </InfoTip>
+            </h2>
+          </div>
+          <DataTable
+            ariaLabel="Trailing returns"
+            columns={trailingTable}
+            data={trailingRows}
+            getRowId={(r) => r.period}
+            empty={loading ? <Loading label="Loading prices…" /> : <EmptyState>Not enough history yet.</EmptyState>}
+          />
+          {/* The risk pair and the year's booked profit sit under the table:
+              what the ride cost, and what the year realised. */}
+          <div
+            style={{
+              display: "grid",
+              gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+              gap: "14px 22px",
+              marginTop: 16,
+              paddingTop: 14,
+              borderTop: "1px solid var(--hairline)",
+            }}
+          >
             <RiskStat
               label="Max drawdown"
               tipLabel="About max drawdown"
@@ -488,7 +491,7 @@ export default function AnalyticsTab({
                   ? `Worst peak-to-trough fall of the account: ${fmtDate(summary.maxDrawdownFrom)} → ${fmtDate(summary.maxDrawdownTo)}. Deposits and withdrawals are excluded.`
                   : "Worst peak-to-trough fall of the account. Deposits and withdrawals are excluded."
               }
-              value={summary.dateTo ? `${summary.maxDrawdown.toFixed(2)}%` : "—"}
+              value={summary.dateTo && summary.grid.length > 1 ? `${summary.maxDrawdown.toFixed(2)}%` : "—"}
               tone={summary.maxDrawdown > 0 ? "neg" : ""}
             />
             <RiskStat
@@ -505,22 +508,29 @@ export default function AnalyticsTab({
               value={summary.dateTo && summary.sharpe != null ? summary.sharpe.toFixed(2) : "—"}
               tone={summary.sharpe == null || summary.sharpe === 0 ? "" : summary.sharpe > 0 ? "pos" : "neg"}
             />
+            <RiskStat
+              label={`Booked ${currentFYLabel(summary.dateTo ?? undefined)}`}
+              tipLabel="About booked profit"
+              tip="Realised gains and dividends whose record or sale date falls in this financial year."
+              value={fmtSignedINR(summary.bookedCurrentFY)}
+              tone={summary.bookedCurrentFY > 0 ? "pos" : summary.bookedCurrentFY < 0 ? "neg" : ""}
+            />
           </div>
         </div>
-      </Section>
+      </section>
 
       {/* ── returns by year ── */}
-      <Section
-        title="Returns by year"
-        sub={
-          <>
-            Realised gains + dividends against capital deployed that year
-            <InfoTip label="About returns by year">
-              Absolute is the year's gain as a percent of the capital deployed in it; gain is the rupee amount.
-            </InfoTip>
-          </>
-        }
-      >
+        <section className="pf-sec" aria-label="Returns by year">
+          <div className="pf-panel pf-panel-pad">
+            <div className="pf-card-head">
+              <h2 className="pf-sec-title" style={{ display: "flex", gap: 7, alignItems: "center" }}>
+                Returns by Year
+                <InfoTip label="About returns by year">
+                  Realised gains + dividends against capital deployed that year. Absolute is the year's gain as a percent
+                  of the capital deployed in it; gain is the rupee amount.
+                </InfoTip>
+              </h2>
+            </div>
         <ScrollEdge label="returns by year" rootClassName="pf-panel" className="dt-scroll">
           <table className="dt" aria-label="Returns by financial year">
             <thead>
@@ -580,61 +590,113 @@ export default function AnalyticsTab({
             </tbody>
           </table>
         </ScrollEdge>
-      </Section>
+        </div>
+      </section>
+      </div>
 
       {/* ── allocation + market cap ── */}
-      <Section title="Allocation" sub="Kind and equity market cap, from live values">
-        <div className="pf-grid two">
+      {/* Second row: allocation and market cap, side by side. */}
+      <div className="pf-grid two">
+        <section className="pf-sec" aria-label="Asset allocation">
           <div className="pf-panel pf-panel-pad">
-            <span className="pf-kicker">By kind</span>
+            <div className="pf-card-head">
+              <h2 className="pf-sec-title">Asset allocation</h2>
+            </div>
             {allocSlices.length ? (
-              <Echart option={donutOption(allocSlices, `${allocSlices.length} kinds`, summary.equity)} height={220} ariaLabel="Allocation by asset kind" />
+              <div className="pf-alloc">
+                <div className="pf-alloc-donut">
+                  <Echart option={donutOption(allocSlices, `${allocSlices.length} kinds`)} height={220} ariaLabel="Allocation by asset kind" />
+                </div>
+                <div className="pf-alloc-table">
+                  <table className="dt dense" aria-label="Allocation by asset kind">
+                    <thead>
+                      <tr>
+                        <th scope="col">Kind</th>
+                        <th scope="col" className="num">Weight</th>
+                        <th scope="col" className="num">Value</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {allocSlices.map((s, i) => (
+                        <tr key={s.key || i}>
+                          <th scope="row">
+                            <span className="pf-dot" style={{ background: sliceInk(i) }} aria-hidden="true" />
+                            {s.label ?? s.key}
+                          </th>
+                          <td className="num pf-nums">{fmtWeight(s.weight)}</td>
+                          <td className="num pf-nums">{fmtINR(s.value)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             ) : (
               <EmptyState>Nothing allocated yet.</EmptyState>
             )}
           </div>
+        </section>
+
+        <section className="pf-sec" aria-label="Equity by market cap">
           <div className="pf-panel pf-panel-pad">
-            <span className="pf-kicker">Equity by market cap</span>
+            <div className="pf-card-head">
+              <h2 className="pf-sec-title">Equity by market cap</h2>
+            </div>
             {capSlices.length ? (
-              <>
-                <Echart option={donutOption(capSlices, `${capSlices.length} ${capSlices.length === 1 ? "group" : "groups"}`)} height={200} ariaLabel="Equity by market capitalisation" />
-                <table className="dt dense" aria-label="Equity by market cap" style={{ marginTop: 6, minWidth: 0 }}>
-                  <thead>
-                    <tr>
-                      <th scope="col">Cap size</th>
-                      <th scope="col" className="num">Weight</th>
-                      <th scope="col" className="num">Value</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {capSlices.map((s) => (
-                      <tr key={s.key}>
-                        <th scope="row">{s.key}</th>
-                        <td className="num pf-nums">{fmtWeight(s.weight)}</td>
-                        <td className="num pf-nums">{fmtINR(s.value)}</td>
+              <div className="pf-alloc">
+                <div className="pf-alloc-donut">
+                  <Echart
+                    option={donutOption(capSlices, `${capSlices.length} ${capSlices.length === 1 ? "group" : "groups"}`)}
+                    height={220}
+                    ariaLabel="Equity by market capitalisation"
+                  />
+                </div>
+                <div className="pf-alloc-table">
+                  <table className="dt dense" aria-label="Equity by market cap">
+                    <thead>
+                      <tr>
+                        <th scope="col">Cap size</th>
+                        <th scope="col" className="num">Weight</th>
+                        <th scope="col" className="num">Value</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </>
+                    </thead>
+                    <tbody>
+                      {capSlices.map((s, i) => (
+                        <tr key={s.key || i}>
+                          <th scope="row">
+                            <span className="pf-dot" style={{ background: sliceInk(i) }} aria-hidden="true" />
+                            {s.key}
+                          </th>
+                          <td className="num pf-nums">{fmtWeight(s.weight)}</td>
+                          <td className="num pf-nums">{fmtINR(s.value)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             ) : (
               <EmptyState>No equity holdings to bucket.</EmptyState>
             )}
           </div>
-        </div>
-      </Section>
+        </section>
+      </div>
 
       {/* ── charts ── */}
       <Section
-        title="Charts"
+        title={
+          <span style={{ display: "inline-flex", gap: 10, alignItems: "center" }}>
+            Charts
+            <select className="pf-select" aria-label="Chart type" value={chartFilter} onChange={(e) => setChartFilter(e.target.value as ChartFilter)}>
+              <option value="all">All</option>
+              <option value="value">Value</option>
+              <option value="pnl">P&amp;L</option>
+            </select>
+          </span>
+        }
         sub={`${fmtDate(win.from)} - ${fmtDate(win.to)}`}
         right={
           <div style={{ display: "flex", gap: 8, flexWrap: "wrap", alignItems: "center" }}>
-            <select className="pf-select" aria-label="Chart type" value={chartFilter} onChange={(e) => setChartFilter(e.target.value as ChartFilter)}>
-              <option value="all">Charts · All</option>
-              <option value="value">Charts · Value</option>
-              <option value="pnl">Charts · P&amp;L</option>
-            </select>
             <div className="pf-chips" role="group" aria-label="Layout">
               <button type="button" className="pf-chip" aria-pressed={layout === "single"} aria-label="Single column" onClick={() => setLayout("single")}>
                 <Rows3 size={13} aria-hidden="true" />

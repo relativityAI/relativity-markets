@@ -3,6 +3,7 @@ import { Boxes } from "lucide-react";
 import { LuNewspaper, LuGlobe, LuChartLine } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { API_BASE } from "@/db";
+import { sectorImage } from "@/lib/sectorImages";
 import secLogo from "@/assets/sec_logo.png";
 import nseLogo from "@/assets/nse_logo.png";
 import voyagerLogo from "@/assets/voyager_logo.png";
@@ -190,6 +191,9 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
     const sym = String(symbol || "").trim();
     const [failed, setFailed] = useState(false);
     const [monoDark, setMonoDark] = useState(false);
+    // Sector art lives in public/sectors/ and a slug can be listed before its
+    // file lands — a 404 there must not leave a broken-image box in the hero.
+    const [tileFailed, setTileFailed] = useState(false);
     // First host 404s on some tickers (logoapi.sh's gaps) — retry on the
     // other one before giving up and showing the letter.
     const [alt, setAlt] = useState(false);
@@ -199,10 +203,32 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
     // border, no plate behind it.
     const radius = Math.max(3, Math.round(size * 0.2));
     if (!sym) return null;
-    // Not a ticker — a taxonomy key (`IN:BASIC_INDUSTRY:…`) or a portfolio
-    // slug. No logo host can resolve it and the first-letter fallback would
-    // paint a wrong "I" tile, so the group mark stands in.
-    if (!IS_TICKER.test(sym)) return <GroupMark size={size} />;
+    // Not a ticker — a taxonomy key (`IN:BASIC_INDUSTRY:…`), a synthetic key
+    // (`SCREENER:nse`) or a portfolio slug. No logo host can resolve it, so
+    // the sector art stands in (sectorImage falls back to a default tile).
+    if (!IS_TICKER.test(sym)) {
+        const img = tileFailed ? null : sectorImage(sym);
+        // No art (or its file 404s): the group's tinted tile stands in.
+        if (!img) return <GroupMark size={size} />;
+        return (
+            <img
+                src={img}
+                alt=""
+                aria-hidden="true"
+                title={sym}
+                loading="lazy"
+                onError={() => setTileFailed(true)}
+                style={{
+                    width: size,
+                    height: size,
+                    objectFit: "cover",
+                    display: "inline-block",
+                    flexShrink: 0,
+                    borderRadius: Math.max(4, Math.round(size * 0.24)),
+                }}
+            />
+        );
+    }
     if (failed) {
         return (
             <span

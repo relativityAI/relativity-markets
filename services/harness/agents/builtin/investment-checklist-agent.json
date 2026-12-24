@@ -5,8 +5,7 @@
   "description": "Pre-buy discipline checks before committing capital",
   "icon": "https://upload.wikimedia.org/wikipedia/commons/b/b8/Berkshire.png",
   "skills": [
-    "investment-checklist",
-    "stop-slop"
+    "investment-checklist"
   ],
   "llm": "default_llm",
   "instructions": "",

@@ -159,12 +159,39 @@ vi.mock("@/db", () => ({
     mcpSources: vi.fn(async () => ({ servers: [] })),
   },
   AnalysisService: {
-    listAnalyses: vi.fn(async () => []),
+    listAnalyses: vi.fn(async () => [{ id: "run1", workflow_run_id: "wf1" }]),
     getAvailableModels: vi.fn(async () => []),
     validateModel: vi.fn(async () => ({ valid: true })),
     runAnalysis: vi.fn(async () => ({ id: "run1" })),
     listCronJobs: vi.fn(async () => []),
     listCronOccurrences: vi.fn(async () => []),
+  },
+  // The report run rides the Analyst Report flow — the form fires the
+  // workflow and the run view (/research/:workflowRunId) takes it from there.
+  WorkflowService: {
+    list: vi.fn(async () => []),
+    run: vi.fn(async () => ({ id: "wf1", status: "QUEUED" })),
+    // The static node preview reads the flow's definition.
+    get: vi.fn(async () => ({
+      slug: "analyst-report",
+      name: "Analyst Report",
+      description: "Generate a research report",
+      schedule: null,
+      nodes: [
+        { id: "input", kind: "input", label: "Input", config: {} },
+        { id: "run", kind: "agent", label: "Analyst", after: ["input"], config: {} },
+        { id: "out", kind: "output", label: "Report", after: ["run"], config: { format: "report" } },
+        { id: "rating", kind: "output", label: "Rating", after: ["run"], config: { format: "rating" } },
+      ],
+    })),
+    read: vi.fn(async () => ({
+      id: "wf1",
+      workflow_slug: "analyst-report",
+      name: "Analyst Report",
+      status: "RUNNING",
+      error: null,
+      steps: [],
+    })),
   },
   runPluginLabel: () => "",
   scheduleLabel: (s: { kind: string; expression?: string }) =>
@@ -243,15 +270,17 @@ describe("new run form", { timeout: 30000 }, () => {
 
   it("preselects a group from ?group=", async () => {
     renderForm("/new-run?group=IN:SECTOR:IN08");
-    expect(await screen.findByText("Information Technology")).toBeInTheDocument();
+    // The name lands in more than one place — the field's picked display and
+    // the node preview that mirrors the form — so match every instance.
+    expect((await screen.findAllByText("Information Technology")).length).toBeGreaterThan(0);
   });
 
-  it("runs a group with the taxonomy key as the symbol and the agent's id", async () => {
-    const { AnalysisService } = await import("@/db");
+  it("runs a group through the Analyst Report mode with the taxonomy key as the input", async () => {
+    const { WorkflowService } = await import("@/db");
     const user = userEvent.setup();
     renderForm("/new-run?group=IN:SECTOR:IN08");
 
-    await screen.findByText("Information Technology");
+    await screen.findAllByText("Information Technology");
 
     // The default card is an investor clone: its own required input first.
     await user.type(await screen.findByLabelText("Investor"), "Warren Buffett");
@@ -262,18 +291,20 @@ describe("new run form", { timeout: 30000 }, () => {
 
     await user.click(await screen.findByRole("button", { name: /Start run/i }));
     await vi.waitFor(() => {
-      expect(AnalysisService.runAnalysis).toHaveBeenCalled();
+      expect(WorkflowService.run).toHaveBeenCalled();
     });
-    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.symbol).toBe("IN:SECTOR:IN08");
-    expect(payload.share_name).toBe("Information Technology");
-    expect(payload.source).toBe("NSE");
-    expect(payload.agent_id).toBe("buffett-agent");
-    // The card owns the skills/tools — the form no longer sends them.
-    expect(payload.skills).toBeUndefined();
-    expect(payload.plugin_ids).toBeUndefined();
-    // The type's own inputs ride the payload, keyed by the spec.
-    expect(payload.inputs).toEqual({ investor: "Warren Buffett" });
+    const [slug, config] = (WorkflowService.run as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(slug).toBe("analyst-report");
+    // The group rides the input step; the engine names it from the taxonomy.
+    expect(config.input).toEqual({ group: "IN:SECTOR:IN08" });
+    expect(config.run.agent).toBe("buffett-agent");
+    // The card owns the skills/tools — the form never sends them.
+    expect(config.run.skills).toBeUndefined();
+    expect(config.run.plugin_ids).toBeUndefined();
+    // The type's own inputs ride the run step, keyed by the spec.
+    expect(config.run.inputs).toEqual({ investor: "Warren Buffett" });
+    // …and the form waits for the mode to open the run it then rides to.
+    expect(config.run.model).toBeTruthy();
   });
 
   /** The model pick every run needs — the button stays disabled without it. */
@@ -283,7 +314,7 @@ describe("new run form", { timeout: 30000 }, () => {
   };
 
   it("renders the picked type's own inputs instead of the entity picker", async () => {
-    const { AnalysisService } = await import("@/db");
+    const { WorkflowService } = await import("@/db");
     const user = userEvent.setup();
     renderForm();
 
@@ -301,17 +332,17 @@ describe("new run form", { timeout: 30000 }, () => {
     await user.type(screen.getByLabelText("Country / region"), "India");
     await pickModel(user);
     await user.click(await screen.findByRole("button", { name: /Start run/i }));
-    await vi.waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalled());
+    await vi.waitFor(() => expect(WorkflowService.run).toHaveBeenCalled());
 
-    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.inputs).toEqual({ region: "India" });
+    const [, config] = (WorkflowService.run as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(config.run.inputs).toEqual({ region: "India" });
     // No entity to carry the run's symbol: the type's own value does.
-    expect(payload.symbol).toBe("MACRO-ANALYST:india");
-    expect(payload.share_name).toBe("India");
+    expect(config.input.symbol).toBe("MACRO-ANALYST:india");
+    expect(config.input.name).toBe("India");
   });
 
   it("gives a screen a market and criteria, and no entity picker", async () => {
-    const { AnalysisService } = await import("@/db");
+    const { WorkflowService } = await import("@/db");
     const user = userEvent.setup();
     renderForm();
 
@@ -332,18 +363,20 @@ describe("new run form", { timeout: 30000 }, () => {
       { type: "group", key: GROUP.key, name: GROUP.name, source: "NSE", level: "sector", count: GROUP.count },
     ]);
     await user.click(picker);
-    await user.click(await screen.findByTestId(`entity-row-group-${GROUP.key}`));
+    // Empty query shows only the Popular seed (stocks) — the picker lists a
+    // group once the typed query debounces into the mocked taxonomy search.
+    await user.type(picker, "Information");
+    await user.click(await screen.findByTestId(`entity-row-group-${GROUP.key}`, {}, { timeout: 3000 }));
 
     await user.type(await screen.findByLabelText("Screen criteria"), "ROE > 15%");
     await pickModel(user);
     await user.click(await screen.findByRole("button", { name: /Start run/i }));
-    await vi.waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalled());
+    await vi.waitFor(() => expect(WorkflowService.run).toHaveBeenCalled());
 
-    const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];
-    expect(payload.inputs).toEqual({ criteria: "ROE > 15%" });
-    // The picked group carries the symbol; its market is the run's source.
-    expect(payload.symbol).toBe(GROUP.key);
-    expect(payload.share_name).toBe(GROUP.name);
-    expect(payload.source).toBe("NSE");
+    const [, config] = (WorkflowService.run as ReturnType<typeof vi.fn>).mock.calls[0];
+    expect(config.run.inputs).toEqual({ criteria: "ROE > 15%" });
+    // The picked group rides the input step — the engine derives its name
+    // and market from the taxonomy key.
+    expect(config.input).toEqual({ group: GROUP.key });
   });
 });

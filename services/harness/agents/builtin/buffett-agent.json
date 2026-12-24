@@ -5,8 +5,7 @@
   "icon": "https://imageio.forbes.com/specials-images/imageserve/5babb7f1a7ea4342a948b79a/0x0.jpg?format=jpg&crop=2327,2329,x748,y1753,safe&height=416&width=416&fit=bounds",
   "skills": [
     "buffett",
-    "investment-checklist",
-    "stop-slop"
+    "investment-checklist"
   ],
   "llm": "default_llm",
   "instructions": "",

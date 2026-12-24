@@ -3,6 +3,7 @@ import { CalendarDays, X } from "lucide-react";
 import { AnalysisService, AgentService, type AgentCardSummary, type CronJobRow, type PayloadSpec } from "@/db";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
+import { shortModelId, useDefaultModelId } from "@/lib/portfolio/modelPrefs";
 import { MenuDropdown, DropdownItem } from "@/pages/shared/AnalysisControls";
 import AgentIcon from "@/components/shared/AgentIcon";
 import { ScheduleFields, draftFromSpec, useScheduleDraft } from "@/components/schedule/ScheduleFields";
@@ -59,7 +60,11 @@ export function ScheduleDialog({
     const [agentQuery, setAgentQuery] = useState("");
     const [models, setModels] = useState<string[]>([]);
     const [model, setModel] = useState(seed?.model ?? "");
-    const [maxSteps, setMaxSteps] = useState(seed?.max_steps ? String(seed.max_steps) : "");
+    // The run form's own default — the field shows the model that will
+    // actually run, not an "Agent default" placeholder.
+    const defaultModel = useDefaultModelId();
+    const shownModel = model || defaultModel;
+    const [maxSteps, setMaxSteps] = useState(seed?.max_steps ? String(seed.max_steps) : "500");
     const [entity, setEntity] = useState<Entity | null>(() =>
         port
             ? { share: `PORTFOLIO-MANAGER:${port.name}`, shareName: port.name, source: "NSE" }
@@ -201,17 +206,12 @@ export function ScheduleDialog({
                         {port ? "Portfolio" : <>Entity <span className="text-[var(--signal-negative-text)]">*</span></>}
                     </span>
                     {port ? (
-                        <>
-                            <div
-                                data-testid="schedule-portfolio"
-                                className="flex h-9 items-center rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-recessed)] px-3 font-app-body text-body text-[var(--ink-primary)]"
-                            >
-                                <span className="truncate">{port.name}</span>
-                            </div>
-                            <span className="font-app-body text-caption text-[var(--ink-tertiary)]">
-                                This portfolio · its manager reads the holdings
-                            </span>
-                        </>
+                        <span
+                            data-testid="schedule-portfolio"
+                            className="font-app-body text-body text-[var(--ink-primary)]"
+                        >
+                            {port.name}
+                        </span>
                     ) : (
                         <>
                             <EntitySearch
@@ -245,6 +245,7 @@ export function ScheduleDialog({
                         <span className={LEGEND}>Agent</span>
                         <div data-testid="schedule-agent">
                             <MenuDropdown
+                                compact
                                 value={agent ? agent.name : null}
                                 placeholder="Search agents…"
                                 search={{ value: agentQuery, onChange: setAgentQuery, placeholder: "Search agents…" }}
@@ -281,9 +282,10 @@ export function ScheduleDialog({
                         <span className={LEGEND}>Model</span>
                         <div data-testid="schedule-model">
                             <MenuDropdown
-                                value={model || null}
-                                placeholder="Agent default"
-                                logo={model ? <ModelLogo model={model} size={16} /> : undefined}
+                                compact
+                                value={shownModel ? shortModelId(shownModel) : null}
+                                placeholder="Model"
+                                logo={shownModel ? <ModelLogo model={shownModel} size={16} /> : undefined}
                             >
                                 {(close) => (
                                     <>
@@ -293,7 +295,7 @@ export function ScheduleDialog({
                                                 label={m}
                                                 sub={providerDisplayName(m)}
                                                 logo={<ModelLogo model={m} size={16} />}
-                                                selected={m === model}
+                                                selected={m === shownModel}
                                                 onClick={() => {
                                                     setModel(m);
                                                     close();
@@ -314,26 +316,18 @@ export function ScheduleDialog({
                             inputMode="numeric"
                             value={maxSteps ? Number(maxSteps).toLocaleString("en-US") : ""}
                             onChange={(e) => setMaxSteps(e.target.value.replace(/\D/g, ""))}
-                            placeholder="Agent default"
                             aria-label="Max model rounds"
                             data-testid="schedule-max-steps"
-                            className={`${FIELD} h-9 w-full font-app-body`}
+                            className={`${FIELD} h-7 w-full font-app-body`}
                         />
                     </div>
                 </div>
 
-                {/* Cadence — its own bordered block, so the popup reads as
-                    two halves: what runs, and when. */}
-                <div className="rounded-[8px] border border-[var(--hairline)] p-3">
-                    <ScheduleFields s={s} />
-                </div>
+                {/* Cadence — the form's own fields, no box around them. */}
+                <ScheduleFields s={s} />
 
-                {/* Action bar — status left, the one action right, same
-                    proportions as the run form's footer. */}
-                <div className="flex items-center justify-between gap-3 border-t border-[var(--hairline)] pt-3">
-                    <span id="sched-status" role="status" className="min-w-0 truncate font-app-body text-label text-[var(--ink-tertiary)]">
-                        {entity ? `${entity.shareName} · ${s.label()}` : "Pick an entity to schedule"}
-                    </span>
+                {/* Action bar — the one action, right-aligned. */}
+                <div className="flex items-center justify-end gap-3">
                     <div className="flex shrink-0 items-center gap-2">
                         <Button size="sm" variant="ghost" className="rounded-[8px]" onClick={() => onOpenChange(false)} disabled={busy}>
                             Cancel
@@ -342,7 +336,6 @@ export function ScheduleDialog({
                             size="sm"
                             className="gap-1.5 rounded-[8px] px-4"
                             disabled={!canSave}
-                            aria-describedby={entity ? undefined : "sched-status"}
                             onClick={save}
                             data-testid="schedule-save"
                         >

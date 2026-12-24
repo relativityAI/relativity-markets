@@ -5,8 +5,7 @@
   "description": "Stockbee selling-exhaustion hammer setups",
   "icon": "https://stockbee.biz/static/images/layout/logo-stockbee.biz.png",
   "skills": [
-    "stockbee-exhaustion-hammer-screener",
-    "stop-slop"
+    "stockbee-exhaustion-hammer-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

@@ -81,6 +81,8 @@ export interface RunOptions {
    *  the answer comes back as the last message (RunResult.report carries it).
    *  The loop, the tools and the trace are identical either way. */
   mode?: "analysis" | "chat";
+  /** Chat-mode role doc name in agents/prompts/ — absent = portfolio-chat. */
+  rolePrompt?: string;
   symbol: string;
   source: string;
   prompt: string;
@@ -408,8 +410,11 @@ export function buildSystemPrompt(o: {
    *  replacement for it. */
   instructions?: string;
   /** "chat" drops AGENTS.md, the task and the plan for a conversational role
-   *  (agents/prompts/portfolio-chat.md). */
+   *  (agents/prompts/portfolio-chat.md; `rolePrompt` swaps that role doc —
+   *  workflow agents ride flow-agent.md instead). */
   mode?: "analysis" | "chat";
+  /** Chat-mode role doc name in agents/prompts/ — absent = portfolio-chat. */
+  rolePrompt?: string;
   /** The agent's display name — the chat role speaks as it. */
   agentName?: string;
 }): string {
@@ -417,7 +422,7 @@ export function buildSystemPrompt(o: {
   if (o.mode === "chat") {
     // A conversation, not a research assignment: no AGENTS.md (its whole
     // contract is "write report.md"), no ## Task, no ## Plan.
-    const role = renderPrompt("portfolio-chat", { agent: o.agentName || "your portfolio manager" });
+    const role = renderPrompt(o.rolePrompt || "portfolio-chat", { agent: o.agentName || "your portfolio manager" });
     if (role) parts.push(role);
     if (o.instructions) parts.push("## Instructions\n" + o.instructions);
     if (o.skills.length) {
@@ -466,6 +471,7 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
       todoList,
       instructions: o.instructions,
       mode: o.mode,
+      rolePrompt: o.rolePrompt,
       agentName: o.agent.name,
     }),
     tools: o.tools,
@@ -651,6 +657,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   let endedOnInterrupt = false;
   // Terminal cause — what actually ended the loop, for the run's error row.
   let terminalCause: string | null = null;
+  /** Set only when the loop died on a real crash (not a budget or a stop) —
+   *  a crashed chat's "answer" is an accident, not a deliverable. */
+  let crashed = false;
   let stoppedByUser = false;
   // Exact round budget — the mapper counts every model round (AIMessage) on
   // the live stream; maxSteps stops the run here, not via a graph-step guess.
@@ -699,6 +708,7 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     stoppedByUser = !!o.abortSignal?.aborted && !wallClock.signal.aborted;
     const aborted = wallClock.signal.aborted || e?.name === "AbortError";
     const recursion = /recursion limit/i.test(String(e?.message || e));
+    crashed = !(stoppedByUser || roundBudgetHit || aborted || recursion);
     terminalCause = stoppedByUser
       ? "stopped by the user — keeping what was written"
       : roundBudgetHit
@@ -732,7 +742,11 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   const report = chat ? chatAnswer || (fallback?.text ?? "") : readReport(workspaceDir);
   const status: RunStatus = endedOnInterrupt
     ? "partial"
-    : report.trim()
+    : crashed && chat
+      ? // A crashed chat has no file to fall back on: whatever message the
+        // mapper happened to hold is not an answer — fail it honestly.
+        "failed"
+      : report.trim()
       ? (o.abortSignal?.aborted || wallClock.signal.aborted)
         ? "partial"
         : "completed"

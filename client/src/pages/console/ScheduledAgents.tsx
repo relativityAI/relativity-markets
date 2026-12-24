@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { List, MoreHorizontal, Pause, Pencil, Play, Search, Trash2, Zap } from "lucide-react";
+import { List, MoreHorizontal, Pause, Pencil, Play, Search, Trash2, X, Zap } from "lucide-react";
 import {
     AnalysisService,
     AgentService,
@@ -25,6 +25,9 @@ import {
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import ScheduleDialog from "./ScheduleDialog";
+import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
+import { Button } from "@/components/ui/button";
+import { ScheduleFields, draftFromSpec, useScheduleDraft } from "@/components/schedule/ScheduleFields";
 import { toaster } from "@/compat/ui";
 import { cn, errorCopy } from "@/lib/utils";
 import { FIELD_SEARCH } from "@/lib/fields";
@@ -59,6 +62,20 @@ export default function ScheduledAgents() {
     const [dialogOpen, setDialogOpen] = useState(false);
     /** The job the dialog is open to edit — null = creating a new one. */
     const [editing, setEditing] = useState<CronJobRow | null>(null);
+    /** A payload the full form would rewrite (a watchlist batch, a command):
+     *  its cadence alone, patched on its own. */
+    const [cadence, setCadence] = useState<CronJobRow | null>(null);
+
+    /** One edit entry point for every row: agent turns get the full form,
+     *  anything else gets the cadence-only one. */
+    const openEdit = (job: CronJobRow) => {
+        if (job.payload.kind === "agentTurn") {
+            setEditing(job);
+            setDialogOpen(true);
+        } else {
+            setCadence(job);
+        }
+    };
 
     // The popup opens itself when a stock/watchlist cell sent ?symbol= here.
     const presetSymbol = searchParams.get("symbol");
@@ -323,6 +340,20 @@ export default function ScheduledAgents() {
                                         label's width. */}
                                     <WhenChip job={job} now={now} className="min-w-[72px] text-center" />
 
+                                    {/* Edit is a first-class control, not a
+                                        buried menu item: the row you are
+                                        reading is the row you change. */}
+                                    <button
+                                        type="button"
+                                        aria-label={`Edit ${label} schedule`}
+                                        title="Edit schedule"
+                                        disabled={busyId === job.id}
+                                        onClick={() => openEdit(job)}
+                                        className="relative z-10 flex size-8 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] disabled:pointer-events-none disabled:opacity-50"
+                                    >
+                                        <Pencil size={15} aria-hidden />
+                                    </button>
+
                                     {/* z-10: the row's stretched link covers the card. */}
                                     <button
                                         type="button"
@@ -351,22 +382,18 @@ export default function ScheduledAgents() {
                                             align="end"
                                             className="min-w-[190px] rounded-[8px] [&_[data-slot=dropdown-menu-item]]:rounded-[6px]"
                                         >
-                                            {/* Only agent turns edit here: a
-                                                watchlist batch is edited on
-                                                its own panel, and a command
-                                                payload has no form. */}
-                                            {isAgent && (
-                                                <DropdownMenuItem
-                                                    className="gap-2.5 text-body"
-                                                    onSelect={(e) => {
-                                                        e.preventDefault();
-                                                        setEditing(job);
-                                                        setDialogOpen(true);
-                                                    }}
-                                                >
-                                                    <Pencil size={15} aria-hidden /> Edit schedule
-                                                </DropdownMenuItem>
-                                            )}
+                                            {/* Every payload edits here — the
+                                                full form for an agent turn,
+                                                the cadence alone otherwise. */}
+                                            <DropdownMenuItem
+                                                className="gap-2.5 text-body"
+                                                onSelect={(e) => {
+                                                    e.preventDefault();
+                                                    openEdit(job);
+                                                }}
+                                            >
+                                                <Pencil size={15} aria-hidden /> Edit schedule
+                                            </DropdownMenuItem>
                                             <DropdownMenuItem
                                                 className="gap-2.5 text-body"
                                                 disabled={running}
@@ -411,6 +438,10 @@ export default function ScheduledAgents() {
                 />
             )}
 
+            {/* Cadence-only edit for the payloads the full form would
+                rewrite — same schedule fields, only the schedule saves. */}
+            {cadence && <CadenceDialog job={cadence} onClose={() => setCadence(null)} />}
+
             <ConfirmDialog
                 open={!!deleting}
                 title="Delete schedule?"
@@ -429,5 +460,65 @@ export default function ScheduledAgents() {
                 }}
             />
         </WorkspaceDesk>
+    );
+}
+
+/**
+ * Cadence-only edit — for a job whose payload the full ScheduleDialog would
+ * rewrite (a watchlist batch, a command). Only the schedule is patched; what
+ * runs is untouched.
+ */
+function CadenceDialog({ job, onClose }: { job: CronJobRow; onClose: () => void }) {
+    const s = useScheduleDraft(draftFromSpec(job.schedule));
+    const [busy, setBusy] = useState(false);
+    const name = payloadName(job.payload) || "schedule";
+
+    const save = async () => {
+        setBusy(true);
+        try {
+            await AnalysisService.updateCronJob(job.id, { schedule: s.spec() });
+            toaster.create({ title: "Schedule updated", description: `${name} · ${s.label()}`, type: "success" });
+            onClose();
+        } catch (e) {
+            toaster.create({ title: "Couldn’t save the schedule", description: errorCopy(e, "The schedule could not be saved."), type: "error" });
+        } finally {
+            setBusy(false);
+        }
+    };
+
+    return (
+        <Dialog open onOpenChange={(o) => { if (!o) onClose(); }}>
+            <DialogContent showCloseButton={false} className="gap-4 p-5 sm:max-w-md" data-testid="schedule-dialog">
+                <DialogTitle className="flex items-center gap-2.5 pr-6 font-app-body text-body-lg font-normal text-[var(--ink-primary)]">
+                    <span className="flex size-6 items-center justify-center rounded-[6px] bg-[color-mix(in_srgb,var(--accent-primary)_14%,transparent)]">
+                        <Pencil size={14} className="text-[var(--accent-primary)]" aria-hidden />
+                    </span>
+                    Edit schedule
+                    <button
+                        type="button"
+                        aria-label="Close"
+                        onClick={onClose}
+                        className="ml-auto rounded-[6px] p-1 text-[var(--ink-tertiary)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    >
+                        <X size={15} aria-hidden />
+                    </button>
+                </DialogTitle>
+
+                <p className="font-app-body text-body-sm text-[var(--ink-secondary)]">
+                    {name} — what it runs stays as it is; only when it runs changes here.
+                </p>
+
+                <ScheduleFields s={s} />
+
+                <div className="flex items-center justify-end gap-3">
+                    <Button size="sm" variant="ghost" className="rounded-[8px]" onClick={onClose} disabled={busy}>
+                        Cancel
+                    </Button>
+                    <Button size="sm" className="gap-1.5 rounded-[8px] px-4" disabled={busy} onClick={() => void save()} data-testid="schedule-save">
+                        {busy ? "Saving…" : <>Save changes</>}
+                    </Button>
+                </div>
+            </DialogContent>
+        </Dialog>
     );
 }

@@ -8,6 +8,8 @@ import {
     payloadName,
     scheduleLabel,
     type AgentCardSummary,
+    type AgentAccuracy,
+    type AgentHorizon,
     type AgentInsights,
     type AgentInsightPoint,
     type AgentInsightStock,
@@ -30,10 +32,11 @@ import {
     DropdownMenuLabel,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { HORIZON_LABEL, accView } from "@/lib/accuracyView";
 import { errorCopy } from "@/lib/utils";
+import { sourceForTool } from "@/lib/sourceLogos";
 import { toaster, useColorMode } from "@/compat/ui";
 import ConfirmDialog from "@/components/ConfirmDialog";
-import { sourceForTool } from "@/lib/sourceLogos";
 import ScheduleDialog from "./ScheduleDialog";
 import WorkspaceDesk from "./WorkspaceDesk";
 import { DeskPanel } from "@/components/shared/PageDesk";
@@ -69,14 +72,73 @@ function SectionTitle({ children, action }: { children: ReactNode; action?: Reac
 
 /** One headline figure in the hero's stat rail: the number at weight, the
  *  label one quiet step under it. Tabular so the rail never jitters. */
-function Stat({ value, label }: { value: ReactNode; label: string }) {
+function Stat({ value, label, children }: { value: ReactNode; label: string; children?: ReactNode }) {
     return (
         <div className="min-w-0">
             <p className="font-app-body text-[26px] leading-none font-semibold tabular-nums text-[var(--ink-primary)]">
                 {value}
             </p>
             <p className="mt-1.5 font-app-body text-label text-[var(--ink-secondary)]">{label}</p>
+            {children}
         </div>
+    );
+}
+
+/** One stock's rating accuracy, sitting at the end of its row. */
+function Ic({ acc }: { acc?: AgentAccuracy }) {
+    const v = accView(acc);
+    return (
+        <span
+            className="shrink-0 border-l border-[var(--hairline)] pl-3 font-app-body text-label tabular-nums"
+            title={v.title}
+            style={{ color: v.color }}
+        >
+            {v.text}
+        </span>
+    );
+}
+
+/** Rating accuracy in the stat rail: the rank correlation at the chosen
+ *  window, with the window picker under it. Hover carries the plain
+ *  English — how many directional calls actually landed. */
+function AccuracyStat({
+    accuracy,
+    horizon,
+    onHorizon,
+}: {
+    accuracy: AgentAccuracy | undefined;
+    horizon: AgentHorizon;
+    onHorizon: (h: AgentHorizon) => void;
+}) {
+    const v = accView(accuracy);
+    return (
+        <Stat
+            value={
+                <span title={v.title} style={{ color: v.color }}>
+                    {v.text}
+                </span>
+            }
+            label="rating accuracy"
+        >
+            <div className="mt-1.5 flex gap-1">
+                {(Object.keys(HORIZON_LABEL) as AgentHorizon[]).map((h) => (
+                    <button
+                        key={h}
+                        type="button"
+                        aria-pressed={h === horizon}
+                        aria-label={`Rating accuracy over ${HORIZON_LABEL[h]}`}
+                        onClick={() => onHorizon(h)}
+                        className={`cursor-pointer rounded-[6px] border border-[var(--hairline)] px-1.5 py-0.5 font-app-body text-micro transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${
+                            h === horizon
+                                ? "bg-[var(--surface-raised)] text-[var(--ink-primary)]"
+                                : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]"
+                        }`}
+                    >
+                        {HORIZON_LABEL[h]}
+                    </button>
+                ))}
+            </div>
+        </Stat>
     );
 }
 
@@ -591,10 +653,12 @@ const freqBg = (runs: number) =>
 function InsightsSection({
     agentId,
     data,
+    horizon,
     onRetry,
 }: {
     agentId: string;
     data: AgentInsights | null | undefined;
+    horizon: AgentHorizon;
     onRetry: () => void;
 }) {
     if (data === undefined) {
@@ -688,6 +752,7 @@ function InsightsSection({
                                     since verdict
                                 </span>
                             </span>
+                            <Ic acc={s.accuracy?.[horizon]} />
                         </li>
                     ))}
                 </ul>
@@ -706,6 +771,10 @@ export default function AgentDetail() {
     const [card, setCard] = useState<AgentCardSummary | null | undefined>(undefined);
     // undefined = loading, null = failed; the card still renders without it.
     const [insights, setInsights] = useState<AgentInsights | null | undefined>(undefined);
+    // Which window the rating accuracy reads over — the toggle lives in the
+    // stat rail, the number follows it down into the stock rows. 1W first:
+    // it's the only window fresh verdicts can have aged past.
+    const [horizon, setHorizon] = useState<AgentHorizon>("1w");
 
     // Schedules for this agent
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
@@ -886,6 +955,11 @@ export default function AgentDetail() {
                                 value={jobsLoading ? "—" : jobs.length}
                                 label={jobs.length === 1 ? "schedule" : "schedules"}
                             />
+                            <AccuracyStat
+                                accuracy={insights?.accuracy?.[horizon]}
+                                horizon={horizon}
+                                onHorizon={setHorizon}
+                            />
                         </div>
                     </header>
 
@@ -893,7 +967,7 @@ export default function AgentDetail() {
                         stacked right — sections sit bare on the panel, held by
                         tint and air, never by a box around them */}
                     <div className="grid gap-8 md:grid-cols-[1.6fr_1fr] md:gap-10">
-                        <InsightsSection agentId={id} data={insights} onRetry={loadInsights} />
+                        <InsightsSection agentId={id} data={insights} horizon={horizon} onRetry={loadInsights} />
 
                         <div className="flex min-w-0 flex-col gap-8 md:gap-10">
                             {/* Schedules */}

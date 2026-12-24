@@ -72,7 +72,9 @@ export type Payload =
     }
   | { kind: "command"; command: string; timeoutMs?: number }
   /** One fire = one batch run over a whole watchlist (stock × linked agent). */
-  | { kind: "watchlistBatch"; watchlist_id: string; agent_ids?: string[] };
+  | { kind: "watchlistBatch"; watchlist_id: string; agent_ids?: string[] }
+  /** One fire = one workflow run (chains defined in services/workflows/). */
+  | { kind: "workflowRun"; workflow_slug: string };
 
 export interface CronJob {
   id: string;
@@ -142,6 +144,10 @@ const payloadSchema = z.discriminatedUnion("kind", [
     kind: z.literal("watchlistBatch"),
     watchlist_id: z.string().min(1).max(64),
     agent_ids: z.array(z.string().max(64)).max(50).optional(),
+  }),
+  z.object({
+    kind: z.literal("workflowRun"),
+    workflow_slug: z.string().min(1).max(64),
   }),
 ]);
 
@@ -378,6 +384,14 @@ async function execute(payload: Payload, userId: string, startedAtMs: number): P
       lane: "cron",
     });
     log.info("[cron]", `watchlist batch ${out.id} started (${out.total} runs)`);
+    return { status: "OK", startedAtMs };
+  }
+  if (payload.kind === "workflowRun") {
+    // One fire = one workflow run; its fan-out rides the main lanes like a
+    // manual run, so this returns immediately ("workflow started").
+    const { startWorkflowRun } = await import("../workflows/engine.js"); // light: repo + lanes
+    const id = await startWorkflowRun({ userId, slug: payload.workflow_slug, trigger: "schedule" });
+    log.info("[cron]", `workflow ${payload.workflow_slug} started (${id})`);
     return { status: "OK", startedAtMs };
   }
   // Lazy runs.ts loader — the heavy harness graph loads on the first actually

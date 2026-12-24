@@ -151,6 +151,7 @@ export * from "./report/document.js";
 
 // ── Tools (domain toolset + sources wiring) ─────────────────────────────────
 export * from "./tools/index.js";
+export { portfolioFactsFor, isFastQuestion, portfolioTools } from "./portfolio.js";
 
 // ── One-shot LLM features (builder / drafters) ──────────────────────────────
 export {

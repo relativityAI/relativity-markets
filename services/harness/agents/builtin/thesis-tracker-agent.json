@@ -5,8 +5,7 @@
   "description": "Live thesis register from idea to close",
   "icon": "https://www.google.com/s2/favicons?domain=notion.so&sz=128",
   "skills": [
-    "thesis-tracker",
-    "stop-slop"
+    "thesis-tracker"
   ],
   "llm": "default_llm",
   "instructions": "",

@@ -2,7 +2,7 @@ import { Flex, Text, Spinner, Box, Switch } from "@/compat/ui";
 import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, type ReactNode, type CSSProperties } from "react";
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { AnalysisService, AgentService, PluginService, TaxonomyService, PortfolioService, listAgentTypes, AGENT_TYPE_IDS, agentTypeLabel, type AgentTypeId, type AgentCardSummary, type AgentInputSpec, type GroupDetail } from "@/db";
+import { AnalysisService, AgentService, PluginService, TaxonomyService, PortfolioService, WorkflowService, listAgentTypes, AGENT_TYPE_IDS, agentTypeLabel, type AgentTypeId, type AgentCardSummary, type AgentInputSpec, type GroupDetail, type WorkflowDef } from "@/db";
 import { formatSeconds } from "@/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { type RunStep, runProgressPct } from "./shared/RunStatus";
@@ -13,7 +13,8 @@ import { dur, ease } from "@/lib/motion";
 import { TickerLogo, SourceMark } from "@/lib/sourceLogos";
 import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/EntitySearch";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
-import { Play, Asterisk, Info, SquareArrowOutUpRight, Check, Search, ChevronLeft, ChevronRight } from "lucide-react";
+import { Play, Asterisk, Info, SquareArrowOutUpRight, Check, Search, ChevronLeft, ChevronRight, FileText, Star, Table2 } from "lucide-react";
+import FlowDiagram, { type DiagramNode } from "@/components/workflows/FlowDiagram";
 import {
     MenuDropdown,
     DropdownItem,
@@ -54,10 +55,13 @@ const CARD_CLS = "card-shadow rounded-[10px] bg-[var(--surface-floating)]";
  *  variants) leaves room for a leading icon, matching EntitySearch's slot. */
 const FIELD_BAR = `${FIELD} h-9 w-full min-w-0 font-app-body`;
 const FIELD_INPUT = FIELD_BAR;
-/** Field label sitting above its control (label → filled box). */
-/** Field label sitting above its control (label → filled box). */
+/** Field label sitting above its control — the project's section-header
+ *  idiom scaled down: uppercase, tracked, medium, so labels read as
+ *  captions under the step headings rather than competing with values. */
 function FieldLabel({ children }: { children: ReactNode }) {
-    return <div className="mb-1.5 font-app-body text-label font-normal text-[var(--ink-tertiary)]">{children}</div>;
+    return (
+        <div className="mb-1.5 font-app-body text-label font-medium uppercase tracking-[0.08em] text-[var(--ink-secondary)]">{children}</div>
+    );
 }
 
 /** One input spec's label: the words, the required mark, the quiet hint. */
@@ -69,7 +73,7 @@ function InputLabel({ spec }: { spec: AgentInputSpec }) {
                 <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
             )}
             {spec.hint && (
-                <span className="font-app-body text-caption font-normal text-console-ink-3">{spec.hint}</span>
+                <span className="font-app-body text-label font-normal normal-case text-console-ink-3">{spec.hint}</span>
             )}
         </span>
     );
@@ -91,9 +95,8 @@ const slug = (v: string) =>
 /** Form section: whitespace only — spacing does the separating, no rules,
  *  no fills, so the card reads as one flat form. */
 function FormSection({ children }: { children: ReactNode }) {
-    // shrink-0: inside the viewport-capped card only the two panes give
-    // way — the settings and the footer keep their height and the panes
-    // scroll what will not fit.
+    // shrink-0: the settings block keeps its height; the card grows past
+    // the fold rather than squeezing anything.
     return (
         <Box pt={6} className="shrink-0">
             {children}
@@ -332,101 +335,89 @@ function AgentLane({
     );
 }
 
-/** Step 1 — the agent pane: search over every card, then one lane per type
- *  (Frequently used first, the seven types after it). The pick is the cell's
- *  own border and tick; every field below the fold is this card's own. */
+/** One agent node's field: a search bar over the node's own card list
+ *  (its type filter comes from the flow's design) and one two-row,
+ *  horizontally scrollable strip — no sections, no ranking. The pick is
+ *  the cell's own border and tick. */
 function AgentPicker({
     agents,
     loading,
     error,
     agentId,
-    query,
-    onQuery,
     onPick,
     onRetry,
+    label = "Agent",
+    testId = "run-agent",
 }: {
     agents: AgentCardSummary[];
     loading: boolean;
     error: boolean;
     agentId: string;
-    query: string;
-    onQuery: (v: string) => void;
     onPick: (a: AgentCardSummary) => void;
     onRetry: () => void;
+    /** The node's own label — "Screener", "Analyst", from the design. */
+    label?: string;
+    testId?: string;
 }) {
-    const [usage, setUsage] = useState<AgentUsage>(() => readUsage());
+    const [query, setQuery] = useState("");
     const q = query.trim().toLowerCase();
+    const list = q ? agents.filter((a) => `${a.name} ${a.type}`.toLowerCase().includes(q)) : agents;
 
-    const sections = useMemo(() => {
-        const match = (a: AgentCardSummary) => !q || `${a.name} ${a.type}`.toLowerCase().includes(q);
-        const out: { id: string; title: string; agents: AgentCardSummary[] }[] = [];
+    // Scroll-edge fades: where cells continue past the strip, so it reads
+    // as continuing rather than clipped.
+    const track = useRef<HTMLDivElement>(null);
+    const [edges, setEdges] = useState({ left: false, right: false });
+    const measure = useCallback(() => {
+        const el = track.current;
+        if (!el) return;
+        const max = el.scrollWidth - el.clientWidth;
+        setEdges({ left: el.scrollLeft > EDGE_EPS, right: el.scrollLeft < max - EDGE_EPS });
+    }, []);
+    useLayoutEffect(() => {
+        measure();
+        const el = track.current;
+        if (!el) return;
+        el.addEventListener("scroll", measure, { passive: true });
+        window.addEventListener("resize", measure);
+        return () => {
+            el.removeEventListener("scroll", measure);
+            window.removeEventListener("resize", measure);
+        };
+    }, [measure, list.length]);
 
-        // Frequently used: the cards this form has been run with most, the
-        // built-ins standing in until there is a history to rank. Skipped
-        // behind a search so a match is never listed twice.
-        if (!q) {
-            const ranked = [...agents]
-                .sort((a, b) => (usage[b.id] ?? 0) - (usage[a.id] ?? 0))
-                .filter((a) => (usage[a.id] ?? 0) > 0 || a.built_in)
-                .slice(0, 6);
-            if (ranked.length) out.push({ id: "frequent", title: "Frequently used", agents: ranked });
-        }
-
-        // One lane per known type; an unrecognised stored type gets its own
-        // lane rather than disappearing (the library's rule, same words).
-        const grouped = new Map<string, AgentCardSummary[]>();
-        for (const a of agents) {
-            if (!match(a)) continue;
-            const key = AGENT_TYPE_IDS.includes(a.type as AgentTypeId) ? a.type : "other";
-            grouped.set(key, [...(grouped.get(key) ?? []), a]);
-        }
-        for (const id of AGENT_TYPE_IDS) {
-            const bucket = grouped.get(id) ?? [];
-            if (bucket.length) out.push({ id, title: agentTypeLabel(id), agents: bucket });
-        }
-        if (grouped.has("other")) out.push({ id: "other", title: "Other", agents: grouped.get("other")! });
-        return out;
-    }, [agents, q, usage]);
-
-    const pick = (a: AgentCardSummary) => {
-        onPick(a);
-        setUsage((prev) => {
-            const next = { ...prev, [a.id]: (prev[a.id] ?? 0) + 1 };
-            writeUsage(next);
-            return next;
-        });
-    };
+    // No sections, no ranking — the strip is the node's whole list,
+    // filtered live by the search above.
 
     return (
-        <div data-testid="run-agent" className="flex flex-col gap-4 px-4 pt-1 pb-6">
-            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                <span className="flex items-center gap-0.5 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
-                    Agent
-                    <Asterisk size={12} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
+        <div data-testid={testId} className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 px-4">
+                <span className="flex items-center gap-0.5 font-app-body text-title font-medium text-[var(--ink-primary)]">
+                    {label}
+                    <Asterisk size={13} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
                 </span>
                 <Link
                     to="/workspace/agents"
                     target="_blank"
                     rel="noopener noreferrer"
                     data-testid="more-agents-link"
-                    className="inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                    className="inline-flex items-center gap-1 font-app-body text-body-sm font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                 >
                     More agents
                     <SquareArrowOutUpRight className="size-3" aria-hidden />
                 </Link>
             </div>
 
-            {/* The search field the image leads with: icon inside a 10px box. */}
-            <div className="relative">
-                <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]" aria-hidden />
+            {/* The search the strip leads with: icon inside a 10px box. */}
+            <div className="relative px-4">
+                <Search className="pointer-events-none absolute left-[26px] top-1/2 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]" aria-hidden />
                 <input
                     type="text"
                     value={query}
-                    onChange={(e) => onQuery(e.target.value)}
+                    onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search agents…"
-                    aria-label="Search agents"
-                    data-testid="agent-search"
-                    className={`${FIELD_SEARCH} h-9 w-full pr-3 font-app-body text-body-sm`}
+                    aria-label={`Search ${label.toLowerCase()} agents`}
+                    data-testid={`${testId}-search`}
+                    className={`${FIELD_SEARCH} h-9 w-full pr-3 font-app-body`}
                 />
             </div>
 
@@ -445,7 +436,7 @@ function AgentPicker({
                 </div>
             ) : null}
             <p className="px-4 font-app-body text-label font-normal text-[var(--ink-tertiary)]" role="status">
-                {error || sections.length
+                {error || list.length
                     ? null
                     : loading
                       ? "Loading agents…"
@@ -453,11 +444,58 @@ function AgentPicker({
                         ? <>No agent matches “{query}”.</>
                         : "No agents available."}
             </p>
-            {!error && !loading && sections.length > 0 && (
-                <div className="flex flex-col gap-4">
-                    {sections.map((s) => (
-                        <AgentLane key={s.id} label={s.title} agents={s.agents} agentId={agentId} onPick={pick} />
-                    ))}
+            {/* One strip, two rows, scrolling sideways — the whole list
+                for this node, no categorisation. */}
+            {!error && !loading && list.length > 0 && (
+                <div className="relative">
+                    {edges.left && (
+                        <span
+                            aria-hidden
+                            className="pointer-events-none absolute inset-y-0 left-0 z-10 w-7"
+                            style={{ backgroundImage: "linear-gradient(to right, var(--surface-floating), transparent)" }}
+                        />
+                    )}
+                    {edges.right && (
+                        <span
+                            aria-hidden
+                            className="pointer-events-none absolute inset-y-0 right-0 z-10 w-7"
+                            style={{ backgroundImage: "linear-gradient(to left, var(--surface-floating), transparent)" }}
+                        />
+                    )}
+                    <div
+                        ref={track}
+                        onScroll={measure}
+                        className="grid grid-flow-col grid-rows-2 auto-cols-[176px] gap-2 overflow-x-auto px-4 pb-1 [scrollbar-width:none] [-ms-overflow-style:none] [&::-webkit-scrollbar]:hidden"
+                    >
+                        {list.map((a) => {
+                            const selected = a.id === agentId;
+                            return (
+                                <button
+                                    key={a.id}
+                                    type="button"
+                                    data-testid={`agent-cell-${a.id}`}
+                                    aria-pressed={selected}
+                                    onClick={() => onPick(a)}
+                                    title={a.name}
+                                    className={`flex h-9 min-w-0 cursor-pointer items-center gap-2 rounded-[10px] border px-2.5 text-left transition-colors focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] focus-visible:outline-none ${
+                                        selected
+                                            ? "border-[var(--accent-primary)] bg-[color-mix(in_srgb,var(--accent-primary)_10%,transparent)]"
+                                            : "border-[var(--hairline)] bg-[var(--surface-floating)] hover:border-[var(--grid-line)]"
+                                    }`}
+                                >
+                                    <AgentLogo agent={a} size={16} />
+                                    <span
+                                        className={`min-w-0 flex-1 truncate font-[family-name:var(--font-body)] text-body ${
+                                            selected ? "font-medium text-[var(--ink-primary)]" : "font-normal text-[var(--ink-secondary)]"
+                                        }`}
+                                    >
+                                        {a.name}
+                                    </span>
+                                    {selected && <Check size={13} strokeWidth={2.5} className="shrink-0 text-[var(--accent-primary)]" aria-hidden />}
+                                </button>
+                            );
+                        })}
+                    </div>
                 </div>
             )}
         </div>
@@ -503,7 +541,7 @@ function RunFooter({
     const ghost: CSSProperties = { height: "36px", borderRadius: "9999px", fontWeight: 400, border: "none", background: "transparent" };
 
     return (
-        <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px" flexShrink={0} style={{ borderTop: "1px solid var(--hairline)" }}>
+        <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px" flexShrink={0}>
             <Flex align="center" gap={2} minW={0} flex={1}>
                 {status === "PENDING" && (
                     <>
@@ -536,7 +574,7 @@ function RunFooter({
             </Flex>
             <Flex align="center" gap={2} flexShrink={0}>
                 {status === "EMPTY" && !resuming && !canRun && hint && (
-                    <Text fontSize="var(--text-caption)" fontWeight={400} color="var(--ink-tertiary)" whiteSpace="nowrap">
+                    <Text fontSize="var(--text-body-sm)" fontWeight={400} color="var(--ink-tertiary)" whiteSpace="nowrap">
                         {hint}
                     </Text>
                 )}
@@ -598,8 +636,8 @@ type NewRunDraft = {
     // old session silently ran runs at 15 rounds while the user believed the
     // 50 default applied (the 06:33 runs). Budget knobs start at the shipped
     // defaults every time; change them per run if you care.
-    /** The agent card id this run rides ("" = the first built-in card). */
-    agent: string;
+    /** Per-node agent picks — node id → card id, from the flow's design. */
+    nodeAgents?: Record<string, string>;
     /** null = never chosen (fall back to the Settings → MCP defaults);
      *  [] = the user turned every server off. */
     mcp: string[] | null;
@@ -629,9 +667,15 @@ function readDraft(id?: string): Partial<NewRunDraft> | null {
  *  still ride the URL's search params. `preset` is the URL-less twin of
  *  ?symbol=&source= for a host that already knows its stock; `onStarted`
  *  replaces the redirect to the run page when the host wants to stay put. */
-export function NewRunPanel({ preset, onStarted }: {
+
+/** The report run rides the Analyst Report flow (a workflow); the run view
+ *  at /research/:workflowRunId renders its progress — no id polling. */
+
+export function NewRunPanel({ preset, onStarted, flow = "analyst-report" }: {
     preset?: { symbol: string; source?: string };
     onStarted?: (runId: string) => void;
+    /** Which flow this form configures — the flow cards pass their selection. */
+    flow?: string;
 } = {}) {
     const { id } = useParams();
     const navigate = useNavigate();
@@ -677,13 +721,19 @@ export function NewRunPanel({ preset, onStarted }: {
     const [availableModels, setAvailableModels] = useState<string[]>([]);
     const [modelError, setModelError] = useState<string | null>(null);
     const [maxSteps, setMaxSteps] = useState("500");
-    // The agent card this run rides — GET /agents (built-ins first).
+    // The agent cards — GET /agents (built-ins first).
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [agentsLoading, setAgentsLoading] = useState(true);
     const [agentsError, setAgentsError] = useState(false);
-    const [agentId, setAgentId] = useState<string>(draft?.agent ?? "");
-    // Search text for the agent dropdown: typing filters the card list.
-    const [agentQuery, setAgentQuery] = useState("");
+    // One pick per agent node of the flow (node id → card id) — the flow's
+    // design decides how many there are, never the form.
+    const [nodeAgents, setNodeAgents] = useState<Record<string, string>>(draft?.nodeAgents ?? {});
+    // The URL's ?agent= preset, applied to the first agent node once the
+    // flow's design says which node that is.
+    const presetAgent = useRef<string | null>(null);
+    // The selected flow's definition — the form and the preview both
+    // render from it.
+    const [flowDef, setFlowDef] = useState<WorkflowDef | null>(null);
     // The picked entity — a stock (config.share = ticker) or a group
     // (config.share = taxonomy key). `pickedGroup` drives the badge and the
     // icon line.
@@ -730,8 +780,44 @@ export function NewRunPanel({ preset, onStarted }: {
             .catch(() => {});
     }, [loadAgents, draft]);
 
-    // The card behind the picker: its mark and name show in the closed trigger.
-    const agent = useMemo(() => agents.find((a) => a.id === agentId) ?? null, [agents, agentId]);
+    // The flow's own design drives the form: the input node carries the
+    // target, every agent node carries a card pick and that card's inputs,
+    // output nodes carry nothing. Add a node to the definition and a
+    // section appears — no flow-specific code anywhere below.
+    const inputNode = flowDef?.nodes.find((n) => n.kind === "input") ?? null;
+    const agentNodes = useMemo(() => (flowDef?.nodes ?? []).filter((n) => n.kind === "agent"), [flowDef]);
+    // The input node's own config decides what may be picked: "group" =
+    // groups only (Find awesome stocks), anything else = stocks and groups.
+    const groupsOnly = inputNode?.config?.entity === "group";
+    const agentFor = (nodeId: string) => agents.find((a) => a.id === nodeAgents[nodeId]) ?? null;
+    /** Every agent node has a card — the form's gate before Start. */
+    const picksReady = agentNodes.length > 0 && agentNodes.every((n) => !!nodeAgents[n.id]);
+
+    // The selected flow's definition — powers the static node preview.
+    useEffect(() => {
+        let alive = true;
+        setFlowDef(null);
+        WorkflowService.get(flow)
+            .then((d) => alive && setFlowDef(d))
+            .catch(() => alive && setFlowDef(null));
+        return () => {
+            alive = false;
+        };
+    }, [flow]);
+
+    // Switching flows resets what the other flow owned: each flow's agents
+    // ask for their own inputs, and flow 2 only takes groups — a stock
+    // picked under flow 1 can't ride it into the submit.
+    const prevFlow = useRef(flow);
+    useEffect(() => {
+        if (prevFlow.current === flow) return;
+        prevFlow.current = flow;
+        setInputs({});
+        if (flow === "find-awesome-stocks" && pickedStock) {
+            setPickedStock(null);
+            setConfig((c) => ({ ...c, share: "", shareName: "" }));
+        }
+    }, [flow, pickedStock]);
 
     // The fields this form shows are the picked card's type's own — declared
     // in the agent schema and served by GET /agent-types. Until it answers
@@ -750,18 +836,27 @@ export function NewRunPanel({ preset, onStarted }: {
         };
     }, []);
 
-    /** The picked type's specs; a type /agent-types didn’t name falls back
-     *  to the entity picker alone. */
-    const specs: AgentInputSpec[] = typeInputs
-        ? (typeInputs[agent?.type ?? ""] ?? ENTITY_ONLY)
-        : ENTITY_ONLY;
-    const hasEntity = specs.some((s) => s.kind === "entity");
-    const entityRequired = specs.some((s) => s.kind === "entity" && s.required);
+    /** One agent node's specs — its card's type's own fields; a type
+     *  /agent-types didn’t name falls back to the entity picker alone. */
+    const specsFor = (node: { id: string }): AgentInputSpec[] =>
+        typeInputs ? (typeInputs[agentFor(node.id)?.type ?? ""] ?? ENTITY_ONLY) : ENTITY_ONLY;
+    /** The fields shown under an agent node — the entity field belongs to
+     *  the input node, so it lives there, not here. */
+    const fieldSpecs = (node: { id: string }) => specsFor(node).filter((s) => s.kind !== "entity");
+    /** Every agent node's field specs — what Start waits on. */
+    const allFieldSpecs = agentNodes.flatMap(fieldSpecs);
+    /** The target field's spec (label + required) — the first agent node's
+     *  type declares it; before types land, the standing default. */
+    const entitySpec: AgentInputSpec =
+        (agentNodes.length ? specsFor(agentNodes[0]).find((s) => s.kind === "entity") : undefined) ??
+        { key: "entity", kind: "entity", label: "Target", required: true };
+    const hasEntity = agentNodes.some((n) => specsFor(n).some((s) => s.kind === "entity"));
+    const entityRequired = hasEntity && entitySpec.required;
     const setInput = (key: string, value: string) => setInputs((prev) => ({ ...prev, [key]: value }));
 
     // A portfolio field needs the user's portfolios — fetched once, only for
     // the type that asks for one.
-    const needsPortfolio = specs.some((s) => s.kind === "portfolio");
+    const needsPortfolio = allFieldSpecs.some((s) => s.kind === "portfolio");
     useEffect(() => {
         if (!needsPortfolio || portfolios) return;
         let alive = true;
@@ -776,11 +871,29 @@ export function NewRunPanel({ preset, onStarted }: {
             alive = false;
         };
     }, [needsPortfolio, portfolios]);
-    // A draft may name an agent that no longer exists: fall back to the
-    // first built-in card instead of leaving the form with nothing to run.
+    // Every agent node lands on a card: a draft's saved pick when it still
+    // exists, else the URL's ?agent= for the first node, else the first
+    // card matching that node's own type filter from the flow's design.
     useEffect(() => {
-        if (!agentsLoading && agents.length && !agent) setAgentId(agents[0].id);
-    }, [agents, agentsLoading, agent]);
+        if (agentsLoading || !agents.length || !flowDef) return;
+        setNodeAgents((prev) => {
+            let changed = false;
+            const next = { ...prev };
+            agentNodes.forEach((n, i) => {
+                if (next[n.id] && agents.some((a) => a.id === next[n.id])) return;
+                const types: string[] = n.config?.agentTypes ?? [];
+                const pick =
+                    (i === 0 && presetAgent.current && agents.find((a) => a.id === presetAgent.current)) ||
+                    agents.find((a) => !types.length || types.includes(a.type)) ||
+                    agents[0];
+                if (pick) {
+                    next[n.id] = pick.id;
+                    changed = true;
+                }
+            });
+            return changed ? next : prev;
+        });
+    }, [agents, agentsLoading, flowDef, agentNodes]);
 
     /** The picked entity — a stock (config.share = ticker) or a group
      *  (config.share = taxonomy key). `pickedGroup` drives the badge and the
@@ -866,7 +979,7 @@ export function NewRunPanel({ preset, onStarted }: {
         const preset = searchParams.get("agent");
         if (!preset || agentPresetApplied.current || agentsLoading) return;
         agentPresetApplied.current = true;
-        if (agents.some((a) => a.id === preset)) setAgentId(preset);
+        if (agents.some((a) => a.id === preset)) presetAgent.current = preset;
     }, [searchParams, agents, agentsLoading]);
 
 
@@ -928,7 +1041,7 @@ export function NewRunPanel({ preset, onStarted }: {
               // constituents can be hundreds of rows and nothing here reads them.
               pickedGroup: pickedGroup ? { ...pickedGroup, constituents: [] } : null,
               model,
-              agent: agentId,
+              nodeAgents,
               // Until the server list lands an empty list means "not asked yet".
               mcp: mcpLoaded.current ? mcpEnabled : null,
               yahoo,
@@ -951,14 +1064,76 @@ export function NewRunPanel({ preset, onStarted }: {
     // What the run is still waiting on — named in the footer's hint, and the
     // reason the Start button is disabled. A type with no entity field (a
     // screen, a macro view) never asks for a company.
-    const missingInput = specs.find(
-        (s) => s.required && s.kind !== "entity" && !(inputs[s.key] ?? "").trim(),
+    const missingInput = allFieldSpecs.find(
+        (s) => s.required && !(inputs[s.key] ?? "").trim(),
     );
     const entityMissing = entityRequired && config.share === "";
 
+    /** The static node preview: the selected flow's nodes wearing the form's
+     *  current selections — an unfilled required pick wears the yellow alert. */
+    const previewNodes = useMemo<DiagramNode[]>(() => {
+        if (!flowDef) return [];
+        const entityChip = config.share
+            ? [
+                  {
+                      icon: pickedGroup ? <GroupMark size={13} /> : <TickerLogo symbol={pickedStock?.symbol || config.share} size={13} />,
+                      label: config.shareName || config.share,
+                  },
+              ]
+            : [];
+        const modelChip = model.trim() ? [{ icon: <ModelLogo model={model.trim()} size={13} />, label: model.trim() }] : [];
+        const roundsChip = maxSteps ? [{ label: `${Number(maxSteps).toLocaleString("en-US")} model rounds` }] : [];
+        const filledChips = Object.entries(inputs)
+            .filter(([, v]) => v.trim() !== "")
+            .map(([, v]) => ({ label: v.trim() }));
+        const agentChips = (a: AgentCardSummary | null) => (a ? [{ icon: <AgentLogo agent={a} size={14} />, label: a.name }] : []);
+        return flowDef.nodes.map((n) => {
+            if (n.kind === "input") {
+                return {
+                    id: n.id,
+                    kind: "input",
+                    label: n.label || "Input",
+                    state: config.share ? "configured" : "unconfigured",
+                    icon: config.share
+                        ? pickedGroup
+                            ? <GroupMark size={22} />
+                            : <TickerLogo symbol={pickedStock?.symbol || config.share} size={22} />
+                        : undefined,
+                    chips: [...entityChip, ...modelChip, ...roundsChip],
+                };
+            }
+            if (n.kind === "agent") {
+                // Every agent node wears its own pick — node id → card.
+                const pick = agentFor(n.id);
+                return {
+                    id: n.id,
+                    kind: "agent",
+                    label: n.label || "Agent",
+                    after: n.after,
+                    state: pick ? "configured" : "unconfigured",
+                    icon: pick ? <AgentLogo agent={pick} size={22} /> : undefined,
+                    chips: [...agentChips(pick), ...filledChips],
+                };
+            }
+            // Output nodes: the flow fixes their format — always configured.
+            const fmt = String(n.config?.format ?? "");
+            const chip =
+                fmt === "report"
+                    ? { icon: <FileText className="size-3.5" />, label: "Markdown report" }
+                    : fmt === "rating"
+                        ? { icon: <Star className="size-3.5" />, label: "Structured rating" }
+                        : fmt === "ranking"
+                            ? { icon: <Table2 className="size-3.5" />, label: "Ranked table" }
+                            : { icon: <Table2 className="size-3.5" />, label: "Stock table" };
+            const fmtIcon =
+                fmt === "report" ? <FileText className="size-5" /> : fmt === "rating" ? <Star className="size-5" /> : <Table2 className="size-5" />;
+            return { id: n.id, kind: "output", label: n.label || "Output", after: n.after, state: "configured", icon: fmtIcon, chips: [chip] };
+        });
+    }, [flowDef, config.share, config.shareName, pickedGroup, pickedStock, model, maxSteps, inputs, nodeAgents, agents]);
+
     const runAnalysis = async () => {
         if (starting || status !== "EMPTY") return;
-        if (missingInput || entityMissing || !agentId) return;
+        if (missingInput || entityMissing || !picksReady || !flowDef) return;
 
         setStarting(true);
         setRunError(null);
@@ -970,14 +1145,14 @@ export function NewRunPanel({ preset, onStarted }: {
             // run lists — both come from its first filled input.
             // ponytail: synthetic keys (`MACRO-ANALYST:india`) are
             // display-only — a per-type entity picker is the upgrade path.
-            const first = specs.find((s) => s.kind !== "entity" && (inputs[s.key] ?? "").trim());
+            const first = allFieldSpecs.find((s) => (inputs[s.key] ?? "").trim());
             const primary = !first
                 ? ""
                 : first.kind === "portfolio"
                   ? portfolios?.find((p) => p.id === inputs.portfolio)?.name || inputs.portfolio || ""
                   : inputs[first.key] || "";
             const synthetic = !hasEntity;
-            const symbol = synthetic ? `${(agent?.type ?? "run").toUpperCase()}:${slug(primary)}` : config.share;
+            const symbol = synthetic ? `${(agentFor(agentNodes[0]?.id ?? "")?.type ?? "run").toUpperCase()}:${slug(primary)}` : config.share;
             // The market select is the run's exchange when no entity carries one.
             const market = inputs.market;
             const source =
@@ -985,32 +1160,39 @@ export function NewRunPanel({ preset, onStarted }: {
             const filled = Object.fromEntries(
                 Object.entries(inputs).filter(([, v]) => v.trim() !== ""),
             );
-
-            // The agent card carries the skills/tools/prompt; the form only
-            // adds what it owns (entity, inputs, model, rounds, MCP).
-            const result = await AnalysisService.runAnalysis({
-                share_name: synthetic ? primary || symbol : config.shareName || config.share,
-                symbol,
+            // The knobs every agent node of the flow rides.
+            const runSettings = {
                 model: model.trim(),
-                source,
-                agent_id: agentId,
-                // Until the server list lands, [] means "not asked yet" — send
-                // undefined so the server applies its default allowlist instead
-                // of disabling every MCP server for this run.
-                mcp_enabled: mcpLoaded.current ? mcpEnabled : undefined,
-                yahoo_enabled: yahoo,
-                max_steps: maxSteps ? Number(maxSteps) : undefined,
-                ...(Object.keys(filled).length ? { inputs: filled } : {}),
-            });
+                // Until the server list lands, [] means "not asked yet" —
+                // omit so the server applies its default allowlist.
+                ...(mcpLoaded.current ? { mcp: mcpEnabled } : {}),
+                yahoo,
+                ...(maxSteps ? { maxSteps: Number(maxSteps) } : {}),
+            };
+            const inputCfg = pickedGroup
+                ? { group: config.share }
+                : { symbol, name: synthetic ? primary || symbol : config.shareName || config.share, source };
 
-            if (result?.id) {
-                // A host that opened the form to stay put (the stock page's
-                // dialog) takes the id; everyone else rides to the run page.
-                if (onStarted) onStarted(result.id);
-                else navigate(`/research/${result.id}`);
-            } else {
-                failRun(result?.errors?.join("; ") || "The run could not be started — no run id was returned.");
+            // The agent cards carry the skills/tools/prompt; the form only
+            // adds what it owns — one entry per node, straight from the
+            // flow's design: the input node gets the target, each agent node
+            // gets its card, its inputs and the run's knobs, output nodes
+            // nothing. The run view opens at /research/:workflowRunId.
+            const nodeConfig: Record<string, Record<string, unknown>> = {};
+            for (const n of flowDef.nodes) {
+                if (n.kind === "input") nodeConfig[n.id] = inputCfg;
+                else if (n.kind === "agent")
+                    nodeConfig[n.id] = {
+                        agent: nodeAgents[n.id],
+                        ...(Object.keys(filled).length ? { inputs: filled } : {}),
+                        ...runSettings,
+                    };
             }
+            const { id: wfId } = await WorkflowService.run(flow, nodeConfig);
+            // A host that opened the form to stay put (the stock page's
+            // dialog) takes the id; everyone else rides to the run view.
+            if (onStarted) onStarted(wfId);
+            else navigate(`/research/${wfId}`);
         } catch (error: any) {
             console.error("Run analysis error:", error);
             failRun(errorCopy(error, "The run could not be started. Check your selection and try again."));
@@ -1104,36 +1286,40 @@ export function NewRunPanel({ preset, onStarted }: {
         }
     }, [status, correlationId, navigate]);
 
-    const isConfigComplete = !entityMissing && !missingInput && !!model.trim();
-    const canRunAnalysis =
-        isConfigComplete &&
-        !!agent &&
-        !agentsLoading &&
-        !agentsError;
+    const isConfigComplete = !entityMissing && !missingInput && !!model.trim() && picksReady;
+    const canRunAnalysis = isConfigComplete && !agentsLoading && !agentsError;
     // One line naming what's still missing while the run button is disabled —
-    // read top-down, the same order the form asks in: agent → its inputs →
-    // the run's own settings.
+    // read top-down, the same order the form asks in: each node's card →
+    // its inputs → the run's own settings.
+    const firstUnpicked = agentNodes.find((n) => !nodeAgents[n.id]);
     const runHint = canRunAnalysis
         ? ""
         : agentsLoading
             ? "Loading agents…"
             : agentsError
                 ? "Couldn’t load agents — retry above"
-                : !agent
-                    ? "Choose an agent"
-                    : missingInput
-                        ? `${missingInput.label} is required`
-                        : entityMissing
-                            ? "Pick a company, sector or industry first"
-                            : !model.trim()
-                                ? "Choose a model"
-                                : "Check the form";
+                : !flowDef
+                    ? "Loading the flow…"
+                    : firstUnpicked
+                        ? `${firstUnpicked.label || "Agent"} needs an agent`
+                        : missingInput
+                            ? `${missingInput.label} is required`
+                            : entityMissing
+                                ? groupsOnly
+                                    ? "Pick an industry group first"
+                                    : "Pick a company, sector or industry first"
+                                : !model.trim()
+                                    ? "Choose a model"
+                                    : "Check the form";
 
-    // The card is capped to the viewport so the footer and the last lane
-    // never fall below the fold: what sits above it (nav, rail, page head)
-    // differs per host, so it is measured against the page scroller. That
-    // distance is scroll-invariant — measured on mount and resize only,
-    // never while scrolling, where a moving cap would fight the scrollbar.
+    // The card takes the space down to the fold: a short form fills the
+    // viewport, a tall one grows past it and the page scrolls — there is
+    // no inner scroll region. What sits above it (nav, rail, page head)
+    // differs per host, so the fill height is measured against the page
+    // scroller. That distance is scroll-invariant — measured on mount,
+    // resize and status changes (the run-error banner sits above the card
+    // and eats space), never while scrolling, where a moving value would
+    // fight the scrollbar.
     const cardRef = useRef<HTMLDivElement>(null);
     const [cap, setCap] = useState<number | null>(null);
     useLayoutEffect(() => {
@@ -1154,10 +1340,10 @@ export function NewRunPanel({ preset, onStarted }: {
         measure();
         window.addEventListener("resize", measure);
         return () => window.removeEventListener("resize", measure);
-    }, []);
+    }, [status]);
 
     return (
-        <>
+        <div className="flex flex-col gap-6">
             {starting && (
                 <Box
                     position="fixed"
@@ -1196,19 +1382,31 @@ export function NewRunPanel({ preset, onStarted }: {
                     )}
                 </AnimatePresence>
 
+                {/* The flow's nodes first — the form below fills them in,
+                    in the same order. */}
+                {previewNodes.length > 0 && (
+                    <Box className={CARD_CLS}>
+                        <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-4">
+                            <h2 className="font-app-body text-body font-normal text-[var(--ink-primary)]">This run</h2>
+                        </div>
+                        <div className="max-h-[420px] overflow-y-auto px-4 pt-6 pb-4" data-testid="run-flow-preview">
+                            <FlowDiagram nodes={previewNodes} />
+                        </div>
+                    </Box>
+                )}
+
                 {/* One flat form in the home card's shell: quiet sections,
                     action bar — spacing only, no rules. */}
                 <Box
                     ref={cardRef}
-                    className={`${CARD_CLS} flex flex-col${cap ? " lg:max-h-[var(--newrun-cap)]" : ""}`}
+                    className={`${CARD_CLS} flex flex-col${cap ? " lg:min-h-[var(--newrun-cap)]" : ""}`}
                     style={cap ? ({ "--newrun-cap": `${cap}px` } as CSSProperties) : undefined}
                 >
                     {/* Every panel names itself; the schedule that used to
                         live in this form has a door of its own. */}
-                    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--hairline)] px-4 py-3">
-                        <h2 className="font-app-body text-body font-normal text-[var(--ink-primary)]">
-                            New run
-                        </h2>
+                    {/* No title, no rule — the form opens straight into its
+                        first field; the schedule door keeps its corner. */}
+                    <div className="flex shrink-0 items-end justify-end px-4 pt-4">
                         {/* The amber door out of the form: bare amber words
                             plus an up-right arrow (theme amber — #9a6700
                             light / #d29922 dark, so the yellow still reads
@@ -1222,131 +1420,150 @@ export function NewRunPanel({ preset, onStarted }: {
                         </Link>
                     </div>
 
-                    {/* Two panes over one row: the agent browser owns the
-                        left one end to end — search plus a lane per type —
-                        and everything the picked card asks for sits right.
-                        From lg the row is the card's only flexible band: it
-                        takes the leftover height and each pane scrolls its
-                        own content, so the card never grows past the fold. */}
-                    <div className="grid lg:grid-rows-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] lg:min-h-0 lg:flex-auto lg:overflow-hidden">
-                        {/* Step 1 — the agent: the picker's own pane, full
-                            height, so the lanes can run its whole width. */}
-                        {/* Stacked below lg the panes read as two sections
-                            over one column, so the rule moves under; from lg
-                            it stands between them. */}
-                        <div className="border-b border-[var(--hairline)] lg:min-h-0 lg:overflow-y-auto lg:border-r lg:border-b-0">
-                            <FormSection>
-                                {/* Searchable cards over GET /agents, one lane
-                                    per type. The pick is the cell's border
-                                    and tick; the card's full config lives on
-                                    the agents page. */}
-                                <AgentPicker
-                                    agents={agents}
-                                    loading={agentsLoading}
-                                    error={agentsError}
-                                    agentId={agentId}
-                                    query={agentQuery}
-                                    onQuery={setAgentQuery}
-                                    onPick={(a) => setAgentId(a.id)}
-                                    onRetry={loadAgents}
-                                />
-                            </FormSection>
-                        </div>
-
-                        {/* Steps 2 + 3 — everything to the right of the
-                            agent: the picked card's own inputs, then the
-                            run's own settings. */}
-                        {/* The pane owns its own scroll and closes with the
-                            same air the agent pane ends with, so the last
-                            field never sits flush against the footer. */}
-                        <div className="flex flex-col pb-6 lg:min-h-0 lg:overflow-y-auto">
-                            {/* Step 2 — the picked agent's requirements. */}
-                            <FormSection>
-                                {/* The picked type's own fields — declared in the
-                                    agent schema, served by /agent-types. The entity
-                                    picker is one of them: a type that never asks for
-                                    a company (a screen, a macro view) never shows it. */}
-                                {specs.map((s) =>
-                                    s.kind === "entity" ? (
-                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
-                                            {/* Category is inferred from the picked
-                                                entity — no select. Picker + picked
-                                                entity: the selection lives inside the
-                                                bar (select vibe) — clicking it
-                                                re-opens the picker to change. */}
-                                            <EntitySearch
-                                                open={pickerOpen}
-                                                onOpenChange={setPickerOpen}
-                                                onPick={pickEntity}
-                                                groupsOnly={agent?.type === "screener"}
-                                                onClear={clearEntity}
-                                                placeholder={
-                                                    config.share
-                                                        ? `Change ${s.label.toLowerCase()}…`
-                                                        : `Search ${s.label.toLowerCase()} — index, sector or industry…`
-                                                }
-                                                showTabs={false}
-                                                picked={
-                                                    config.share ? (
-                                                        <span className="flex min-w-0 items-center gap-2">
-                                                            {pickedGroup ? (
-                                                                <GroupMark size={16} />
-                                                            ) : (
-                                                                <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
-                                                            )}
-                                                            <span className="truncate font-[family-name:var(--font-body)] text-body font-normal text-[var(--ink-primary)]">
-                                                                {config.shareName || config.share}
-                                                            </span>
+                    {/* One flat column, stepped in the flow's own order:
+                        each node contributes its field — the input node's
+                        target, each agent node's card strip and that card's
+                        own inputs — then the run's settings close it.
+                        Everything derives from the definition, so a new
+                        node is a new section, not new code. The band is the
+                        card's flexible region: no inner scroll — the card
+                        fills the viewport when the form is short and grows
+                        past the fold when it is tall, so the page is the
+                        only scroller. overflow-x keeps the strips from
+                        pushing the form past the right edge. */}
+                    <div className="flex min-w-0 flex-col gap-7 overflow-x-clip pt-4 lg:flex-auto">
+                        {flowDef?.nodes.map((n) => {
+                            // Output nodes carry no fields — the flow's
+                            // design decides, not the form.
+                            if (n.kind === "output") return null;
+                            if (n.kind === "input") {
+                                // The target gets a step heading like every
+                                // agent node — the field label role below is
+                                // for the smaller captions.
+                                return (
+                                    <FormRow
+                                        key={n.id}
+                                        label={
+                                            <span className="flex flex-wrap items-baseline gap-x-2">
+                                                <span className="font-app-body text-title font-medium normal-case text-[var(--ink-primary)]">
+                                                    {entitySpec.label}
+                                                </span>
+                                                {entitySpec.required && (
+                                                    <Asterisk size={13} strokeWidth={2.5} className="text-[var(--signal-negative-text)]" aria-label="Required" />
+                                                )}
+                                                {entitySpec.hint && (
+                                                    <span className="font-app-body text-label font-normal normal-case text-[var(--ink-tertiary)]">
+                                                        {entitySpec.hint}
+                                                    </span>
+                                                )}
+                                            </span>
+                                        }
+                                    >
+                                        {/* Category is inferred from the picked
+                                            entity — no select. Picker + picked
+                                            entity: the selection lives inside the
+                                            bar (select vibe) — clicking it
+                                            re-opens the picker to change. */}
+                                        <EntitySearch
+                                            open={pickerOpen}
+                                            onOpenChange={setPickerOpen}
+                                            onPick={pickEntity}
+                                            groupsOnly={groupsOnly}
+                                            onClear={clearEntity}
+                                            placeholder={
+                                                config.share
+                                                    ? `Change ${entitySpec.label.toLowerCase()}…`
+                                                    : groupsOnly
+                                                        ? "Search an industry group…"
+                                                        : `Search ${entitySpec.label.toLowerCase()} — index, sector or industry…`
+                                            }
+                                            showTabs={false}
+                                            picked={
+                                                config.share ? (
+                                                    <span className="flex min-w-0 items-center gap-2">
+                                                        {pickedGroup ? (
+                                                            <GroupMark size={16} />
+                                                        ) : (
+                                                            <TickerLogo symbol={pickedStock?.symbol || config.share} size={16} />
+                                                        )}
+                                                        <span className="truncate font-[family-name:var(--font-body)] text-body font-normal text-[var(--ink-primary)]">
+                                                            {config.shareName || config.share}
                                                         </span>
-                                                    ) : undefined
-                                                }
-                                            />
-                                        </FormRow>
-                                    ) : s.kind === "text" ? (
-                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
-                                            <Input
-                                                type="text"
-                                                value={inputs[s.key] ?? ""}
-                                                onChange={(e) => setInput(s.key, e.target.value)}
-                                                placeholder={s.placeholder}
-                                                aria-label={s.label}
-                                                data-testid={`run-input-${s.key}`}
-                                                className={FIELD_INPUT}
-                                            />
-                                        </FormRow>
-                                    ) : (
-                                        <FormRow key={s.key} label={<InputLabel spec={s} />}>
-                                            <select
-                                                value={inputs[s.key] ?? ""}
-                                                onChange={(e) => setInput(s.key, e.target.value)}
-                                                aria-label={s.label}
-                                                data-testid={`run-input-${s.key}`}
-                                                className={`${FIELD_INPUT} cursor-pointer`}
-                                            >
-                                                <option value="">
-                                                    {s.kind === "portfolio" ? "Select a portfolio…" : `Select ${s.label.toLowerCase()}…`}
-                                                </option>
-                                                {s.kind === "portfolio"
-                                                    ? (portfolios ?? []).map((p) => (
-                                                          <option key={p.id} value={p.id}>
-                                                              {p.name}
-                                                          </option>
-                                                      ))
-                                                    : (s.options ?? []).map((o) => (
-                                                          <option key={o} value={o}>
-                                                              {o}
-                                                          </option>
-                                                      ))}
-                                            </select>
-                                            {s.kind === "portfolio" && portfolios?.length === 0 && (
-                                                <p className="font-app-body text-caption font-normal text-console-ink-3" role="status">
-                                                    No portfolios yet — add one on the Portfolios page.
-                                                </p>
-                                            )}
-                                        </FormRow>
-                                    ),
-                                )}
-                            </FormSection>
+                                                    </span>
+                                                ) : undefined
+                                            }
+                                        />
+                                    </FormRow>
+                                );
+                            }
+                            // An agent node: its card strip (the type filter
+                            // comes from the node's own config), then that
+                            // card's declared inputs.
+                            const fieldList = fieldSpecs(n);
+                            return (
+                                <div key={n.id} data-testid={`run-node-${n.id}`} className="flex flex-col gap-4">
+                                    <AgentPicker
+                                        label={n.label || "Agent"}
+                                        testId={`run-node-${n.id}`}
+                                        agents={agents.filter((a) => !(n.config?.agentTypes?.length) || n.config.agentTypes.includes(a.type))}
+                                        loading={agentsLoading}
+                                        error={agentsError}
+                                        agentId={nodeAgents[n.id] ?? ""}
+                                        onPick={(a) => setNodeAgents((prev) => ({ ...prev, [n.id]: a.id }))}
+                                        onRetry={loadAgents}
+                                    />
+                                    {fieldList.map((s) =>
+                                        s.kind === "text" ? (
+                                            <FormRow key={s.key} label={<InputLabel spec={s} />}>
+                                                <Input
+                                                    type="text"
+                                                    value={inputs[s.key] ?? ""}
+                                                    onChange={(e) => setInput(s.key, e.target.value)}
+                                                    placeholder={s.placeholder}
+                                                    aria-label={s.label}
+                                                    data-testid={`run-input-${s.key}`}
+                                                    className={FIELD_INPUT}
+                                                />
+                                            </FormRow>
+                                        ) : (
+                                            <FormRow key={s.key} label={<InputLabel spec={s} />}>
+                                                <select
+                                                    value={inputs[s.key] ?? ""}
+                                                    onChange={(e) => setInput(s.key, e.target.value)}
+                                                    aria-label={s.label}
+                                                    data-testid={`run-input-${s.key}`}
+                                                    className={`${FIELD_INPUT} cursor-pointer`}
+                                                >
+                                                    <option value="">
+                                                        {s.kind === "portfolio" ? "Select a portfolio…" : `Select ${s.label.toLowerCase()}…`}
+                                                    </option>
+                                                    {s.kind === "portfolio"
+                                                        ? (portfolios ?? []).map((p) => (
+                                                              <option key={p.id} value={p.id}>
+                                                                  {p.name}
+                                                              </option>
+                                                          ))
+                                                        : (s.options ?? []).map((o) => (
+                                                              <option key={o} value={o}>
+                                                                  {o}
+                                                              </option>
+                                                          ))}
+                                                </select>
+                                                {s.kind === "portfolio" && portfolios?.length === 0 && (
+                                                    <p className="font-app-body text-label font-normal text-console-ink-3" role="status">
+                                                        No portfolios yet — add one on the Portfolios page.
+                                                    </p>
+                                                )}
+                                            </FormRow>
+                                        ),
+                                    )}
+                                </div>
+                            );
+                        })}
+
+                        {/* The run's own settings — the knobs every agent
+                            node rides — close the form after its steps. */}
+                        <div className="flex min-w-0 flex-col pb-6">
 
                             {/* Step 3 — the run's own settings: model and the
                                 rounds budget, then the tools note. */}
@@ -1359,7 +1576,7 @@ export function NewRunPanel({ preset, onStarted }: {
                                                 <Link
                                                     to="/settings"
                                                     data-testid="add-models-link"
-                                                    className="inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                    className="inline-flex items-center gap-1 font-app-body text-body-sm font-normal normal-case text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                 >
                                                     Add models
                                                     <SquareArrowOutUpRight className="size-3" aria-hidden />
@@ -1416,7 +1633,7 @@ export function NewRunPanel({ preset, onStarted }: {
                                                 placeholder="500"
                                                 aria-label="Max steps"
                                                 data-testid="run-max-steps"
-                                                className={FIELD_INPUT}
+                                                className={`${FIELD_INPUT} tabular-nums`}
                                             />
                                         </div>
                                     </FormRow>
@@ -1429,35 +1646,18 @@ export function NewRunPanel({ preset, onStarted }: {
                                 title + the Settings shortcut on the left, the search
                                 shortcut on the right. */}
                             <FormSection>
-                                <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3 px-4">
-                                    <div>
-                                        <h2 className="m-0 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">
-                                            Agent tools
-                                        </h2>
-                                        <Link
-                                            to="/settings"
-                                            data-testid="add-tools-link"
-                                            className="mt-2 inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                                        >
-                                            Add tools
-                                            <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                        </Link>
-                                    </div>
-                                    <div className="flex flex-col items-start sm:items-end">
-                                        <div className="flex flex-wrap items-center gap-1.5">
-                                            <Info className="size-3.5 shrink-0 text-console-ink-3" aria-hidden />
-                                            <span className="font-app-body text-label font-normal text-console-ink-3">
-                                                web search provider is chosen in Settings
-                                            </span>
-                                        </div>
-                                        <Link
-                                            to="/settings?tab=websearch"
-                                            className="mt-1 inline-flex items-center gap-1 font-app-body text-caption font-normal text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                                        >
-                                            Configure web search
-                                            <SquareArrowOutUpRight className="size-3" aria-hidden />
-                                        </Link>
-                                    </div>
+                                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 px-4">
+                                    <span className="font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
+                                        Web search provider is chosen in Settings
+                                    </span>
+                                    <Link
+                                        to="/settings?tab=websearch"
+                                        data-testid="add-tools-link"
+                                        className="inline-flex items-center gap-1 font-app-body text-body-sm font-normal normal-case text-[var(--gh-blue)] hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                    >
+                                        Configure web search
+                                        <SquareArrowOutUpRight className="size-3" aria-hidden />
+                                    </Link>
                                 </div>
                                 {/* The yfinance toolbox — on by default, under the
                                     section's own heading. The info icon hovers
@@ -1473,7 +1673,7 @@ export function NewRunPanel({ preset, onStarted }: {
                                             data-testid="run-yahoo-toggle"
                                         />
                                         <SourceMark source="yahoo" size={16} />
-                                        <span className="font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
+                                        <span className="font-app-body text-body font-normal text-[var(--ink-primary)]">
                                             Yahoo Finance tools
                                         </span>
                                         <span className="group relative inline-flex">
@@ -1481,9 +1681,14 @@ export function NewRunPanel({ preset, onStarted }: {
                                                 className="size-3.5 shrink-0 cursor-help text-console-ink-3"
                                                 aria-label="Which tools"
                                             />
+                                            {/* Opens upward: a downward
+                                                tooltip would pad the page's
+                                                scroll height with invisible
+                                                space now that no ancestor
+                                                scrolls it away. */}
                                             <span
                                                 role="tooltip"
-                                                className="invisible absolute left-0 top-full z-50 mt-2 w-[19.5rem] rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-3 opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
+                                                className="invisible absolute bottom-full left-0 z-50 mb-2 w-[19.5rem] rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-3 opacity-0 shadow-lg transition-opacity group-hover:visible group-hover:opacity-100 group-focus-within:visible group-focus-within:opacity-100"
                                             >
                                                 <span className="mb-1.5 block font-app-body text-caption font-normal uppercase tracking-[0.08em] text-[var(--ink-tertiary)]">
                                                     Yahoo Finance tools
@@ -1590,7 +1795,7 @@ export function NewRunPanel({ preset, onStarted }: {
                     <Text fontSize="var(--text-body-sm)" fontFamily="var(--font-body)">Loading analysis data…</Text>
                 </Flex>
             )}
-        </>
+        </div>
     );
 }
 

@@ -5,8 +5,7 @@
   "description": "G1-rule US dividend growers (4 yrs paid, ≥5% DPS growth, no cuts)",
   "icon": "https://www.google.com/s2/favicons?domain=marketwatch.com&sz=128",
   "skills": [
-    "dividend-growth-ranker",
-    "stop-slop"
+    "dividend-growth-ranker"
   ],
   "llm": "default_llm",
   "instructions": "",

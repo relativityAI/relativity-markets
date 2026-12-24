@@ -12,7 +12,8 @@
  *
  * The agent and model picks are the portfolio's (`data.managerAgentId` /
  * `data.managerModel`) and ride every message; the panel persists nothing
- * else to the portfolio.
+ * else to the portfolio. The header carries the two thread controls out in
+ * the open — New chat, and History for the saved sessions.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type KeyboardEvent } from "react";
@@ -238,11 +239,6 @@ export default function PortfolioChat({
     );
   }, [cards, active.data.managerAgentId]);
 
-  const currentSession = useMemo(
-    () => sessions?.find((s) => s.id === sessionId) ?? null,
-    [sessions, sessionId],
-  );
-
   /** Persist a pick to the portfolio row; a failed save rolls back there,
    *  so all this adds is the honest toast instead of a console error. */
   const persist = (data: PortfolioRow["data"]) =>
@@ -349,22 +345,29 @@ export default function PortfolioChat({
           <h2 className="pf-chat-title">{active.name}</h2>
 
           <div className="pf-chat-head-actions">
-            {/* Saved threads: the current one names the trigger, the menu
-                swaps between them (and starts or deletes one). */}
+            {/* Both actions sit out in the open: start a thread in one click,
+                open the list to browse or delete one. (The quiet pill style
+                is .pf-chat-sessions — shared by both header controls.) */}
+            <button
+              type="button"
+              className="pf-chat-sessions"
+              aria-label="Start a new chat"
+              onClick={() => void openSession(null)}
+            >
+              <Plus size={14} aria-hidden="true" />
+              <span className="pf-chat-sessions-text">New chat</span>
+            </button>
+
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className="pf-chat-sessions" aria-label="Chat sessions">
                   <History size={14} aria-hidden="true" />
-                  <span className="pf-chat-sessions-text">{currentSession?.title || "New chat"}</span>
+                  <span className="pf-chat-sessions-text">History</span>
                   <ChevronDown size={12} aria-hidden="true" />
                 </button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
                 <DropdownMenuLabel>Sessions</DropdownMenuLabel>
-                <DropdownMenuItem onSelect={() => void openSession(null)}>
-                  <Plus size={14} aria-hidden="true" /> New chat
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
                 {sessions?.length ? (
                   sessions.map((s) => (
                     <DropdownMenuItem key={s.id} onSelect={() => void openSession(s.id)}>

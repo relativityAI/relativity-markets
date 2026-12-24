@@ -48,6 +48,22 @@ vi.mock("@/db", () => ({
   listAgentTypes: vi.fn(async () => []),
   AGENT_TYPE_IDS: [],
   agentTypeLabel: (id: string) => id,
+  // The new-run form reads the flow's definition on mount (the static node
+  // preview) and fires the workflow on submit.
+  WorkflowService: {
+    get: vi.fn(async () => ({
+      slug: "analyst-report",
+      name: "Analyst Report",
+      description: "Generate a research report",
+      schedule: null,
+      nodes: [
+        { id: "input", kind: "input", label: "Input", config: {} },
+        { id: "run", kind: "agent", label: "Analyst", after: ["input"], config: {} },
+        { id: "out", kind: "output", label: "Report", after: ["run"], config: { format: "report" } },
+      ],
+    })),
+    run: vi.fn(async () => ({ id: "wf1", status: "QUEUED" })),
+  },
 }));
 
 import Stock from "@/pages/Stock";

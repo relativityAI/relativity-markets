@@ -1,152 +1,290 @@
 /**
- * Opportunities — /opportunities — the opportunities feed.
+ * Opportunities — /opportunities — the workflow-fed feed.
  *
- * The feature hasn't launched, so the page is honest about it: one
- * "Coming soon" mark in the header, and the cards themselves sketched at
- * their real shape (image, headline, standfirst, the agent behind it and
- * when it surfaced). Each card is a link to the run that produced it — the
- * run doesn’t exist yet, which is exactly what the mark says.
+ * Three drawers (awesome sectors / awesome stocks / awesome portfolios) live
+ * in the URL (?tab=) like every other tabbed page. Sectors and stocks read
+ * their cards off the workflow engine (Run now fires one); portfolios is a
+ * disabled drawer until its workflow exists. Every card points at the run
+ * that produced it — the report behind the headline is one click away.
  */
-import { useEffect, useState } from "react";
-import { Image as ImageIcon } from "lucide-react";
-import { AgentService, type AgentCardSummary } from "@/db";
-import AgentIcon from "@/components/shared/AgentIcon";
+import { useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Clock, Layers, Play, TrendingUp, Wallet } from "lucide-react";
+import {
+    AgentService,
+    AnalysisService,
+    OpportunityService,
+    WatchlistService,
+    WorkflowService,
+    type AgentCardSummary,
+    type OpportunityCard as CardRow,
+    type WatchlistRow,
+} from "@/db";
+import OpportunityCard from "@/components/opportunities/OpportunityCard";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
+import { missingStepIds } from "@/components/workflows/ready";
+import { RailTab } from "@/components/shared/PageDesk";
+import { toaster } from "@/components/ui/toaster";
+import { Button } from "@/components/ui/button";
 
-const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
+type TabKey = "sectors" | "stocks" | "portfolios";
 
-type Opportunity = {
-    /** The run the card opens. */
-    id: string;
-    headline: string;
-    standfirst: string;
-    when: string;
+const KIND: Record<Exclude<TabKey, "portfolios">, "sector" | "stock"> = {
+    sectors: "sector",
+    stocks: "stock",
 };
 
-/** Six sketches of the feed — real words on the story (what the agent saw),
- *  nothing else. Widths and lengths vary so the grid reads as headlines. */
-const FEED: Opportunity[] = [
-    {
-        id: "opp-cloud-capex",
-        headline: "Capex guidance resets higher across the cloud majors",
-        standfirst:
-            "Spending plans moved up again this quarter — the read-through for equipment suppliers is the trade the agent is watching.",
-        when: "2h ago",
-    },
-    {
-        id: "opp-defensive-rotation",
-        headline: "Defensive rotation builds ahead of the inflation print",
-        standfirst:
-            "Breadth is narrowing while yields drift: the agent reads it as positioning rather than panic, and prefers quality balance sheets.",
-        when: "4h ago",
-    },
-    {
-        id: "opp-rail-freight",
-        headline: "Rail freight volumes point to a softer industrial quarter",
-        standfirst:
-            "Car loadings have lagged the seasonal norm for three weeks running, and cyclicals are the first place the weakness shows up.",
-        when: "7h ago",
-    },
-    {
-        id: "opp-gold-miners",
-        headline: "Gold miners diverge as the metal consolidates near its high",
-        standfirst:
-            "Bullion is flat but the equity beta is not — the agent separates operating leverage from simply riding the metal.",
-        when: "12h ago",
-    },
-    {
-        id: "opp-private-credit",
-        headline: "Private credit spreads narrow for a third straight week",
-        standfirst:
-            "Refinancing demand is pulling prices in, and the listed proxies are only now starting to catch up to the private marks.",
-        when: "1d ago",
-    },
-    {
-        id: "opp-freight-rates",
-        headline: "Shipping rates ease as the peak season lands early",
-        standfirst:
-            "Container spot rates rolled over ahead of schedule; the agent is watching whether the fade holds through the quarter.",
-        when: "1d ago",
-    },
-];
+/** The workflow each drawer runs — only stocks has one since the group-
+ *  screening rewrite; sectors lands its cards when a workflow files them. */
+const SLUG: Partial<Record<TabKey, string>> = {
+    stocks: "find-awesome-stocks",
+};
 
-/** One card: the image block, the words, then who said it and when. */
-function OpportunityCard({ item, agent }: { item: Opportunity; agent?: AgentCardSummary }) {
-    const agentName = agent?.name || "Agent";
-    return (
-        <div
-            data-testid={`opportunity-${item.id}`}
-            className={`flex min-w-0 flex-col overflow-hidden ${CARD_CLS}`}
-        >
-            {/* The image slot: gray art, because there is no image yet —
-                an empty state, not an illustration. A band, not a box: at
-                card width a full 16:9 would out-weigh the headline it sits
-                above. */}
-            <span
-                aria-hidden="true"
-                className="flex aspect-[12/5] shrink-0 items-center justify-center bg-[var(--surface-recessed)]"
-            >
-                <ImageIcon size={22} strokeWidth={1.75} className="text-[var(--ink-secondary)] opacity-60" />
-            </span>
-            <span className="flex min-w-0 flex-1 flex-col p-3">
-                <span className="font-app-body text-body leading-[1.35] font-medium text-[var(--ink-primary)]">
-                    {item.headline}
-                </span>
-                <span className="mt-1.5 line-clamp-2 font-app-body text-label leading-[1.5] font-normal text-[var(--ink-tertiary)]">
-                    {item.standfirst}
-                </span>
-                {/* One line: the agent, then the time. No bar under a real
-                    name — the row is the row. */}
-                <span className="mt-auto flex min-w-0 items-center gap-2 pt-3">
-                    <AgentIcon name={agentName} icon={agent?.icon} size={20} />
-                    <span className="min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-secondary)]">
-                        {agentName}
-                    </span>
-                    <span className="shrink-0 font-app-body text-caption font-normal tabular-nums text-[var(--ink-tertiary)]">
-                        {item.when}
-                    </span>
-                </span>
-            </span>
-        </div>
-    );
-}
+const EMPTY_COPY: Record<TabKey, { title: string; body: string }> = {
+    sectors: {
+        title: "No sector opportunities yet",
+        body: "Cards filed by a mode run land here — start one from Research → New research.",
+    },
+    stocks: {
+        title: "No stock opportunities yet",
+        body: "Set the group in Research → New research, then run it here — it screens the group and analyses every stock it returns.",
+    },
+    portfolios: { title: "Portfolios are coming", body: "AI-generated portfolios will land here as their own workflow." },
+};
 
 export default function Opportunities() {
-    const [agents, setAgents] = useState<AgentCardSummary[]>([]);
+    const [searchParams, setSearchParams] = useSearchParams();
+    const rawTab = searchParams.get("tab");
+    const tab: TabKey = rawTab === "stocks" || rawTab === "portfolios" ? rawTab : "sectors";
 
-    // The cards name the agents that will write them — the same list the
-    // home inbox shows, so a name here is a name elsewhere. The built-in
-    // Default is not a byline, so it never signs a card.
+    const [cards, setCards] = useState<CardRow[]>([]);
+    const [agents, setAgents] = useState<AgentCardSummary[]>([]);
+    const [watchlists, setWatchlists] = useState<WatchlistRow[]>([]);
+    const [loading, setLoading] = useState(true);
+    /** The workflow's readiness — blocked until its nodes hold every value
+     *  (the group, the agents). Starts blocked; a missing def stays blocked. */
+    const [runBlocked, setRunBlocked] = useState(true);
+    const [starting, setStarting] = useState(false);
+
+    const setTab = (k: TabKey) => {
+        const next = new URLSearchParams(searchParams);
+        if (k === "sectors") next.delete("tab");
+        else next.set("tab", k);
+        setSearchParams(next, { replace: true });
+    };
+
+    const refresh = useCallback(() => {
+        const kind = tab === "portfolios" ? undefined : KIND[tab];
+        OpportunityService.list(kind)
+            .then((rows) => setCards(Array.isArray(rows) ? rows : []))
+            .catch(() => {})
+            .finally(() => setLoading(false));
+    }, [tab]);
+
+    // Cards land as workflows finish — re-read on tab change and every 15s
+    // while the page is open (the research list's own poll interval).
+    useEffect(() => {
+        setLoading(true);
+        refresh();
+        const t = setInterval(refresh, 15_000);
+        return () => clearInterval(t);
+    }, [refresh]);
+
     useEffect(() => {
         let alive = true;
-        AgentService.list()
-            .then((rows) => { if (alive && Array.isArray(rows)) setAgents(rows); })
-            .catch(() => {});
-        return () => { alive = false; };
+        Promise.allSettled([AgentService.list(), WatchlistService.list()]).then(([a, w]) => {
+            if (!alive) return;
+            if (a.status === "fulfilled" && Array.isArray(a.value)) setAgents(a.value);
+            if (w.status === "fulfilled" && Array.isArray(w.value)) setWatchlists(w.value);
+        });
+        return () => {
+            alive = false;
+        };
     }, []);
 
-    const writers = agents.filter((a) => a.name);
+    // Read the workflow's nodes: Run now stays off until they hold every
+    // value (set them in Research → Workflows). A missing def stays blocked.
+    useEffect(() => {
+        const slug = SLUG[tab];
+        if (!slug) return;
+        let alive = true;
+        setRunBlocked(true);
+        WorkflowService.get(slug)
+            .then((def) => alive && setRunBlocked(missingStepIds(def.nodes).length > 0))
+            .catch(() => alive && setRunBlocked(true));
+        return () => {
+            alive = false;
+        };
+    }, [tab]);
+
+    /** Fire the drawer's workflow — all config already lives in its nodes. */
+    const runNow = async () => {
+        const slug = SLUG[tab];
+        if (!slug || starting || runBlocked) return;
+        setStarting(true);
+        try {
+            await WorkflowService.run(slug);
+            toaster.create({
+                title: "Mode started",
+                description: "Cards will appear as each report finishes — usually a few minutes.",
+                type: "success",
+            });
+            setTimeout(refresh, 4000);
+        } catch (e: any) {
+            toaster.create({ title: "Couldn’t start the mode", description: e?.response?.data?.error || e?.message || "Try again.", type: "error" });
+        } finally {
+            setStarting(false);
+        }
+    };
+
+    const addToWatchlist = async (card: CardRow, watchlistId: string) => {
+        const wl = watchlists.find((w) => w.id === watchlistId);
+        if (!wl) return;
+        const symbol = String(card.symbol || card.payload?.entity || "").trim();
+        if (!symbol) return;
+        const items = wl.items || [];
+        if (items.some((i) => String(i?.symbol || "").toUpperCase() === symbol.toUpperCase())) {
+            toaster.create({ title: `${symbol} is already in ${wl.name}`, type: "info" });
+            return;
+        }
+        try {
+            await WatchlistService.update(wl.id, {
+                items: [...items, { symbol, name: card.share_name || card.payload?.name || symbol, source: card.source || "NSE" } as any],
+            });
+            setWatchlists((prev) => prev.map((w) => (w.id === wl.id ? { ...w, items: [...items, { symbol } as any] } : w)));
+            toaster.create({ title: `Added ${symbol} to ${wl.name}`, type: "success" });
+        } catch (e: any) {
+            toaster.create({ title: "Couldn't add to the watchlist", description: e?.message || "Try again.", type: "error" });
+        }
+    };
+
+    const startRun = async (body: {
+        symbol: string;
+        source?: string;
+        share_name?: string;
+        agent_id?: string;
+        inputs?: Record<string, string>;
+    }) => {
+        if (!body.symbol) return;
+        try {
+            await AnalysisService.startRun(body);
+            toaster.create({
+                title: "Run started",
+                description: `${body.share_name || body.symbol} is being analyzed — it lands in Past research.`,
+                type: "success",
+            });
+            window.dispatchEvent(new Event("runs-changed"));
+        } catch (e: any) {
+            toaster.create({ title: "Couldn't start the run", description: e?.response?.data?.error || e?.message || "Try again.", type: "error" });
+        }
+    };
+
+    const agentFor = (card: CardRow) => agents.find((a) => a.id === card.agent_id);
+    const empty = EMPTY_COPY[tab];
 
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] pb-16 text-[var(--ink-primary)]">
-            {/* Header — one title, the mark, one line of what this is. */}
-            <div className="pt-8 pb-1">
-                <div className="flex flex-wrap items-center gap-3">
-                    <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
-                        Opportunities
-                    </h1>
-                    <ComingSoonBadge className="px-2.5 py-1 text-caption" />
+            {/* Header — the title, the portfolios-only mark, one line of what
+                this is, and the drawer's own Run now. */}
+            <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-3 pt-8 pb-1">
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-3">
+                        <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                            Opportunities
+                        </h1>
+                        <ComingSoonBadge className="px-2.5 py-1 text-caption" />
+                    </div>
+                    <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
+                        Market opportunities, surfaced daily by your agents.
+                    </p>
                 </div>
-                <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
-                    Market opportunities, surfaced daily by your agents.
-                </p>
+                {SLUG[tab] && (
+                    <Button
+                        onClick={() => void runNow()}
+                        disabled={runBlocked || starting}
+                        title={runBlocked ? "Set the group in Research → New research first" : undefined}
+                        className="mt-1 h-8 shrink-0 gap-2 font-app-body text-body-sm font-medium"
+                        data-testid="opportunities-run"
+                    >
+                        <Play size={14} aria-hidden />
+                        {starting ? "Starting…" : "Run now"}
+                    </Button>
+                )}
             </div>
 
-            <div className="mt-5 grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-                {FEED.map((item, i) => (
-                    <OpportunityCard key={item.id} item={item} agent={writers[i] ?? writers[0]} />
-                ))}
-            </div>
+            {/* The drawers — same rail every tabbed page wears. */}
+            <nav aria-label="Opportunity sections" className="sticky top-0 z-20 bg-[var(--surface-canvas)] pt-6">
+                <div className="flex gap-x-7 overflow-x-auto border-b border-[var(--hairline)]">
+                    <RailTab
+                        testid="opportunities-tab-sectors"
+                        active={tab === "sectors"}
+                        icon={Layers}
+                        label="Awesome sectors"
+                        onClick={() => setTab("sectors")}
+                    />
+                    <RailTab
+                        testid="opportunities-tab-stocks"
+                        active={tab === "stocks"}
+                        icon={TrendingUp}
+                        label="Awesome stocks"
+                        onClick={() => setTab("stocks")}
+                    />
+                    <RailTab
+                        testid="opportunities-tab-portfolios"
+                        active={tab === "portfolios"}
+                        icon={Wallet}
+                        label="Awesome portfolios"
+                        disabled
+                        note="Soon"
+                        onClick={() => setTab("portfolios")}
+                    />
+                </div>
+            </nav>
+
+            <section className="mt-8 min-w-0">
+                {tab === "portfolios" ? (
+                    <div className="card-shadow flex flex-col items-start gap-3 rounded-[10px] bg-[var(--surface-floating)] p-6">
+                        <div className="flex items-center gap-2.5">
+                            <Wallet size={18} aria-hidden className="text-[var(--ink-tertiary)]" />
+                            <h2 className="font-app-body text-title font-normal text-[var(--ink-primary)]">{empty.title}</h2>
+                        </div>
+                        <p className="max-w-[52ch] font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">{empty.body}</p>
+                    </div>
+                ) : cards.length === 0 && !loading ? (
+                    <div className="card-shadow flex flex-col items-start gap-4 rounded-[10px] bg-[var(--surface-floating)] p-6">
+                        <div className="flex items-center gap-2.5">
+                            <Clock size={18} aria-hidden className="text-[var(--ink-tertiary)]" />
+                            <h2 className="font-app-body text-title font-normal text-[var(--ink-primary)]">{empty.title}</h2>
+                        </div>
+                        <p className="max-w-[56ch] font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">{empty.body}</p>
+                        {SLUG[tab] && (
+                            <Button
+                                onClick={() => void runNow()}
+                                disabled={runBlocked || starting}
+                                title={runBlocked ? "Set the group in Research → New research first" : undefined}
+                                className="h-8 gap-2 font-app-body text-body-sm font-medium"
+                            >
+                                <Play size={14} aria-hidden />
+                                {starting ? "Starting…" : "Run now"}
+                            </Button>
+                        )}
+                    </div>
+                ) : (
+                    <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="opportunities-grid">
+                        {cards.map((card) => (
+                            <OpportunityCard
+                                key={card.id}
+                                card={card}
+                                agent={agentFor(card)}
+                                agents={agents}
+                                watchlists={watchlists}
+                                onAddToWatchlist={addToWatchlist}
+                                onStartRun={startRun}
+                            />
+                        ))}
+                    </div>
+                )}
+            </section>
         </div>
     );
 }

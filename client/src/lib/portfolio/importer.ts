@@ -48,6 +48,8 @@ export interface ParsedImport {
 export interface RawSheet {
   headers: string[];
   rows: Record<string, unknown>[];
+  /** Snapshot statements date themselves in the title ("… as on 21-12-2026"). */
+  asOf?: string;
 }
 
 export interface Adapter {
@@ -245,7 +247,15 @@ export async function readSheet(file: File): Promise<RawSheet> {
   let hi = aoa.findIndex((r, i) =>
     i < 12 && r.some((c) => {
       const h = normHeader(c);
-      return COLS.date.includes(h as never) || COLS.side.includes(h as never) || h === "symbol";
+      // A holdings statement has no trade columns — "Quantity" plus an
+      // average price is what marks its header row.
+      return (
+        COLS.date.includes(h as never) ||
+        COLS.side.includes(h as never) ||
+        h === "symbol" ||
+        COLS.qty.includes(h as never) ||
+        COLS.price.includes(h as never)
+      );
     }),
   );
   if (hi < 0) hi = 0;
@@ -255,13 +265,18 @@ export async function readSheet(file: File): Promise<RawSheet> {
     .slice(hi + 1)
     .filter((r) => r.some((c) => String(c ?? "").trim() !== ""))
     .map((r) => Object.fromEntries(headers.map((h, i) => [h || `col${i}`, r[i] ?? ""])));
-  return { headers, rows };
+
+  const title = aoa.slice(0, hi).flat().find((c) => typeof c === "string" && /as on/i.test(c));
+  const asOf = typeof title === "string" ? parseDate(title) : null;
+  return asOf ? { headers, rows, asOf } : { headers, rows };
 }
 
 const hasRequired = (headers: string[]): boolean => {
   const h = new Set(headers);
   const any = (g: readonly string[]) => g.some((a) => h.has(a));
-  return any(COLS.date) && any(COLS.qty) && (any(COLS.price) || any(COLS.value)) && (any(COLS.symbol) || any(COLS.name));
+  // A date column is not required: a holdings statement is a snapshot and
+  // carries its date in the title.
+  return any(COLS.qty) && (any(COLS.price) || any(COLS.value)) && (any(COLS.symbol) || any(COLS.name));
 };
 
 /** Name the file when we recognise a header only that broker emits. */
@@ -335,7 +350,7 @@ export function mapSheet(raw: RawSheet, a: Adapter): ParsedImport {
   const trades: MappedTrade[] = [];
   const skipped: SkippedRow[] = [];
 
-  if (iDate < 0 || iQty < 0 || (iPrice < 0 && iValue < 0) || (iSym < 0 && iName < 0)) {
+  if (iQty < 0 || (iPrice < 0 && iValue < 0) || (iSym < 0 && iName < 0)) {
     return { adapterId: a.id, label: a.label, currency: "INR", trades, skipped: [{ row: 1, reason: "missing required columns" }] };
   }
   if (iSym < 0) iSym = iName;
@@ -359,7 +374,11 @@ export function mapSheet(raw: RawSheet, a: Adapter): ParsedImport {
       return;
     }
 
-    const date = parseDate(r[headers[iDate]], dayFirst);
+    // No date column → the statement's own as-on date, else today.
+    // ponytail: no date at all dates rows to today — add a required
+    // date column if a broker's snapshot ever ships without a title date.
+    const date =
+      iDate >= 0 ? parseDate(r[headers[iDate]], dayFirst) : (raw.asOf ?? iso(new Date()));
     if (!date) {
       bail("unreadable date");
       return;

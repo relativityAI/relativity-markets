@@ -5,8 +5,7 @@
   "description": "Stockbee 4% breakout / momentum-burst setups",
   "icon": "https://stockbee.biz/static/images/layout/logo-stockbee.biz.png",
   "skills": [
-    "stockbee-momentum-burst-screener",
-    "stop-slop"
+    "stockbee-momentum-burst-screener"
   ],
   "llm": "default_llm",
   "instructions": "",

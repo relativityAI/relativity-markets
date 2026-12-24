@@ -131,7 +131,7 @@ describe("Portfolios workspace shell", () => {
     expect(kpis).toHaveTextContent("Current value");
     expect(kpis).toHaveTextContent("Invested");
     expect(kpis).toHaveTextContent("Total P&L");
-    expect(kpis).toHaveTextContent(/Booked FY \d{4}-\d{2}/);
+    expect(kpis).toHaveTextContent("Cash");
     // Values render in rupees.
     expect(kpis.textContent).toMatch(/₹/);
 

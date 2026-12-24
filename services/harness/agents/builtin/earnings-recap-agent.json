@@ -5,8 +5,7 @@
   "description": "Actual vs estimate EPS and revenue from the latest earnings report",
   "icon": "https://www.google.com/s2/favicons?domain=finance.yahoo.com&sz=128",
   "skills": [
-    "earnings-recap",
-    "stop-slop"
+    "earnings-recap"
   ],
   "llm": "default_llm",
   "instructions": "",

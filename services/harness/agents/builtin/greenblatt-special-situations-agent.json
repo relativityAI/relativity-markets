@@ -5,8 +5,7 @@
   "description": "Greenblatt magic-formula quality/value screens + special situations",
   "icon": "https://images2.penguinrandomhouse.com/author/80350",
   "skills": [
-    "greenblatt-special-situations",
-    "stop-slop"
+    "greenblatt-special-situations"
   ],
   "llm": "default_llm",
   "instructions": "",

@@ -1,6 +1,9 @@
 import { useEffect, useState, type ComponentType, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Bot } from "lucide-react";
+import { SectorsIcon } from "@/components/icons/sectors";
+import { StocksIcon } from "@/components/icons/stocks";
+import { PortfolioIcon } from "@/components/icons/portfolio";
 import { motion, useReducedMotion } from "motion/react";
 import { ClockIcon } from "@/components/icons/clock";
 import { PlayIcon } from "@/components/icons/play";
@@ -202,23 +205,6 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
     );
 }
 
-/** Opportunities — the news feed that hasn't launched, as plain text at
- *  the row's right edge: no card, no fill, just the word and its badge,
- *  underlined the moment the pointer is on it. */
-function OpportunitiesLink() {
-    return (
-        <Link
-            to="/opportunities"
-            data-testid="opportunities"
-            className="group ml-auto flex shrink-0 cursor-pointer items-center gap-2 font-app-body text-body-sm font-normal text-[var(--ink-secondary)] underline-offset-4 transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-        >
-            {/* The rule is on the word alone — the badge never picks it up. */}
-            <span className="group-hover:underline">Opportunities</span>
-            <ComingSoonBadge />
-        </Link>
-    );
-}
-
 /** Indices per region — the same two markets the run sources cover, in
  *  TradingView's own symbols: one mini-chart embed per index, stacked.
  *  The market itself is the navbar's switch — there is no second one. */
@@ -271,6 +257,10 @@ export default function HomePage() {
     // glyph (the clock winds, the play triangle nudges into its frame).
     const scheduleHover = useIconHover();
     const runHover = useIconHover();
+    const sectorsHover = useIconHover();
+    const stocksHover = useIconHover();
+    const portfolioHover = useIconHover();
+    const agentsHover = useIconHover();
     const navigate = useNavigate();
 
     // The CTAs' "N" / "S" hints have to be true: press N or S anywhere
@@ -369,7 +359,54 @@ export default function HomePage() {
                                 N
                             </kbd>
                         </Link>
-                        <OpportunitiesLink />
+                        {/* The agent library, beside the run actions it
+                            feeds: same pill, its own hue. */}
+                        <Link
+                            to="/workspace/agents"
+                            onMouseEnter={agentsHover.onMouseEnter}
+                            onMouseLeave={agentsHover.onMouseLeave}
+                            className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                            style={{ "--cta-hue": "var(--signal-caution)", "--cta-ink": "var(--signal-caution-text)" } as CSSProperties}
+                        >
+                            <Bot ref={agentsHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                            Browse agents
+                        </Link>
+                        {/* The opportunity finders: two live drawers of the
+                            opportunities feed, one still disabled. Same pill
+                            treatment as the run actions — a wash of each
+                            pill's own hue, hover playing the glyph. */}
+                        <Link
+                            to="/opportunities?tab=sectors"
+                            data-testid="opportunities"
+                            onMouseEnter={sectorsHover.onMouseEnter}
+                            onMouseLeave={sectorsHover.onMouseLeave}
+                            className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                            style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
+                        >
+                            <SectorsIcon ref={sectorsHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                            Find awesome sectors
+                        </Link>
+                        <Link
+                            to="/opportunities?tab=stocks"
+                            onMouseEnter={stocksHover.onMouseEnter}
+                            onMouseLeave={stocksHover.onMouseLeave}
+                            className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                            style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
+                        >
+                            <StocksIcon ref={stocksHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                            Find awesome stocks
+                        </Link>
+                        <span
+                            aria-disabled="true"
+                            onMouseEnter={portfolioHover.onMouseEnter}
+                            onMouseLeave={portfolioHover.onMouseLeave}
+                            className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal opacity-55 transition-colors"
+                            style={{ "--cta-hue": "var(--ink-tertiary)", "--cta-ink": "var(--ink-tertiary)" } as CSSProperties}
+                        >
+                            <PortfolioIcon ref={portfolioHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                            Generate an awesome AI portfolio
+                            <ComingSoonBadge />
+                        </span>
                     </div>
 
                     {/* The market's column — index mini-charts above the

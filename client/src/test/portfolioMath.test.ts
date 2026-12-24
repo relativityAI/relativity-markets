@@ -15,6 +15,7 @@ import {
   periodStats,
 } from "@/lib/portfolio/math";
 import { loadFx } from "@/lib/portfolio/fx";
+import { buildFacts } from "@/lib/portfolio/facts";
 import { setDisplayCurrency } from "@/lib/portfolio/format";
 import type { PortfolioData, Trade, NavPoint } from "@/lib/portfolio/types";
 
@@ -594,3 +595,39 @@ describe("allocationSlices", () => {
 function fy2526(rows: { fy: string; gain: number; absolutePct: number }[]) {
   return rows.find((r) => r.fy === "FY 2025-26");
 }
+
+/* ── the facts sheet the manager chat reads instead of the raw payload ────── */
+
+describe("buildFacts", () => {
+  const trades: Trade[] = [
+    t({ date: "2024-04-10", side: "buy", symbol: "AAA", qty: 10, price: 100, kind: "stock", industry: "IT" }),
+    t({ date: "2024-04-12", side: "buy", symbol: "BBB", qty: 5, price: 200, kind: "mutual_fund" }),
+  ];
+
+  it("flattens the summary into one compact page", () => {
+    const d = data({
+      trades,
+      dividends: [{ id: "d1", recordDate: "2024-04-15", symbol: "AAA", name: "AAA", type: "Final", shares: 10, perShare: 2 }],
+    });
+    const s = buildSummary(d, { AAA: series("2024-04-10", 21, (i) => 100 + i), BBB: series("2024-04-10", 21, () => 200) }, { asOf: "2024-04-30" });
+    const f = buildFacts(d, s);
+
+    expect(f.ccy).toBe("INR");
+    expect(f.holdings).toHaveLength(2);
+    expect(f.holdings.find((h) => h.sym === "AAA")).toMatchObject({ qty: 10, avg: 100, value: 1200, pnl: 200 });
+    expect(f.totals.value).toBe(s.currentValue);
+    expect(f.totals.pnl).toBe(s.totalPnl);
+    // Allocation (cash included) still reads as a whole.
+    expect(f.allocKind.reduce((a, x) => a + x.pct, 0)).toBeCloseTo(100, 0);
+    // The series is context, not a chart: capped, and always ends today.
+    expect(f.series.length).toBeLessThanOrEqual(121);
+    expect(f.series.at(-1)?.d).toBe(s.dateTo);
+    // Newest first on both lists.
+    expect(f.lastTrades[0]).toMatchObject({ sym: "BBB", side: "buy" });
+    expect(f.lastDividends[0]).toMatchObject({ sym: "AAA", per: 2 });
+    // What the chat avoids sending every turn: the raw payload.
+    const json = JSON.stringify(f);
+    expect(json).not.toContain("navSeries");
+    expect(json.length).toBeLessThan(6000);
+  });
+});
