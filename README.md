@@ -4,7 +4,7 @@
   <img src="assets/header.svg" alt="Relativity. Agents watch the market, you watch the agents." width="100%">
 </p>
 
-<h3 align="center">An agent-first stock market research and monitoring platform</h3>
+<h3 align="center">An AGENT-FIRST stock market research platform</h3>
 
 <div align="center">
 
@@ -16,20 +16,76 @@
 
 </div>
 
-<div align="center">
-  Built by <a href="https://github.com/avishkarArjan/"><img src="https://github.com/avishkarArjan.png" alt="avishkarArjan" width="28" style="border-radius: 50%"></a>
-</div>
+<p align="center">
+  Built by          
+  <a href="https://github.com/avishkarArjan/">
+    <img src="https://github.com/avishkarArjan.png" alt="avishkarArjan" width="28" style="border-radius: 50%; vertical-align: middle;">
+  </a>
+  <a href="https://twitter.com/avishkarArjan">
+    <img src="https://img.shields.io/twitter/follow/avishkarArjan?style=social" alt="Follow @avishkarArjan" style="vertical-align: middle;">
+  </a>
+</p>
 
-## App screenshots
+## Quick Glance
+
+<table style="border: 0; border-collapse: collapse;">
+  <tr style="border: 0; background-color: transparent;">
+    <td width="62.9%" rowspan="2" valign="top" style="border: 0; padding: 0 8px 8px 0;"><img src="assets/screenshots/rating-radar.png" alt="Agent verdict radar" width="100%"></td>
+    <td width="37.1%" valign="top" style="border: 0; padding: 0 0 8px 8px;"><img src="assets/screenshots/agent-cards.png" alt="Agent card grid" width="100%"></td>
+  </tr>
+  <tr style="border: 0; background-color: transparent;">
+    <td valign="top" style="border: 0; padding: 0 0 8px 8px;"><img src="assets/screenshots/scheduled-agents.png" alt="Scheduled agents" width="100%"></td>
+  </tr>
+  <tr style="border: 0; background-color: transparent;">
+    <td colspan="2" valign="top" style="border: 0; padding: 8px 0 0 0;"><img src="assets/screenshots/agent-rating-strip.png" alt="Agent rating strip" width="100%"></td>
+  </tr>
+</table>
+
+<p align="center"><a href="assets/screenshots/">View platform screenshots →</a></p>
+
+## About
+Imagine a group of specialized investment agents...  
+...that constantly research and monitor your stocks for you.   
+Well thats exactly what `Relativity Markets` is about.
+
+
+It can be **ANY** agent 
+- A *Warren Buffett* or *Michael Burry* agent
+- A *Valuation* agent
+- A *Screener* agent
+- An *Industry Shortilist* agent
+- **ANY...**
+- **...KIND OF...**
+- **AGENT ❗❗❗** 
+
+<br>  
+What this is ✅
+
+- Investment research automation
+- Agentic stock ratings.
+- Agentic Portfolio review  Monitoring.
+
+<br>  
+
+What this is **NOT** ❌:  
+<sub><i>(at least not directly)</i></sub>
+- Buy/Sell recommendation system.   
+- Trading bot. 
+
+<br>  
+
+
+You really dont even have to prompt.  
+Nobody wants to prompt anyways.
 
 <p align="center">
-  <img src="assets/homepage.png" alt="Relativity home — scheduled agents, the watchlist radar and the market widgets" width="100%">
+  Automate hours of laborious research.<br>
+  Focus on <i>IDEATION</i>.
 </p>
-<p align="center"><sub>Home — scheduled agents, the watchlist radar and the market widgets</sub></p>
 
 ## Install
 
-Docker required. The installer adds it on Linux (sudo).
+Requirements: **Docker**.
 
 ```bash
 # macOS / Linux
@@ -41,9 +97,7 @@ curl -fsSL https://raw.githubusercontent.com/relativityAI/relativity-markets/mai
 irm https://raw.githubusercontent.com/relativityAI/relativity-markets/main/install.ps1 | iex
 ```
 
-- from a checkout: `bash install.sh` (Windows: `powershell -File install.ps1`)
-- no installer: `docker compose up -d`
-- first run: open http://127.0.0.1:7649, no sign up, paste your LLM API keys in **Settings**
+Open http://127.0.0.1:7649 .
 
 ## Usage
 
@@ -59,7 +113,6 @@ relativity stop                # stop the stack
 relativity update              # pull newest image
 ```
 
-Dev mode: `npm install && npm run dev` → http://localhost:5173
 
 ### Cleanup
 
@@ -70,38 +123,8 @@ docker rmi ghcr.io/relativityai/relativity-markets \
 docker compose down                       # stop (raw docker)
 ```
 
-- `services/data`: kept
-- checkout: stack stopped, command removed
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
-## Platform Screenshots
-
-<p align="center">
-  <img src="assets/run_result.png" alt="Run result: verdict, the research report and run metadata" width="100%">
-</p>
-<p align="center"><sub>Run result: verdict, report and run metadata</sub></p>
-
-<div align="center">
-
-[View all report screenshots ↗](assets/agent_report/)
-
-</div>
-
-<p align="center">
-  <img src="assets/portfolio.png" alt="Portfolios: current value, invested, P&amp;L, today's movers and allocation" width="100%">
-</p>
-<p align="center"><sub>Portfolios: value, P&amp;L, movers and allocation</sub></p>
-
-<p align="center">
-  <img src="assets/agent_page.png" alt="Agent page: insights, schedules, skills and configuration" width="100%">
-</p>
-<p align="center"><sub>Agent page: insights, schedules, skills</sub></p>
-
-<p align="center">
-  <img src="assets/agents.png" alt="Agents: the agent library" width="100%">
-</p>
-<p align="center"><sub>Agents: the agent library</sub></p>
 
 ### Top contributors:
 
@@ -109,10 +132,11 @@ docker compose down                       # stop (raw docker)
   <img src="https://contrib.rocks/image?repo=relativityAI/relativity-markets" alt="contrib.rocks image" />
 </a>
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
 
 ## License
 
 Distributed under the MIT License. See [`LICENSE`](LICENSE) for details.
 
-<p align="right">(<a href="#readme-top">back to top</a>)</p>
+<br>
+<br>
+<p align="center"><a href="#readme-top">BACK TO TOP</a></p>

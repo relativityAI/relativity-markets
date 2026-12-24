@@ -42,7 +42,7 @@ Agent-first, not dashboard-first: the primary object is the agent — its identi
 
 ## Evidence on Hand
 
-- `README.md` and screenshots: `assets/homepage-v3.png`, `assets/agent_report/*.png`.
+- `README.md` and screenshots: `assets/screenshots/homepage-v3.png`, `assets/screenshots/agent_report/*.png`.
 - The running app itself is the primary evidence (http://localhost:5173).
 - Design tokens live in `client/src/index.css` (neutral paper surfaces, harbor-cyan accent, Inter).
 - Absences that future work must not fabricate: no testimonials, customers, pricing, or commercial claims exist; no DESIGN.md exists yet.
