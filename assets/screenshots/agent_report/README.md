@@ -10,4 +10,4 @@ Verdict and thesis, charts, checklists, relative strength and the entry plan.
 
 ![Agent report: relative strength table and entry plan](agent_report_4-v2.png)
 
-[Back to main README](../../README.md)
+[Back to main README](../../../README.md)
