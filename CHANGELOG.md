@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.28.0...relativity-markets-v0.29.0) (2026-12-25)
+
+
+### Features
+
+* **models:** live per-provider model discovery + market board & portfolio updates ([#295](https://github.com/relativityAI/relativity-markets/issues/295)) ([5daaaaa](https://github.com/relativityAI/relativity-markets/commit/5daaaaa165b680573f47ae7f3433844763becbd9))
+
 ## [0.28.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.27.0...relativity-markets-v0.28.0) (2026-12-24)
 
 
