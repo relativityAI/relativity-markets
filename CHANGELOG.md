@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.29.1](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.29.0...relativity-markets-v0.29.1) (2026-12-25)
+
+
+### Bug Fixes
+
+* **run-page:** reasoning feed overflow, k/M/B token counts, sentence case + indices board and watchlists pill ([#299](https://github.com/relativityAI/relativity-markets/issues/299)) ([4684bcb](https://github.com/relativityAI/relativity-markets/commit/4684bcb42a728d6bc2b3e08a9999f55f2ffe5a8c))
+
 ## [0.29.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.28.0...relativity-markets-v0.29.0) (2026-12-25)
 
 
