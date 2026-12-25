@@ -1,9 +1,9 @@
 /**
  * Stock — /stock/:symbol — the ticker's page.
  *
- * Two columns: the agent runs for this stock on the left (one row per
- * agent — its icon, name and verdict, the rail the reference calls Agent's
- * Consensus, in a table or a radar behind one toggle), the TradingView
+ * Two columns: the agent runs for this stock on the left (one review card per
+ * agent — its mark, name, rating stars and a re-fire button, the rail the
+ * reference calls Agent's Consensus, as reviews or a radar behind one toggle), the TradingView
  * block on the right (symbol overview over fundamental data). Under both,
  * the Peers card — the group this stock sits in, toggled across taxonomy
  * levels, every constituent one single-ticker tile.
@@ -88,8 +88,9 @@ export default function Stock() {
 
     const [runs, setRuns] = useState<{ key: string; rows: any[] } | null>(null);
     const [busyId, setBusyId] = useState<string | null>(null);
-    /** Table or radar — the two formats the runs below render in. */
-    const [view, setView] = useState<"table" | "radar">("table");
+    /** Review cards or radar — the two formats the runs below render in.
+     *  Radar first: the consensus read is the rail's own headline. */
+    const [view, setView] = useState<"table" | "radar">("radar");
     /** The new-run dialog — the Runs page's own form, opened over this page. */
     const [newRunOpen, setNewRunOpen] = useState(false);
 
@@ -387,8 +388,8 @@ export default function Stock() {
                         <Tooltip.Provider delayDuration={0}>
                         {/* One panel for the whole rail, as tall as its
                             column: the header (count chip + the three
-                            actions), the rows, and the room the runs have
-                            not filled yet — no void beside the widgets. */}
+                            actions), the review cards, and the room the runs
+                            have not filled yet — no void beside the widgets. */}
                         <div className="card-shadow flex h-full flex-col rounded-[8px] bg-[var(--surface-floating)] p-3">
                         <div className="flex items-center justify-between gap-3 px-1">
                             <h2 className="flex min-w-0 items-center gap-2 font-app-body text-body font-normal text-[var(--ink-primary)]">
@@ -457,132 +458,104 @@ export default function Stock() {
                                     <RadarCell agents={radarAgents} agentIcons={agentIcons} />
                                 </div>
                             ) : (
-                            <div className="dt-scroll">
-                            <table className="dt table-fixed" aria-label="Agent runs">
-                                <colgroup>
-                                    <col />
-                                    <col className="w-[34%]" />
-                                    <col className="w-[64px]" />
-                                    <col className="w-8" />
-                                </colgroup>
-                                <thead>
-                                    <tr>
-                                        <th scope="col">Agent</th>
-                                        <th scope="col">Verdict</th>
-                                        <th scope="col" className="num">Last run</th>
-                                        <th scope="col" className="num"><span className="sr-only">Actions</span></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {visibleRuns.map((r) => {
-                                        const ids = runSkillIds(r);
-                                        const card = cardFor(r);
-                                        const agent = nameFor(r);
-                                        const verdict = r.verdict || r.status || "Run";
-                                        const runId = r.id || r.analysis_id;
-                                        // What we can re-fire: the row's own plugins,
-                                        // plus the plugins that own its skills.
-                                        const pluginIds = [...new Set([
-                                            ...(Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : []),
-                                            ...ids.map((id) => skillIdx.get(id)?.pluginId).filter((x): x is string => !!x),
-                                        ])];
-                                        const busy = busyId === (runId || agent);
-                                        const live = LIVE_STATUS.has(String(r.status || "").toUpperCase());
-                                        return (
-                                            <tr
-                                                key={runId || agent}
-                                                onClick={() => navigate(runId ? `/research/${runId}` : "/research")}
-                                                className="group cursor-pointer transition-colors"
+                            <ul className="flex flex-col" aria-label="Agent runs">
+                                {visibleRuns.map((r) => {
+                                    const ids = runSkillIds(r);
+                                    const card = cardFor(r);
+                                    const agent = nameFor(r);
+                                    const verdict = r.verdict || r.status || "Run";
+                                    const runId = r.id || r.analysis_id;
+                                    // What we can re-fire: the run's own plugins,
+                                    // plus the plugins that own its skills.
+                                    const pluginIds = [...new Set([
+                                        ...(Array.isArray(r.plugin_ids) ? (r.plugin_ids as string[]) : []),
+                                        ...ids.map((id) => skillIdx.get(id)?.pluginId).filter((x): x is string => !!x),
+                                    ])];
+                                    const busy = busyId === (runId || agent);
+                                    const live = LIVE_STATUS.has(String(r.status || "").toUpperCase());
+                                    const to = runId ? `/research/${runId}` : "/research";
+                                    return (
+                                        <li
+                                            key={runId || agent}
+                                            onClick={() => navigate(to)}
+                                            className="group cursor-pointer border-b border-[var(--hairline)] px-1 py-3 last:border-b-0"
+                                        >
+                                            {/* The agent, by its mark at review
+                                                size and its name — the name is
+                                                the whole card's link into the run. */}
+                                            <Link
+                                                to={to}
+                                                data-solid=""
+                                                onClick={(e) => e.stopPropagation()}
+                                                className="flex min-w-0 items-center gap-3 rounded-[8px] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
                                             >
-                                                {/* The agent, by its mark and its
-                                                    name — the name is the row's
-                                                    own link into the run. */}
-                                                <th scope="row">
-                                                    <Link
-                                                        to={runId ? `/research/${runId}` : "/research"}
-                                                        data-solid=""
-                                                        onClick={(e) => e.stopPropagation()}
-                                                        className="flex min-w-0 items-center gap-2 rounded-[6px] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                                {card ? (
+                                                    <AgentIcon name={card.name} icon={card.icon} size={44} />
+                                                ) : (
+                                                    <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={44} />
+                                                )}
+                                                <span className="min-w-0 truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
+                                                    {agent}
+                                                </span>
+                                            </Link>
+                                            {/* The rating — the run's own read,
+                                                in the band's own ink. */}
+                                            {live ? (
+                                                /* Still in flight: no verdict yet, so the
+                                                   card says Running over the spinner. */
+                                                <span className="mt-2 flex items-center gap-1.5 font-app-body text-body font-normal text-[var(--ink-secondary)]">
+                                                    <Loader2
+                                                        size={15}
+                                                        aria-hidden
+                                                        className="shrink-0 animate-spin text-[var(--accent-primary)]"
+                                                    />
+                                                    Running
+                                                </span>
+                                            ) : (
+                                            <span
+                                                className="mt-2 flex flex-col items-start gap-1.5"
+                                                style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
+                                            >
+                                                <span className="font-app-body text-[22px] leading-none font-normal">
+                                                    {verdict}
+                                                </span>
+                                                <VerdictStars label={verdict} size={18} />
+                                            </span>
+                                            )}
+                                            {/* Everything else the row carried:
+                                                when it ran, and the re-fire as a
+                                                real button (DESIGN.md med). */}
+                                            <div className="mt-2.5 flex items-center justify-between gap-3">
+                                                <span className="font-app-body text-label font-normal text-[var(--ink-tertiary)]">
+                                                    {timeAgo(r.created_at)}
+                                                </span>
+                                                {pluginIds.length > 0 && (
+                                                    <button
+                                                        type="button"
+                                                        disabled={busy}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation();
+                                                            void runAgain(r, ids, pluginIds, agent);
+                                                        }}
+                                                        className="btn-med flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-3 font-app-body text-body-sm font-normal transition-colors disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                     >
-                                                        {card ? (
-                                                            <AgentIcon name={card.name} icon={card.icon} size={26} className="shrink-0" />
+                                                        {busy ? (
+                                                            <Loader2 size={14} aria-hidden className="animate-spin" />
                                                         ) : (
-                                                            <PluginAvatar plugin={r.plugin_ids?.[0] || agent} size={26} />
-                                                        )}
-                                                        <span className="min-w-0 truncate font-[family-name:var(--font-body)] text-body-sm font-normal text-[var(--ink-primary)]">
-                                                            {agent}
-                                                        </span>
-                                                    </Link>
-                                                </th>
-                                                {/* Verdict — the row's read, in
-                                                    the band's own ink. */}
-                                                <td>
-                                                    {live ? (
-                                                        /* Still in flight: no
-                                                           verdict yet, so the
-                                                           row says Running over
-                                                           the agent's spinner. */
-                                                        <span className="flex items-center gap-1.5 text-body font-medium text-[var(--ink-secondary)]">
-                                                            <Loader2
+                                                            <RotateCw
                                                                 size={14}
                                                                 aria-hidden
-                                                                className="shrink-0 animate-spin text-[var(--accent-primary)]"
+                                                                className="transition-transform duration-150 ease-out group-hover:rotate-180"
                                                             />
-                                                            Running
-                                                        </span>
-                                                    ) : (
-                                                    <span
-                                                        role="img"
-                                                        aria-label={`Verdict: ${verdict}`}
-                                                        className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-body font-medium"
-                                                        style={{ color: verdictInk(verdict) ?? "var(--ink-tertiary)" }}
-                                                    >
-                                                        <span className="min-w-0 truncate">{verdict}</span>
-                                                        <VerdictStars label={verdict} size={14} />
-                                                    </span>
-                                                    )}
-                                                </td>
-                                                <td className="num text-label text-[var(--ink-tertiary)]">
-                                                    {timeAgo(r.created_at)}
-                                                </td>
-                                                {/* Re-fire this run's config —
-                                                    its own button, never the
-                                                    row's navigation. */}
-                                                <td className="num">
-                                                    {pluginIds.length > 0 && (
-                                                        <IconTip
-                                                            label="Start a new run"
-                                                            trigger={
-                                                                <button
-                                                                    type="button"
-                                                                    aria-label={`Run ${agent} again`}
-                                                                    disabled={busy}
-                                                                    onClick={(e) => {
-                                                                        e.stopPropagation();
-                                                                        void runAgain(r, ids, pluginIds, agent);
-                                                                    }}
-                                                                    className="flex size-7 shrink-0 cursor-pointer items-center justify-center rounded-[6px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] disabled:opacity-50"
-                                                                >
-                                                                    {busy ? (
-                                                                        <Loader2 size={14} className="animate-spin" aria-hidden />
-                                                                    ) : (
-                                                                        <RotateCw
-                                                                            size={14}
-                                                                            aria-hidden
-                                                                            className="transition-transform duration-150 ease-out group-hover:rotate-180"
-                                                                        />
-                                                                    )}
-                                                                </button>
-                                                            }
-                                                        />
-                                                    )}
-                                                </td>
-                                            </tr>
-                                        );
-                                    })}
-                                </tbody>
-                            </table>
-                            </div>
+                                                        )}
+                                                        {busy ? "Running" : "Run again"}
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
                             )}
                         </div>
                         </div>

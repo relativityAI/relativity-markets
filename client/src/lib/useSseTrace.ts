@@ -14,14 +14,16 @@ import type { TraceEvent } from "@/lib/traceTypes";
  * retries with exponential backoff (1s → 30s cap).
  *
  * ponytail: gives up after 6 consecutive reconnect cycles that deliver no
- * data (~1 min of backoff), so a finished run doesn’t poll forever; reset the
- * `misses` ceiling in `schedule()` if a caller ever knows the run is live and
- * wants endless retries.
+ * data (~1 min of backoff), so a finished run doesn’t poll forever; callers
+ * that KNOW the run is still live pass `keepAlive` and retry until the run
+ * ends — otherwise a mid-run proxy drop left the UI on "Warming up…" forever.
  */
-export function useSseTrace(url: string | undefined, onEvent: (ev: TraceEvent) => void): boolean {
+export function useSseTrace(url: string | undefined, onEvent: (ev: TraceEvent) => void, keepAlive = false): boolean {
     const [connected, setConnected] = useState(false);
     const cbRef = useRef(onEvent);
     cbRef.current = onEvent;
+    const keepRef = useRef(keepAlive);
+    keepRef.current = keepAlive;
 
     useEffect(() => {
         if (!url) return;
@@ -33,7 +35,7 @@ export function useSseTrace(url: string | undefined, onEvent: (ev: TraceEvent) =
         let controller = new AbortController();
 
         const schedule = () => {
-            if (cancelled || misses >= 6) return;
+            if (cancelled || (!keepRef.current && misses >= 6)) return;
             timer = setTimeout(connect, Math.min(30_000, 1000 * 2 ** attempt++));
         };
 

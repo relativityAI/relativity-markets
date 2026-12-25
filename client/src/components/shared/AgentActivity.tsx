@@ -103,6 +103,11 @@ function buildRows(steps: AgentStep[], events: TraceEvent[]): ActivityRow[] {
             case "decision":
                 rows.push({ kind: "decision", score: ev.score, text: ev.text });
                 break;
+            case "phase":
+                // Pipeline phases (approval waits, run/assemble) narrate what
+                // the agent is doing — never silently dropped from the feed.
+                rows.push({ kind: "log", text: ev.label || ev.phase || "" });
+                break;
             case "log":
                 rows.push({ kind: "log", text: ev.text || "" });
                 break;
@@ -119,8 +124,9 @@ function mmss(totalSec: number): string {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-/** Compact token count for the header tally — 626K / 5.0M. */
+/** Compact token count for the header tally — 626K / 5.0M / 2.0B. */
 function fmtTokens(n: number): string {
+    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
     if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
     if (n >= 1_000) return `${Math.round(n / 1000)}K`;
     return String(n);
@@ -704,7 +710,7 @@ export default function AgentActivity({
     const onEvent = useCallback((ev: TraceEvent) => {
         setLive((prev) => [...prev, ev]);
     }, []);
-    const connected = useSseTrace(streamUrl, onEvent);
+    const connected = useSseTrace(streamUrl, onEvent, !!active);
     useEffect(() => {
         if (!active || !startedAt) return;
         // Epoch is the RUN's start, not the moment this component mounted —
@@ -723,7 +729,20 @@ export default function AgentActivity({
         return () => clearInterval(interval);
     }, [active]);
 
-    const all = useMemo(() => (streamUrl ? live : events ?? []), [streamUrl, live, events]);
+    const all = useMemo(() => {
+        const persisted = events ?? [];
+        if (!streamUrl) return persisted;
+        // The stream replays the persisted trace on connect — merge both and
+        // dedupe by seq, so reasoning shows from the first paint (before SSE
+        // is up) and never twice once it is.
+        const seen = new Set<number>();
+        return [...persisted, ...live].filter((e) => {
+            if (typeof e.seq !== "number") return true;
+            if (seen.has(e.seq)) return false;
+            seen.add(e.seq);
+            return true;
+        });
+    }, [streamUrl, live, events]);
     const rows = useMemo(() => buildRows(steps, all), [steps, all]);
 
     const stats = useMemo(() => contextStatsFrom(all as any[], model), [all, model]);

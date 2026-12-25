@@ -504,7 +504,7 @@ function bandLabel(score: number | null | undefined): string {
 
 /* ─── Page-1 run info (the app's Run Info tab, as print) ──────────────── */
 
-const kfmt = (n: number) => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
+const kfmt = (n: number) => (n >= 1_000_000_000 ? `${(n / 1_000_000_000).toFixed(1)}B` : n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}k` : String(n));
 
 /** Tone behind each verdict word — same signal palette as the score bands. */
 const VERDICT_TONE: Record<string, string> = {

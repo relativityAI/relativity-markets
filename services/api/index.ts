@@ -2286,7 +2286,7 @@ app.get("/market/quotes", async (req, res) => {
 
 // ── Home: index/ETF movements, the day's movers, industry fundamentals ──────
 // All three lean on Yahoo the way yfinance does (same host, same fields).
-// The movements board is one batched spark call for the whole basket, cached
+// The movements board is a few chunked spark calls for the basket, cached
 // 5 minutes — a reload never re-hits Yahoo, and the burst throttle never
 // fires. The movers and fundamentals keep the 3-wide pool.
 
@@ -2309,12 +2309,14 @@ const dailyCache = new Map<string, { at: number; closes: number[] | null }>();
 const DAILY_TTL_MS = 5 * 60_000;
 const SAFE_SYMBOL = /^[A-Za-z0-9.^=_-]{1,24}$/;
 
-/** One spark call carries every symbol's 3mo/1d closes — the whole basket
- *  arrives in a single request, so the per-request burst throttle that used
- *  to answer most of the board with 429s (rows silently dropped, then held
- *  stale as cached nulls for five minutes) never fires. A symbol the
- *  response omits just stays missing; a batch that fails entirely caches
- *  nothing, so the next look retries instead of serving five stale minutes. */
+/** Every symbol's 3mo/1d closes, in chunks of SPARK_MAX — Yahoo's spark
+ *  answers at most ~20 symbols per call (verified: 20 → 200, 25 → 400), so
+ *  the 34-symbol US basket in one URL empties the whole board. Chunks run
+ *  sequentially: two round trips, no burst for Yahoo to throttle. A symbol
+ *  the response omits just stays missing; a chunk that fails caches nothing,
+ *  so the next look retries instead of serving five stale minutes. */
+const SPARK_MAX = 20;
+
 async function sparkCloses(symbols: string[]): Promise<Map<string, number[]>> {
   const out = new Map<string, number[]>();
   const now = Date.now();
@@ -2326,22 +2328,22 @@ async function sparkCloses(symbols: string[]): Promise<Map<string, number[]>> {
     }
     return true;
   });
-  if (missing.length) {
+  for (let i = 0; i < missing.length; i += SPARK_MAX) {
+    const batch = missing.slice(i, i + SPARK_MAX);
     try {
-      const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${missing.map(encodeURIComponent).join(",")}&range=3mo&interval=1d`;
+      const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${batch.map(encodeURIComponent).join(",")}&range=3mo&interval=1d`;
       const r = await fetch(url, {
         signal: AbortSignal.timeout(15_000),
         headers: { "user-agent": "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)" },
       });
-      if (r.ok) {
-        const json: any = await r.json();
-        for (const s of missing) {
-          const raw: (number | null)[] | undefined = json?.[s]?.close;
-          const clean = (raw ?? []).filter((c): c is number => typeof c === "number" && Number.isFinite(c));
-          const closes = clean.length >= 1 ? clean : null;
-          if (closes) out.set(s, closes);
-          dailyCache.set(s, { at: now, closes });
-        }
+      if (!r.ok) continue;
+      const json: any = await r.json();
+      for (const s of batch) {
+        const raw: (number | null)[] | undefined = json?.[s]?.close;
+        const clean = (raw ?? []).filter((c): c is number => typeof c === "number" && Number.isFinite(c));
+        const closes = clean.length >= 1 ? clean : null;
+        if (closes) out.set(s, closes);
+        dailyCache.set(s, { at: now, closes });
       }
     } catch { /* uncached miss — the next look retries */ }
   }
@@ -2650,8 +2652,10 @@ const FUND_CAP = 25;
 // INDEX groups ship no members (indices.csv carries only the Yahoo symbol),
 // so their page would render an empty table. Pull them from the exchange's
 // own constituent CSVs — NSE publishes every Nifty list keyless, the S&P 500
-// lives in the open datasets repo. ponytail: two keyless sources, 24h cache;
-// add the remaining US indices the day a keyless list for them exists.
+// lives in the open datasets repo — plus Wikipedia's components table for the
+// US indices no dataset mirrors (S&P 100, the three Dow averages). ponytail:
+// three keyless sources, 24h cache; the day a keyless list for Russell 2000
+// or the Nasdaq Composite exists, it drops into US_INDEX_JSON/WIKI.
 const NSE_INDEX_CSV: Record<string, string> = {
   "nifty 50": "ind_nifty50list.csv",
   "nifty next 50": "ind_niftynext50list.csv",
@@ -2701,6 +2705,15 @@ const US_INDEX_JSON: Record<string, string> = {
   "^NDX": "Nasdaq100",
 };
 
+/** …and Wikipedia's own components table for the indices no dataset mirrors.
+ *  Page titles, resolved against the `== Components ==` heading. */
+const US_INDEX_WIKI: Record<string, string> = {
+  "^OEX": "S&P 100",
+  "^DJT": "Dow Jones Transportation Average",
+  "^DJU": "Dow Jones Utility Average",
+  "^DJA": "Dow Jones Composite Average",
+};
+
 const idxCache = new Map<string, { at: number; rows: any[] }>();
 const IDX_TTL_MS = 24 * 60 * 60_000;
 
@@ -2726,11 +2739,18 @@ async function indexConstituents(g: { name: string; market: string; symbol?: str
           ? [
               `https://raw.githubusercontent.com/rasodu/IndexesConstituents/master/Data/JSON/${US_INDEX_JSON[g.symbol as string]}.json`,
             ]
-          : [];
+          : US_INDEX_WIKI[g.symbol ?? ""]
+            ? [`wiki:${US_INDEX_WIKI[g.symbol as string]}`]
+            : [];
   const local = g.market === "NSE" ? "NSE" : "SEC";
   let rows: any[] = [];
   for (const url of src) {
     try {
+      if (url.startsWith("wiki:")) {
+        rows = await wikiMembers(url.slice(5));
+        if (rows.length) break;
+        continue;
+      }
       const r = await fetch(url, {
         signal: AbortSignal.timeout(15_000),
         headers: {
@@ -2775,8 +2795,66 @@ async function indexConstituents(g: { name: string; market: string; symbol?: str
       /* next source */
     }
   }
-  idxCache.set(cacheKey, { at: Date.now(), rows });
+  // An empty answer means the source was unreachable, not that the index has
+  // no members — never pin it, or one bad fetch blanks the table all day.
+  if (rows.length) idxCache.set(cacheKey, { at: Date.now(), rows });
   return rows;
+}
+
+/** One wikitext table cell — comments, refs and tags gone, links taken at
+ *  their display text, cell attributes (`!scope="col"| Ticker`) dropped. */
+function wikiCell(raw: string): string {
+  const s = raw
+    .replace(/<!--.*?-->/gs, "")
+    .replace(/<ref\b[^>]*\/>/gis, "")
+    .replace(/<ref\b[^>]*>[\s\S]*?<\/ref>/gis, "")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\[\[([^|\]]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/\{\{[^{}]*\}\}/g, "")
+    .trim();
+  const bar = s.indexOf("|");
+  return bar > 0 && s.slice(0, bar).includes("=") ? s.slice(bar + 1).trim() : s;
+}
+
+/** Wikipedia's own components table for one index — one GET, sliced at the
+ *  `== Components ==` heading, rows split on `|-`. The header names the
+ *  symbol and company columns, so a table that renames them yields nothing
+ *  and the next look retries (an empty result is never cached). */
+async function wikiMembers(page: string): Promise<any[]> {
+  const url = `https://en.wikipedia.org/w/api.php?action=parse&page=${encodeURIComponent(page)}&prop=wikitext&format=json&formatversion=2`;
+  const r = await fetch(url, {
+    signal: AbortSignal.timeout(15_000),
+    headers: { "user-agent": YF_UA },
+  });
+  if (!r.ok) return [];
+  const text: string = (await r.json())?.parse?.wikitext || "";
+  const head = /\n==+\s*components\s*==+[^\n]*/i.exec(text);
+  if (!head) return [];
+  const body = text.slice(head.index + head[0].length);
+  const stop = body.search(/\n==+/);
+  const section = stop < 0 ? body : body.slice(0, stop);
+  const t0 = section.indexOf("{|");
+  const t1 = section.indexOf("\n|}", t0);
+  if (t0 < 0 || t1 < 0) return [];
+
+  const out: any[] = [];
+  let si = -1;
+  let ni = -1;
+  for (const chunk of section.slice(t0, t1).split(/\n\|-/)) {
+    if (chunk.trimStart().startsWith("{|")) continue; // table open + caption
+    const cells = chunk.split(/\n[!|]/).map(wikiCell);
+    if (si < 0) {
+      si = cells.findIndex((c) => /^(symbol|ticker)$/i.test(c));
+      ni = cells.findIndex((c) => /^(name|company)$/i.test(c));
+      continue;
+    }
+    const symbol = cells[si] || "";
+    if (!/^[A-Za-z0-9.-]{1,12}$/.test(symbol)) continue;
+    if (out.some((m) => m.symbol === symbol)) continue;
+    out.push({ symbol, name: (ni >= 0 ? cells[ni] : "") || symbol, source: "SEC" });
+  }
+  return out;
 }
 
 app.get("/groups/:key/fundamentals", async (req, res) => {

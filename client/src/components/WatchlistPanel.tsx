@@ -52,7 +52,7 @@ const disco = new Style(discoDefinition);
 
 /** DiceBear "disco" mark for a list — seeded by list id, so every watchlist
  *  keeps its own randomly generated avatar. Fully round. */
-function ListAvatar({ seed, size = 22 }: { seed: string; size?: number }) {
+export function ListAvatar({ seed, size = 22 }: { seed: string; size?: number }) {
     const svg = useMemo(
         () => new Avatar(disco, { seed }).toString().replace("<svg ", '<svg width="100%" height="100%" '),
         [seed],

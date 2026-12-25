@@ -16,6 +16,10 @@ function len(v: unknown): string | number | undefined {
     if (v == null) return undefined;
     if (typeof v === "number") return v * 4 + "px";
     if (typeof v === "string") {
+        // Chakra size tokens — "full" is NOT valid CSS (`width: full` is
+        // dropped by the browser, leaving width:auto, which let the
+        // reasoning feed size itself to max-content and blow out its card).
+        if (v === "full") return "100%";
         // Already a CSS value (px, %, var(...), calc(...), rem)
         return v;
     }
