@@ -3,6 +3,10 @@ node_modules
 **/node_modules
 **/dist
 **/data
+# …except the taxonomy CSVs the services build copies into dist — without
+# them every group/sector/peers endpoint serves [] in the container.
+!services/taxonomy/data
+!services/taxonomy/data/**
 **/.env
 docs
 evals
