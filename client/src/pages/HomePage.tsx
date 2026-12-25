@@ -1,6 +1,6 @@
 import { useEffect, useState, type CSSProperties } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, Star } from "lucide-react";
 import { SectorsIcon } from "@/components/icons/sectors";
 import { StocksIcon } from "@/components/icons/stocks";
 import { PortfolioIcon } from "@/components/icons/portfolio";
@@ -11,11 +11,11 @@ import { FilterIcon } from "@/components/icons/filter";
 import { PlayIcon } from "@/components/icons/play";
 import { useIconHover } from "@/components/icons/useIconHover";
 import ScheduleDialog from "@/pages/console/ScheduleDialog";
-import { AnalysisService, AgentService, PluginService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary } from "@/db";
+import { AnalysisService, AgentService, PluginService, WatchlistService, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary, type WatchlistRow } from "@/db";
 import { LastRunLine, WhenChip } from "@/components/schedule/scheduleRow";
 import { lastRunFor } from "@/lib/scheduleFormat";
 import { useMarketRegion } from "@/lib/marketRegion";
-import WatchlistPanel from "@/components/WatchlistPanel";
+import WatchlistPanel, { ListAvatar } from "@/components/WatchlistPanel";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import { IndicesBoard, MoversBoard, TickerTape } from "@/components/home/MarketBoard";
 
@@ -273,6 +273,14 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
     const featured = featuredAgents(agents, runs);
     const sectorStack = featuredSectors(runs);
 
+    // The user's own lists — the "My watchlists" pill stacks their marks.
+    const [lists, setLists] = useState<WatchlistRow[]>([]);
+    useEffect(() => {
+        WatchlistService.list()
+            .then((rows) => setLists(Array.isArray(rows) ? rows : []))
+            .catch(() => { /* no lists → the pill carries no stack */ });
+    }, []);
+
     const PILL =
         "cta-pill group/pill flex h-9 w-fit cursor-pointer items-center gap-2.5 rounded-[10px] px-5 font-app-body text-base font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
     /* DESIGN.md button types on the two stock finders: "Find awesome stocks"
@@ -388,6 +396,30 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                         />
                     ))}
                 </span>
+            </Link>
+            {/* My watchlists — the personal shortcut pill, accent tint, wearing
+                the same overlapping avatar stack: one disco mark per list,
+                seeded by its id (up to three, same as the agent preview). */}
+            <Link
+                to="/watchlists"
+                data-testid="my-watchlists"
+                className={PILL}
+            >
+                <Star size={20} className="shrink-0" aria-hidden="true" />
+                My watchlists
+                {lists.length > 0 && (
+                    <span
+                        role="img"
+                        aria-label={`${lists.length} watchlists`}
+                        className="flex shrink-0 items-center"
+                    >
+                        {lists.slice(0, 3).map((l) => (
+                            <span key={l.id} className={AVATAR}>
+                                <ListAvatar seed={l.id} size={22} />
+                            </span>
+                        ))}
+                    </span>
+                )}
             </Link>
         </nav>
     );

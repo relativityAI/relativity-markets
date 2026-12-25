@@ -13,6 +13,30 @@ Where it lives: `.dt thead th` and `.micro-label` in `client/src/index.css` (the
 
 Where tokens live: `client/src/index.css` (`:root` light / `html.dark`) and `client/src/console.css` (shadcn tokens).
 
+## Buttons — anatomy (same for every type, both modes)
+
+The reference pair is the portfolio header: **`Reports` = light**, **`+ Add` = heavy**
+(the screenshot — a dark canvas, grey quiet button next to the solid blue one).
+
+```
+[leading icon 14px]   Label   [ChevronDown 13px]
+```
+
+| Property | Value |
+|---|---|
+| layout | `inline-flex`, vertically centered, `gap: 6px` |
+| height | 28px on the portfolio canvas; 34px in dialogs/forms |
+| padding | `0 13px` |
+| radius | 6px (`--pf-r-control`) |
+| label | sentence case, 0.8rem Inter, one line, never wraps, never all-caps |
+| leading icon | 14px (FileText, Plus, Upload…) — always present |
+| trailing chevron | 13px ChevronDown — only when the button opens a menu |
+| border | none, unless the type says otherwise (only `med` in dark has one) |
+
+- **light** = the `Reports` button: quiet grey fill, muted ink, no border — recedes.
+- **heavy** = the `+ Add` button: solid blue fill, white ink, no border — the one loud control.
+- **med** = in between: tinted fill, accent ink (+ hairline border in dark mode).
+
 ## Light mode
 
 | Token | Value |
@@ -26,11 +50,11 @@ Where tokens live: `client/src/index.css` (`:root` light / `html.dark`) and `cli
 
 ### Buttons — 3 types (light)
 
-| Type | Fill | Ink |
-|---|---|---|
-| **heavy** | `#286cd2` | white — the **+Add** button on the portfolio page (solid blue, that's it) |
-| **med** | `#eef3fc` | `#286cd2` |
-| **light** | `#f2f4f7` | normal ink |
+| Type | Fill | Ink | Border | Looks like |
+|---|---|---|---|---|
+| **heavy** | `#286cd2` | `#ffffff` | none | the **+ Add** button — solid blue, white text |
+| **med** | `#eef3fc` | `#286cd2` | none | pale blue tint, blue text |
+| **light** | `#f2f4f7` | normal ink | none | the **Reports** button — quiet grey, muted text |
 
 ## Dark mode
 
@@ -45,11 +69,11 @@ Where tokens live: `client/src/index.css` (`:root` light / `html.dark`) and `cli
 
 ### Buttons — 3 types (dark)
 
-| Type | Fill | Ink | Border |
-|---|---|---|---|
-| **heavy** | `#286cd2` | white | — |
-| **med** | `#20232a` | `#286cd1` | `#34383f`, very thin (1px) |
-| **light** | `#202125` | `#9e9fa3` | — |
+| Type | Fill | Ink | Border | Looks like |
+|---|---|---|---|---|
+| **heavy** | `#286cd2` | `#ffffff` | none | the **+ Add** button — solid blue, white text |
+| **med** | `#20232a` | `#286cd1` | `#34383f`, 1px | dark slate, blue text, hairline edge |
+| **light** | `#202125` | `#9e9fa3` | none | the **Reports** button — quiet grey, muted text |
 
 ## Notes for agents
 

@@ -524,21 +524,27 @@ function RunFooter({
     analysisDuration: string;
     correlationId: string;
 }) {
+    /** DESIGN.md button anatomy (forms/dialogs): 34px, 0 13px, radius 6px,
+     *  0.8rem label, 6px gap, leading icon 14px, no border. */
     const action: CSSProperties = {
         width: "auto",
-        height: "40px",
-        padding: "0 24px",
-        borderRadius: "9999px",
+        height: "34px",
+        padding: "0 13px",
+        borderRadius: "6px",
         boxShadow: "none",
         fontWeight: 400,
+        fontSize: "0.8rem",
+        gap: "6px",
+        border: "none",
     };
-    // The run button: blue (the app's --primary), fully rounded, greyed while disabled.
+    // The run button: DESIGN.md heavy — solid #286CD2, white ink (tokens so
+    // both themes read the spec's fill), greyed while disabled.
     const runAction: CSSProperties = {
         ...action,
-        background: canRun ? "var(--primary)" : "var(--surface-recessed)",
-        color: canRun ? "var(--primary-foreground)" : "var(--ink-tertiary)",
+        background: canRun ? "var(--btn-heavy-bg)" : "var(--surface-recessed)",
+        color: canRun ? "var(--btn-heavy-ink)" : "var(--ink-tertiary)",
     };
-    const ghost: CSSProperties = { height: "36px", borderRadius: "9999px", fontWeight: 400, border: "none", background: "transparent" };
+    const ghost: CSSProperties = { height: "34px", padding: "0 13px", borderRadius: "6px", fontSize: "0.8rem", gap: "6px", fontWeight: 400, border: "none", background: "transparent" };
 
     return (
         <Flex align="center" justify="space-between" gap={3} flexWrap="wrap" px={4} py={3} mt={2} minH="60px" flexShrink={0}>
@@ -588,7 +594,7 @@ function RunFooter({
                         </ResumingButton>
                     ) : (
                         <PrimaryButton onClick={onRun} disabled={!canRun} style={runAction}>
-                            <Play size={16} /> Start run
+                            <Play size={14} /> Start run
                         </PrimaryButton>
                     ))}
                 {status === "PENDING" && (

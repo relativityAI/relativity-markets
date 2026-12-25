@@ -55,7 +55,9 @@ const dur = (from: string | null | undefined, to: string | null | undefined) => 
     return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 };
 
-const fmtTokens = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+/** 999 · 12.4k · 3.1M · 2.0B — token counts past the thousands too. */
+const fmtTokens = (n: number) =>
+    n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
 /** One node's rows, in process order. */
 const rowsOf = (steps: WorkflowStep[], nodeId: string) => steps.filter((s) => s.node_id === nodeId);
@@ -83,6 +85,14 @@ const STATE_PILL: Record<NodeState, { label: string; cls: string }> = {
 const kindGlyph = (kind: WorkflowNode["kind"]) =>
     kind === "input" ? <Settings2 className="size-4" aria-hidden /> : kind === "agent" ? <Bot className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />;
 
+/** Column labels arrive data-shaped ("TICKER", "SETUP QUALITY (30%)") — the
+ *  UI reads them sentence case (DESIGN.md: never full caps). Only labels
+ *  that are ALL CAPS are touched; mixed-case labels pass through untouched. */
+const colLabel = (s: string) =>
+    s === s.toUpperCase() && /[A-Z]/.test(s)
+        ? s.toLowerCase().replace(/(^|[\s(/])([a-z])/g, (_m, p: string, c: string) => p + c.toUpperCase())
+        : s;
+
 /** A structured table (screener rows) or an object list (ranking rows). */
 function OutputTable({ output }: { output: Record<string, any> }) {
     if (Array.isArray(output?.rows) && output.rows.length) {
@@ -95,7 +105,7 @@ function OutputTable({ output }: { output: Record<string, any> }) {
                             <tr>
                                 {columns.map((c) => (
                                     <th key={c} scope="col" className="px-3 py-2 text-left font-medium text-[var(--ink-secondary)]">
-                                        {c}
+                                        {colLabel(c)}
                                     </th>
                                 ))}
                             </tr>
@@ -704,7 +714,7 @@ function NodePanel({
                 stream, so they show their input below instead. */}
             {isAgent && (active || runRow?.trace?.length || row.status === "RUNNING") ? (
                 <div className="min-w-0">
-                    <h3 className="mb-2 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Working</h3>
+                    <h3 className="mb-2 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Working</h3>
                     <AgentActivity
                         showIdentity={false}
                         events={runRow?.trace ?? []}
@@ -717,7 +727,7 @@ function NodePanel({
             ) : null}
             {isAgent && !active && !runRow?.trace?.length && row.status !== "RUNNING" && (
                 <div>
-                    <h3 className="mb-2 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Working</h3>
+                    <h3 className="mb-2 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Working</h3>
                     <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">
                         {row.status === "DONE" ? "The working history for this step was not kept." : "Nothing has run yet."}
                     </p>
@@ -727,7 +737,7 @@ function NodePanel({
             {/* The output node's input: what the upstream agent delivered. */}
             {node.kind === "output" && (
                 <details className="group">
-                    <summary className="cursor-pointer list-none font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]">
+                    <summary className="cursor-pointer list-none font-app-body text-caption font-normal text-[var(--ink-tertiary)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]">
                         Input{parentLabel ? ` from ${parentLabel}` : ""} ▸
                     </summary>
                     <div className="mt-2.5 max-h-72 overflow-auto rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-recessed)] p-4">
@@ -742,7 +752,7 @@ function NodePanel({
 
             {/* Output: the node's deliverable — report, rating, table, analysis. */}
             <div className="min-w-0">
-                <h3 className="mb-2.5 font-app-body text-caption font-normal tracking-[0.08em] text-[var(--ink-tertiary)] uppercase">Output</h3>
+                <h3 className="mb-2.5 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Output</h3>
                 <div className="min-w-0">{outputBody}</div>
             </div>
 

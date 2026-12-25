@@ -106,22 +106,26 @@ describe("stock page", () => {
   });
 
   it("lists only saved runs vertically beside the stock block", async () => {
+    const user = userEvent.setup();
     state.runs = [
       { id: "run-1", symbol: "EXIDEIND", source: "NSE", agent_name: "Chartist Analyst", verdict: "Good", created_at: "2026-11-17T09:00:00Z" },
       { id: "run-2", symbol: "EXIDEIND", source: "NSE", agent_name: "Risk Agent", verdict: "Poor", created_at: "2026-11-16T09:00:00Z" },
       { id: "run-3", symbol: "OTHER", source: "NSE", agent_name: "Other Agent", verdict: "Good", created_at: "2026-11-17T09:00:00Z" },
     ];
     renderStock();
+    // Radar first — the runs list is one pick away.
+    expect((await screen.findByRole("button", { name: /^radar$/i })).getAttribute("aria-pressed")).toBe("true");
+    await user.click(screen.getByRole("button", { name: /^table$/i }));
+
     expect(await screen.findByText("Chartist Analyst")).toBeTruthy();
     expect(screen.getByText("Risk Agent")).toBeTruthy();
     expect(screen.queryByText("Other Agent")).toBeNull();
     expect(screen.getByRole("link", { name: /Chartist Analyst/i }).getAttribute("href")).toBe("/research/run-1");
 
-    // One row per agent in the runs table — a header over them, not a
-    // multi-column grid.
-    const table = screen.getByRole("table");
-    expect(within(table).getAllByRole("row")).toHaveLength(3);
-    expect(within(table).getByRole("columnheader", { name: "Verdict" })).toBeTruthy();
+    // One card per agent in the runs list — the name is each card's own
+    // link into its run, not a multi-column grid.
+    const list = screen.getByRole("list", { name: "Agent runs" });
+    expect(within(list).getAllByRole("listitem")).toHaveLength(2);
 
     // Title stays as a heading, and the stock's own widgets mount: the
     // symbol overview over the fundamentals table.
@@ -138,15 +142,9 @@ describe("stock page", () => {
       { id: "run-2", symbol: "EXIDEIND", source: "NSE", agent_name: "Risk Agent", verdict: "Poor", created_at: "2026-11-16T09:00:00Z" },
     ];
     renderStock();
-    // The table is the default — the runs read as rows until picked away.
-    expect(await screen.findByRole("table")).toBeTruthy();
-
-    await user.click(screen.getByRole("button", { name: /^radar$/i }));
-    expect(screen.getByRole("button", { name: /^radar$/i }).getAttribute("aria-pressed")).toBe("true");
-    expect(screen.queryByRole("table")).toBeNull();
-
-    // One axis per agent, its verdict setting the level — the same chart
-    // the watchlist draws.
+    // Radar is the default — the consensus read is the headline, so the
+    // runs read as a chart until picked away.
+    expect((await screen.findByRole("button", { name: /^radar$/i })).getAttribute("aria-pressed")).toBe("true");
     await waitFor(() => {
       expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeTruthy();
     });
@@ -154,11 +152,19 @@ describe("stock page", () => {
     expect(chart.getAttribute("role")).toBe("img");
     expect(chart.getAttribute("aria-label")).toContain("Chartist Analyst: Strong");
     expect(chart.getAttribute("aria-label")).toContain("Risk Agent: Poor");
+    expect(screen.queryByRole("list", { name: "Agent runs" })).toBeNull();
 
-    // …and the table comes back when it is picked again.
+    // …the card list when Table is picked…
     await user.click(screen.getByRole("button", { name: /^table$/i }));
-    expect(screen.getByRole("table")).toBeTruthy();
-    expect(screen.queryByTestId("watchlist-radar")).toBeNull();
+    expect(screen.getByRole("button", { name: /^table$/i }).getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("list", { name: "Agent runs" })).toBeTruthy();
+    expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeNull();
+
+    // …and the radar when Radar is picked again.
+    await user.click(screen.getByRole("button", { name: /^radar$/i }));
+    await waitFor(() => {
+      expect(document.querySelector('svg[aria-label^="Radar of agent"]')).toBeTruthy();
+    });
   });
 
   it("opens the new-run form over the ticker instead of leaving the page", async () => {
@@ -174,10 +180,13 @@ describe("stock page", () => {
   });
 
   it("lists a run still in flight as Running, over a spinner", async () => {
+    const user = userEvent.setup();
     state.runs = [
       { id: "run-live", symbol: "EXIDEIND", source: "NSE", agent_name: "Chartist Analyst", status: "RUNNING", created_at: "2026-11-17T09:00:00Z" },
     ];
     renderStock();
+    // The card list carries the status — the radar only plots verdicts.
+    await user.click(await screen.findByRole("button", { name: /^table$/i }));
     expect(await screen.findByText("Running")).toBeTruthy();
     expect(document.querySelector(".animate-spin")).toBeTruthy();
     // No verdict invented for a run that has not produced one.

@@ -12,7 +12,11 @@ NSE,Nifty Realty,^CNXREALTY
 NSE,BSE Sensex,^BSESN
 NSE,India VIX,^INDIAVIX
 SEC,S&P 500,^GSPC
+SEC,S&P 100,^OEX
 SEC,Nasdaq 100,^NDX
 SEC,Nasdaq Composite,^IXIC
 SEC,Dow Jones Industrial Average,^DJI
+SEC,Dow Jones Composite Average,^DJA
+SEC,Dow Jones Transportation Average,^DJT
+SEC,Dow Jones Utility Average,^DJU
 SEC,Russell 2000,^RUT

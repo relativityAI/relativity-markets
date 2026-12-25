@@ -575,7 +575,8 @@ export default function AnalysisList() {
     };
 
     /** Collective tokens as the row prints them — "12.4k in / 3.1k out". */
-    const tok = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
+    const tok = (n: number) =>
+        n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
     const tokensLabel = (item: AnalysisItem) => {
         const i = item.tokens_in ?? 0;
         const o = item.tokens_out ?? 0;

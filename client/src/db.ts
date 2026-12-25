@@ -586,7 +586,7 @@ export async function fetchQuoteChanges(symbols: string[]): Promise<Record<strin
     return response.data as Record<string, number>;
 }
 
-/** One index/ETF row of /market/movements — % move over each window. */
+/** One index row of /market/movements — % move over each window. */
 export interface MovementRow {
     symbol: string;
     price: number;
@@ -625,15 +625,17 @@ export const MarketService = {
     /** % moves for a fixed basket — one round trip, server-side cached. */
     async movements(symbols: string[]): Promise<MovementRow[]> {
         if (!symbols.length) return [];
-        return cachedJson(`movements:${symbols.join(",")}`, MARKET_TTL_MS, async () => {
+        // v2: the old key is holding a two-row partial from before the server
+        // learned Yahoo's 20-symbol cap — unreachable, it expires on its own.
+        return cachedJson(`movements:v2:${symbols.join(",")}`, MARKET_TTL_MS, async () => {
             const response = await axios.get(`${API_BASE}/market/movements`, {
                 params: { symbols: symbols.join(",") },
             });
             const rows = response.data as MovementRow[];
-            // An empty answer is Yahoo flapping, not a flat market — the
+            // A short basket is Yahoo flapping, not a flat market — the
             // server won't cache it and neither must this cache, or one bad
-            // roll pins a blank board for the whole TTL.
-            if (!rows.length) throw new Error("movements: empty");
+            // roll pins a half board for the whole TTL.
+            if (rows.length < symbols.length) throw new Error("movements: partial");
             return rows;
         });
     },

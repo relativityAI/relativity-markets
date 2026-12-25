@@ -348,7 +348,11 @@ describe("home watchlists", () => {
   });
 
   it("shows an error when the lists cannot be loaded instead of looking empty", async () => {
-    vi.mocked(WatchlistService.list).mockRejectedValueOnce(new Error("offline"));
+    // Two callers now read the lists on home: the "My watchlists" pill's
+    // avatar stack (ignores a failure) and the panel that must report it.
+    vi.mocked(WatchlistService.list)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockRejectedValueOnce(new Error("offline"));
     render(wrap(<HomePage />));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t load your watchlists/i);

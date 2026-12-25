@@ -3,7 +3,7 @@
  *
  *  - `TickerTape`   one static row per index: logo, price, change, sparkline.
  *                   Nothing scrolls, nothing repeats — a quote, not a marquee.
- *  - `IndicesBoard` the index/ETF basket with 1d/1w/1m/3m moves, sortable.
+ *  - `IndicesBoard` the index basket with 1d/1w/1m/3m moves, sortable.
  *  - `MoversBoard`  the day's gainers / losers / most actives.
  *
  * Every row carries an icon and the action its section exists for: an index
@@ -549,47 +549,21 @@ function SectionHead({ title, children }: { title: ReactNode; children?: ReactNo
     );
 }
 
-/* ── Indices & ETFs ──────────────────────────────────────────────────────── */
+/* ── Indices ─────────────────────────────────────────────────────────────── */
 
-/** The basket each market shows — every index and ETF Yahoo answers for,
- *  so a symbol that fails simply drops out of the table instead of showing
- *  a dead row. */
+/** The basket each market shows — an index only, and only one whose members
+ *  the group page can actually list (indexConstituents in the API has a
+ *  keyless source for it), so a row never opens an empty table. A symbol
+ *  that fails simply drops out instead of showing a dead row. */
 const BASKET: Record<"us" | "in", { symbol: string; name: string }[]> = {
     us: [
         { symbol: "^GSPC", name: "S&P 500" },
+        { symbol: "^OEX", name: "S&P 100" },
         { symbol: "^DJI", name: "Dow Jones Industrial Average" },
-        { symbol: "^IXIC", name: "Nasdaq Composite" },
         { symbol: "^NDX", name: "Nasdaq 100" },
-        { symbol: "^RUT", name: "Russell 2000" },
-        { symbol: "^VIX", name: "CBOE Volatility Index" },
-        { symbol: "SPY", name: "SPDR S&P 500 ETF" },
-        { symbol: "IVV", name: "iShares Core S&P 500" },
-        { symbol: "VOO", name: "Vanguard S&P 500 ETF" },
-        { symbol: "QQQ", name: "Invesco QQQ Trust" },
-        { symbol: "DIA", name: "SPDR Dow Jones Industrial ETF" },
-        { symbol: "IWM", name: "iShares Russell 2000" },
-        { symbol: "VTI", name: "Vanguard Total Stock Market" },
-        { symbol: "VUG", name: "Vanguard Growth ETF" },
-        { symbol: "VTV", name: "Vanguard Value ETF" },
-        { symbol: "XLK", name: "Technology Select" },
-        { symbol: "XLF", name: "Financial Select" },
-        { symbol: "XLE", name: "Energy Select" },
-        { symbol: "XLV", name: "Health Care Select" },
-        { symbol: "XLI", name: "Industrials Select" },
-        { symbol: "XLC", name: "Communication Select" },
-        { symbol: "XLU", name: "Utilities Select" },
-        { symbol: "XLP", name: "Consumer Staples Select" },
-        { symbol: "XLY", name: "Consumer Discretionary Select" },
-        { symbol: "XLB", name: "Materials Select" },
-        { symbol: "SMH", name: "VanEck Semiconductor" },
-        { symbol: "KRE", name: "SPDR Regional Banking" },
-        { symbol: "XBI", name: "SPDR Biotech" },
-        { symbol: "GLD", name: "SPDR Gold Shares" },
-        { symbol: "TLT", name: "iShares 20+ Year Treasury" },
-        { symbol: "EEM", name: "iShares MSCI Emerging Markets" },
-        { symbol: "EFA", name: "iShares MSCI EAFE" },
-        { symbol: "VWO", name: "Vanguard FTSE Emerging Markets" },
-        { symbol: "VNQ", name: "Vanguard Real Estate" },
+        { symbol: "^DJA", name: "Dow Jones Composite Average" },
+        { symbol: "^DJT", name: "Dow Jones Transportation Average" },
+        { symbol: "^DJU", name: "Dow Jones Utility Average" },
     ],
     in: [
         { symbol: "^NSEI", name: "Nifty 50" },
@@ -603,7 +577,6 @@ const BASKET: Record<"us" | "in", { symbol: string; name: string }[]> = {
         { symbol: "^CNXENERGY", name: "Nifty Energy" },
         { symbol: "^CNXREALTY", name: "Nifty Realty" },
         { symbol: "^CNXFIN", name: "Nifty Financial Services 25/50" },
-        { symbol: "^INDIAVIX", name: "India VIX" },
     ],
 };
 
@@ -612,7 +585,7 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
     const [rows, setRows] = useState<MovementRow[]>([]);
     const [loading, setLoading] = useState(true);
     /** Index groups, by their Yahoo symbol — an index row opens its own page
-     *  and screens stocks inside it; an ETF has no group and opens the ticker. */
+     *  and screens stocks inside it. */
     const indexKeys = useIndexKeys();
     const { sort, onSort, by } = useSorter("d1");
 
@@ -663,12 +636,12 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
     );
 
     return (
-        <section aria-label="Indices and ETFs" data-testid="indices-board" className={`${PANEL} p-3 pb-0`}>
+        <section aria-label="Indices" data-testid="indices-board" className={`${PANEL} p-3 pb-0`}>
             <SectionHead
                 title={
                     <>
                         <FlagLogo source={region === "in" ? "NSE" : "SEC"} size={18} />
-                        {region === "in" ? "Indian indices & ETFs" : "US indices & ETFs"}
+                        {region === "in" ? "Indian indices" : "US indices"}
                     </>
                 }
             >
@@ -679,7 +652,7 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                 <Loading label="Loading moves…" />
             ) : (
                 <div className="dt-scroll -mx-3 rounded-b-[8px]">
-                    <table className="dt dt-plain dt-flat dt-board" aria-label="Index and ETF moves">
+                    <table className="dt dt-plain dt-flat dt-board" aria-label="Index moves">
                         <thead>
                             <tr>
                                 <Th label="Instrument" k="name" sort={sort} onSort={onSort} />
