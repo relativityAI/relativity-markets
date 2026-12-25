@@ -8,6 +8,7 @@ import discoDefinition from "@dicebear/styles/disco.json";
 import { ArrowUpRight, CalendarCheck, CalendarClock, ChartRadar, ChevronDown, CircleExclamationPoint, Loader2, MoreHorizontal, Play, Plus, RotateCw, Search, Star, TableDictionary, X } from "lucide-react";
 import { AnalysisService, AgentService, API_BASE, WatchlistBatchService, WatchlistService, runPluginLabel, scheduleLabel, type AgentCardSummary, type CronJobRow, type PluginSummary, type ScheduleSpec, type WatchlistRow, type WatchlistItem } from "@/db";
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
+import { cachedJson } from "@/lib/marketCache";
 import { isOngoingStatus } from "@/lib/runStatus";
 import { formatSeconds } from "@/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
@@ -145,8 +146,9 @@ type RowData = {
 
 type Quote = { pts: string; color: string; last: number | null; pct: number | null };
 
-/** One intraday fetch per symbol (server caches 60s) — feeds the tiny chart
- *  and the Last/Chg% columns from the same numbers, so they never drift. */
+/** One intraday fetch per symbol (server caches 60s, the module cache rides
+ *  the same TTL) — feeds the tiny chart and the Last/Chg% columns from the
+ *  same numbers, so they never drift. */
 function useQuotes(pairs: { symbol: string; source?: string }[]): Record<string, Quote> {
     const key = JSON.stringify(pairs.map((p) => [p.symbol, p.source || ""]));
     const [map, setMap] = useState<Record<string, Quote>>({});
@@ -158,26 +160,33 @@ function useQuotes(pairs: { symbol: string; source?: string }[]): Record<string,
         // read again because rows only look up their own symbol key.
         if (!list.length) return;
         Promise.all(
-            list.map(([symbol, source]) =>
-                fetch(`${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m&source=${encodeURIComponent(source)}`, { cache: "no-store" })
-                    .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
-                    .then((d: { closes?: number[]; previous_close?: number | null }) => {
-                        const closes: number[] = d.closes || [];
-                        if (closes.length < 2) return null;
-                        const min = Math.min(...closes);
-                        const max = Math.max(...closes);
-                        const span = max - min || 1;
-                        const pts = closes
-                            .map((c, i) => `${((i / (closes.length - 1)) * 100).toFixed(1)},${(37 - ((c - min) / span) * 34).toFixed(1)}`)
-                            .join(" ");
-                        const last = closes[closes.length - 1];
-                        const prev = typeof d.previous_close === "number" ? d.previous_close : null;
-                        const pct = prev ? ((last - prev) / prev) * 100 : null;
-                        const up = prev ? last >= prev : last >= closes[0];
-                        return [`${symbol}:${source}`, { pts, color: up ? "#22C55E" : "#EF4444", last, pct }] as const;
-                    })
-                    .catch(() => null),
-            ),
+            list.map(([symbol, source]) => {
+                const url = `${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m&source=${encodeURIComponent(source)}`;
+                return cachedJson<Quote>(
+                    url,
+                    60_000,
+                    () =>
+                        fetch(url, { cache: "no-store" })
+                            .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+                            .then((d: { closes?: number[]; previous_close?: number | null }) => {
+                                const closes: number[] = d.closes || [];
+                                if (closes.length < 2) throw new Error("no points");
+                                const min = Math.min(...closes);
+                                const max = Math.max(...closes);
+                                const span = max - min || 1;
+                                const pts = closes
+                                    .map((c, i) => `${((i / (closes.length - 1)) * 100).toFixed(1)},${(37 - ((c - min) / span) * 34).toFixed(1)}`)
+                                    .join(" ");
+                                const last = closes[closes.length - 1];
+                                const prev = typeof d.previous_close === "number" ? d.previous_close : null;
+                                const pct = prev ? ((last - prev) / prev) * 100 : null;
+                                const up = prev ? last >= prev : last >= closes[0];
+                                return { pts, color: up ? "#22C55E" : "#EF4444", last, pct } as Quote;
+                            }),
+                )
+                    .then((q): readonly [string, Quote] => [`${symbol}:${source}`, q])
+                    .catch(() => null);
+            }),
         ).then((entries) => {
             if (!alive) return;
             const out: Record<string, Quote> = {};

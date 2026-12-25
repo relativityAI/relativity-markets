@@ -76,7 +76,12 @@ const ICON_BTN =
     "flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[8px] text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]";
 
 export default function Stock() {
-    const { symbol = "" } = useParams();
+    const { symbol: rawSymbol = "" } = useParams();
+    // Yahoo's listing suffix (.NS/.BO) never leaves the Yahoo boundary — a
+    // URL carrying one is a leak from an older feed. The source param holds
+    // the exchange; this page re-suffixes per destination (Yahoo via the
+    // API, TradingView via its own prefixes).
+    const symbol = rawSymbol.replace(/\.(NS|BO)$/, "");
     const navigate = useNavigate();
     const [params] = useSearchParams();
     const source = params.get("source") || "";

@@ -7,7 +7,7 @@ import { PortfolioIcon } from "@/components/icons/portfolio";
 import { motion, useReducedMotion } from "motion/react";
 import { ClockIcon } from "@/components/icons/clock";
 import { UsersIcon } from "@/components/icons/users";
-import { SearchIcon } from "@/components/icons/search";
+import { FilterIcon } from "@/components/icons/filter";
 import { PlayIcon } from "@/components/icons/play";
 import { useIconHover } from "@/components/icons/useIconHover";
 import ScheduleDialog from "@/pages/console/ScheduleDialog";
@@ -21,13 +21,14 @@ import { IndicesBoard, MoversBoard, TickerTape } from "@/components/home/MarketB
 
 import AgentIcon from "@/components/shared/AgentIcon";
 import { TickerLogo } from "@/lib/sourceLogos";
+import { sectorArtMatch } from "@/lib/sectorImages";
 
-/** Shared card shell: the inbox and every watchlist on home. Top rule only —
- *  the panel reads as a ruled section, not a boxed card. */
-const CARD_CLS = "rounded-[8px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]";
+/** Shared card shell: the inbox and every watchlist on home. DESIGN.md's
+ *  full card edge in light; dark keeps its top rule only (see .card-shadow). */
+const CARD_CLS = "rounded-[8px] card-shadow bg-[var(--surface-floating)]";
 
 /** The right column stacks four panels with no rule between them. */
-const PANEL = "rounded-[8px] bg-[var(--surface-floating)]";
+const PANEL = "rounded-[8px] card-edge bg-[var(--surface-floating)]";
 
 /** Scheduled agents — the overview. One entry per agent, each schedule it
  *  rides listed underneath in the Schedule tab's own row language (mark,
@@ -214,25 +215,82 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
     );
 }
 
-/** The four finders — a 2×2 grid straight on the page (no card, no rule).
- *  Three land on their own card in Research → New research; Browse agents
- *  goes straight to the agent library, which is what its name promises.
- *  Same translucent-hue pill as the run actions, at button size, each
- *  wearing the animated glyph set so the hover plays. The agent pill carries
- *  the live count of agent cards, so it says how many there are. */
-function FinderActions({ agentCount }: { agentCount: number }) {
+/** The agents the Browse pill previews: the most-run agents first (each run
+ *  carries its agent id), topped up to four from the built-ins — with no
+ *  run history at all, the built-ins are the few defaults shown. */
+function featuredAgents(agents: AgentCardSummary[], runs: any[]): AgentCardSummary[] {
+    const counts = new Map<string, number>();
+    for (const r of runs) {
+        const id = r?.agent_id;
+        if (id) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const used = agents
+        .filter((a) => (counts.get(a.id) || 0) > 0)
+        .sort((a, b) => (counts.get(b.id) || 0) - (counts.get(a.id) || 0));
+    const rest = agents.filter((a) => !(counts.get(a.id) || 0));
+    const defaults = [...rest.filter((a) => a.built_in), ...rest.filter((a) => !a.built_in)];
+    return [...used, ...defaults].slice(0, 4);
+}
+
+/** The sectors the two finder pills preview — the Browse-agents stack's
+ *  logic with sector art: runs the user actually pointed at a sector
+ *  (share_name resolves through the registry's names/aliases) come first,
+ *  most-run order, topped up to four from the broad defaults. Runs on
+ *  single stocks resolve nothing (a company name isn't a sector name) and
+ *  are simply skipped. */
+const DEFAULT_SECTORS = ["Technology", "Financials", "Healthcare", "Energy"];
+function featuredSectors(runs: any[]): { name: string; image: string }[] {
+    const counts = new Map<string, { name: string; image: string; n: number }>();
+    for (const r of runs) {
+        const image = sectorArtMatch(String(r?.share_name || ""));
+        if (!image) continue;
+        const name = String(r.share_name);
+        const prev = counts.get(image);
+        if (prev) prev.n += 1;
+        else counts.set(image, { name, image, n: 1 });
+    }
+    const picked = [...counts.values()].sort((a, b) => b.n - a.n);
+    for (const name of DEFAULT_SECTORS) {
+        if (picked.length >= 4) break;
+        const image = sectorArtMatch(name)!;
+        if (!picked.some((p) => p.image === image)) picked.push({ name, image, n: 0 });
+    }
+    return picked.slice(0, 4);
+}
+
+/** The four finders — a row of content-hugging pills straight on the page
+ *  (no card, no rule). Three land on their own card in Research → New
+ *  research; Browse agents goes straight to the agent library, which is
+ *  what its name promises. Same translucent-hue pill as the run actions, at
+ *  button size, each wearing the animated glyph set so the hover plays. The
+ *  agent pill carries the live count of agent cards, so it says how many
+ *  there are. */
+function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any[] }) {
     const agentsHover = useIconHover();
     const sectorsHover = useIconHover();
     const stocksHover = useIconHover();
     const screenHover = useIconHover();
+    const featured = featuredAgents(agents, runs);
+    const sectorStack = featuredSectors(runs);
 
     const PILL =
-        "cta-pill flex h-12 cursor-pointer items-center justify-center gap-2.5 rounded-[10px] px-3 font-app-body text-base font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+        "cta-pill group/pill flex h-9 w-fit cursor-pointer items-center gap-2.5 rounded-[10px] px-5 font-app-body text-base font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+    /* DESIGN.md button types on the two stock finders: "Find awesome stocks"
+       is the heavy (solid blue, white ink), "Screen awesome stocks" the med
+       (tinted fill, blue ink, thin edge in dark). The classes live in
+       index.css beside .cta-pill — hover fills can't be utilities here. */
+    const HEAVY = PILL.replace("cta-pill", "btn-heavy");
+    const MED = PILL.replace("cta-pill", "btn-med");
     const COUNT =
         "inline-flex shrink-0 items-center rounded-[5px] px-1.5 py-0.5 font-app-body text-caption leading-none tabular-nums";
+    /* The overlapping preview: each chip punches out of the last with a ring
+       in the canvas colour. Hovering the pill un-overlaps the stack a step;
+       hovering a chip pops it above its neighbours. */
+    const AVATAR =
+        "relative -ml-2 flex shrink-0 rounded-full ring-2 ring-[var(--surface-canvas)] transition-[margin,transform] duration-200 ease-out first:ml-0 first:group-hover/pill:ml-0 group-hover/pill:ml-1 hover:z-10 hover:scale-[1.35]";
 
     return (
-        <nav aria-label="Research shortcuts" data-testid="finder-actions" className="grid grid-cols-2 gap-2.5">
+        <nav aria-label="Research shortcuts" data-testid="finder-actions" className="flex flex-wrap gap-2.5">
             <Link
                 to="/workspace/agents"
                 onMouseEnter={agentsHover.onMouseEnter}
@@ -242,16 +300,30 @@ function FinderActions({ agentCount }: { agentCount: number }) {
             >
                 <UsersIcon ref={agentsHover.ref} size={20} className="shrink-0" aria-hidden="true" />
                 Browse agents
-                <span
-                    data-testid="agent-count"
-                    className={COUNT}
-                    style={{
-                        background: "color-mix(in srgb, var(--signal-caution) 24%, transparent)",
-                        color: "var(--signal-caution-text)",
-                    }}
-                >
-                    {agentCount}
-                </span>
+                {featured.length > 0 ? (
+                    <span
+                        role="img"
+                        aria-label={`${agents.length} agents`}
+                        className="flex shrink-0 items-center"
+                    >
+                        {featured.map((a) => (
+                            <span key={a.id} className={AVATAR}>
+                                <AgentIcon name={a.name} icon={a.icon} size={22} />
+                            </span>
+                        ))}
+                    </span>
+                ) : (
+                    <span
+                        data-testid="agent-count"
+                        className={COUNT}
+                        style={{
+                            background: "color-mix(in srgb, var(--signal-caution) 24%, transparent)",
+                            color: "var(--signal-caution-text)",
+                        }}
+                    >
+                        {agents.length}
+                    </span>
+                )}
             </Link>
             <Link
                 to="/research?tab=new-run&card=sectors&fresh=1"
@@ -263,13 +335,31 @@ function FinderActions({ agentCount }: { agentCount: number }) {
             >
                 <SectorsIcon ref={sectorsHover.ref} size={20} className="shrink-0" aria-hidden="true" />
                 Find awesome sectors
+                {/* The same preview stack the Browse pill wears, in sector
+                    art: the sectors this user actually ran on, then the
+                    broad defaults. Chips are the images themselves — the
+                    AVATAR classes sit directly on each img so the overlap
+                    and hover-pop read identically. */}
+                <span
+                    role="img"
+                    aria-label={`${sectorStack.length} sectors`}
+                    className="flex shrink-0 items-center"
+                >
+                    {sectorStack.map((s) => (
+                        <img
+                            key={s.image}
+                            src={s.image}
+                            alt=""
+                            className={`${AVATAR} size-[22px] object-cover`}
+                        />
+                    ))}
+                </span>
             </Link>
             <Link
                 to="/research?tab=new-run&card=stocks&fresh=1"
                 onMouseEnter={stocksHover.onMouseEnter}
                 onMouseLeave={stocksHover.onMouseLeave}
-                className={PILL}
-                style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
+                className={HEAVY}
             >
                 <StocksIcon ref={stocksHover.ref} size={20} className="shrink-0" aria-hidden="true" />
                 Find awesome stocks
@@ -278,11 +368,26 @@ function FinderActions({ agentCount }: { agentCount: number }) {
                 to="/research?tab=new-run&card=screen&fresh=1"
                 onMouseEnter={screenHover.onMouseEnter}
                 onMouseLeave={screenHover.onMouseLeave}
-                className={PILL}
-                style={{ "--cta-hue": "var(--signal-live)", "--cta-ink": "var(--signal-live-text)" } as CSSProperties}
+                className={MED}
             >
-                <SearchIcon ref={screenHover.ref} size={20} className="shrink-0" aria-hidden="true" />
+                <FilterIcon ref={screenHover.ref} size={20} className="shrink-0" aria-hidden="true" />
                 Screen awesome stocks
+                {/* The sector preview stack again — a screen is aimed at a
+                    universe, and the tiles say which ones. */}
+                <span
+                    role="img"
+                    aria-label={`${sectorStack.length} sectors`}
+                    className="flex shrink-0 items-center"
+                >
+                    {sectorStack.map((s) => (
+                        <img
+                            key={s.image}
+                            src={s.image}
+                            alt=""
+                            className={`${AVATAR} size-[22px] object-cover`}
+                        />
+                    ))}
+                </span>
             </Link>
         </nav>
     );
@@ -417,7 +522,7 @@ export default function HomePage() {
                             16px tail (`-mb-4` + `pb-4`) so the cards slide
                             under it instead of showing through the gap. */}
                         <div className="bg-[var(--surface-canvas)] lg:sticky lg:top-3 lg:z-20 lg:-mb-4 lg:pt-1 lg:pb-4">
-                            <FinderActions agentCount={agents.length} />
+                            <FinderActions agents={agents} runs={runs} />
                         </div>
                         <IndicesBoard region={region} />
                         <MoversBoard region={region} />

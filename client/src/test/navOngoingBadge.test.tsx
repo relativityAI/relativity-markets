@@ -48,6 +48,8 @@ vi.mock("@/db", () => ({
     search: vi.fn(async () => []),
     group: vi.fn(),
     sectors: vi.fn(async () => []),
+    // The universe picker browses every group on mount.
+    browse: vi.fn(async () => []),
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
   runPluginLabel: (ids: string[] | null | undefined, _p: unknown, fallback?: string | null) =>

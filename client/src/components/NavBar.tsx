@@ -305,7 +305,7 @@ export default function NavBar() {
           own background, nothing inside overflows them. */}
       {/* auto | 1fr | auto: the links keep their full width, the search
           absorbs whatever remains (centred in it) — labels never clip. */}
-      <div className="rounded-[10px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]">
+      <div className="rounded-[10px] card-shadow bg-[var(--surface-floating)]">
         {/* One line at every width, never two. Below lg the five links
             don’t fit beside the brand and the controls (~800px), and below
             sm the global touch rule (index.css) gives every button 44px, so

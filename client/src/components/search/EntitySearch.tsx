@@ -23,7 +23,8 @@ import {
     type EntityLevel,
     type PluginSummary,
 } from "@/db";
-import { TickerLogo, SourceMark, GroupMark } from "@/lib/sourceLogos";
+import { TickerLogo, SourceMark, GroupMark, FlagLogo } from "@/lib/sourceLogos";
+import { preloadSectorArt, resolveSectorArt } from "@/lib/sectorArt";
 
 // The mark moved next to TickerLogo (a ticker cell falls back to it); re-exported
 // so the picker's importers keep one home for it.
@@ -92,10 +93,23 @@ const BROWSE_LEVELS: { level: EntityLevel; label: string }[] = [
     { level: "sub_industry", label: "Sub-industries" },
 ];
 
-/** The "logo" slot for a group row: one scheme for every level and market —
- *  a tinted tile carrying the group glyph. It replaces the NSE wordmark and
- *  the hotlinked country flag, both of which could render as an empty box
- *  (a flag that fails to load leaves nothing behind). */
+/** The "logo" slot for a group row: the sector's art (inherited down the
+    taxonomy tree by lib/sectorArt.ts) — a failed file falls back to the
+    tinted glyph tile, never a broken box. */
+function GroupImage({ hit }: { hit: EntityHit }) {
+    const [failed, setFailed] = useState(false);
+    if (failed) return <GroupMark size={40} />;
+    return (
+        <img
+            src={resolveSectorArt({ key: hit.key, name: hit.name })}
+            alt=""
+            aria-hidden="true"
+            onError={() => setFailed(true)}
+            className="size-10 shrink-0 rounded-[10px] object-cover"
+        />
+    );
+}
+
 /** Neutral type badge — small, softly-rounded chip after the name: uncolored,
  *  tinted muted bg, static (never clickable, never vanishes on row hover).
  *  Also the agent rows' category chip on the homepage rail. */
@@ -163,7 +177,7 @@ function Row({
                 active && "bg-[var(--surface-recessed)]",
             )}
         >
-            {isGroup ? <GroupMark size={40} /> : <TickerLogo symbol={hit.symbol} size={40} />}
+            {isGroup ? <GroupImage hit={hit} /> : <TickerLogo symbol={hit.symbol} size={40} />}
             <span className="min-w-0 flex-1">
                 <span className="flex items-center gap-2">
                     <span
@@ -191,10 +205,10 @@ function Row({
                 <span className="font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     {isGroup ? hit.source : hit.exchange || hit.source}
                 </span>
-                {/* One mark for every row — the source logo (NSE/SEC).
-                    Flags used to show here for groups only, which read as a
-                    third scheme next to the stock rows' logos. */}
-                <SourceMark source={hit.source.toLowerCase() === "nse" ? "nse" : "sec"} size={14} />
+                {/* The market, said twice and said big: the country's flag
+                    beside the exchange mark, both well above the old 14px. */}
+                <FlagLogo source={hit.source} size={18} />
+                <SourceMark source={hit.source.toLowerCase() === "nse" ? "nse" : "sec"} size={26} />
                 {onRemove && (
                     <button
                         type="button"
@@ -255,6 +269,11 @@ export default function EntitySearch({
     const [hits, setHits] = useState<EntityHit[]>([]);
     const [searching, setSearching] = useState(false);
     const [recents, setRecents] = useState<EntityHit[]>([]);
+    // Warm the sector-art tree once — by the time results render, the
+    // key→art map is usually built (the alias heuristic covers the gap).
+    useEffect(() => {
+        void preloadSectorArt();
+    }, []);
     // Universe picker, nothing typed: every group on offer, loaded once.
     const [browse, setBrowse] = useState<EntityHit[] | null>(null);
     const [pcts, setPcts] = useState<Record<string, number>>({});

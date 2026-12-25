@@ -101,24 +101,24 @@
    light, cyan accent) wins over the stock palette. */
 
 :root {
-  --background: #F4F4F2;
+  --background: #FFFFFF;
   --foreground: #191918;
-  --card: #FFFFFF;
+  --card: #F9FAFB;
   --card-foreground: #191918;
   --popover: #FFFFFF;
   --popover-foreground: #191918;
-  --primary: #0E7490;
+  --primary: #286CD2;
   --primary-foreground: #FFFFFF;
-  --secondary: #ECECEA;
+  --secondary: #F2F4F7;
   --secondary-foreground: #191918;
-  --muted: #ECECEA;
+  --muted: #F2F4F7;
   --muted-foreground: #5B5B57;
-  --accent: #ECECEA;
+  --accent: #E5EEFA;
   --accent-foreground: #191918;
   --destructive: oklch(0.577 0.245 27.325);
   --border: #DEDEDC;
-  --input: #DEDEDC;
-  --ring: #0E7490;
+  --input: #E4E7EC;
+  --ring: #286CD2;
   --chart-1: oklch(0.646 0.222 41.116);
   --chart-2: oklch(0.6 0.118 184.704);
   --chart-3: oklch(0.398 0.07 227.392);
@@ -126,49 +126,54 @@
   --chart-5: oklch(0.769 0.188 70.08);
   --chart-6: oklch(0.55 0.18 300);
   --radius: 0.625rem;
-  --sidebar: #F4F4F2;
+  --sidebar: #FFFFFF;
   --sidebar-foreground: #191918;
-  --sidebar-primary: #0E7490;
+  --sidebar-primary: #286CD2;
   --sidebar-primary-foreground: #FFFFFF;
-  --sidebar-accent: #ECECEA;
+  --sidebar-accent: #E5EEFA;
   --sidebar-accent-foreground: #191918;
   --sidebar-border: #DEDEDC;
-  --sidebar-ring: #0E7490;
+  --sidebar-ring: #286CD2;
+  /* Form controls (DESIGN.md): fill + edge for inputs, textareas, search bars. */
+  --field-surface: #FFFFFF;
+  --field-line: #E4E7EC;
 }
 
 html.dark {
-  --background: #161616;
+  --background: #141519;
   --foreground: #EDEDEB;
-  --card: #242424;
+  --card: #1A1D24;
   --card-foreground: #EDEDEB;
-  --popover: #242424;
+  --popover: #1A1D24;
   --popover-foreground: #EDEDEB;
-  --primary: #22D3EE;
-  --primary-foreground: #06222B;
-  --secondary: #2E2E2E;
-  --secondary-foreground: #EDEDEB;
-  --muted: #2E2E2E;
+  --primary: #286CD2;
+  --primary-foreground: #FFFFFF;
+  --secondary: #202125;
+  --secondary-foreground: #9E9FA3;
+  --muted: #202125;
   --muted-foreground: #A6A6A1;
-  --accent: #2E2E2E;
+  --accent: #21253B;
   --accent-foreground: #EDEDEB;
   --destructive: oklch(0.704 0.191 22.216);
   --border: oklch(1 0 0 / 10%);
-  --input: oklch(1 0 0 / 15%);
-  --ring: #22D3EE;
+  --input: #3D4053;
+  --ring: #286CD2;
   --chart-1: oklch(0.488 0.243 264.376);
   --chart-2: oklch(0.696 0.17 162.48);
   --chart-3: oklch(0.769 0.188 70.08);
   --chart-4: oklch(0.627 0.265 303.9);
   --chart-5: oklch(0.645 0.246 16.439);
   --chart-6: oklch(0.72 0.13 210);
-  --sidebar: #161616;
+  --sidebar: #141519;
   --sidebar-foreground: #EDEDEB;
-  --sidebar-primary: #22D3EE;
-  --sidebar-primary-foreground: #06222B;
-  --sidebar-accent: #2E2E2E;
+  --sidebar-primary: #286CD2;
+  --sidebar-primary-foreground: #FFFFFF;
+  --sidebar-accent: #21253B;
   --sidebar-accent-foreground: #EDEDEB;
   --sidebar-border: oklch(1 0 0 / 10%);
-  --sidebar-ring: #22D3EE;
+  --sidebar-ring: #286CD2;
+  --field-surface: #21253B;
+  --field-line: #3D4053;
 }
 
 /* shadcn's base mapping — scoped to the console shell so the Chakra pages
@@ -185,20 +190,28 @@ html.dark .console-shell {
 }
 
 /* Surfaces are flat: the console's cards, accordion rows and sheets take
-   the app's top rule instead of a drop shadow. The old brief here asked
-   for shadow-not-border; the current direction is the opposite — a
-   hairline along the top edge, no elevation. */
+   the DESIGN.md card edge — a full 1px #EBEDF1 border in light; dark keeps
+   the top rule only. */
 .console-shell [data-slot="card"],
 .console-shell [data-slot="accordion-item"],
 .console-shell [data-slot="sheet-content"] {
-  border: none;
-  border-top: var(--hairline-w) solid var(--hairline);
+  border: var(--hairline-w) solid var(--card-line);
+}
+html.dark .console-shell [data-slot="card"],
+html.dark .console-shell [data-slot="accordion-item"],
+html.dark .console-shell [data-slot="sheet-content"] {
+  border-color: transparent;
+  border-top-color: var(--hairline);
 }
 
-/* Client brief: input boxes carry a hairline, not a full 1px border. */
+/* Client brief: input boxes carry a hairline, not a full 1px border.
+   DESIGN.md: the control's own fill (--field-surface) and edge
+   (--field-line — #E4E7EC light, #3D4053 dark). */
 .console-shell [data-slot="input"],
 .console-shell [data-slot="textarea"] {
   border-width: 0.5px;
+  border-color: var(--field-line);
+  background: var(--field-surface);
 }
 
 /* The console lives below the app's 44px navbar, but the official Sidebar's
@@ -276,14 +289,14 @@ html.dark .console-shell {
   color: var(--ink-tertiary);
 }
 .skill-md code {
-  background: var(--surface-recessed);
+  background: var(--surface-sunken);
   border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 0.9em;
   padding: 0.15em 0.35em;
 }
 .skill-md pre {
-  background: var(--surface-recessed);
+  background: var(--surface-sunken);
   border-radius: 8px;
   font-size: 12px;
   overflow-x: auto;
@@ -311,12 +324,12 @@ html.dark .console-shell {
    updates were not landing in this dev session — defining them here (imported
    after index.css, same values) keeps them live either way. */
 :root {
-  --surface-raised: #ECECEA;
-  --surface-raised-hover: #E2E2E0;
+  --surface-raised: #E5EEFA;
+  --surface-raised-hover: #E5EEFA;
 }
 html.dark {
-  --surface-raised: #242424;
-  --surface-raised-hover: #313131;
+  --surface-raised: #1A1D24;
+  --surface-raised-hover: #21253B;
 }
 
 /* ── Assistant-ui chip shape ──────────────────────────────────────────────

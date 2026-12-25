@@ -1,5 +1,6 @@
 import axios from "axios";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
+import { cachedJson } from "@/lib/marketCache";
 import type { ReportDocument } from "@/lib/reportContract";
 import type { TraceEvent } from "@/lib/traceTypes";
 import type { PortfolioData } from "@/lib/portfolio/types";
@@ -613,20 +614,42 @@ export interface MoversFeed {
     fetched_at: string;
 }
 
+// Homepage market data — cached in-module so flipping back to home doesn't
+// refetch what Yahoo just answered. Its numbers are delayed, never live, so
+// the TTLs mirror the server's own caches (movements 5 min, movers 5 min).
+/** Market quotes move at Yahoo's cadence (never live) — 15 minutes of
+ *  patience keeps every reload off the wire entirely. */
+const MARKET_TTL_MS = 15 * 60_000;
+
 export const MarketService = {
     /** % moves for a fixed basket — one round trip, server-side cached. */
     async movements(symbols: string[]): Promise<MovementRow[]> {
         if (!symbols.length) return [];
-        const response = await axios.get(`${API_BASE}/market/movements`, {
-            params: { symbols: symbols.join(",") },
+        return cachedJson(`movements:${symbols.join(",")}`, MARKET_TTL_MS, async () => {
+            const response = await axios.get(`${API_BASE}/market/movements`, {
+                params: { symbols: symbols.join(",") },
+            });
+            const rows = response.data as MovementRow[];
+            // An empty answer is Yahoo flapping, not a flat market — the
+            // server won't cache it and neither must this cache, or one bad
+            // roll pins a blank board for the whole TTL.
+            if (!rows.length) throw new Error("movements: empty");
+            return rows;
         });
-        return response.data as MovementRow[];
     },
 
     /** The day's gainers / losers / most actives for one market. */
     async movers(region: "us" | "in"): Promise<MoversFeed> {
-        const response = await axios.get(`${API_BASE}/market/movers`, { params: { region } });
-        return response.data as MoversFeed;
+        return cachedJson(`movers:${region}`, MARKET_TTL_MS, async () => {
+            const response = await axios.get(`${API_BASE}/market/movers`, { params: { region } });
+            const feed = response.data as MoversFeed;
+            // Same rule as movements: an empty feed is a Yahoo flap, never
+            // cached — the next visit asks again.
+            if (!feed.gainers.length && !feed.losers.length && !feed.actives.length) {
+                throw new Error("movers: empty");
+            }
+            return feed;
+        });
     },
 };
 

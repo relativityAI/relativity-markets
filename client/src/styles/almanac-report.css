@@ -43,16 +43,16 @@ html.dark .almanac-report [data-level="1"] {
 }
 
 /* One domain ink per section (rules 3–4) — equity research → the app's own
- * accent family (Harbor cyan), so the report reads as this product's. */
+ * accent family (DESIGN.md blue), so the report reads as this product's. */
 .almanac-report.dom-economy {
-  --c: #0891B2;
-  --c-ink: #0E7490;
+  --c: #286CD2;
+  --c-ink: #1E5FBE;
   --on-c: #ffffff;
 }
 
 html.dark .almanac-report.dom-economy {
-  --c: #22D3EE;
-  --c-ink: #67E8F9;
+  --c: #286CD2;
+  --c-ink: #5B8AE6;
 }
 
 /* Extreme type contrast (rule 2): Newsreader heads at normal weight over

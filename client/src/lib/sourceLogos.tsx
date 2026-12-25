@@ -4,6 +4,7 @@ import { LuNewspaper, LuGlobe, LuChartLine } from "react-icons/lu";
 import type { IconType } from "react-icons";
 import { API_BASE } from "@/db";
 import { sectorImage } from "@/lib/sectorImages";
+import { Img } from "@/components/shared/Img";
 import secLogo from "@/assets/sec_logo.png";
 import nseLogo from "@/assets/nse_logo.png";
 import voyagerLogo from "@/assets/voyager_logo.png";
@@ -66,13 +67,11 @@ export function FaviconMark({ url, size = 12 }: { url: string; size?: number }) 
     }
     if (!host) return <LuGlobe size={size} aria-hidden />;
     return (
-        <img
+        <Img
             src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=${size * 2}`}
-            alt=""
-            aria-hidden="true"
             title={host}
-            onError={(e) => (e.currentTarget.style.visibility = "hidden")}
-            style={{ width: size, height: size, borderRadius: 2, flexShrink: 0, display: "inline-block" }}
+            size={size}
+            radius={2}
         />
     );
 }
@@ -83,16 +82,12 @@ export function CountryFlag({ country, size = 14, title }: { country?: string | 
     const code = String(country || "").trim().toUpperCase();
     if (!/^[A-Z]{2}$/.test(code)) return null;
     return (
-        <img
+        <Img
             src={`https://s3-symbol-logo.tradingview.com/country/${code}--big.svg`}
-            alt=""
-            aria-hidden="true"
             title={title || code}
-            width={size}
-            height={size}
-            loading="lazy"
-            onError={(e) => (e.currentTarget.style.display = "none")}
-            style={{ width: size, height: size, borderRadius: "50%", objectFit: "cover", flexShrink: 0, display: "inline-block" }}
+            size={size}
+            radius="50%"
+            fit="cover"
         />
     );
 }
@@ -211,21 +206,13 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
         // No art (or its file 404s): the group's tinted tile stands in.
         if (!img) return <GroupMark size={size} />;
         return (
-            <img
+            <Img
                 src={img}
-                alt=""
-                aria-hidden="true"
                 title={sym}
-                loading="lazy"
+                size={size}
+                radius={Math.max(4, Math.round(size * 0.24))}
+                fit="cover"
                 onError={() => setTileFailed(true)}
-                style={{
-                    width: size,
-                    height: size,
-                    objectFit: "cover",
-                    display: "inline-block",
-                    flexShrink: 0,
-                    borderRadius: Math.max(4, Math.round(size * 0.24)),
-                }}
             />
         );
     }
@@ -255,55 +242,30 @@ export function TickerLogo({ symbol, size = 20, shadow = false }: { symbol?: str
         );
     }
     return (
-        // Plate lives on the WRAPPER: `filter: invert(1)` (dark mode, black
-        // glyphs) inverts everything on the element it’s set on — background
-        // included — so the plate must never sit on the filtered <img>.
-        <span
-            style={{
-                width: size,
-                height: size,
-                display: "inline-flex",
-                alignItems: "center",
-                justifyContent: "center",
-                flexShrink: 0,
-                borderRadius: radius,
+        // Plate lives on the slot, never on a filtered <img>: `filter:
+        // invert(1)` (dark mode, black glyphs) inverts everything on the
+        // element it's set on — background included.
+        <Img
+            // v=5: busts the browser's cached 302 — the redirect itself used to
+            // be cached for a day, so a new logo source took a day to show.
+            // Also forces a fresh CORS fetch — a response cached before
+            // crossOrigin was added would taint the canvas and kill detection.
+            src={`${API_BASE}/logo/${encodeURIComponent(sym)}?v=5${alt ? "&alt=1" : ""}`}
+            title={sym}
+            size={size}
+            radius={radius}
+            slotStyle={{
                 overflow: "hidden",
                 boxShadow: shadow ? "var(--shadow-card)" : undefined,
                 // No plate: the logos are SVGs with their own art — render as-is.
             }}
-        >
-            <img
-                // v=4: busts the browser's cached 302 — the redirect itself used to be
-                // cached for a day, so a new logo source took a day to show.
-                // Also forces a fresh CORS fetch — a response cached before
-                // crossOrigin was added would taint the canvas and kill detection.
-                src={`${API_BASE}/logo/${encodeURIComponent(sym)}?v=5${alt ? "&alt=1" : ""}`}
-                alt=""
-                aria-hidden="true"
-                title={sym}
-                loading="lazy"
-                decoding="async"
-                // no-cors images taint the canvas — without this the mono-dark
-                // pixel check always throws and black logos stay black.
-                crossOrigin="anonymous"
-                data-mono-dark={monoDark ? "1" : undefined}
-                onLoad={(e) => {
-                    if (!monoDark && isDarkMono(e.currentTarget)) setMonoDark(true);
-                }}
-                onError={() => (alt ? setFailed(true) : setAlt(true))}
-                style={{
-                    // Full-bleed in its slot — the 70% inset only made sense
-                    // for the old circle clip; the radius sits on the img
-                    // itself so a square logo's own corners round, while a
-                    // circular logo is untouched.
-                    width: size,
-                    height: size,
-                    objectFit: "contain",
-                    display: "inline-block",
-                    borderRadius: radius,
-                }}
-            />
-        </span>
+            crossOrigin
+            monoDark={monoDark}
+            onLoaded={(img) => {
+                if (!monoDark && isDarkMono(img)) setMonoDark(true);
+            }}
+            onError={() => (alt ? setFailed(true) : setAlt(true))}
+        />
     );
 }
 

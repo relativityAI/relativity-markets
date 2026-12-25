@@ -25,6 +25,8 @@ vi.mock("@/db", () => ({
     search: (...a: unknown[]) => searchEntities(...a),
     group: vi.fn(),
     sectors: vi.fn(async () => []),
+    // The universe picker browses every group on mount.
+    browse: vi.fn(async () => []),
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
   PluginService: { list: vi.fn(async () => [{ id: "p1", display_name: "NVDA Momentum", description: "Momentum plugin", origin: "custom", verified: 0, skill_count: 3, sources: [], categories: [], agent_category: null }]) },
@@ -97,12 +99,13 @@ describe("global entity search (TradingView-style)", () => {
     expect(screen.getByText("STOCK")).toBeInTheDocument();
     expect(screen.getByText("SECTOR")).toBeInTheDocument();
 
-    // One source mark on every row — the exchange logo, never a country flag.
+    // The market said twice on every row: the country's flag (TradingView's
+    // country SVG) beside the exchange mark (sec/nse logo).
     const groupRow = screen.getByTestId("entity-row-group-IN:SECTOR:IN01");
     for (const row of [stockRow, groupRow]) {
       const srcs = [...row.querySelectorAll("img")].map((i) => i.getAttribute("src") || "");
       expect(srcs.some((s) => s.includes("sec_logo") || s.includes("nse_logo"))).toBe(true);
-      expect(srcs.some((s) => s.includes("symbol-logo"))).toBe(false);
+      expect(srcs.some((s) => s.includes("/country/"))).toBe(true);
     }
 
     // Keyboard: aria-activedescendant on the input, Enter picks row 0.

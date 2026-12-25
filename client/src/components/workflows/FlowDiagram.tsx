@@ -1,20 +1,22 @@
 /**
- * FlowDiagram — the fixed, non-interactive node diagram shared by both
- * research surfaces: the new-run preview (states come from the form) and
- * the run view (states come from workflow_steps).
+ * FlowDiagram — the fixed node diagram shared by both research surfaces:
+ * the new-run preview (states come from the form) and the run view (states
+ * come from workflow_steps).
  *
- * The arrangement is derived from the definition and packed to the space
- * it gets: dependency depth puts a node in a column, the row measures
- * itself and fits as many columns as can hold their minimum width, and
- * the columns stretch to fill what's left — wide screens get more columns
- * and wider cards, narrow ones wrap to fewer, nothing is ever forced into
- * a ladder. Nodes never zoom, pan or drag; the only interaction is
- * selecting one (run view only). Each node carries a clock: it ticks
- * live while the step runs and freezes into the duration it took.
+ * Compact by design: a chip-height card per node (icon, label, one line of
+ * the form's picks), packed by dependency depth to the row's width. Nothing
+ * here scrolls — the diagram is short enough to sit whole on the page.
+ * Hovering (or keyboard-focusing) a node opens a small dossier: what the
+ * step does, its state in words, its clock, and what went into it.
+ *
+ * Alive on purpose: the wires crawl toward their arrowheads, an
+ * unconfigured node breathes amber, the running node spins, and cards
+ * cascade in on first load. Every one of those collapses under
+ * prefers-reduced-motion (the global kill-switch + Motion's config).
  */
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { motion, useReducedMotion } from "motion/react";
-import { AlertTriangle, ArrowDown, ArrowRight, Bot, CheckCircle2, Clock, FileText, Loader2, Settings2, XCircle } from "lucide-react";
+import { AlertTriangle, Bot, CheckCircle2, Clock, FileText, Loader2, Settings2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ease, dur } from "@/lib/motion";
 
@@ -29,6 +31,14 @@ const STATE_WORDS: Record<NodeState, string> = {
     done: "Completed",
     failed: "Failed",
     skipped: "Skipped — an upstream step failed",
+};
+
+/** What a node IS, as words — the hover dossier's one sentence. Kinds are
+ *  fixed by the flow definition, so the sentence is fixed per kind too. */
+const KIND_BLURB: Record<DiagramNode["kind"], string> = {
+    input: "Where the run starts — every later step studies what's picked here.",
+    agent: "An agent works this step on its own, then hands its result downstream.",
+    output: "The run's product — the step before it fills this in as the run finishes.",
 };
 
 export interface DiagramChip {
@@ -80,11 +90,11 @@ function RunClock({ startedAt, finishedAt, live }: { startedAt?: string | null; 
     return (
         <span
             className={cn(
-                "mt-2.5 flex items-center gap-1.5 font-app-body text-caption tabular-nums",
+                "flex items-center gap-1.5 font-app-body text-caption tabular-nums",
                 live ? "text-[var(--signal-live-text)]" : "text-[var(--ink-tertiary)]",
             )}
         >
-            <Clock size={13} aria-hidden />
+            <Clock size={12} aria-hidden />
             {/* The words carry the tense — color never does it alone. */}
             <span className="sr-only">{live ? "Running for " : "Ran for "}</span>
             {live ? clock(end - start) : `ran ${clock(end - start)}`}
@@ -92,18 +102,36 @@ function RunClock({ startedAt, finishedAt, live }: { startedAt?: string | null; 
     );
 }
 
-/** Big, bright status glyphs — the run's state must read across the room. */
+/** Big, bright status glyphs — the run's state must read at a glance.
+ *  Chip-sized now: the words live in the hover dossier. */
 function StateGlyph({ state }: { state: NodeState }) {
-    if (state === "running") return <Loader2 size={30} className="motion-safe:animate-spin text-[var(--signal-live)]" aria-hidden />;
-    if (state === "done") return <CheckCircle2 size={30} className="text-[var(--signal-positive)]" aria-hidden />;
-    if (state === "failed") return <XCircle size={30} className="text-[var(--signal-negative)]" aria-hidden />;
-    if (state === "skipped") return <XCircle size={30} className="text-[var(--ink-tertiary)] opacity-60" aria-hidden />;
-    if (state === "unconfigured") return <AlertTriangle size={34} className="text-[var(--signal-warning)]" aria-hidden />;
+    if (state === "running") return <Loader2 size={18} className="motion-safe:animate-spin text-[var(--signal-live)]" aria-hidden />;
+    if (state === "done") return <CheckCircle2 size={18} className="text-[var(--signal-positive)]" aria-hidden />;
+    if (state === "failed") return <XCircle size={18} className="text-[var(--signal-negative)]" aria-hidden />;
+    if (state === "skipped") return <XCircle size={18} className="text-[var(--ink-tertiary)] opacity-60" aria-hidden />;
+    if (state === "unconfigured") return <AlertTriangle size={18} className="text-[var(--signal-warning)]" aria-hidden />;
     return null; // configured / pending — the card itself carries those
 }
 
 const kindIcon = (kind: DiagramNode["kind"]) =>
-    kind === "input" ? <Settings2 className="size-5" aria-hidden /> : kind === "agent" ? <Bot className="size-5" aria-hidden /> : <FileText className="size-5" aria-hidden />;
+    kind === "input" ? <Settings2 className="size-4" aria-hidden /> : kind === "agent" ? <Bot className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />;
+
+/** The connector: a dashed wire that crawls toward its arrowhead, so the
+ *  diagram reads as flowing even at rest. The reduced-motion kill-switch
+ *  freezes the dash in place. */
+function Wire({ vertical = false }: { vertical?: boolean }) {
+    return vertical ? (
+        <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden className="text-[var(--ink-tertiary)]">
+            <path d="M11 0v15" stroke="currentColor" strokeWidth="1.5" className="flow-wire" />
+            <path d="m6 11.5 5 5 5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    ) : (
+        <svg width="28" height="12" viewBox="0 0 28 12" fill="none" aria-hidden className="shrink-0 self-center text-[var(--ink-tertiary)]">
+            <path d="M0 6h21" stroke="currentColor" strokeWidth="1.5" className="flow-wire" />
+            <path d="m17.5 1.5 4.5 4.5-4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+    );
+}
 
 function NodeCard({
     node,
@@ -122,14 +150,12 @@ function NodeCard({
     const live = node.state === "running";
     const body = (
         <>
-            <span className="flex items-start justify-between gap-3">
-                <span className="flex min-w-0 items-center gap-2.5">
-                    <span className="shrink-0 text-[var(--ink-tertiary)]">{node.icon ?? kindIcon(node.kind)}</span>
-                    <span className="min-w-0 font-[family-name:var(--font-body)] text-[19px] leading-snug font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
-                        {node.label}
-                    </span>
+            <span className="flex min-w-0 items-center gap-2">
+                <span className="shrink-0 text-[var(--ink-tertiary)]">{node.icon ?? kindIcon(node.kind)}</span>
+                <span className="min-w-0 truncate font-app-body text-body-lg font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                    {node.label}
                 </span>
-                <span className="shrink-0">
+                <span className="ml-auto shrink-0 pl-1">
                     {/* State swap: the new glyph pops in on a 0.3 spring
                         (bounce 0). Keyed by state, so only a real change
                         re-runs it; reduced motion gets opacity only. */}
@@ -145,11 +171,11 @@ function NodeCard({
                 </span>
             </span>
             {node.chips && node.chips.length > 0 ? (
-                <span className="mt-3.5 flex flex-wrap gap-1.5">
+                <span className="mt-1.5 flex flex-wrap gap-1">
                     {node.chips.map((c, i) => (
                         <span
                             key={i}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2.5 py-1 font-app-body text-caption font-normal text-[var(--ink-secondary)]"
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2 py-0.5 font-app-body text-caption font-normal leading-[1.4] text-[var(--ink-secondary)]"
                         >
                             {c.icon}
                             <span className="truncate">{c.label}</span>
@@ -157,18 +183,48 @@ function NodeCard({
                     ))}
                 </span>
             ) : node.state === "pending" ? (
-                <span className="mt-3.5 block font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Pending</span>
+                <span className="mt-1.5 block font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Pending</span>
             ) : null}
-            <RunClock startedAt={node.startedAt} finishedAt={node.finishedAt} live={live} />
+            {/* The dossier — hover or keyboard-focus opens it. Pure CSS, so
+                it can't lag the pointer and costs nothing when closed. */}
+            <span
+                role="tooltip"
+                className="pointer-events-none invisible absolute left-1/2 top-full z-50 mt-2.5 w-64 -translate-x-1/2 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-3 opacity-0 shadow-lg transition-opacity duration-150 group-hover/node:visible group-hover/node:opacity-100 group-focus-within/node:visible group-focus-within/node:opacity-100"
+            >
+                <span className="mb-1 flex items-center gap-1.5 font-app-body text-caption font-normal text-[var(--ink-tertiary)]">
+                    <StateGlyph state={node.state} />
+                    {STATE_WORDS[node.state]}
+                </span>
+                <span className="block font-app-body text-caption leading-[1.5] text-[var(--ink-secondary)]">
+                    {KIND_BLURB[node.kind]}
+                </span>
+                {node.chips && node.chips.length > 0 && (
+                    <span className="mt-2 flex flex-wrap gap-1 border-t border-[var(--hairline)] pt-2">
+                        {node.chips.map((c, i) => (
+                            <span
+                                key={i}
+                                className="inline-flex max-w-full items-center gap-1.5 rounded-full bg-[var(--surface-recessed)] px-2 py-0.5 font-app-body text-caption font-normal leading-[1.4] text-[var(--ink-secondary)]"
+                            >
+                                {c.icon}
+                                <span className="truncate">{c.label}</span>
+                            </span>
+                        ))}
+                    </span>
+                )}
+                <RunClock startedAt={node.startedAt} finishedAt={node.finishedAt} live={live} />
+            </span>
             {/* State as words for screen readers — never color/shape alone. */}
             <span className="sr-only">{STATE_WORDS[node.state]}</span>
         </>
     );
     const cls = cn(
-        "w-full rounded-[12px] border bg-[var(--surface-floating)] p-5 text-left",
+        "group/node relative w-full rounded-[10px] border bg-[var(--surface-floating)] px-3.5 py-3 text-left",
         selected ? "border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]" : "border-[var(--hairline)]",
+        "transition-[background-color,border-color,box-shadow] duration-200 ease-out",
+        "hover:[background-color:var(--surface-sunken)] hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))]",
         interactive &&
-            "cursor-pointer transition-colors hover:bg-[var(--surface-recessed)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]",
+            "cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]",
+        node.state === "unconfigured" && "node-breathe",
         node.state === "pending" && "opacity-45",
         node.state === "skipped" && "opacity-60",
     );
@@ -192,7 +248,7 @@ function NodeCard({
             {body}
         </motion.button>
     ) : (
-        <motion.article data-testid={`flow-node-${node.id}`} className={cls} {...enter} transition={transition}>
+        <motion.article data-testid={`flow-node-${node.id}`} tabIndex={0} className={cls} {...enter} transition={transition}>
             {body}
         </motion.article>
     );
@@ -209,15 +265,15 @@ export default function FlowDiagram({
 }) {
     // Responsive packing: measure the row and fit as many depth-columns
     // as can hold their minimum width — then the columns stretch to fill
-    // the room that's left, so no space is wasted. One column costs:
-    // min card 300 + arrow 22 + its two 16px gaps = 354, minus the 54px
-    // the first column doesn't pay for.
+    // the room that's left, so no space is wasted. One compact column
+    // costs: min card 170 + wire 28 + its two 16px gaps = 230, minus the
+    // 58px the first column doesn't pay for.
     const rowRef = useRef<HTMLDivElement>(null);
-    const [perRow, setPerRow] = useState(3);
+    const [perRow, setPerRow] = useState(4);
     useEffect(() => {
         const el = rowRef.current;
         if (!el) return;
-        const measure = () => setPerRow(Math.max(1, Math.floor((el.clientWidth + 54) / 354)));
+        const measure = () => setPerRow(Math.max(1, Math.floor((el.clientWidth + 58) / 230)));
         measure();
         const ro = new ResizeObserver(measure);
         ro.observe(el);
@@ -245,18 +301,18 @@ export default function FlowDiagram({
     const order = new Map(columns.flat().map((n, i) => [n.id, i]));
 
     return (
-        <div ref={rowRef} className="flex w-full flex-col items-center gap-5" data-testid="flow-diagram">
+        <div ref={rowRef} className="flex w-full flex-col items-center gap-4" data-testid="flow-diagram">
             {bands.map((band, bi) => (
                 <Fragment key={bi}>
-                    {bi > 0 && <ArrowDown size={22} className="text-[var(--ink-tertiary)]" aria-hidden />}
+                    {bi > 0 && <Wire vertical />}
                     <div className="flex w-full flex-wrap items-stretch justify-center gap-4">
                         {band.map((col, ci) => (
                             <Fragment key={col[0]?.id ?? ci}>
-                                {ci > 0 && <ArrowRight size={22} className="shrink-0 self-center text-[var(--ink-tertiary)]" aria-hidden />}
+                                {ci > 0 && <Wire />}
                                 {/* flex-1 + min/max: the cell claims its
                                     minimum, then grows into the leftover
                                     width — the row always fills itself. */}
-                                <div className="flex min-w-[min(300px,100%)] max-w-[560px] flex-1 flex-col justify-center gap-4">
+                                <div className="flex min-w-[min(170px,100%)] max-w-[420px] flex-1 flex-col justify-center gap-4">
                                     {col.map((n) => (
                                         <NodeCard
                                             key={n.id}

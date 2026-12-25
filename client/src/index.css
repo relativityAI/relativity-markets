@@ -1,25 +1,28 @@
 :root {
-  /* Surfaces — neutral paper: canvas a step below cards, no colour cast. */
-  --surface-canvas: #F4F4F2;
-  --surface-panel: #FFFFFF;
+  /* Surfaces — DESIGN.md: canvas #FFFFFF, cards a step below at #F9FAFB.
+     --surface-recessed is the neutral low fill (the "light" button fill);
+     --surface-raised / --surface-raised-hover are the hover & selected tint. */
+  --surface-canvas: #FFFFFF;
+  --surface-panel: #F9FAFB;
   --surface-floating: #FFFFFF;
-  --surface-recessed: #ECECEA;
-  --surface-sunken: #FAFAF9;
-  /* Row/card highlight: resting and hover steps, plain values (no color-mix)
-     so they render in every browser. */
-  --surface-raised: #ECECEA;
-  --surface-raised-hover: #E2E2E0;
+  --surface-recessed: #F2F4F7;
+  --surface-sunken: #F9FAFB;
+  /* Row/card highlight: hover & selected steps — DESIGN.md's #E5EEFA tint,
+     plain values (no color-mix) so they render in every browser. */
+  --surface-raised: #E5EEFA;
+  --surface-raised-hover: #E5EEFA;
   --surface-inverse: #101215;
   --hairline: #DEDEDC;
   --grid-line: #CFCFCC;
-  /* Field boundary — a form control's own outline. Soft on purpose:
-     #AAAAA4 measures 2.33:1 on the panel and 2.12:1 on the canvas, so the
-     line blends with the surface instead of ringing it. That is under WCAG
-     1.4.11's 3:1 for a control's edge — the deliberate trade here; hover
-     (ink-tertiary) and the focus ring still carry the state loudly.
-     --hairline stays the divider; inputs, selects and dropdown triggers
-     wear this line. */
-  --field-line: #AAAAA4;
+  /* Field boundary — a form control's own outline (DESIGN.md: #E4E7EC,
+     inputs and every search bar). --hairline stays the divider; inputs,
+     selects and dropdown triggers wear this line. */
+  --field-line: #E4E7EC;
+  /* A form control's own fill: white in light, the dark input slate below. */
+  --field-surface: #FFFFFF;
+  /* Card edge — DESIGN.md: every card wears a full 1px #EBEDF1 border in
+     light; dark keeps its top-hairline-only treatment (transparent edges). */
+  --card-line: #EBEDF1;
 
   /* Elevation — none. Cards separate from the canvas by their own fill
      plus a 1px top rule (see .card-shadow); the token stays so the few
@@ -48,14 +51,24 @@
   --ink-inverse-secondary: #9AA0A6;
   --ink-inverse-tertiary: #6B7280;
 
-  /* Accent — cool signal cyan ("Harbor"). 5.4:1 on the white panel and
-     4.9:1 on the canvas, so it is legal as text, not just as fill;
-     --accent-ink is the ink that sits ON the accent. */
-  --accent-primary: #0E7490;
+  /* Accent — DESIGN.md button blue. --accent-ink is the ink that sits ON
+     the accent. */
+  --accent-primary: #286CD2;
   --accent-ink: #FFFFFF;
-  /* Accent as TEXT on accent tints / as link ink: #0E7490 drops to
-     3.60–4.15:1 over its own 12% tint, this clears 4.5:1 (7.3:1 on white). */
-  --accent-ink-strong: #0B5E74;
+  /* Accent as TEXT on accent tints / as link ink: lifted a step so it
+     clears 4.5:1 on white and on the #E5EEFA tint. */
+  --accent-ink-strong: #1E5FBE;
+
+  /* The three button designs (DESIGN.md): heavy / med / light, shared by
+     the compat Button variants and the portfolio's .pf-btn system. */
+  --btn-heavy-bg: #286CD2;
+  --btn-heavy-ink: #FFFFFF;
+  --btn-med-bg: #EEF3FC;
+  --btn-med-ink: #286CD2;
+  --btn-med-border: transparent;
+  --btn-light-bg: var(--surface-recessed);
+  --btn-light-ink: var(--ink-secondary);
+  --btn-light-border: transparent;
 
   /* Ambient blobs — light value (dark overrides below) */
   --blob-opacity: 0.2;
@@ -65,9 +78,9 @@
   --signal-caution: #B8935A;
   --signal-warning: #FFB300;
   --signal-negative: #B85C5C;
-  /* Live/agent pulse — the accent's cyan, so "working" reads as ours */
-  --signal-live: #0891B2;
-  --signal-live-text: #0B5E74;
+  /* Live/agent pulse — the accent blue, so "working" reads as ours */
+  --signal-live: #286CD2;
+  --signal-live-text: #1E5FBE;
 
   /* Text-safe twins of the signal inks: same hues, darkened to clear 4.5:1 as
      text on the light canvas, its 14% verdict-chip tint and raised/recessed
@@ -127,21 +140,20 @@ html.dark {
     filter: invert(1);
   }
 
-  --surface-canvas: #161616;
-  --surface-panel: #242424;
-  --surface-floating: #242424;
-  --surface-recessed: #0F0F0F;
-  --surface-sunken: #1D1D1D;
-  --surface-raised: #242424;
-  --surface-raised-hover: #313131;
+  --surface-canvas: #141519;
+  --surface-panel: #1A1D24;
+  --surface-floating: #1A1D24;
+  --surface-recessed: #202125;
+  --surface-sunken: #1A1D24;
+  --surface-raised: #21253B;
+  --surface-raised-hover: #21253B;
   --surface-inverse: #0A0A0A;
   --hairline: #2C2C2C;
   --grid-line: #383838;
-  /* Field boundary on dark — #50504C: 1.92:1 on the panel, 2.23:1 on the
-     canvas. Same deliberate call as the light step: under 3:1 (WCAG
-     1.4.11) so the line blends instead of ringing the field; hover and
-     focus stay loud. */
-  --field-line: #50504C;
+  /* Field boundary on dark — DESIGN.md: input fill #21253B, edge #3D4053. */
+  --field-line: #3D4053;
+  --field-surface: #21253B;
+  --card-line: transparent;
 
   /* Elevation — none here either: the top rule reads on near-black, a
      deep under-shadow does not. */
@@ -152,17 +164,28 @@ html.dark {
   --ink-tertiary: #8F8F89;
 
   /* Accent lifts on dark so it stays AA as text; the on-accent ink flips dark */
-  --accent-primary: #22D3EE;
-  --accent-ink: #06222B;
+  --accent-primary: #286CD2;
+  --accent-ink: #FFFFFF;
+
+  /* The three button designs on dark (DESIGN.md): heavy keeps the blue,
+     med and light step down to the dark slate fills with their own inks. */
+  --btn-heavy-bg: #286CD2;
+  --btn-heavy-ink: #FFFFFF;
+  --btn-med-bg: #20232A;
+  --btn-med-ink: #286CD1;
+  --btn-med-border: #34383F;
+  --btn-light-bg: #202125;
+  --btn-light-ink: #9E9FA3;
+  --btn-light-border: transparent;
 
   --blob-opacity: 0.22;
 
-  --signal-live: #22D3EE;
+  --signal-live: #5B8AE6;
   /* Text twins on dark — the bright originals already clear AA here, so the
      twins alias them (5.2–8.6:1 on canvas/panel/raised). */
-  --signal-live-text: #22D3EE;
+  --signal-live-text: #5B8AE6;
   --signal-up-text: #22C55E;
-  --accent-ink-strong: #22D3EE;
+  --accent-ink-strong: #5B8AE6;
 
   /* The Schedule CTA's fill lifts with the theme, the way the accent does,
      so the row keeps one weight in the dark — white ink still clears 5:1. */
@@ -191,11 +214,23 @@ html.dark img[data-mono-dark] {
   filter: invert(1);
 }
 
-/* Card elevation — a top rule, not a drop. Every surface that asks for
-   the card treatment wears the same hairline along its top edge, the
-   homepage's language applied across the app; nothing casts a shadow. */
+/* Card edge for home's floating boards: DESIGN.md's full 1px #EBEDF1 edge in
+   light only — dark keeps these boards floating with no rule at all. */
+.card-edge {
+  border: var(--hairline-w) solid var(--card-line);
+}
+html.dark .card-edge {
+  border-color: transparent;
+}
+
+/* Card elevation — DESIGN.md: every card wears the thinnest full border
+   (#EBEDF1) in light; dark keeps the top rule only, nothing else. */
 .card-shadow {
-  border-top: var(--hairline-w) solid var(--hairline);
+  border: var(--hairline-w) solid var(--card-line);
+}
+html.dark .card-shadow {
+  border-color: transparent;
+  border-top-color: var(--hairline);
 }
 
 /* ── Home run-action pills ──────────────────────────────────────────────────
@@ -220,13 +255,41 @@ html.dark img[data-mono-dark] {
 }
 }
 
+/* ── DESIGN.md heavy / med buttons ─────────────────────────────────────────
+   The spec's first two button types as plain classes, so any link can wear
+   them (the homepage's "Find awesome stocks" / "Screen awesome stocks" do).
+   Hover fills live here for the same reason as above — the global
+   no-hover-fill rule would strip any hover:bg utility. */
+.btn-heavy {
+  background-color: var(--btn-heavy-bg);
+  color: var(--btn-heavy-ink);
+  box-shadow: none;
+}
+@media (hover: hover) {
+.btn-heavy:hover {
+  background-color: color-mix(in srgb, var(--btn-heavy-bg) 85%, #000);
+}
+}
+
+.btn-med {
+  background-color: var(--btn-med-bg);
+  color: var(--btn-med-ink);
+  /* The spec's thin edge — transparent in light, #34383F in dark. */
+  border: 1px solid var(--btn-med-border);
+  box-shadow: none;
+}
+@media (hover: hover) {
+.btn-med:hover {
+  background-color: color-mix(in srgb, var(--btn-med-ink) 10%, var(--btn-med-bg));
+}
+}
+
 /* Home section switch — the raised track it always had, with one step
-   taken out of the dark theme: --surface-recessed there is #0F0F0F, a
-   shade *below* the canvas, so the track read as a black box. Dark lifts
-   it to --surface-sunken — still recessed, now a step above the canvas —
-   so the floating pill on top stays the raised object. */
+   taken out of the dark theme: the dark track sits on --surface-sunken —
+   still recessed, a step above the canvas — so the floating pill on top
+   stays the raised object. */
 .section-toggle {
-  background: var(--surface-recessed);
+  background: var(--btn-light-bg);
 }
 html.dark .section-toggle {
   background: var(--surface-sunken);
@@ -502,8 +565,8 @@ body {
      only), so nothing else sets a body face. Without this the whole app —
      including buttons, which do not inherit font-family — renders serif. */
   font-family: var(--font-body);
-  /* Inter Light (300) app-wide — body copy reads light */
-  font-weight: 300;
+  /* Inter Regular (400) app-wide — DESIGN.md: every Inter face at 400. */
+  font-weight: 400;
 }
 
 /* Make Chakra table grid lines clearly visible (line variant sets width but
@@ -806,7 +869,7 @@ html.dark .sectoral-title {
 }
 @media (hover: hover) {
 .ws-row:hover {
-  background-color: var(--surface-recessed);
+  background-color: var(--surface-raised-hover);
 }
 }
 
@@ -900,13 +963,24 @@ html.dark .sectoral-title {
 @keyframes pop-down-in {
   from { opacity: 0; transform: translateY(-4px); }
 }
+
+/* compat/ui primitives' keyframes — Spinner and Skeleton name them
+   (compat-spin / compat-pulse); they shipped without definitions, so the
+   group page's spinner sat frozen. Compositor-friendly transform rotation,
+   same rhythm as .pf-spin. */
+@keyframes compat-spin {
+  to { transform: rotate(360deg); }
+}
+@keyframes compat-pulse {
+  50% { opacity: 0.5; }
+}
 .compat-menu-item[data-highlighted] {
-  background: var(--surface-recessed);
+  background: var(--surface-raised);
 }
 
 @media (hover: hover) {
 .listbox-panel [role="option"]:hover {
-  background-color: var(--surface-recessed) !important;
+  background-color: var(--surface-raised) !important;
 }
 }
 
@@ -1078,7 +1152,7 @@ html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-b
 }
 @media (hover: hover) {
 html [data-sonner-toaster] [data-sonner-toast][data-styled='true'] [data-close-button]:hover {
-  background: var(--surface-recessed);
+  background: var(--surface-raised-hover);
   color: var(--ink-primary);
 }
 }
@@ -1163,11 +1237,32 @@ html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
   pointer-events: all;
 }
 
-/* One micro-label spec — kickers, table headers and legends. */
+/* One micro-label spec — kickers, table headers and legends: normal case,
+   weight 400, never full caps (DESIGN.md's "Column One" rule). The small
+   size and the muted ink are what make it a label. */
 .micro-label {
-  font-weight: 600;
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
+  font-weight: 400;
+  letter-spacing: normal;
+}
+
+/* ── Flow diagram life ────────────────────────────────────────────────────
+   The new-run preview's wires crawl toward their arrowheads, so the
+   diagram reads as flowing even at rest; an unconfigured node breathes a
+   soft amber ring. The global reduced-motion kill-switch above freezes
+   both — the states stay carried by glyphs and words. */
+@keyframes rel-wire-flow {
+  to { stroke-dashoffset: -20; }
+}
+.flow-wire {
+  stroke-dasharray: 5 5;
+  animation: rel-wire-flow 1.1s linear infinite;
+}
+@keyframes rel-node-breathe {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--signal-warning) 15%, transparent); }
+}
+.node-breathe {
+  animation: rel-node-breathe 2.4s ease-in-out infinite;
 }
 
 /* ── Data tables ─────────────────────────────────────────────────────────
@@ -1191,10 +1286,11 @@ html [data-sonner-toaster] [data-sonner-toast][data-type='loading'] {
    its own class below rather than a utility that would be overridden. */
 
 /* The frame — only for a table sitting straight on the canvas. A table
-   inside a panel or card inherits that surface instead. */
+   inside a panel or card inherits that surface instead. DESIGN.md: the
+   table's fill is the page background, in both themes. */
 .dt-frame {
   position: relative;
-  background: var(--surface-panel);
+  background: var(--surface-canvas);
   border-radius: var(--radius-surface);
   border-top: var(--hairline-w) solid var(--hairline);
 }
@@ -1222,11 +1318,13 @@ table.dt {
 
 .dt thead th {
   padding: 10px 12px;
-  font-weight: 600;
+  /* DESIGN.md: column names read as "Column One" — normal case, weight 400.
+     Never bold, never full caps; the muted ink and the hairline under the
+     row do the "header" work. (Dark keeps the spec's full-white ink.) */
+  font-weight: 400;
   font-size: 0.7rem;
   line-height: 1.4;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  letter-spacing: normal;
   color: var(--ink-tertiary);
   text-align: start;
   vertical-align: bottom;
@@ -1292,6 +1390,17 @@ table.dt.dt-flat tbody th {
   border-bottom: 0;
 }
 
+/* The boards' tables sit inside their panel: the instrument column yields
+   first (its name truncates) instead of pushing the table past the right
+   edge the table below it ends on — the four nowrap numeric columns and
+   the action button otherwise overflow the panel and clip the button.
+   A px cap, not a percentage: percentages on cells don't resolve during
+   the table's intrinsic sizing pass, so the column never shrinks. */
+table.dt.dt-board thead th:first-child,
+table.dt.dt-board tbody td:first-child {
+  max-width: 200px;
+}
+
 /* One weight across the app — no bold anywhere, by request. `!important` so
    utility classes, table headers and inline styles all lose to it. */
 body * {
@@ -1312,8 +1421,24 @@ body * {
 
 @media (hover: hover) {
   .dt tbody tr:hover {
-    background: var(--surface-recessed);
+    background: var(--surface-raised-hover);
   }
+}
+
+/* Dark theme tables (DESIGN.md): zebra rows over the two dark steps and
+   full-white column headers. Placed after the hover rule so `tr:hover`
+   (same specificity) still wins on hover. */
+html.dark table.dt tbody tr:nth-child(odd) {
+  background: #141519;
+}
+html.dark table.dt tbody tr:nth-child(even) {
+  background: #1A1C21;
+}
+html.dark table.dt tbody tr:hover {
+  background: #21253B;
+}
+html.dark table.dt thead th {
+  color: #FFFFFF;
 }
 
 /* ── table variants ──────────────────────────────────────────────────── */

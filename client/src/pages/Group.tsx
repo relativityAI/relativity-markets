@@ -2,19 +2,24 @@
  * Group page — /group/:key — one sector/industry group's constituent listing.
  *
  * Header card: the group's mark, its name with the level chip, where it sits
- * in the taxonomy tree, and the two things you can do with it (run the group,
- * save it as a watchlist). Below, the constituents as the app's table —
+ * in the taxonomy tree, and the two things you can do with it (find awesome
+ * stocks in it, screen awesome stocks in it). Below, the constituents as the
+ * app's table —
  * hairline rows, quiet header, hover-recessed — with a filter for the long
  * lists. Deliberately NOT a watchlist: a row click goes to that stock.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { ListPlus, Play, Search } from "lucide-react";
-import { TaxonomyService, WatchlistService, type FundamentalsRow, type GroupConstituent, type GroupDetail } from "@/db";
-import { toaster, Spinner } from "@/compat/ui";
+import { Link, useParams } from "react-router-dom";
+import { Play, Search } from "lucide-react";
+import { TaxonomyService, type FundamentalsRow, type GroupConstituent, type GroupDetail } from "@/db";
+import { Spinner } from "@/compat/ui";
+import { StocksIcon } from "@/components/icons/stocks";
+import { FilterIcon } from "@/components/icons/filter";
 import { shortCompanyName } from "@/lib/utils";
-import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
-import { GroupMark, TypeTag } from "@/components/search/EntitySearch";
+import { TickerLogo, FlagLogo, GroupMark } from "@/lib/sourceLogos";
+import { resolveSectorArt } from "@/lib/sectorArt";
+import { Img } from "@/components/shared/Img";
+import { TypeTag } from "@/components/search/EntitySearch";
 import { FIELD_SEARCH } from "@/lib/fields";
 
 const LEVEL_WORD: Record<string, string> = {
@@ -28,12 +33,28 @@ const LEVEL_WORD: Record<string, string> = {
 
 const CARD_CLS = "card-shadow rounded-[8px] bg-[var(--surface-floating)]";
 
+/** The header's mark: the group's sector art, big — inherited down the
+ *  taxonomy tree (lib/sectorArt.ts) from the broad bucket's picture. A
+ *  missing file falls back to the tinted glyph tile, never a broken image. */
+function GroupArt({ group }: { group: GroupDetail }) {
+    const [failed, setFailed] = useState(false);
+    if (failed) return <GroupMark size={56} />;
+    return (
+        <Img
+            src={resolveSectorArt({ key: group.key, name: group.name, path: group.path })}
+            width={120}
+            height={72}
+            radius={10}
+            fit="cover"
+            onError={() => setFailed(true)}
+        />
+    );
+}
+
 export default function Group() {
     const { key } = useParams();
-    const navigate = useNavigate();
     const [group, setGroup] = useState<GroupDetail | null>(null);
     const [error, setError] = useState<string | null>(null);
-    const [creating, setCreating] = useState(false);
     const [filter, setFilter] = useState("");
     /** The fundamentals table — null until Yahoo answers for this group. */
     const [funds, setFunds] = useState<FundamentalsRow[] | null>(null);
@@ -74,31 +95,6 @@ export default function Group() {
                 setFunds([]);
             });
     }, [key]);
-
-    const createWatchlist = async () => {
-        if (!group || creating) return;
-        setCreating(true);
-        try {
-            await WatchlistService.create(
-                group.name,
-                group.constituents.map((c) => ({ symbol: c.symbol, source: c.source, name: c.name })),
-            );
-            toaster.create({
-                title: `Watchlist "${group.name}" created`,
-                description: `${group.count} stocks — open it from Watchlists.`,
-                type: "success",
-            });
-            navigate("/watchlists");
-        } catch (e: any) {
-            toaster.create({
-                title: "Couldn’t create the watchlist",
-                description: e?.response?.data?.error || e?.message,
-                type: "error",
-            });
-        } finally {
-            setCreating(false);
-        }
-    };
 
     const needle = filter.trim().toLowerCase();
     const rows = useMemo(() => {
@@ -167,7 +163,7 @@ export default function Group() {
                             sits in, and the two actions on the right. */}
                         <div className={`${CARD_CLS} p-4`}>
                             <div className="flex flex-wrap items-start gap-4">
-                                <GroupMark size={56} />
+                                <GroupArt group={group} />
                                 <div className="min-w-0 flex-1">
                                     <div className="flex flex-wrap items-center gap-2.5">
                                         <h1 className="font-[family-name:var(--font-body)] text-[26px] leading-tight font-normal tracking-tight text-[var(--ink-primary)]">
@@ -189,28 +185,30 @@ export default function Group() {
                                     </div>
                                 </div>
                                 {/* An index page is a read-only listing — no
-                                    run to fire on a whole index, no watchlist
-                                    worth saving out of it. */}
+                                    stocks to find in a whole index, no
+                                    screener worth aiming at it. */}
                                 {group.level !== "index" && (
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
+                                        {/* DESIGN.md button types, as on the
+                                            homepage: heavy, then med — each
+                                            lands on its research card with
+                                            this group prefilled. */}
                                         <Link
-                                            to={`/new-run?group=${encodeURIComponent(group.key)}`}
-                                            data-testid="group-run"
-                                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--accent-primary)] px-4 font-app-body text-body-sm font-normal text-[var(--accent-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--accent-primary)_88%,black)]"
+                                            to={`/research?tab=new-run&card=stocks&group=${encodeURIComponent(group.key)}`}
+                                            data-testid="group-find-stocks"
+                                            className="btn-heavy flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                         >
-                                            <Play size={14} aria-hidden /> Run analysis
+                                            <StocksIcon size={16} aria-hidden className="shrink-0" />
+                                            Find awesome stocks
                                         </Link>
-                                        <button
-                                            type="button"
-                                            data-testid="group-watchlist"
-                                            onClick={() => void createWatchlist()}
-                                            disabled={creating}
-                                            aria-busy={creating || undefined}
-                                            className="flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] bg-[var(--surface-raised)] px-4 font-app-body text-body-sm font-normal text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] disabled:cursor-default disabled:opacity-60"
+                                        <Link
+                                            to={`/research?tab=new-run&card=screen&group=${encodeURIComponent(group.key)}`}
+                                            data-testid="group-screen-stocks"
+                                            className="btn-med flex h-9 cursor-pointer items-center gap-1.5 rounded-[6px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                         >
-                                            {creating ? <Spinner size="xs" borderWidth="2px" /> : <ListPlus size={14} aria-hidden />}
-                                            Create a watchlist
-                                        </button>
+                                            <FilterIcon size={16} aria-hidden className="shrink-0" />
+                                            Screen awesome stocks
+                                        </Link>
                                     </div>
                                 )}
                             </div>
@@ -317,7 +315,7 @@ export default function Group() {
                                                         <Link
                                                             to={`/research?tab=new-run&card=analyze&symbol=${encodeURIComponent(c.symbol)}&source=${c.source}`}
                                                             data-testid={`group-run-agent-${c.symbol}`}
-                                                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--ink-secondary)] opacity-0 transition-all group-hover/row:opacity-100 hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:text-[var(--ink-primary)] focus-visible:opacity-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                                         >
                                                             <Play size={12} aria-hidden />
                                                             Run an agent
