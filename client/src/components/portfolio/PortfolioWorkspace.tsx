@@ -4,6 +4,11 @@
  * top right, the KPI row, the nine-tab rail (?tab= query state) and the
  * active tab's panel.
  *
+ * It is a TEMPLATE: every surface it needs comes through `config` (title,
+ * which tabs exist, whether the manager row and the page actions render),
+ * so an agent-managed fund can mount the same view over its own book with
+ * `<PortfolioWorkspace config={{ … }} />` and no fork of this file.
+ *
  * All numbers come from one `buildSummary` pass over the active payload and
  * the fetched price series; tabs receive the summary, the raw payload and a
  * `save` that full-payload-replaces the row (optimistic, in usePortfolios).
@@ -12,7 +17,7 @@
 import { Suspense, lazy, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
 import { Tooltip } from "radix-ui";
-import { ArrowUpRight, Check, Calendar, ChevronDown, Download, FileText, History, Pencil, Plus, Upload, Wallet } from "lucide-react";
+import { Check, Calendar, ChevronDown, Download, FileText, History, Pencil, Plus, Upload, Wallet } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { toaster } from "@/compat/ui";
 import { usePortfolios } from "@/lib/portfolio/usePortfolios";
@@ -20,13 +25,15 @@ import { usePriceSeries } from "@/lib/portfolio/usePrices";
 import { buildSummary } from "@/lib/portfolio/math";
 import { buildFacts } from "@/lib/portfolio/facts";
 import { downloadRows } from "@/lib/portfolio/importer";
-import { fmtDate, setDisplayCurrency, type DisplayCurrency } from "@/lib/portfolio/format";
-import { FX_SOURCE_URL, fxReady, loadFx } from "@/lib/portfolio/fx";
+import { fmtDate, fmtSpan, setDisplayCurrency, type DisplayCurrency } from "@/lib/portfolio/format";
+import { fxReady, loadFx } from "@/lib/portfolio/fx";
+import { useMarketRegion } from "@/lib/marketRegion";
 import { useOptionPrices, type OptionTerms } from "@/lib/portfolio/options";
+import type { PortfolioRow } from "@/lib/portfolio/types";
 import KpiBar from "./KpiBar";
 import PortfolioManager from "./PortfolioManager";
 import PortfolioAvatar from "@/components/shared/PortfolioAvatar";
-import { Chips, Loading } from "./ui";
+import { Loading } from "./ui";
 import { TABS, normalizeTab } from "./tabs";
 import "@/portfolio.css";
 
@@ -40,7 +47,34 @@ const PnlTab = lazy(() => import("./tabs/PnlTab"));
 const DividendsTab = lazy(() => import("./tabs/DividendsTab"));
 const TradesTab = lazy(() => import("./tabs/TradesTab"));
 
-export default function PortfolioWorkspace() {
+/**
+ * What a host overrides to make this view its own. Everything has a working
+ * default — a fund passes only what differs from the personal portfolio.
+ */
+export interface PortfolioTemplateConfig {
+  /** The kicker above the portfolio title. */
+  kicker: string;
+  /** Tabs offered in the rail, by id (unknown ids are ignored). */
+  tabs: string[];
+  /** The manager row: off for a book nobody assists, renamed per desk. */
+  manager: boolean;
+  managerLabel: string;
+  /** Page actions — a read-only fund surface hides Add. */
+  reports: boolean;
+  add: boolean;
+}
+
+export const defaultPortfolioConfig: PortfolioTemplateConfig = {
+  kicker: "Portfolio",
+  tabs: TABS.map((t) => t.id),
+  manager: true,
+  managerLabel: "Portfolio assistant",
+  reports: true,
+  add: true,
+};
+
+export default function PortfolioWorkspace({ config }: { config?: Partial<PortfolioTemplateConfig> } = {}) {
+  const cfg: PortfolioTemplateConfig = { ...defaultPortfolioConfig, ...config };
   const { portfolios, active, loading, error, select, create, rename, remove, save: persist } = usePortfolios();
   const [sp, setSp] = useSearchParams();
   const tab = normalizeTab(sp.get("tab"));
@@ -52,8 +86,6 @@ export default function PortfolioWorkspace() {
   const [uploadsOpen, setUploadsOpen] = useState(false);
   /** Inline rename: null = not editing, otherwise the draft title. */
   const [nameDraft, setNameDraft] = useState<string | null>(null);
-  /** Display currency override — the INR/USD toggle; resets per portfolio. */
-  const [display, setDisplay] = useState<DisplayCurrency | undefined>(undefined);
 
   const startRename = () => setNameDraft(active?.name ?? "");
   const commitRename = async () => {
@@ -63,12 +95,14 @@ export default function PortfolioWorkspace() {
     await guard(() => rename(active.id, name), "Portfolio renamed");
   };
 
-  // The whole surface formats in one currency; one page shows one portfolio,
-  // so this is a module-level write, not a prop thread.
+  // One currency switch for the whole app: the navbar's market decides what
+  // this page shows (India → INR, US → USD). The book's own currency keeps
+  // driving the price feed — only the display follows the region. The write
+  // is module-level because one page shows one portfolio.
+  const [region] = useMarketRegion();
   const portCcy: DisplayCurrency = active?.data.currency ?? "INR";
-  const disp: DisplayCurrency = display ?? portCcy;
+  const disp: DisplayCurrency = region === "in" ? "INR" : "USD";
   setDisplayCurrency(disp);
-  useEffect(() => setDisplay(active?.data.currency), [active?.id, active?.data.currency]);
 
   // Each symbol's native currency: its trades' explicit currency, else the
   // portfolio's. Special price feeds (mf/gold/accrual) price in INR.
@@ -81,7 +115,7 @@ export default function PortfolioWorkspace() {
   }, [active, portCcy]);
 
   // Rates are needed before any converted number may render: a cross-currency
-  // trade, or the toggle pointing away from the portfolio's own currency.
+  // trade, or the region pointing away from the portfolio's own currency.
   const fxNeeded = !!active && (disp !== portCcy || active.data.trades.some((t) => t.currency && t.currency !== disp));
   // Start the series fetch the moment the shell mounts rather than after the
   // portfolio payload lands — the request takes seconds on a cold CDN, and
@@ -220,7 +254,7 @@ export default function PortfolioWorkspace() {
       <div className="pf">
         <header className="pf-head">
           <div>
-            <span className="pf-kicker">Portfolio</span>
+            <span className="pf-kicker">{cfg.kicker}</span>
             <h1 className="pf-sec-title" style={{ fontSize: "1.6rem", marginTop: 6 }}>
               No portfolio yet
             </h1>
@@ -238,8 +272,12 @@ export default function PortfolioWorkspace() {
     );
   }
 
-  const datePill =
-    summary.dateFrom && summary.dateTo ? `${fmtDate(summary.dateFrom)} to ${fmtDate(summary.dateTo)}` : "No trades yet";
+  // The range in full for the tooltip, and as a span ("2y 9m 7d") on the
+  // pill itself — the reader wants how long, not two dates they can read
+  // off the chart.
+  const rangeFull =
+    summary.dateFrom && summary.dateTo ? `${fmtDate(summary.dateFrom)} to ${fmtDate(summary.dateTo)}` : "";
+  const rangeShort = rangeFull ? fmtSpan(summary.dateFrom!, summary.dateTo!) : "No trades yet";
 
   return (
     <Tooltip.Provider delayDuration={250}>
@@ -248,8 +286,9 @@ export default function PortfolioWorkspace() {
         <div className="pf-head-id">
           <h1 className="sr-only">Portfolios</h1>
           <div className="flex min-w-0 items-center gap-1">
-            {/* The portfolio's mark — the same one the chat panel wears. */}
-            <PortfolioAvatar seed={active.id} size={20} />
+            {/* The portfolio's mark — the same one the chat panel wears,
+                sized to the title it sits beside. */}
+            <PortfolioAvatar seed={active.id} size={34} />
             {nameDraft !== null ? (
               <input
                 className="pf-rename-input"
@@ -311,16 +350,35 @@ export default function PortfolioWorkspace() {
               </>
             )}
           </div>
-          <span className="pf-date">
-            <Calendar size={13} aria-hidden="true" />
-            {datePill}
-          </span>
+          {/* How long the book has run — the full dates live in the tip. */}
+          {rangeFull ? (
+            <Tooltip.Root>
+              <Tooltip.Trigger asChild>
+                <span className="pf-date" tabIndex={0} aria-label={`${rangeShort} — ${rangeFull}`}>
+                  <Calendar size={13} aria-hidden="true" />
+                  {rangeShort}
+                </span>
+              </Tooltip.Trigger>
+              <Tooltip.Portal>
+                <Tooltip.Content side="bottom" sideOffset={6} className="pf-tip">
+                  {rangeFull}
+                </Tooltip.Content>
+              </Tooltip.Portal>
+            </Tooltip.Root>
+          ) : (
+            <span className="pf-date">
+              <Calendar size={13} aria-hidden="true" />
+              {rangeShort}
+            </span>
+          )}
         </div>
 
         <div className="pf-head-actions">
-          {/* One line — the two page actions left of the display-currency
-              toggle, the FX source arrow trailing it. */}
+          {/* One line — the page actions. Currency follows the navbar's
+              market, and the FX source itself is a listing in that panel's
+              About-data list, not a button on this page. */}
           <div className="pf-controls">
+            {cfg.reports ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className="pf-btn" aria-label="Reports">
@@ -340,7 +398,9 @@ export default function PortfolioWorkspace() {
                 </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
+            ) : null}
 
+            {cfg.add ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button type="button" className="pf-btn primary" aria-label="Add">
@@ -359,7 +419,7 @@ export default function PortfolioWorkspace() {
                   <Plus size={15} aria-hidden="true" />
                   <span>
                     <b>Add a trade or asset</b>
-                    <small>Stocks, mutual funds, gold, property &amp; more</small>
+                    <small>Stocks, ETFs, funds and options</small>
                   </span>
                 </DropdownMenuItem>
                 <DropdownMenuItem className="pf-menu-two" onSelect={() => setAddDividendOpen(true)}>
@@ -388,36 +448,18 @@ export default function PortfolioWorkspace() {
                 <DropdownMenuItem onSelect={downloadTemplate}>Download template</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
-
-            <Chips
-              ariaLabel="Display currency"
-              value={disp}
-              onChange={(v) => setDisplay(v as DisplayCurrency)}
-              options={[
-                { value: "INR", label: "₹", hint: "INR" },
-                { value: "USD", label: "$", hint: "USD" },
-              ]}
-            />
-            <a
-              className="pf-fx-src"
-              href={FX_SOURCE_URL}
-              target="_blank"
-              rel="noreferrer"
-              aria-label="Currency conversion source"
-              title="Currency conversion source"
-            >
-              <ArrowUpRight size={15} aria-hidden="true" />
-            </a>
+            ) : null}
           </div>
-
-          <PortfolioManager active={active} save={save} />
         </div>
       </header>
 
-      <KpiBar summary={summary} />
+      <KpiBar
+        summary={summary}
+        right={cfg.manager ? <PortfolioManager active={active} save={save} label={cfg.managerLabel} /> : undefined}
+      />
 
       <nav className="pf-rail" role="tablist" aria-label="Portfolio sections">
-        {TABS.map((t) => (
+        {TABS.filter((t) => cfg.tabs.includes(t.id)).map((t) => (
           <button
             key={t.id}
             type="button"
@@ -439,7 +481,9 @@ export default function PortfolioWorkspace() {
           {tab === "overview" && <OverviewTab summary={summary} data={active.data} series={series} loading={pricesLoading} save={save} ccy={nativeCcy} />}
           {tab === "holdings" && <HoldingsTab summary={summary} />}
           {tab === "analytics" && <AnalyticsTab summary={summary} data={active.data} loading={pricesLoading} />}
-          {tab === "fundamentals" && <FundamentalsTab summary={summary} symbols={symbols} />}
+          {tab === "fundamentals" && (
+            <FundamentalsTab summary={summary} symbols={symbols} source={priceSource} ccy={nativeCcy} />
+          )}
           {tab === "technical" && <TechnicalTab summary={summary} />}
           {tab === "manager" && <ManagerRunsTab active={active} />}
           {tab === "pnl" && <PnlTab summary={summary} data={active.data} />}
@@ -465,3 +509,6 @@ import AddTradeDialog from "./AddTradeDialog";
 import AddDividendDialog from "./AddDividendDialog";
 import AddCashflowDialog from "./AddCashflowDialog";
 import ImportDialog, { BrokerHelpDialog, UploadsDialog, downloadTemplate } from "./ImportDialog";
+
+/** The same view under its template name — what an agent-managed fund mounts. */
+export { PortfolioWorkspace as PortfolioTemplate };

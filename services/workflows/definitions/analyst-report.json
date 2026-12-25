@@ -1,21 +1,25 @@
 {
   "slug": "analyst-report",
-  "name": "Analyst Report",
-  "description": "Generate a research report",
+  "name": "Analyze a stock",
+  "description": "Pick a stock and run the analyst on it",
   "schedule": null,
   "nodes": [
     {
       "id": "input",
       "kind": "input",
       "label": "Input",
-      "config": {}
+      "config": { "entity": "any" }
     },
     {
       "id": "run",
       "kind": "agent",
       "after": ["input"],
       "label": "Analyst",
-      "config": { "fanout": "entity", "promptFile": "task-analyst" }
+      "config": {
+        "fanout": "entity",
+        "promptFile": "task-analyst",
+        "agentTypes": ["equity-analyst", "investor-clone"]
+      }
     },
     {
       "id": "out",

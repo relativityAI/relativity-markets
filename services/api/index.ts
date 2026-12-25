@@ -41,7 +41,7 @@ import {
 import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
-import { getModels, getModelIds, getAvailableModelsForUser } from "./models.js";
+import { getModels, getModelIds, getAvailableModelsForUser, getLiveModelsForUser } from "./models.js";
 import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
 import { getSources, searchStocks } from "./discovery.js";
 import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, GROUP_KEY, type GroupLevel } from "./taxonomy.js";
@@ -2124,17 +2124,26 @@ app.get("/sources", (_req, res) => {
   res.json(getSources());
 });
 
-// Curated catalog per provider — the Settings table's model count line and
-// the model list the key popup shows.
-// ponytail: curated models.yaml only; live-discovered models from a
-// provider's /v1/models aren't included.
-app.get("/models/catalog", (_req, res) => {
+// Curated catalog per provider PLUS live discovery for whatever key the
+// caller holds — the Settings popup's counts must match what the model picker
+// actually offers (models.ts queries each keyed provider's /v1/models).
+app.get("/models/catalog", requireAuth, async (req, res) => {
   const counts: Record<string, number> = {};
   const models: Record<string, string[]> = {};
-  for (const m of getModels()) {
-    const p = m.id.split("/")[0];
+  const add = (id: string) => {
+    const p = id.split("/")[0];
+    if (models[p]?.includes(id)) return;
     counts[p] = (counts[p] || 0) + 1;
-    (models[p] ||= []).push(m.id);
+    (models[p] ||= []).push(id);
+  };
+  for (const m of getModels()) add(m.id);
+  try {
+    const { llmKeys } = await fetchUserKeys((req as AuthedRequest).user.id);
+    const live = await getLiveModelsForUser(llmKeys);
+    for (const ids of Object.values(live)) ids.forEach(add);
+  } catch (e: any) {
+    // Cosmetic counts — a failed discovery leaves the curated list behind.
+    log.warn("[models]", `catalog discovery failed: ${e?.message || e}`);
   }
   res.json({ counts, models });
 });
@@ -2273,6 +2282,424 @@ app.get("/market/quotes", async (req, res) => {
     } catch { /* absent */ }
   }));
   res.json(out);
+});
+
+// ── Home: index/ETF movements, the day's movers, industry fundamentals ──────
+// All three lean on Yahoo the way yfinance does (same host, same fields).
+// Rate limits are the real constraint, so every path is: one cached call per
+// symbol, a 3-wide pool, and a 5-minute TTL — a reload never re-hits Yahoo.
+
+/** At most `n` requests in flight — Yahoo throttles bursts far below this. */
+async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
+  const out = new Array<R>(items.length);
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(n, items.length) }, async () => {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i]);
+      }
+    }),
+  );
+  return out;
+}
+
+const dailyCache = new Map<string, { at: number; closes: number[] | null }>();
+const DAILY_TTL_MS = 5 * 60_000;
+const SAFE_SYMBOL = /^[A-Za-z0-9.^=_-]{1,24}$/;
+
+/** One 3mo/1d chart → every window (1d, 1w, 1m, 3m) from a single request. */
+async function dailyCloses(yahoo: string): Promise<number[] | null> {
+  const hit = dailyCache.get(yahoo);
+  if (hit && Date.now() - hit.at < DAILY_TTL_MS) return hit.closes;
+  let closes: number[] | null = null;
+  try {
+    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoo)}?range=3mo&interval=1d&includePrePost=false`;
+    const r = await fetch(url, {
+      signal: AbortSignal.timeout(15_000),
+      headers: { "user-agent": "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)" },
+    });
+    if (r.ok) {
+      const json: any = await r.json();
+      const raw: (number | null)[] | undefined = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
+      const clean = (raw ?? []).filter((c): c is number => typeof c === "number" && Number.isFinite(c));
+      if (clean.length >= 2) closes = clean;
+    }
+  } catch { /* uncached miss — the row just comes back null */ }
+  dailyCache.set(yahoo, { at: Date.now(), closes });
+  return closes;
+}
+
+/** % move over `back` trading days (1≈1d, 5≈1w, 21≈1m, 63≈3m). */
+const movePct = (closes: number[], back: number): number | null => {
+  const last = closes[closes.length - 1];
+  const base = closes.length > back ? closes[closes.length - 1 - back] : closes[0];
+  return base ? ((last - base) / base) * 100 : null;
+};
+
+// Indices + ETFs for the home table — ?symbols=^GSPC,SPY,QQQ (≤40).
+app.get("/market/movements", async (req, res) => {
+  const symbols = String(req.query.symbols || "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => SAFE_SYMBOL.test(s))
+    .slice(0, 40);
+  if (!symbols.length) return res.json([]);
+  const rows = await pool(symbols, 3, async (s) => {
+    const closes = await dailyCloses(s);
+    if (!closes) return null;
+    return {
+      symbol: s,
+      price: closes[closes.length - 1],
+      d1: movePct(closes, 1),
+      w1: movePct(closes, 5),
+      m1: movePct(closes, 21),
+      m3: movePct(closes, 63),
+    };
+  });
+  res.json(rows.filter(Boolean));
+});
+
+// Daily gainers / losers / most actives — Yahoo's saved screeners, the same
+// three yf.screen("day_gainers" …) hits. 60s cache.
+const moversCache = new Map<string, { at: number; data: unknown }>();
+const MOVERS_TTL_MS = 60_000;
+
+/** Yahoo's custom screener is a POST with a JSON body — the SAVED screeners
+ *  hard-code `region us` (passing region=IN only echoes it back), so a market
+ *  has to go in as a query criterion. That endpoint wants a crumb; the two
+ *  steps below are the ones Yahoo's own front end takes. Verified live:
+ *  `region eq in` → in_market / INR rows, `eq us` → the US list. */
+const SCREEN_URL = "https://query1.finance.yahoo.com/v1/finance/screener";
+const YF_UA = "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)";
+
+/** Cookies off one Yahoo page load — enough to mint a crumb. */
+async function yahooCookies(): Promise<string> {
+  const res = await fetch("https://finance.yahoo.com/quote/AAPL", {
+    redirect: "manual",
+    signal: AbortSignal.timeout(15_000),
+    headers: { "user-agent": YF_UA, accept: "text/html,application/xhtml+xml" },
+  });
+  const parts =
+    typeof res.headers.getSetCookie === "function" ? res.headers.getSetCookie() : [res.headers.get("set-cookie") || ""];
+  return parts
+    .filter(Boolean)
+    .map((c) => c.split(";")[0])
+    .join("; ");
+}
+
+/** Crumb + cookie, cached 15 min — a fresh pair costs two round trips and
+ *  Yahoo hands them out freely. */
+let crumbCache: { at: number; cookie: string; crumb: string } | null = null;
+const CRUMB_TTL_MS = 15 * 60_000;
+
+async function yahooCrumb(): Promise<{ cookie: string; crumb: string } | null> {
+  if (crumbCache && Date.now() - crumbCache.at < CRUMB_TTL_MS) return crumbCache;
+  try {
+    const cookie = await yahooCookies();
+    if (!cookie) return null;
+    const res = await fetch("https://query1.finance.yahoo.com/v1/test/getcrumb", {
+      signal: AbortSignal.timeout(15_000),
+      headers: {
+        "user-agent": YF_UA,
+        cookie,
+        referer: "https://finance.yahoo.com/",
+        origin: "https://finance.yahoo.com",
+      },
+    });
+    const crumb = (await res.text()).trim();
+    if (!crumb || crumb.length > 40) return null;
+    crumbCache = { at: Date.now(), cookie, crumb };
+    return crumbCache;
+  } catch {
+    return null;
+  }
+}
+
+/** One screen for one market: `region eq us|in`, sorted the way the tab reads. */
+async function regionScreen(a: {
+  region: "US" | "IN";
+  lang: string;
+  sortField: string;
+  sortType: "asc" | "desc";
+  count?: number;
+}): Promise<any[]> {
+  const auth = await yahooCrumb();
+  if (!auth) throw new Error("no crumb");
+  const params = new URLSearchParams({
+    corsDomain: "finance.yahoo.com",
+    formatted: "false",
+    lang: a.lang,
+    region: a.region,
+    crumb: auth.crumb,
+  });
+  const res = await fetch(`${SCREEN_URL}?${params}`, {
+    method: "POST",
+    signal: AbortSignal.timeout(20_000),
+    headers: {
+      "content-type": "application/json",
+      cookie: auth.cookie,
+      "user-agent": YF_UA,
+    },
+    body: JSON.stringify({
+      offset: 0,
+      size: a.count ?? 25,
+      sortField: a.sortField,
+      sortType: a.sortType,
+      quoteType: "equity",
+      query: { operator: "AND", operands: [{ operator: "eq", operands: ["region", a.region.toLowerCase()] }] },
+      userId: "",
+      userIdType: "guid",
+    }),
+  });
+  if (!res.ok) throw new Error(`yahoo ${res.status}`);
+  const json: any = await res.json();
+  const quotes = json?.finance?.result?.[0]?.quotes;
+  if (!Array.isArray(quotes)) throw new Error("no quotes");
+  return quotes;
+}
+
+app.get("/market/movers", async (req, res) => {
+  const inIndia = String(req.query.region || "us").toLowerCase() === "in";
+  const region = inIndia ? "IN" : "US";
+  const key = `movers:${region}`;
+  const hit = moversCache.get(key);
+  if (hit && Date.now() - hit.at < MOVERS_TTL_MS) return res.json(hit.data);
+  try {
+    const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
+    const mapQuote = (q: any) => ({
+      symbol: String(q.symbol || ""),
+      name: String(q.longname || q.shortname || q.name || q.symbol || ""),
+      price: typeof q.regularmarketprice === "number" ? q.regularmarketprice : (q.regularMarketPrice ?? null),
+      change_pct:
+        typeof q.regularmarketchangepercent === "number"
+          ? q.regularmarketchangepercent
+          : (q.regularMarketChangePercent ?? null),
+      volume: q.regularmarketvolume ?? q.regularMarketVolume ?? null,
+      market_cap: q.marketcap ?? q.marketCap ?? null,
+    });
+    // Rows from the wrong market are worse than none: the saved screeners are
+    // US-only, so the fallback is only trusted when it looks local.
+    const marketOk = (rows: any[]) =>
+      inIndia ? rows.some((q) => /\.(NS|BO)$/.test(q.symbol)) : rows.length > 0;
+
+    const screen = async (scrId: string, sortField: string, sortType: "asc" | "desc") => {
+      let rows: any[] = [];
+      try {
+        rows = (
+          await regionScreen({
+            region: region as "US" | "IN",
+            lang: inIndia ? "en-IN" : "en-US",
+            sortField,
+            sortType,
+            count: 25,
+          })
+        )
+          .map(mapQuote)
+          .filter((q) => q.symbol);
+      } catch {
+        rows = [];
+      }
+      if (!marketOk(rows)) {
+        const r: any = await (yf as any)
+          .screener(scrId, { count: 25, region, lang: inIndia ? "en-IN" : "en-US" })
+          .catch(() => null);
+        rows = (Array.isArray(r?.quotes) ? r.quotes : []).map(mapQuote).filter((q: any) => q.symbol);
+      }
+      return marketOk(rows) ? rows : [];
+    };
+    const [gainers, losers, actives] = await Promise.all([
+      screen("day_gainers", "percentchange", "desc"),
+      screen("day_losers", "percentchange", "asc"),
+      screen("most_actives", "dayvolume", "desc"),
+    ]);
+    const data = { region, gainers, losers, actives, fetched_at: new Date().toISOString() };
+    // An empty answer is usually a handshake miss — caching it would pin the
+    // board to "nothing" for the whole TTL.
+    if (gainers.length || losers.length || actives.length) moversCache.set(key, { at: Date.now(), data });
+    res.json(data);
+  } catch (e: any) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
+});
+
+// One industry's fundamentals — the seven columns the group page shows, one
+// quoteSummary per constituent behind a 3-wide pool (Yahoo's rate limit).
+const fundCache = new Map<string, { at: number; data: unknown }>();
+const FUND_TTL_MS = 5 * 60_000;
+const FUND_CAP = 25;
+
+// INDEX groups ship no members (indices.csv carries only the Yahoo symbol),
+// so their page would render an empty table. Pull them from the exchange's
+// own constituent CSVs — NSE publishes every Nifty list keyless, the S&P 500
+// lives in the open datasets repo. ponytail: two keyless sources, 24h cache;
+// add the remaining US indices the day a keyless list for them exists.
+const NSE_INDEX_CSV: Record<string, string> = {
+  "nifty 50": "ind_nifty50list.csv",
+  "nifty next 50": "ind_niftynext50list.csv",
+  "nifty 100": "ind_nifty100list.csv",
+  "nifty 200": "ind_nifty200list.csv",
+  "nifty 500": "ind_nifty500list.csv",
+  "nifty bank": "ind_niftybanklist.csv",
+  "nifty financial services": "ind_niftyfinlist.csv",
+  "nifty it": "ind_niftyitlist.csv",
+  "nifty auto": "ind_niftyautolist.csv",
+  "nifty pharma": "ind_niftypharmalist.csv",
+  "nifty fmcg": "ind_niftyfmcglist.csv",
+  "nifty metal": "ind_niftymetalist.csv",
+  "nifty energy": "ind_niftyenergylist.csv",
+  "nifty realty": "ind_niftyrealtylist.csv",
+};
+
+/** One CSV row → cells, quotes honoured (the S&P file quotes "Berkshire…"). */
+function csvCells(line: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let quoted = false;
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i];
+    if (quoted) {
+      if (ch === '"' && line[i + 1] === '"') { cur += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else cur += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { out.push(cur); cur = ""; }
+    else cur += ch;
+  }
+  out.push(cur);
+  return out;
+}
+
+/** The open NSE index service — one GET per index, no key, members with real
+ *  company names. Covers every Nifty index; anything else falls through to
+ *  the exchange CSVs below. */
+const dharunId = (name: string) =>
+  name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+/** US index membership from the open IndexesConstituents dataset (tickers —
+ *  the S&P list above still carries company names). */
+const US_INDEX_JSON: Record<string, string> = {
+  "^DJI": "DowJones30",
+  "^NDX": "Nasdaq100",
+};
+
+const idxCache = new Map<string, { at: number; rows: any[] }>();
+const IDX_TTL_MS = 24 * 60 * 60_000;
+
+async function indexConstituents(g: { name: string; market: string; symbol?: string }): Promise<any[]> {
+  const cacheKey = `${g.market}:${g.name}`;
+  const hit = idxCache.get(cacheKey);
+  if (hit && Date.now() - hit.at < IDX_TTL_MS) return hit.rows;
+  const csvName = g.market === "NSE" ? NSE_INDEX_CSV[g.name.trim().toLowerCase()] : undefined;
+  const src =
+    g.market === "NSE"
+      ? [
+          `https://api.dharun.dev/v1/indices/${dharunId(g.name)}`,
+          ...(csvName
+            ? [
+                `https://nsearchives.nseindia.com/content/indices/${csvName}`,
+                `https://www.niftyindices.com/IndexConstituent/${csvName}`,
+              ]
+            : []),
+        ]
+      : g.symbol === "^GSPC"
+        ? ["https://raw.githubusercontent.com/datasets/s-and-p-500-companies/main/data/constituents.csv"]
+        : US_INDEX_JSON[g.symbol ?? ""]
+          ? [
+              `https://raw.githubusercontent.com/rasodu/IndexesConstituents/master/Data/JSON/${US_INDEX_JSON[g.symbol as string]}.json`,
+            ]
+          : [];
+  const local = g.market === "NSE" ? "NSE" : "SEC";
+  let rows: any[] = [];
+  for (const url of src) {
+    try {
+      const r = await fetch(url, {
+        signal: AbortSignal.timeout(15_000),
+        headers: {
+          "user-agent": "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)",
+          referer: "https://www.nseindia.com/",
+        },
+      });
+      if (!r.ok) continue;
+      if (url.endsWith(".json")) {
+        const json: any = await r.json();
+        const members: any[] = Array.isArray(json?.data?.members)
+          ? json.data.members
+          : Array.isArray(json)
+            ? json
+            : [];
+        rows = members
+          .map((m) => ({
+            symbol: String(m.symbol || m.Identifier || "").trim(),
+            name: String(m.company || m.name || m.Identifier || "").trim(),
+            source: local,
+          }))
+          .filter((m) => m.symbol);
+      } else {
+        const lines = (await r.text()).split(/\r?\n/).filter((l) => l.trim());
+        if (lines.length < 2) continue;
+        const head = csvCells(lines[0]).map((h) => h.trim().toLowerCase());
+        const si = head.findIndex((h) => h === "symbol" || h === "ticker");
+        const ni = head.findIndex((h) => ["company name", "security", "name", "company"].includes(h));
+        if (si < 0) continue;
+        rows = lines
+          .slice(1)
+          .map((ln) => {
+            const c = csvCells(ln);
+            const symbol = (c[si] || "").trim();
+            if (!symbol) return null;
+            return { symbol, name: (ni >= 0 ? c[ni] : "")?.trim() || symbol, source: local };
+          })
+          .filter(Boolean);
+      }
+      if (rows.length) break;
+    } catch {
+      /* next source */
+    }
+  }
+  idxCache.set(cacheKey, { at: Date.now(), rows });
+  return rows;
+}
+
+app.get("/groups/:key/fundamentals", async (req, res) => {
+  const g = getGroup(String(req.params.key || ""));
+  if (!g) return res.status(404).json({ error: "Group not found" });
+  const hit = fundCache.get(g.key);
+  if (hit && Date.now() - hit.at < FUND_TTL_MS) return res.json(hit.data);
+  try {
+    const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
+    // An index resolves its members first; every other group already has them.
+    const constituents = g.constituents.length
+      ? g.constituents
+      : g.level === "index"
+        ? await indexConstituents(g)
+        : [];
+    const list = constituents.slice(0, FUND_CAP);
+    const rows = await pool(list, 3, async (c) => {
+      const yahoo = toYahooSymbol(c.symbol, c.source);
+      const qs: any = await yf
+        .quoteSummary(yahoo, { modules: ["price", "defaultKeyStatistics", "financialData", "summaryProfile"] })
+        .catch(() => null);
+      const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+      return {
+        symbol: c.symbol,
+        name: c.name,
+        source: c.source,
+        market_cap: num(qs?.price?.marketCap),
+        trailing_pe: num(qs?.defaultKeyStatistics?.trailingPE),
+        forward_pe: num(qs?.defaultKeyStatistics?.forwardPE),
+        trailing_eps: num(qs?.defaultKeyStatistics?.trailingEps),
+        total_revenue: num(qs?.financialData?.totalRevenue),
+        sector: String(qs?.summaryProfile?.sector || ""),
+        industry: String(qs?.summaryProfile?.industry || ""),
+      };
+    });
+    const data = { key: g.key, name: g.name, constituents, rows, fetched_at: new Date().toISOString() };
+    fundCache.set(g.key, { at: Date.now(), data });
+    res.json(data);
+  } catch (e: any) {
+    res.status(502).json({ error: String(e?.message || e) });
+  }
 });
 
 // Intraday chart closes for a sparkline — /market/chart/^NSEI?range=1d&interval=5m.

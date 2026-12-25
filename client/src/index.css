@@ -83,6 +83,12 @@
   --signal-up-text: #1A7A43;
   --signal-down: #C0392B;
 
+  /* Change ink — the emerald / red the movers and their sort chevrons
+     carry, one pair for both themes so a column of numbers reads the same
+     colour in either. */
+  --electric-up: #00A86B;
+  --electric-down: #E53935;
+
   /* Home run-row CTA fills — Schedule, Run and Explore each wear a hue.
      These are the signal inks at button strength: dark enough to carry
      their ink at 13.5px in both themes, where the bright originals above
@@ -171,6 +177,10 @@ html.dark {
   /* Watchlist change columns — bright on the dark canvas */
   --signal-up: #22C55E;
   --signal-down: #EF4444;
+
+  /* Electric change ink, dark — the same pair, no theme flip. */
+  --electric-up: #00A86B;
+  --electric-down: #E53935;
 }
 
 /* Dark mode only: monochrome-black symbol logos (AAPL & co) invert to white.
@@ -1272,6 +1282,20 @@ table.dt.dt-roomy tbody td {
   padding: 11px 12px;
   vertical-align: middle;
   border-bottom: var(--hairline-w) solid var(--grid-line);
+}
+
+/* The home boards read as one continuous list — no rule under the header
+   and none between rows. Scoped here so every other table keeps its rules. */
+table.dt.dt-flat thead th,
+table.dt.dt-flat tbody td,
+table.dt.dt-flat tbody th {
+  border-bottom: 0;
+}
+
+/* One weight across the app — no bold anywhere, by request. `!important` so
+   utility classes, table headers and inline styles all lose to it. */
+body * {
+  font-weight: 400 !important;
 }
 
 .dt tbody th[scope="row"] {

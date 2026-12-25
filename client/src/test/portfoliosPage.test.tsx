@@ -80,6 +80,7 @@ vi.mock("@/db", async (importOriginal) => {
 });
 
 import Portfolios from "@/pages/Portfolios";
+import { setMarketRegion } from "@/lib/marketRegion";
 
 const seedRow = () => ({
   id: "p1",
@@ -113,6 +114,11 @@ beforeEach(() => {
   state.rows = [seedRow()];
   state.nextId = 1;
   localStorage.clear();
+  // The workspace renders ₹ and skips the "Loading exchange rates…" gate only
+  // when the app's market is India; the module reads its default ("us") at
+  // import time, and the blanket fetch stub below can't satisfy frankfurter —
+  // so pin the region the assertions below assume.
+  setMarketRegion("in");
   globalThis.fetch = vi.fn(async (url: string) => {
     const from = url.includes("BBB") ? 200 : 100;
     return { ok: true, json: async () => ({ symbol: "X", candles: fakeCloses(from) }) } as any;
@@ -172,13 +178,16 @@ describe("Portfolios workspace shell", () => {
 
     // The section names the agent, defaults the pick to the first
     // Portfolio Manager card, and offers one Health Check action.
-    await screen.findByRole("region", { name: /portfolio manager/i }, { timeout: 15000 });
+    await screen.findByRole("region", { name: /portfolio assistant/i }, { timeout: 15000 });
     const pick = await screen.findByRole("button", { name: /change portfolio manager/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(pick).toHaveTextContent("Portfolio Review Agent"));
 
     const health = await screen.findByRole("button", { name: /run a health check/i }, { timeout: 15000 });
     await vi.waitFor(() => expect(health).toBeEnabled());
     await user.click(health);
+    // Run opens its own popup — model, rounds, toolbox — and Start runs it.
+    await screen.findByTestId("health-run-dialog", {}, { timeout: 15000 });
+    await user.click(await screen.findByTestId("health-run-start"));
     await waitFor(() => expect(AnalysisService.runAnalysis).toHaveBeenCalledTimes(1), { timeout: 15000 });
 
     const payload = (AnalysisService.runAnalysis as ReturnType<typeof vi.fn>).mock.calls[0][0];

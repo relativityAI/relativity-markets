@@ -587,12 +587,13 @@ function ModelProvidersPanel({
             models: catalog[p.value],
         })),
         // A custom provider is configured by virtue of existing: you do not
-        // add a base URL you never intend to call.
+        // add a base URL you never intend to call. Its count prefers the live
+        // catalog (the endpoint re-probed) over the saved snapshot.
         ...customs.map((c) => ({
             value: c.id,
             label: c.name,
             connected: true,
-            models: c.models.length,
+            models: catalog[c.id] ?? c.models.length,
             custom: c,
         })),
     ];

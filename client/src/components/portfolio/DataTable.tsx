@@ -3,9 +3,11 @@
  * Fundamentals, Dividends and the realised-P&L table, built on TanStack
  * Table v9 (41M weekly downloads) instead of five hand-rolled sort states.
  *
- * The chrome is the app's shared `.dt` system (index.css § Data tables):
- * uppercase micro headers over a hairline rule, hairline row rules, no
- * vertical rules and no zebra, `aria-sort` on every sortable `<th>`,
+ * The chrome is the app's shared `.dt` system (index.css § Data tables),
+ * run flat: `dt-flat` drops the header rule and every row rule, so the
+ * portfolio's tables separate on space and value like everything else on
+ * the page — and `dt-plain`-style type (sentence case, regular weight)
+ * comes from portfolio.css. `aria-sort` on every sortable `<th>`,
  * right-aligned tabular numbers, `<th scope="row">` anchors. This file
  * owns only what is unique to an expandable table: the scroll frame, the
  * sort button and the row anchor that leads with its own expander.
@@ -23,7 +25,11 @@ import {
   type SortingState,
 } from "@tanstack/react-table";
 import ScrollEdge from "@/components/ScrollEdge";
+import { TickerLogo } from "@/lib/sourceLogos";
 import { EmptyState } from "./ui";
+
+/** A ticker, not a key: only these get a mark (see sourceLogos' own rule). */
+const TICKERISH = /^[A-Za-z0-9.^=-]{1,15}$/;
 
 /** Anything with v8's sorting affordances — `Column` from `header: ({ column })`. */
 interface SortableColumn {
@@ -57,23 +63,28 @@ export interface ExpandableRow {
 }
 
 /**
- * Row anchor: the expander that opens this row, then the name over its
- * ticker. The chevron lives *inside* the anchor rather than in a column of
- * its own — it belongs to the name it opens, and a narrow leading column of
- * nothing but chevrons is a column of clutter.
+ * Row anchor: the expander that opens this row, then the ticker's mark and
+ * the name over its ticker. The chevron lives *inside* the anchor rather
+ * than in a column of its own — it belongs to the name it opens, and a
+ * narrow leading column of nothing but chevrons is a column of clutter.
  */
 export function RowHead({
   row,
   name,
   sub,
   expandable = false,
+  logo = true,
 }: {
   row: ExpandableRow;
   name: string;
   sub?: string;
   expandable?: boolean;
+  /** The ticker's mark beside the name — off for rows with no ticker. */
+  logo?: boolean;
 }) {
   const open = row.getIsExpanded();
+  // The sub line is "TICKER" or "TICKER · terms" — the mark wants the ticker.
+  const ticker = (sub ?? "").trim().split(/\s+/)[0];
   return (
     <th scope="row">
       <span className="dt-rowhead">
@@ -88,6 +99,7 @@ export function RowHead({
             {open ? "▾" : "›"}
           </button>
         ) : null}
+        {logo && TICKERISH.test(ticker) ? <TickerLogo symbol={ticker} size={20} /> : null}
         <span className="dt-rowhead-text">
           <span className="dt-rowhead-name">{name}</span>
           {sub ? <span className="dt-sub dt-rowhead-sub">{sub}</span> : null}
@@ -147,7 +159,7 @@ export default function DataTable<T>({
     // the cue a wide table needs when columns run past the card.
     <ScrollEdge label={ariaLabel.toLowerCase()} rootClassName="dt-frame" className="dt-scroll">
       <table
-        className={`dt${dense ? " dense" : ""}`}
+        className={`dt dt-flat${dense ? " dense" : ""}`}
         aria-label={ariaLabel}
         style={minWidth ? { minWidth } : undefined}
       >

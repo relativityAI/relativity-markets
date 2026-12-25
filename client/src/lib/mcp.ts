@@ -1,6 +1,7 @@
 import type { McpSource } from "@/db";
 import tavilyLogo from "@/assets/tavily-color.svg";
 import yahooLogo from "@/assets/yahoo_finance.png";
+import nseLogo from "@/assets/nse_logo.png";
 import duckduckgoLogo from "@/assets/duckduckgo.png";
 import jinaLogo from "@/assets/jina.png";
 import searxngLogo from "@/assets/searxng.svg";
@@ -40,6 +41,7 @@ export const MCP_LOGOS: Record<string, string> = {
     searxng: searxngLogo,
     // Built-ins / legacy source ids.
     yfinance: yahooLogo,
+    nse: nseLogo,
     jina: jinaLogo,
 };
 

@@ -25,7 +25,12 @@ const group = vi.fn();
 const createWatchlist = vi.fn();
 vi.mock("@/db", () => ({
   API_BASE: "/api",
-  TaxonomyService: { group: (...a: unknown[]) => group(...a), search: vi.fn(async () => []), sectors: vi.fn(async () => []) },
+  TaxonomyService: {
+    group: (...a: unknown[]) => group(...a),
+    search: vi.fn(async () => []),
+    sectors: vi.fn(async () => []),
+    fundamentals: vi.fn(async () => ({ constituents: [], rows: [] })),
+  },
   WatchlistService: { create: (...a: unknown[]) => createWatchlist(...a) },
   PluginService: { list: vi.fn(async () => []) },
   AnalysisService: { listAnalyses: vi.fn(async () => []) },

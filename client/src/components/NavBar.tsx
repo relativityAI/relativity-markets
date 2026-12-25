@@ -12,6 +12,7 @@ import ComingSoonBadge from "@/components/ComingSoonBadge";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
 import ScrollEdge from "@/components/ScrollEdge";
 import { FlagLogo } from "@/lib/sourceLogos";
+import { FX_SOURCE_URL } from "@/lib/portfolio/fx";
 import { useMarketRegion, type MarketRegion } from "@/lib/marketRegion";
 import { AnalysisService, API_BASE, SettingsService } from "@/db";
 import { MCP_LOGOS } from "@/lib/mcp";
@@ -41,13 +42,30 @@ type SourceStatus = { ok?: boolean; href?: string; label?: string };
 // connected when none is configured.
 const BUILTIN_SOURCES: Record<string, SourceStatus> = {
   yfinance: { ok: true, href: "https://pypi.org/project/yfinance/", label: "Yahoo Finance" },
+  tradingview: { ok: true, href: "https://www.tradingview.com/widgets", label: "TradingView" },
+  fx: { ok: true, href: FX_SOURCE_URL, label: "Currency rates" },
+  "nse-index-api": { ok: true, href: "https://api.dharun.dev/docs/indices", label: "NSE index constituents" },
+  nse: { ok: true, href: "https://nsearchives.nseindia.com/", label: "NSE index CSVs" },
+  niftyindices: { ok: true, href: "https://www.niftyindices.com/", label: "Nifty Indices CSVs" },
+  "sp500-constituents": { ok: true, href: "https://github.com/datasets/s-and-p-500-companies", label: "S&P 500 constituents" },
+  "us-index-constituents": { ok: true, href: "https://github.com/rasodu/IndexesConstituents", label: "US index constituents" },
 };
 
 // Logos are chrome, keyed by server name (shared with the Settings cards);
 // unknown servers get an initial.
 // Stable row order regardless of fetch/merge order: active search first,
-// then the built-ins, then probed servers.
-const CHIP_ORDER = ["yfinance"];
+// then the built-ins (market data, widgets, rates), then the reference
+// datasets, then probed servers.
+const CHIP_ORDER = [
+  "yfinance",
+  "tradingview",
+  "fx",
+  "nse-index-api",
+  "nse",
+  "niftyindices",
+  "sp500-constituents",
+  "us-index-constituents",
+];
 const chipRank = (id: string) => {
   const i = CHIP_ORDER.indexOf(id);
   return i === -1 ? 99 : i + 1;

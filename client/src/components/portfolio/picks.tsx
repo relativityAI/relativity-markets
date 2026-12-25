@@ -10,13 +10,17 @@
  */
 
 import { useMemo } from "react";
-import { Check, ChevronDown } from "lucide-react";
+import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
 import type { AgentCardSummary } from "@/db";
 import {
   DropdownMenu,
+  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
+  DropdownMenuRadioGroup,
+  DropdownMenuRadioItem,
+  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import AgentIcon from "@/components/shared/AgentIcon";
@@ -33,6 +37,8 @@ export function AgentSelect({
   align = "end",
   ariaLabel,
   className,
+  title,
+  size = "sm",
 }: {
   cards: AgentCardSummary[];
   /** The effective pick — the caller's resolved manager, not the raw field. */
@@ -41,20 +47,32 @@ export function AgentSelect({
   align?: "start" | "center" | "end";
   ariaLabel?: string;
   className?: string;
+  /** Caption line above the name — the row's own title, when it has one. */
+  title?: string;
+  /** "lg" = the stacked pick: caption over a large name, mark sized to both. */
+  size?: "sm" | "lg";
 }) {
   const active = useMemo(() => cards.find((c) => c.id === value) ?? cards[0], [cards, value]);
   if (!active) return null;
+  const big = size === "lg";
   return (
     <DropdownMenu>
       <DropdownMenuTrigger asChild>
         <button
           type="button"
-          className={cn("pf-btn pf-pick", className)}
+          className={cn("pf-btn pf-pick", big && "pf-pick-lg", className)}
           aria-label={ariaLabel ?? `Change agent (currently ${active.name})`}
         >
-          <AgentIcon name={active.name} icon={active.icon} size={15} />
-          <span className="pf-pick-text">{active.name}</span>
-          <ChevronDown size={12} aria-hidden="true" />
+          <AgentIcon name={active.name} icon={active.icon} size={big ? 38 : 15} className={big ? "pf-pick-mark" : undefined} />
+          {big ? (
+            <span className="pf-pick-stack">
+              {title ? <span className="pf-pick-title">{title}</span> : null}
+              <span className="pf-pick-name">{active.name}</span>
+            </span>
+          ) : (
+            <span className="pf-pick-text">{active.name}</span>
+          )}
+          <ChevronDown size={big ? 16 : 12} aria-hidden="true" />
         </button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align={align}>
@@ -132,6 +150,65 @@ export function ModelSelect({
             {o.value === value && <Check size={14} aria-label="Active" style={{ marginLeft: "auto" }} />}
           </DropdownMenuItem>
         ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/* ── run config ────────────────────────────────────────────────────────── */
+
+/** The knobs a run rides — what the health-check config menu edits. */
+export interface RunConfig {
+  maxSteps?: number;
+  yahoo?: boolean;
+}
+
+/** Model-round budgets the menu offers — absent = the server default. */
+const ROUND_OPTIONS = ["", "100", "250", "500", "1000"];
+
+/**
+ * The run's config: how many model rounds it may spend and whether the
+ * yfinance toolbox rides along. Both persist with the pick, so a rerun
+ * reproduces the run it came from.
+ */
+export function RunConfigMenu({
+  value,
+  onChange,
+  align = "end",
+  label = "Run config",
+}: {
+  value: RunConfig;
+  onChange: (patch: RunConfig) => void;
+  align?: "start" | "center" | "end";
+  label?: string;
+}) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <button type="button" className="pf-btn" aria-label={label} title={label} aria-haspopup="menu">
+          <SlidersHorizontal size={15} aria-hidden="true" />
+        </button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align={align}>
+        <DropdownMenuLabel>Max model rounds</DropdownMenuLabel>
+        <DropdownMenuRadioGroup
+          value={String(value.maxSteps ?? "")}
+          onValueChange={(v) => onChange({ maxSteps: v ? Number(v) : undefined })}
+        >
+          {ROUND_OPTIONS.map((r) => (
+            <DropdownMenuRadioItem key={r || "default"} value={r}>
+              {r ? Number(r).toLocaleString("en-US") : "Default"}
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+        <DropdownMenuSeparator />
+        <DropdownMenuCheckboxItem
+          checked={value.yahoo !== false}
+          onCheckedChange={(v) => onChange({ yahoo: v === true })}
+          onSelect={(e) => e.preventDefault()}
+        >
+          yfinance data tools
+        </DropdownMenuCheckboxItem>
       </DropdownMenuContent>
     </DropdownMenu>
   );

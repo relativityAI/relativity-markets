@@ -108,6 +108,34 @@ export function fmtDate(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
+/**
+ * The span between two dates as a length — "2y 9m 7d" — what the date pill
+ * shows. Calendar-accurate: real months, days borrowing from the month they
+ * underflow into. Empty when either date is unusable or the range inverts.
+ */
+export function fmtSpan(from: string, to: string): string {
+  const a = new Date(`${from}T00:00:00Z`);
+  const b = new Date(`${to}T00:00:00Z`);
+  if (Number.isNaN(a.getTime()) || Number.isNaN(b.getTime()) || a > b) return "";
+  let y = b.getUTCFullYear() - a.getUTCFullYear();
+  let m = b.getUTCMonth() - a.getUTCMonth();
+  let d = b.getUTCDate() - a.getUTCDate();
+  if (d < 0) {
+    m -= 1;
+    // Days owed come from the month before the end date's own month.
+    d += new Date(Date.UTC(b.getUTCFullYear(), b.getUTCMonth(), 0)).getUTCDate();
+  }
+  if (m < 0) {
+    y -= 1;
+    m += 12;
+  }
+  const parts: string[] = [];
+  if (y) parts.push(`${y}y`);
+  if (m) parts.push(`${m}m`);
+  if (d || !parts.length) parts.push(`${d}d`);
+  return parts.join(" ");
+}
+
 /** "Mar 2024" — month-granular axis labels. */
 export function fmtMonth(iso: string | null | undefined): string {
   if (!iso) return "";

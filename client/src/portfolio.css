@@ -109,8 +109,8 @@ html.dark .pf {
     padding: 30px 0 18px;
 }
 
-/* Left: the portfolio title over its date range. Right: the controls with
-   the compact manager card beneath them. */
+/* Left: the portfolio title over its date range. Right: the page actions —
+   the assistant moved down into the KPI row, so this corner is buttons only. */
 .pf-head-id {
     display: flex;
     flex-direction: column;
@@ -122,9 +122,6 @@ html.dark .pf {
 .pf-head-actions {
     display: flex;
     flex-direction: column;
-    /* One control row — the page actions and the currency toggle share a
-       line — then the manager row 16px beneath it, so the group still
-       reads as controls over an agent rather than one scatter of pills. */
     gap: 16px;
     align-items: flex-end;
 }
@@ -274,7 +271,6 @@ html.dark .pf {
 .pf-chip:focus-visible,
 .pf-switch:focus-visible,
 .pf-info:focus-visible,
-.pf-fx-src:focus-visible,
 .pf-search:focus-visible,
 .pf-field:focus-visible,
 .pf-select:focus-visible,
@@ -347,17 +343,18 @@ html.dark .pf {
 
 /* ── KPI ledger ───────────────────────────────────────────────────────── */
 
-/* The KPI block: the headline leads on the left, the six stats form a
-   compact 3×2 grid hugging the right edge. Cells size to their content
-   with one even gutter, so it reads as a grid of aligned cells instead of
-   a line of floats stretched across the full width. */
+/* The KPI block: the headline leads on the left with the three stats that
+   explain it underneath, the assistant block takes the far side and sits
+   on the same baseline as the stats — the row's bottom-right corner.
+   Cells size to their content with one even gutter, and nothing carries
+   side padding, so both columns end on the header's own edge. */
 .pf-kpis {
     display: grid;
     grid-template-columns: auto minmax(0, max-content);
     justify-content: space-between;
     gap: 18px 40px;
-    align-items: center;
-    padding: 10px 2px 4px;
+    align-items: end;
+    padding: 10px 0 4px;
 }
 
 .pf-kpi-lead {
@@ -367,11 +364,18 @@ html.dark .pf {
     min-width: 0;
 }
 
+/* The assistant sits at the far edge of its own column. */
+.pf-kpi-agent {
+    justify-self: end;
+}
+
+/* Under the headline, one row: the stats belong to the value above them. */
 .pf-kpi-stats {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, max-content));
     gap: 16px 40px;
     align-items: start;
+    margin-top: 18px;
 }
 
 .pf-kpi-stat {
@@ -425,40 +429,16 @@ html.dark .pf {
     font-variant-numeric: tabular-nums;
 }
 
-/* The FX source: one arrow-out icon beside the currency pair, no text —
-   the same recessed control as the buttons it sits with, its purpose
-   carried by aria-label/title. */
-.pf-fx-src {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 28px;
-    height: 28px;
-    padding: 0;
-    color: var(--ink-secondary);
-    background: var(--surface-recessed);
-    border: 0;
-    border-radius: var(--pf-r-control);
-    text-decoration: none;
-    cursor: pointer;
-}
+/* ── portfolio manager (flat block, KPI row right) ────────────────────── */
 
-.pf-fx-src:hover {
-    color: var(--ink-primary);
-    background: var(--surface-raised-hover);
-}
-
-/* ── portfolio manager (flat row, top right) ──────────────────────────── */
-
-/* Identity over picks over actions — three lines, every one flush right,
-   so the block reads as a stack in the top-right corner rather than one
-   long row. No card of its own: the lines sit on the canvas at the same
-   28px as Reports/+Add. */
+/* Two rows, both spanning the block's width: the widest row sets it and
+   the other's leading control grows to meet it, so the two rows share a
+   left edge and a right edge — one rectangle, flush to the page's own. */
 .pf-agent {
     display: flex;
     flex-direction: column;
     gap: 10px;
-    align-items: flex-end;
+    align-items: stretch;
     justify-content: flex-end;
     padding: 0;
     background: transparent;
@@ -466,30 +446,7 @@ html.dark .pf {
     border-radius: 0;
 }
 
-.pf-agent-id {
-    display: flex;
-    gap: 8px;
-    align-items: center;
-}
-
-/* The label names the row in sentence case — it reads as a caption for the
-   controls beside it, not as a section kicker. */
-.pf-agent-label {
-    font: 500 0.76rem/1.3 var(--font-ui);
-    letter-spacing: 0.005em;
-    text-transform: none;
-    color: var(--ink-secondary);
-}
-
 .pf-agent-row {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 8px;
-    align-items: center;
-}
-
-/* Line two: the agent and model picks, one group of their own. */
-.pf-agent-picks {
     display: flex;
     flex-wrap: wrap;
     gap: 8px;
@@ -497,11 +454,87 @@ html.dark .pf {
     justify-content: flex-end;
 }
 
-/* The pick trigger: the card's mark and name, one line (28px with the
-   rest of the row's controls). */
-.pf-agent-pick {
+/* The row's leading control takes the slack, so both rows measure the same. */
+.pf-agent-row > .pf-pick-lg,
+.pf-agent-row > .pf-btn-2line.primary {
+    flex: 1 1 auto;
+}
+
+/* The pick and Chat fill their row, so the two boxes share top and bottom
+   edges however tall the agent's name runs. */
+.pf-agent-row-lead {
+    align-items: stretch;
+}
+
+/* The pick: the agent's mark, then its caption over its name. The mark is
+   sized to the two lines beside it, so the row reads as one object. When
+   the row stretches to match its neighbour, the chevron takes the far
+   edge instead of leaving a gap after the name. */
+.pf .pf-btn.pf-pick-lg {
+    height: auto;
+    min-height: 56px;
+    max-width: none;
+    gap: 12px;
+    padding: 8px 12px;
+    text-align: left;
+    justify-content: space-between;
+}
+
+.pf-pick-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.pf-pick-title {
+    font: 400 0.7rem/1.2 var(--font-ui);
+    color: var(--ink-secondary);
+}
+
+.pf-pick-name {
+    font: 400 1.3rem/1.1 var(--font-num);
+    letter-spacing: -0.015em;
     color: var(--ink-primary);
     white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 24ch;
+}
+
+/* Two-line control: the label's own lines set the height and the glyph
+   matches them — "Run / health check" on one button, never a wrap. Every
+   control in this row is the same box, so the row sits level. */
+.pf .pf-btn.pf-btn-2line {
+    height: 44px;
+    align-items: center;
+    gap: 9px;
+    padding: 0 14px;
+    text-align: left;
+}
+
+.pf-btn-2line > span {
+    display: block;
+    font: 400 0.76rem/1.12 var(--font-ui);
+    white-space: nowrap;
+}
+
+/* Chat takes the pick's own height. */
+.pf .pf-btn.pf-btn-chat {
+    height: auto;
+    align-self: stretch;
+    padding: 0 15px;
+    gap: 8px;
+}
+
+/* Icon-only controls in the run row: the same 44px box as their
+   neighbours, glyph centred in it. */
+.pf .pf-btn.pf-btn-icon {
+    height: 44px;
+    width: 44px;
+    padding: 0;
+    justify-content: center;
 }
 
 /* Starting… keeps the pressed option legible while the rest dim. */
@@ -608,7 +641,6 @@ html.dark .pf {
     background: var(--surface-panel);
     border: 0;
     border-radius: var(--pf-r-surface);
-    border-top: var(--hairline-w) solid var(--hairline);
 }
 
 .pf-panel-pad {
@@ -719,7 +751,44 @@ html.dark .pf {
  * The table itself is the app's shared `.dt` system (index.css § Data
  * tables) — the portfolio tables, the runs table and the settings tables
  * are one design now. Only the portfolio's own affordances live here.
+ *
+ * Run flat and quiet: no frame rule, no header rule, no row rules — space
+ * carries the structure, like every card on the page. Column headers read
+ * as words, not chrome: sentence case, regular weight, no tracking.
  */
+
+.pf .dt-frame {
+    border-top: 0;
+}
+
+/* No separators anywhere a table sits on this surface: no frame rule, no
+   header rule, no row rules, in the page and in its dialogs alike. */
+.pf .dt thead th,
+.pf .dt tbody td,
+.pf .dt tbody th,
+.pf .dt tfoot td,
+.pf .dt tfoot th,
+.pf-dialog .dt-frame,
+.pf-dialog .dt thead th,
+.pf-dialog .dt tbody td,
+.pf-dialog .dt tbody th {
+    border: 0;
+}
+
+.pf .dt thead th {
+    font-weight: 400;
+    font-size: 0.72rem;
+    letter-spacing: 0.01em;
+    /* The labels are written sentence case — no transform, so only each
+       word's own casing shows ("Avg cost", "Sales growth TTM"). */
+    text-transform: none;
+}
+
+/* The row anchor leads with the ticker's mark, then name over ticker. */
+.pf .dt-rowhead {
+    gap: 9px;
+    align-items: center;
+}
 
 /* A row anchor that leads with its expander: the chevron belongs to the
    name it opens, so it sits inside the anchor rather than in a column of
@@ -1073,6 +1142,20 @@ html.dark .pf {
     min-width: 0;
 }
 
+/* The mark sits beside the name+meta stack, centred on the pair. */
+.pf-mover .m-left {
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+}
+
+.pf-mover .m-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+
 .pf-mover .m-right {
     flex: 0 0 auto;
     align-items: flex-end;
@@ -1190,7 +1273,6 @@ html.dark .pf {
     padding: 16px 18px 20px;
     background: var(--surface-panel);
     border-radius: var(--pf-r-surface);
-    border-top: var(--hairline-w) solid var(--hairline);
     overflow: hidden;
 }
 
@@ -1491,14 +1573,6 @@ html.dark .pf {
     gap: 4px;
 }
 
-.pf-broker {
-    border-bottom: var(--hairline-w) solid var(--hairline);
-}
-
-.pf-broker:last-child {
-    border-bottom: 0;
-}
-
 .pf-broker-head {
     display: flex;
     gap: 10px;
@@ -1666,6 +1740,24 @@ html.dark .pf {
 }
 
 /* ── responsive ───────────────────────────────────────────────────────── */
+
+/* The assistant block is ~460px wide — beside a headline it needs the
+   full row, so it drops under the numbers before the two columns fight. */
+@media (max-width: 1000px) {
+    .pf-kpis {
+        grid-template-columns: minmax(0, 1fr);
+        justify-content: start;
+        gap: 18px;
+    }
+
+    .pf-kpi-agent {
+        justify-self: start;
+    }
+
+    .pf-agent {
+        align-items: flex-start;
+    }
+}
 
 /* The lead keeps the left edge and the stats keep their 3×2 block on the
    right while the pair fits; below that the block drops under the lead at
@@ -1960,18 +2052,16 @@ html.dark .pf {
     font-size: 1rem;
 }
 
-/* The turn's own steps sit above its answer, separated by one hairline —
-   the run page's feed, folded into the bubble. */
+/* The turn's own steps sit above its answer — spacing alone separates
+   them, the way every other pair on this page does. */
 .pf-chat-steps {
     padding-bottom: 8px;
     margin-bottom: 8px;
-    border-bottom: 1px solid var(--field-line, #e4e4e1);
 }
 
 .pf-chat-steps:last-child {
     padding-bottom: 0;
     margin-bottom: 0;
-    border-bottom: 0;
 }
 
 /* No band of its own: the composer sits on the panel, and the box below
@@ -2088,4 +2178,76 @@ html.dark .pf {
 .pf-pick-quiet:hover {
     color: var(--ink-primary);
     background: var(--surface-sunken);
+}
+
+/* ── weight ────────────────────────────────────────────────────────────── */
+
+/* One weight for the whole surface: 400. Nothing here is bold — hierarchy
+   comes from size, space and ink. The chat's report keeps its own emphasis
+   (markdown bold is content, not chrome). */
+.pf *:not(.pf-chat-report *),
+.pf *::before,
+.pf *::after,
+.pf-dialog *,
+.pf-add-menu * {
+    font-weight: 400 !important;
+}
+
+/* ── motion ────────────────────────────────────────────────────────────── */
+
+/* One rhythm: controls answer in ~150ms, rows and surfaces in ~220ms, all
+   on the page's own ease. Every hover, pick and selection moves. */
+
+.pf-tab {
+    transition: color 160ms var(--ease-out), border-color 200ms var(--ease-out);
+}
+
+.pf-chip,
+.pf-date,
+.pf-select,
+.pf-search,
+.pf-field,
+.pf-expander,
+.pf-info,
+.pf-rename-btn,
+.pf-series-x button,
+.pf-chat-close,
+.pf-chat-send,
+.pf-chat-sessions,
+.pf-run-open {
+    transition: background-color 160ms var(--ease-out), color 160ms var(--ease-out),
+        border-color 160ms var(--ease-out), transform 140ms var(--ease-out);
+}
+
+.pf-chip:active,
+.pf-date:active {
+    transform: scale(0.97);
+}
+
+/* Rows read their hover as a value step, never a line. */
+.pf-mover,
+.pf-uploads li {
+    border-radius: var(--pf-r-control);
+    transition: background-color 160ms var(--ease-out), transform 200ms var(--ease-out);
+}
+
+.pf-mover {
+    padding-inline: 8px;
+    margin-inline: -8px;
+}
+
+@media (hover: hover) {
+    .pf-mover:hover {
+        background: var(--surface-sunken);
+    }
+
+    .pf-uploads li:hover {
+        background: var(--surface-raised-hover);
+    }
+}
+
+/* Panels settle rather than pop when the tab under them changes. */
+.pf-panel,
+.pf-card {
+    transition: box-shadow 240ms var(--ease-out);
 }
