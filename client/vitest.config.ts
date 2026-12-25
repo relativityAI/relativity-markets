@@ -14,5 +14,9 @@ export default defineConfig({
         environment: "jsdom",
         setupFiles: ["./src/test/setup.ts"],
         globals: true,
+        // jsdom interaction tests are slow under a loaded runner — the 5s
+        // default flaked whole passes on a busy dev box. 15s keeps the
+        // suite honest about failures, not about machine speed.
+        testTimeout: 15_000,
     },
 });

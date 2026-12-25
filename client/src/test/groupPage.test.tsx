@@ -1,6 +1,7 @@
 /**
  * Group page — constituents render as a plain logo+name list (not a watchlist),
- * rows link to stock pages, and "Create a watchlist" persists the whole group.
+ * rows link to stock pages, and the header's two finder buttons point at the
+ * research cards with the group prefilled.
  */
 import { describe, it, expect, beforeAll, beforeEach, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
@@ -22,7 +23,6 @@ beforeAll(() => {
 });
 
 const group = vi.fn();
-const createWatchlist = vi.fn();
 vi.mock("@/db", () => ({
   API_BASE: "/api",
   TaxonomyService: {
@@ -31,7 +31,6 @@ vi.mock("@/db", () => ({
     sectors: vi.fn(async () => []),
     fundamentals: vi.fn(async () => ({ constituents: [], rows: [] })),
   },
-  WatchlistService: { create: (...a: unknown[]) => createWatchlist(...a) },
   PluginService: { list: vi.fn(async () => []) },
   AnalysisService: { listAnalyses: vi.fn(async () => []) },
 }));
@@ -70,7 +69,6 @@ const renderGroup = () =>
 beforeEach(() => {
   vi.clearAllMocks();
   group.mockResolvedValue(GROUP);
-  createWatchlist.mockResolvedValue({ id: "w1" });
 });
 
 describe("group page", () => {
@@ -88,17 +86,14 @@ describe("group page", () => {
     expect(screen.getByTestId("path").textContent).toBe("/stock/TCS?source=NSE");
   });
 
-  it("creates a watchlist from the whole group", async () => {
-    const user = userEvent.setup();
+  it("aims the two finder buttons at the research cards with the group prefilled", async () => {
     renderGroup();
 
-    await user.click(await screen.findByTestId("group-watchlist"));
-    expect(createWatchlist).toHaveBeenCalledWith(
-      "Information Technology",
-      [
-        { symbol: "TCS", source: "NSE", name: "Tata Consultancy Services Limited" },
-        { symbol: "INFY", source: "NSE", name: "Infosys Limited" },
-      ],
+    const find = await screen.findByTestId("group-find-stocks");
+    expect(find).toHaveAttribute("href", "/research?tab=new-run&card=stocks&group=IN%3ASECTOR%3AIN08");
+    expect(screen.getByTestId("group-screen-stocks")).toHaveAttribute(
+      "href",
+      "/research?tab=new-run&card=screen&group=IN%3ASECTOR%3AIN08",
     );
   });
 });

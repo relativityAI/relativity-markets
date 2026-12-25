@@ -161,6 +161,9 @@ describe("home watchlists", () => {
     state.nextId = 1;
     localStorage.removeItem("relativity.watchlist");
     localStorage.removeItem("relativity.watchlist.active");
+    // The homepage's mount reads ride the market cache (sessionStorage) —
+    // without this, one test's mocked lists leak into the next.
+    sessionStorage.clear();
     vi.clearAllMocks();
     vi.stubGlobal("fetch", vi.fn(async (url: string) => {
       if (String(url).includes("/stocks/search")) {

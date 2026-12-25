@@ -1,15 +1,16 @@
 /**
  * New research's flow surface — every flow IS a workflow, so every flow
  * gets the same surface: one card per built-in definition (name order, so
- * the list numbers itself), and beneath the cards the run form for the
- * SELECTED flow — its config fields, its static node preview and its Start
- * button. No editing, no "New flow": the flows are fixed.
+ * the list numbers itself) stacked down a left rail, and the run form for
+ * the SELECTED flow in the wide right column beside it — its config fields,
+ * its static node preview and its Start button. No editing, no "New flow":
+ * the flows are fixed.
  *
  * The fifth card is the portfolio health check: not a workflow but an
  * agent run over a whole book, so it owns its own form (portfolio, agent,
  * model, config) instead of the flow preview.
  */
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { BadgeCheck, Check, Stethoscope } from "lucide-react";
 import { AgentService, AnalysisService, WorkflowService, type AgentCardSummary, type WorkflowSummary } from "@/db";
@@ -19,6 +20,10 @@ import { usePortfolios } from "@/lib/portfolio/usePortfolios";
 import { managerSymbol } from "@/components/portfolio/tabs";
 import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import { SectorsIcon } from "@/components/icons/sectors";
+import { StocksIcon } from "@/components/icons/stocks";
+import { FilterIcon } from "@/components/icons/filter";
+import { ReportIcon } from "@/components/icons/report";
 import "@/portfolio.css";
 
 /** The fifth card's key — a run, not a workflow, so it has no slug. */
@@ -32,6 +37,16 @@ const CARD_SLUG: Record<string, string> = {
     sectors: "find-awesome-sectors",
     screen: "screen-awesome-stocks",
     health: HEALTH_SLUG,
+};
+
+/** Each card's icon — the same animated glyphs the homepage's finder pills
+ *  wear, so a flow reads as the same thing on both surfaces. They animate
+ *  themselves on hover (no ref needed). */
+const FLOW_ICON: Record<string, ReactNode> = {
+    "analyst-report": <ReportIcon size={20} aria-hidden />,
+    "find-awesome-sectors": <SectorsIcon size={20} aria-hidden />,
+    "find-awesome-stocks": <StocksIcon size={20} aria-hidden />,
+    "screen-awesome-stocks": <FilterIcon size={20} aria-hidden />,
 };
 
 export default function ModePanel() {
@@ -74,9 +89,11 @@ export default function ModePanel() {
     }, [cardSlug, defs]);
 
     return (
-        <div className="flex flex-col gap-6">
-            {/* The flows — one card each: number, big title, Built-in tag, tagline. */}
-            <div role="radiogroup" aria-label="Flow" className="grid gap-3 sm:grid-cols-2" data-testid="mode-cards">
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
+            {/* The flows — one card each: number, big title, Built-in tag,
+                tagline. They stack down a left rail; the run panel takes the
+                wide right column beside them. */}
+            <div role="radiogroup" aria-label="Flow" className="flex flex-col gap-3" data-testid="mode-cards">
                 {defs.map((d, i) => {
                     const active = sel === d.slug;
                     return (
@@ -95,7 +112,8 @@ export default function ModePanel() {
                             <span className="flex items-start justify-between gap-3">
                                 <span className="min-w-0">
                                     <span className="block font-app-body text-label font-normal text-[var(--ink-tertiary)]">Flow {i + 1}</span>
-                                    <span className="mt-1 block font-[family-name:var(--font-body)] text-[22px] leading-tight font-normal tracking-[-0.015em] text-[var(--ink-primary)]">
+                                    <span className="mt-1 flex items-center gap-2 font-[family-name:var(--font-body)] text-[22px] leading-tight font-normal tracking-[-0.015em] text-[var(--ink-primary)]">
+                                        {FLOW_ICON[d.slug] && <span className="shrink-0 text-[var(--ink-secondary)]">{FLOW_ICON[d.slug]}</span>}
                                         {d.name}
                                     </span>
                                 </span>
@@ -141,15 +159,17 @@ export default function ModePanel() {
                 <HealthCard active={sel === HEALTH_SLUG} onClick={() => setSel(HEALTH_SLUG)} />
             </div>
 
-            {/* The selected flow's run form: config fields, the static node
-                preview reflecting them, and Start. */}
-            {sel === HEALTH_SLUG ? (
-                <HealthRunPanel />
-            ) : sel ? (
-                <NewRunPanel flow={sel} />
-            ) : (
-                <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-6 text-body text-[var(--ink-tertiary)]">Loading flow…</div>
-            )}
+            {/* The selected flow's run form — the flowchart preview and the
+                fields — in the wide right column beside the card rail. */}
+            <div className="min-w-0">
+                {sel === HEALTH_SLUG ? (
+                    <HealthRunPanel />
+                ) : sel ? (
+                    <NewRunPanel flow={sel} />
+                ) : (
+                    <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-6 text-body text-[var(--ink-tertiary)]">Loading flow…</div>
+                )}
+            </div>
         </div>
     );
 }
@@ -172,7 +192,7 @@ function HealthCard({ active, onClick }: { active: boolean; onClick: () => void 
                 <span className="min-w-0">
                     <span className="block font-app-body text-label font-normal text-[var(--ink-tertiary)]">Flow 5</span>
                     <span className="mt-1 flex items-center gap-2 font-[family-name:var(--font-body)] text-[22px] leading-tight font-normal tracking-[-0.015em] text-[var(--ink-primary)]">
-                        <Stethoscope className="size-5 shrink-0" aria-hidden />
+                        <Stethoscope className="size-5 shrink-0 text-[var(--ink-secondary)]" aria-hidden />
                         Portfolio health check
                     </span>
                 </span>

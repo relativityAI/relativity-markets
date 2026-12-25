@@ -2286,8 +2286,9 @@ app.get("/market/quotes", async (req, res) => {
 
 // ── Home: index/ETF movements, the day's movers, industry fundamentals ──────
 // All three lean on Yahoo the way yfinance does (same host, same fields).
-// Rate limits are the real constraint, so every path is: one cached call per
-// symbol, a 3-wide pool, and a 5-minute TTL — a reload never re-hits Yahoo.
+// The movements board is one batched spark call for the whole basket, cached
+// 5 minutes — a reload never re-hits Yahoo, and the burst throttle never
+// fires. The movers and fundamentals keep the 3-wide pool.
 
 /** At most `n` requests in flight — Yahoo throttles bursts far below this. */
 async function pool<T, R>(items: T[], n: number, fn: (t: T) => Promise<R>): Promise<R[]> {
@@ -2308,30 +2309,50 @@ const dailyCache = new Map<string, { at: number; closes: number[] | null }>();
 const DAILY_TTL_MS = 5 * 60_000;
 const SAFE_SYMBOL = /^[A-Za-z0-9.^=_-]{1,24}$/;
 
-/** One 3mo/1d chart → every window (1d, 1w, 1m, 3m) from a single request. */
-async function dailyCloses(yahoo: string): Promise<number[] | null> {
-  const hit = dailyCache.get(yahoo);
-  if (hit && Date.now() - hit.at < DAILY_TTL_MS) return hit.closes;
-  let closes: number[] | null = null;
-  try {
-    const url = `https://query1.finance.yahoo.com/v8/finance/chart/${encodeURIComponent(yahoo)}?range=3mo&interval=1d&includePrePost=false`;
-    const r = await fetch(url, {
-      signal: AbortSignal.timeout(15_000),
-      headers: { "user-agent": "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)" },
-    });
-    if (r.ok) {
-      const json: any = await r.json();
-      const raw: (number | null)[] | undefined = json?.chart?.result?.[0]?.indicators?.quote?.[0]?.close;
-      const clean = (raw ?? []).filter((c): c is number => typeof c === "number" && Number.isFinite(c));
-      if (clean.length >= 2) closes = clean;
+/** One spark call carries every symbol's 3mo/1d closes — the whole basket
+ *  arrives in a single request, so the per-request burst throttle that used
+ *  to answer most of the board with 429s (rows silently dropped, then held
+ *  stale as cached nulls for five minutes) never fires. A symbol the
+ *  response omits just stays missing; a batch that fails entirely caches
+ *  nothing, so the next look retries instead of serving five stale minutes. */
+async function sparkCloses(symbols: string[]): Promise<Map<string, number[]>> {
+  const out = new Map<string, number[]>();
+  const now = Date.now();
+  const missing = symbols.filter((s) => {
+    const hit = dailyCache.get(s);
+    if (hit && now - hit.at < DAILY_TTL_MS) {
+      if (hit.closes) out.set(s, hit.closes);
+      return false;
     }
-  } catch { /* uncached miss — the row just comes back null */ }
-  dailyCache.set(yahoo, { at: Date.now(), closes });
-  return closes;
+    return true;
+  });
+  if (missing.length) {
+    try {
+      const url = `https://query1.finance.yahoo.com/v8/finance/spark?symbols=${missing.map(encodeURIComponent).join(",")}&range=3mo&interval=1d`;
+      const r = await fetch(url, {
+        signal: AbortSignal.timeout(15_000),
+        headers: { "user-agent": "Mozilla/5.0 (compatible; RelativityPortfolio/1.0)" },
+      });
+      if (r.ok) {
+        const json: any = await r.json();
+        for (const s of missing) {
+          const raw: (number | null)[] | undefined = json?.[s]?.close;
+          const clean = (raw ?? []).filter((c): c is number => typeof c === "number" && Number.isFinite(c));
+          const closes = clean.length >= 1 ? clean : null;
+          if (closes) out.set(s, closes);
+          dailyCache.set(s, { at: now, closes });
+        }
+      }
+    } catch { /* uncached miss — the next look retries */ }
+  }
+  return out;
 }
 
-/** % move over `back` trading days (1≈1d, 5≈1w, 21≈1m, 63≈3m). */
+/** % move over `back` trading days (1≈1d, 5≈1w, 21≈1m, 63≈3m). A one-point
+ *  series (a newly rebased index) has no base to move from — null, and the
+ *  cell reads "—" while the price still shows. */
 const movePct = (closes: number[], back: number): number | null => {
+  if (closes.length < 2) return null;
   const last = closes[closes.length - 1];
   const base = closes.length > back ? closes[closes.length - 1 - back] : closes[0];
   return base ? ((last - base) / base) * 100 : null;
@@ -2345,8 +2366,9 @@ app.get("/market/movements", async (req, res) => {
     .filter((s) => SAFE_SYMBOL.test(s))
     .slice(0, 40);
   if (!symbols.length) return res.json([]);
-  const rows = await pool(symbols, 3, async (s) => {
-    const closes = await dailyCloses(s);
+  const closesBySymbol = await sparkCloses(symbols);
+  const rows = symbols.map((s) => {
+    const closes = closesBySymbol.get(s);
     if (!closes) return null;
     return {
       symbol: s,
@@ -2361,9 +2383,11 @@ app.get("/market/movements", async (req, res) => {
 });
 
 // Daily gainers / losers / most actives — Yahoo's saved screeners, the same
-// three yf.screen("day_gainers" …) hits. 60s cache.
+// three yf.screen("day_gainers" …) hits. 5-minute cache: the screens are
+// daily lists and Yahoo's data is delayed anyway, so a reload within the TTL
+// never re-runs the crumb handshake + three screener POSTs.
 const moversCache = new Map<string, { at: number; data: unknown }>();
-const MOVERS_TTL_MS = 60_000;
+const MOVERS_TTL_MS = 15 * 60_000;
 
 /** Yahoo's custom screener is a POST with a JSON body — the SAVED screeners
  *  hard-code `region us` (passing region=IN only echoes it back), so a market
@@ -2459,65 +2483,159 @@ async function regionScreen(a: {
   return quotes;
 }
 
+// One fetch of the whole feed: the three screens + the cap/name backfill.
+// Yahoo's screener flaps under burst — a first run that comes back entirely
+// empty (the 12:49 board showed exactly that) gets exactly one retry.
+type MoversFeedData = { region: string; gainers: any[]; losers: any[]; actives: any[]; fetched_at: string };
+
+async function fetchMovers(inIndia: boolean): Promise<MoversFeedData> {
+  const region = inIndia ? "IN" : "US";
+  const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
+  const mapQuote = (q: any) => ({
+    symbol: String(q.symbol || ""),
+    name: String(q.longname || q.shortname || q.name || q.symbol || ""),
+    price: typeof q.regularmarketprice === "number" ? q.regularmarketprice : (q.regularMarketPrice ?? null),
+    change_pct:
+      typeof q.regularmarketchangepercent === "number"
+        ? q.regularmarketchangepercent
+        : (q.regularMarketChangePercent ?? null),
+    volume: q.regularmarketvolume ?? q.regularMarketVolume ?? null,
+    market_cap: q.marketcap ?? q.marketCap ?? null,
+  });
+  // Rows from the wrong market are worse than none: the saved screeners are
+  // US-only, so the fallback is only trusted when it looks local.
+  const marketOk = (rows: any[]) =>
+    inIndia ? rows.some((q) => /\.(NS|BO)$/.test(q.symbol)) : rows.length > 0;
+
+  // Junk-listing floor: the screeners list every listed stub — block-deal
+  // shells, halted tickers — that can't be compared with the rest. 1000 Cr
+  // INR for India, ~$100M for the US; the pull runs 50 deep so the floor
+  // still leaves a table of real companies.
+  const capFloor = inIndia ? 10e9 : 100e6;
+  const capOk = (q: { market_cap: number | null }) => (q.market_cap ?? 0) > capFloor;
+
+  const screen = async (scrId: string, sortField: string, sortType: "asc" | "desc") => {
+    let rows: any[] = [];
+    try {
+      rows = (
+        await regionScreen({
+          region: region as "US" | "IN",
+          lang: inIndia ? "en-IN" : "en-US",
+          sortField,
+          sortType,
+          count: 50,
+        })
+      )
+        .map(mapQuote)
+        .filter((q) => q.symbol);
+    } catch {
+      rows = [];
+    }
+    if (!marketOk(rows)) {
+      const r: any = await (yf as any)
+        .screener(scrId, { count: 50, region, lang: inIndia ? "en-IN" : "en-US" })
+        .catch(() => null);
+      rows = (Array.isArray(r?.quotes) ? r.quotes : []).map(mapQuote).filter((q: any) => q.symbol);
+    }
+    if (!marketOk(rows) || !rows.length) return [];
+    // The screener leaves market_cap blank on real companies (Divi's Labs
+    // came back null) and hands back the bare symbol as the name on half
+    // the India rows — a missing cap is not a small company, and a row
+    // that reads "APPLCONTNR.NS / APPLCONTNR.NS" says nothing. Backfill
+    // both from the quote endpoint in one batched call, then re-apply the
+    // floor. Once per screen per cache cycle — one request Yahoo barely
+    // notices.
+    const bare = (s: string) => s.toUpperCase().replace(/\.(NS|BO)$/, "");
+    const want = rows.filter((q) => !capOk(q) || !q.name || bare(q.name) === bare(q.symbol));
+    if (want.length) {
+      // The backfill is the screen's load-bearing step: without it every
+      // row reads cap-less and the floor drops the whole list (seen live —
+      // gainers 0 while actives, whose rows carry caps natively, held 38).
+      // Yahoo's quote endpoint flaps under bursts, so one failure gets a
+      // single retry before the board is allowed to empty out.
+      const apply = async () => {
+        const filled: any = await yf.quote(want.map((q) => q.symbol));
+        const by = new Map<string, any>(
+          (Array.isArray(filled) ? filled : filled ? [filled] : []).map((b: any) => [String(b?.symbol ?? ""), b]),
+        );
+        for (const q of want) {
+          const b = by.get(q.symbol);
+          if (!b) continue;
+          if (typeof b.marketCap === "number") q.market_cap = b.marketCap;
+          const name = b.longName || b.shortName;
+          if (name) q.name = String(name);
+        }
+      };
+      try {
+        await apply();
+      } catch {
+        try {
+          await apply();
+        } catch {
+          console.warn(`[movers] cap/name backfill failed — ${want.length} rows stay unverified (${region})`);
+        }
+      }
+    }
+    // The listing suffix stops at the Yahoo boundary — the app speaks bare
+    // tickers (the stock page re-suffixes for Yahoo, TradingView maps its
+    // own exchange prefixes). The two exchanges list one company twice, so
+    // the first row per bare ticker survives.
+    const seen = new Set<string>();
+    return rows.filter(capOk).filter((q) => {
+      const key = bare(q.symbol);
+      if (seen.has(key)) return false;
+      seen.add(key);
+      q.symbol = key;
+      return true;
+    });
+  };
+
+  const run = async (): Promise<[any[], any[], any[]]> =>
+    Promise.all([
+      screen("day_gainers", "percentchange", "desc"),
+      screen("day_losers", "percentchange", "asc"),
+      screen("most_actives", "dayvolume", "desc"),
+    ]);
+  let [gainers, losers, actives] = await run();
+  // An entirely empty run is the screener's flaky mode, not the market's
+  // verdict — give it exactly one more try before calling it a day.
+  if (!gainers.length && !losers.length && !actives.length) {
+    [gainers, losers, actives] = await run();
+  }
+  return { region, gainers, losers, actives, fetched_at: new Date().toISOString() };
+}
+
+// Concurrent visitors ride ONE fetch per market — two parallel requests used
+// to double-hit Yahoo's screeners and one of them lost the race and served
+// an empty feed.
+const moversInflight = new Map<string, Promise<MoversFeedData>>();
+
 app.get("/market/movers", async (req, res) => {
   const inIndia = String(req.query.region || "us").toLowerCase() === "in";
   const region = inIndia ? "IN" : "US";
   const key = `movers:${region}`;
   const hit = moversCache.get(key);
   if (hit && Date.now() - hit.at < MOVERS_TTL_MS) return res.json(hit.data);
+  let p = moversInflight.get(key);
+  if (!p) {
+    p = fetchMovers(inIndia)
+      .then((data) => {
+        // An empty answer is usually a handshake miss — caching it would pin
+        // the board to "nothing" for the whole TTL.
+        if (data.gainers.length || data.losers.length || data.actives.length) {
+          moversCache.set(key, { at: Date.now(), data });
+        }
+        moversInflight.delete(key);
+        return data;
+      })
+      .catch((e) => {
+        moversInflight.delete(key);
+        throw e;
+      });
+    moversInflight.set(key, p);
+  }
   try {
-    const { yf } = await import("./yf-client.js"); // lazy: yahoo-finance2
-    const mapQuote = (q: any) => ({
-      symbol: String(q.symbol || ""),
-      name: String(q.longname || q.shortname || q.name || q.symbol || ""),
-      price: typeof q.regularmarketprice === "number" ? q.regularmarketprice : (q.regularMarketPrice ?? null),
-      change_pct:
-        typeof q.regularmarketchangepercent === "number"
-          ? q.regularmarketchangepercent
-          : (q.regularMarketChangePercent ?? null),
-      volume: q.regularmarketvolume ?? q.regularMarketVolume ?? null,
-      market_cap: q.marketcap ?? q.marketCap ?? null,
-    });
-    // Rows from the wrong market are worse than none: the saved screeners are
-    // US-only, so the fallback is only trusted when it looks local.
-    const marketOk = (rows: any[]) =>
-      inIndia ? rows.some((q) => /\.(NS|BO)$/.test(q.symbol)) : rows.length > 0;
-
-    const screen = async (scrId: string, sortField: string, sortType: "asc" | "desc") => {
-      let rows: any[] = [];
-      try {
-        rows = (
-          await regionScreen({
-            region: region as "US" | "IN",
-            lang: inIndia ? "en-IN" : "en-US",
-            sortField,
-            sortType,
-            count: 25,
-          })
-        )
-          .map(mapQuote)
-          .filter((q) => q.symbol);
-      } catch {
-        rows = [];
-      }
-      if (!marketOk(rows)) {
-        const r: any = await (yf as any)
-          .screener(scrId, { count: 25, region, lang: inIndia ? "en-IN" : "en-US" })
-          .catch(() => null);
-        rows = (Array.isArray(r?.quotes) ? r.quotes : []).map(mapQuote).filter((q: any) => q.symbol);
-      }
-      return marketOk(rows) ? rows : [];
-    };
-    const [gainers, losers, actives] = await Promise.all([
-      screen("day_gainers", "percentchange", "desc"),
-      screen("day_losers", "percentchange", "asc"),
-      screen("most_actives", "dayvolume", "desc"),
-    ]);
-    const data = { region, gainers, losers, actives, fetched_at: new Date().toISOString() };
-    // An empty answer is usually a handshake miss — caching it would pin the
-    // board to "nothing" for the whole TTL.
-    if (gainers.length || losers.length || actives.length) moversCache.set(key, { at: Date.now(), data });
-    res.json(data);
+    res.json(await p);
   } catch (e: any) {
     res.status(502).json({ error: String(e?.message || e) });
   }
@@ -2707,7 +2825,9 @@ app.get("/groups/:key/fundamentals", async (req, res) => {
 // Open on purpose: public market data, like /stocks/search. Index symbols
 // (^NSEI, ^NDX) pass through raw — no exchange-suffix mapping.
 const sparkCache = new Map<string, { at: number; closes: number[]; times: number[]; prevClose: number | null }>();
-const SPARK_TTL_MS = 60_000;
+// Intraday squiggles are wallpaper, not live quotes — five minutes keeps
+// reloads off Yahoo entirely.
+const SPARK_TTL_MS = 5 * 60_000;
 
 app.get("/market/chart/:symbol", async (req, res) => {
   const symbol = String(req.params.symbol || "").trim();

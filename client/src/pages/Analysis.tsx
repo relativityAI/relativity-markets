@@ -1402,7 +1402,7 @@ export function NewRunPanel({ preset, onStarted, flow = "analyst-report" }: {
                         <div className="flex items-center justify-between border-b border-[var(--hairline)] px-4 py-4">
                             <h2 className="font-app-body text-body font-normal text-[var(--ink-primary)]">This run</h2>
                         </div>
-                        <div className="max-h-[420px] overflow-y-auto px-4 pt-6 pb-4" data-testid="run-flow-preview">
+                        <div className="px-4 pt-4 pb-4" data-testid="run-flow-preview">
                             <FlowDiagram nodes={previewNodes} />
                         </div>
                     </Box>

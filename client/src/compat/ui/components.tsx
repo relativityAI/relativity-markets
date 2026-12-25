@@ -34,24 +34,26 @@ const BTN_PALETTE: Record<string, string> = {
 };
 
 function btnStyles(variant: Variant = "subtle", colorPalette?: string, _disabled?: boolean): CSSProperties {
-    const accent = colorPalette ? BTN_PALETTE[colorPalette] || "var(--accent-primary)" : "var(--accent-primary)";
+    /* The three button designs (DESIGN.md): heavy / med / light, driven by
+       theme tokens so dark mode flips fill and ink together. */
     switch (variant) {
-        case "solid":
-            return { background: accent, color: "#fff" };
+        case "solid": {
+            const palette = colorPalette ? BTN_PALETTE[colorPalette] : undefined;
+            return palette ? { background: palette, color: "#fff" } : { background: "var(--btn-heavy-bg)", color: "var(--btn-heavy-ink)" };
+        }
         case "accent":
         case "secondary":
-            return { background: "color-mix(in srgb, var(--accent-primary) 12%, transparent)", color: "var(--accent-primary)" };
+            return { background: "var(--btn-med-bg)", color: "var(--btn-med-ink)", border: "1px solid var(--btn-med-border)" };
         case "outline":
         case "line":
-            return { background: "transparent", color: "var(--ink-primary)", border: "var(--hairline-w) solid var(--hairline)" };
+            return { background: "transparent", color: "var(--ink-primary)", border: "var(--hairline-w) solid var(--field-line)" };
         case "ghost":
         case "plain":
         case "muted":
             return { background: "transparent", color: "var(--ink-secondary)" };
         case "surface":
-            return { background: "var(--surface-recessed)", color: "var(--ink-primary)" };
         default: // subtle
-            return { background: "var(--surface-recessed)", color: "var(--ink-primary)" };
+            return { background: "var(--btn-light-bg)", color: "var(--btn-light-ink)", border: "1px solid var(--btn-light-border)" };
     }
 }
 
@@ -131,9 +133,9 @@ export const Input = function Input(props: AnyProps) {
             style={{
                 padding: size === "sm" ? "6px 10px" : "8px 12px",
                 fontSize: size === "sm" ? "12.5px" : "13.5px",
-                background: bg || "var(--surface-panel)",
+                background: bg || "var(--field-surface)",
                 color: "var(--ink-primary)",
-                border: "var(--hairline-w) solid var(--hairline)",
+                border: "var(--hairline-w) solid var(--field-line)",
                 borderRadius: "var(--radius-box)",
                 outline: "none",
                 width: "100%",
@@ -152,9 +154,9 @@ export const Textarea = function Textarea(props: AnyProps) {
             style={{
                 padding: "8px 12px",
                 fontSize: "var(--text-body-sm)",
-                background: "var(--surface-panel)",
+                background: "var(--field-surface)",
                 color: "var(--ink-primary)",
-                border: "var(--hairline-w) solid var(--hairline)",
+                border: "var(--hairline-w) solid var(--field-line)",
                 borderRadius: "var(--radius-box)",
                 outline: "none",
                 width: "100%",
@@ -802,7 +804,7 @@ const AvatarRoot = function AvatarRoot(props: AnyProps) {
             style={{
                 display: "inline-flex", alignItems: "center", justifyContent: "center",
                 width: box, height: box, borderRadius: "50%", overflow: "hidden",
-                background: "var(--surface-recessed)", flexShrink: 0,
+                background: "var(--surface-sunken)", flexShrink: 0,
                 ...(rest.style || {}),
             }}
         >
@@ -872,7 +874,7 @@ const ProgressRoot = function ProgressRoot(props: AnyProps) {
     const pct = Math.min(100, Math.max(0, (value / max) * 100));
     return (
         <div {...rest}>
-            <div style={{ height: 6, background: "var(--surface-recessed)", borderRadius: 999, overflow: "hidden" }}>
+            <div style={{ height: 6, background: "var(--surface-sunken)", borderRadius: 999, overflow: "hidden" }}>
                 <div style={{ width: `${pct}%`, height: "100%", background: colorPalette ? BTN_PALETTE[colorPalette] || "var(--accent-primary)" : "var(--accent-primary)", transition: "width 200ms" }} />
             </div>
             {children}
@@ -905,11 +907,11 @@ export const Tooltip = TooltipRoot;
 /* ── Code / Kbd / List ──────────────────────────────────────────────────── */
 
 export const Code = function Code(props: AnyProps) {
-    return <code {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "0.92em", background: "var(--surface-recessed)", padding: "1px 5px", borderRadius: 3, ...(props.style || {}) }} />;
+    return <code {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "0.92em", background: "var(--surface-sunken)", padding: "1px 5px", borderRadius: 3, ...(props.style || {}) }} />;
 };
 
 export const Kbd = function Kbd(props: AnyProps) {
-    return <kbd {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-caption)", background: "var(--surface-recessed)", border: "var(--hairline-w) solid var(--hairline)", borderRadius: 3, padding: "1px 5px", ...(props.style || {}) }} />;
+    return <kbd {...props} style={{ fontFamily: "var(--font-mono)", fontSize: "var(--text-caption)", background: "var(--surface-sunken)", border: "var(--hairline-w) solid var(--hairline)", borderRadius: 3, padding: "1px 5px", ...(props.style || {}) }} />;
 };
 
 export const List = function List(props: AnyProps) { return <ul {...props} style={{ margin: 0, padding: 0, listStyle: "none", ...(props.style || {}) }} />; };

@@ -26,8 +26,8 @@
 .pf,
 .pf-dialog,
 .pf-add-menu {
-    --c: #3a5bd0; /* domain ink — money/economy; the page's only accent */
-    --c-ink: #2a45a8;
+    --c: #286CD2; /* domain ink — DESIGN.md accent blue */
+    --c-ink: #1E5FBE;
     --on-c: #ffffff;
     --font-ui: "Inter", system-ui, sans-serif;
     --font-num: "Inter", system-ui, sans-serif;
@@ -49,8 +49,8 @@
 html.dark .pf,
 html.dark .pf-dialog,
 html.dark .pf-add-menu {
-    --c: #7d94ee;
-    --c-ink: #a9baf5;
+    --c: #286CD2;
+    --c-ink: #5B8AE6;
     --on-c: #101215;
 }
 
@@ -151,7 +151,7 @@ html.dark .pf {
 }
 
 .pf-switch:hover {
-    background: var(--surface-sunken);
+    background: var(--surface-raised-hover);
 }
 
 /* Inline rename — the title swaps for an input of the same optical size. */
@@ -180,7 +180,7 @@ html.dark .pf {
 }
 
 .pf-rename-btn:hover {
-    background: var(--surface-sunken);
+    background: var(--surface-raised-hover);
     color: var(--ink-primary);
 }
 
@@ -214,18 +214,17 @@ html.dark .pf {
     padding: 0 13px;
     font: 500 0.8rem/1 var(--font-ui);
     letter-spacing: 0.005em;
-    color: var(--ink-secondary);
-    /* One recessed fill reads as a control on the canvas and inside a white
-       panel alike, which is why no button here needs an edge. */
-    background: var(--surface-recessed);
-    border: 0;
+    /* DESIGN.md "light" button: quiet grey fill, normal ink. */
+    color: var(--btn-light-ink);
+    background: var(--btn-light-bg);
+    border: 1px solid var(--btn-light-border);
     border-radius: var(--pf-r-control);
     cursor: pointer;
 }
 
 .pf-btn:hover {
     background: var(--surface-raised-hover);
-    color: var(--ink-primary);
+    color: var(--btn-light-ink);
 }
 
 .pf-btn:active {
@@ -239,14 +238,15 @@ html.dark .pf {
     height: 28px;
 }
 
+/* DESIGN.md "heavy" button — the +Add button's solid blue. */
 .pf-btn.primary {
-    color: var(--surface-canvas);
-    background: var(--ink-primary);
+    color: #ffffff;
+    background: var(--btn-heavy-bg);
 }
 
 .pf-btn.primary:hover {
-    color: var(--on-c);
-    background: var(--c);
+    color: #ffffff;
+    background: color-mix(in srgb, var(--btn-heavy-bg) 85%, #000);
 }
 
 /* The recovery control — the Add button's own shape, filled with the
@@ -308,7 +308,7 @@ html.dark .pf {
     min-height: 28px;
     padding: 2px;
     align-items: center;
-    background: var(--surface-recessed);
+    background: var(--btn-light-bg);
     border: 0;
     border-radius: var(--pf-r-chip);
 }
@@ -321,7 +321,7 @@ html.dark .pf {
     font: 500 0.75rem/1 var(--font-ui);
     letter-spacing: 0;
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    background: var(--btn-light-bg);
     border: 0;
     border-radius: var(--pf-r-chip);
     cursor: pointer;
@@ -332,9 +332,10 @@ html.dark .pf {
     background: transparent;
 }
 
+/* Selected chip — DESIGN.md's hover/selected tint. */
 .pf-chip[aria-pressed="true"] {
     color: var(--ink-primary);
-    background: var(--surface-panel);
+    background: var(--surface-raised);
 }
 
 .pf-chip:hover[aria-pressed="false"] {
@@ -639,7 +640,7 @@ html.dark .pf {
 
 .pf-panel {
     background: var(--surface-panel);
-    border: 0;
+    border: var(--hairline-w) solid var(--card-line);
     border-radius: var(--pf-r-surface);
 }
 
@@ -734,6 +735,16 @@ html.dark .pf {
 .pf-select option {
     background: var(--surface-panel);
     color: var(--ink-primary);
+}
+
+/* Dark theme form controls (DESIGN.md): the input fill steps up from the
+   transparent-on-panel default to the slate input colour. */
+html.dark .pf .pf-search,
+html.dark .pf .pf-field,
+html.dark .pf .pf-select,
+html.dark .pf-dialog .pf-field,
+html.dark .pf-dialog .pf-select {
+    background: var(--field-surface);
 }
 
 .pf-toolbar {
@@ -853,7 +864,7 @@ html.dark .pf {
 
 .pf-expander:hover {
     color: var(--ink-primary);
-    background: var(--surface-recessed);
+    background: var(--surface-raised-hover);
 }
 
 /* ── badges, empty states, tooltips ───────────────────────────────────── */
@@ -867,7 +878,7 @@ html.dark .pf {
     letter-spacing: 0.07em;
     text-transform: uppercase;
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    background: var(--surface-sunken);
     border: 0;
     border-radius: var(--pf-r-chip);
     white-space: nowrap;
@@ -891,7 +902,7 @@ html.dark .pf {
     font-size: 0.88rem;
     color: var(--ink-secondary);
     text-align: center;
-    background: var(--surface-recessed);
+    background: var(--surface-sunken);
     border: 0;
     border-radius: var(--pf-r-surface);
 }
@@ -1004,7 +1015,7 @@ html.dark .pf {
     padding: 0 5px 0 10px;
     font-size: 0.74rem;
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    background: var(--surface-sunken);
     border: 0;
     border-radius: var(--pf-r-chip);
 }
@@ -1291,7 +1302,7 @@ html.dark .pf {
 
 .pf-skel {
     height: 14px;
-    background: var(--surface-recessed);
+    background: var(--surface-sunken);
     border-radius: var(--pf-r-control);
     animation: pf-pulse 1.2s ease-in-out infinite;
 }
@@ -1588,7 +1599,7 @@ html.dark .pf {
 
 @media (hover: hover) {
     .pf-broker-head:hover {
-        background: var(--surface-sunken);
+        background: var(--surface-raised-hover);
     }
 }
 
@@ -1896,14 +1907,14 @@ html.dark .pf {
     height: 28px;
     padding: 0;
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    background: var(--btn-light-bg);
     border: 0;
     border-radius: var(--pf-r-control, 6px);
     cursor: pointer;
 }
 
 .pf-chat-close:hover {
-    color: var(--ink-primary);
+    color: var(--btn-light-ink);
     background: var(--surface-raised-hover);
 }
 
@@ -1932,7 +1943,7 @@ html.dark .pf {
 
 .pf-chat-sessions:hover {
     color: var(--ink-primary);
-    background: var(--surface-sunken);
+    background: var(--surface-raised-hover);
 }
 
 .pf-chat-sessions:focus-visible {
@@ -2127,14 +2138,14 @@ html.dark .pf {
     flex-shrink: 0;
     padding: 0;
     color: var(--ink-secondary);
-    background: var(--surface-recessed);
+    background: var(--btn-light-bg);
     border: 0;
     border-radius: var(--pf-r-control, 6px);
     cursor: pointer;
 }
 
 .pf-chat-send:hover:not(:disabled) {
-    color: var(--ink-primary);
+    color: var(--btn-light-ink);
     background: var(--surface-raised-hover);
 }
 
@@ -2177,7 +2188,7 @@ html.dark .pf {
 
 .pf-pick-quiet:hover {
     color: var(--ink-primary);
-    background: var(--surface-sunken);
+    background: var(--surface-raised-hover);
 }
 
 /* ── weight ────────────────────────────────────────────────────────────── */
@@ -2238,7 +2249,7 @@ html.dark .pf {
 
 @media (hover: hover) {
     .pf-mover:hover {
-        background: var(--surface-sunken);
+        background: var(--surface-raised-hover);
     }
 
     .pf-uploads li:hover {

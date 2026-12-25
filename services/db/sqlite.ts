@@ -155,11 +155,6 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   yahoo_enabled         INTEGER,
   system_prompt         TEXT,
   inputs                TEXT,
-  report                TEXT,
-  trace                 TEXT DEFAULT '[]',
-  workspace             TEXT,
-  skill_outputs         TEXT,
-  market_snapshot       TEXT,
   duration              REAL,
   -- The run's LLM token tally, denormalised off the trace's final usage
   -- event so the insights tab can sum a period without reading every trace.
@@ -174,7 +169,17 @@ CREATE TABLE IF NOT EXISTS analysis_runs (
   coverage              REAL,
   started_at            TEXT,
   created_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
-  updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
+  updated_at            TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+  -- The heavyweight blobs sit LAST: SQLite stores row columns in declared
+  -- order, so a summary query that never names them (the runs list reads
+  -- scores/tokens/verdict only) stops at the small head of the record —
+  -- with these mid-row, every list query walked megabytes of overflow
+  -- pages per row (~19 MB of workspace each) and the whole app crawled.
+  report                TEXT,
+  trace                 TEXT DEFAULT '[]',
+  workspace             TEXT,
+  skill_outputs         TEXT,
+  market_snapshot       TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_user_id ON analysis_runs(user_id);
 CREATE TABLE IF NOT EXISTS user_agents (

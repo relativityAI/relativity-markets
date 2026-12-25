@@ -44,6 +44,8 @@ vi.mock("@/db", () => ({
   TaxonomyService: {
     groupsFor: vi.fn(async () => state.groups),
     group: vi.fn(async (key: string) => state.members[key]),
+    // The new-run form's universe picker browses every group on mount.
+    browse: vi.fn(async () => []),
   },
   listAgentTypes: vi.fn(async () => []),
   AGENT_TYPE_IDS: [],

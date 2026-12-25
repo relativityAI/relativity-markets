@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { ArrowRight, ChevronsDown, ChevronsUp, ChevronsUpDown, Play, Search, X } from "lucide-react";
+import { Activity, ArrowRight, ChevronsDown, ChevronsUp, ChevronsUpDown, Play, Search, X } from "lucide-react";
 import {
     API_BASE,
     MarketService,
@@ -23,11 +23,14 @@ import {
     type StockGroup,
 } from "@/db";
 import { FIELD_SEARCH } from "@/lib/fields";
+import { cachedJson } from "@/lib/marketCache";
 import { cn } from "@/lib/utils";
-import { TickerLogo } from "@/lib/sourceLogos";
+import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
+import { Img } from "@/components/shared/Img";
 
-/** The same shell every home panel wears — no box, no rule between them. */
-const PANEL = "rounded-[8px] bg-[var(--surface-floating)]";
+/** The same shell every home panel wears — no rule between them, and the
+ *  full card edge in light only (DESIGN.md; dark stays rule-less). */
+const PANEL = "rounded-[8px] card-edge bg-[var(--surface-floating)]";
 
 const UP = "var(--electric-up)";
 const DOWN = "var(--electric-down)";
@@ -44,15 +47,24 @@ const TAPE: Record<"us" | "in", { symbol: string; name: string }[]> = {
     in: [{ symbol: "^BSESN", name: "Sensex" }],
 };
 
-/** The day's line for one symbol — the reference row's teal squiggle. */
+/** The day's line for one symbol — the reference row's teal squiggle. Chart
+ *  closes ride the module cache (60s — the server's own TTL) so flipping
+ *  back to home redraws the squiggle instead of refetching the same chart. */
 function Spark({ symbol }: { symbol: string }) {
     const [pts, setPts] = useState<number[] | null>(null);
     useEffect(() => {
         let alive = true;
-        fetch(`${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m`)
-            .then((r) => (r.ok ? r.json() : null))
-            .then((d) => {
-                if (alive && Array.isArray(d?.closes)) setPts(d.closes);
+        const url = `${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m`;
+        cachedJson<number[]>(url, 5 * 60_000, () =>
+            fetch(url)
+                .then((r) => (r.ok ? r.json() : Promise.reject(new Error(String(r.status)))))
+                .then((d: { closes?: number[] }) => {
+                    if (!Array.isArray(d?.closes)) throw new Error("no closes");
+                    return d.closes as number[];
+                }),
+        )
+            .then((closes) => {
+                if (alive) setPts(closes);
             })
             .catch(() => {});
         return () => {
@@ -109,13 +121,13 @@ const INDEX_CODE: Record<string, string> = {
 
 /** Every mark is a local file in `public/index-logos/` — no hotlinking, so
  *  the row never depends on a third-party host being up. Anything with no
- *  file here (Sensex, India VIX on a bad day) falls back to the drawn badge. */
+ *  file here falls back to the drawn badge. */
 const LOGO = (file: string) => `/index-logos/${file}`;
 
 function indexImage(symbol: string): string | null {
     switch (symbol) {
-        // Nifty indices only — Sensex is BSE's, so it keeps the drawn badge
-        // rather than wearing NSE's mark.
+        // NSE indices wear the exchange's mark — Sensex is BSE's, so it wears
+        // BSE's own mark instead of the drawn badge it used to fall back to.
         case "^NSEI":
         case "^NSEBANK":
         case "^CNXIT":
@@ -127,7 +139,9 @@ function indexImage(symbol: string): string | null {
         case "^CNXREALTY":
         case "^CNXFIN":
         case "^INDIAVIX":
-            return LOGO("nse.jpg");
+            return LOGO("nse.png");
+        case "^BSESN":
+            return LOGO("bse.png");
         case "^GSPC":
             return LOGO("sp500.png");
         case "^NDX":
@@ -159,18 +173,16 @@ function IndexMark({ symbol, size = 28 }: { symbol: string; size?: number }) {
         background: india ? "#0B5CD5" : "var(--accent-primary)",
     };
     if (img && !failed) {
-        // Full mark, not a crop: the height sets the row's rhythm and the
-        // width follows the file's own aspect, so nothing is ever clipped.
+        // Square slot, art contained: the file's own aspect decides what
+        // fills it, nothing is ever clipped — and a slow first load shows
+        // the shared loader instead of an empty gap.
         return (
-            <img
+            <Img
                 src={img}
-                alt=""
-                aria-hidden="true"
                 title={symbol}
-                loading="lazy"
+                size={size}
+                radius={Math.max(4, Math.round(size * 0.24))}
                 onError={() => setFailed(true)}
-                className="block shrink-0 object-contain"
-                style={{ height: size, width: "auto", borderRadius: Math.max(4, Math.round(size * 0.24)) }}
             />
         );
     }
@@ -370,8 +382,11 @@ function Pct({ v }: { v: number | null }) {
     );
 }
 
-const money = (v: number | null | undefined) =>
-    v == null || !Number.isFinite(v) ? "—" : v.toLocaleString(undefined, { maximumFractionDigits: 2 });
+/** The market's own currency glyph — ₹ for India, $ for the US. */
+const CURRENCY = (region: "us" | "in") => (region === "in" ? "₹" : "$");
+
+const money = (v: number | null | undefined, region: "us" | "in" = "us") =>
+    v == null || !Number.isFinite(v) ? "—" : `${CURRENCY(region)}${v.toLocaleString(undefined, { maximumFractionDigits: 2 })}`;
 
 /** Big numbers, in the market's own words: India reads Cr/L, everything
  *  else reads T/B/M/K. */
@@ -392,6 +407,22 @@ const compact = (v: number | null | undefined, region: "us" | "in" = "us") => {
     return String(Math.round(v));
 };
 
+/** Market value in the market's own words — India reads ₹ with crore /
+ *  lakh crore ("₹850 Cr", "₹19.2L Cr"), the US reads $ with T/B/M. Volume
+ *  stays unitless (shares, not money) in `compact` above. */
+const compactCap = (v: number | null | undefined, region: "us" | "in") => {
+    if (v == null || !Number.isFinite(v)) return "—";
+    const sym = CURRENCY(region);
+    if (region === "in") {
+        if (v >= 1e12) return `${sym}${(v / 1e12).toFixed(2)}L Cr`;
+        if (v >= 1e9) return `${sym}${(v / 1e9).toFixed(2)}K Cr`;
+        return `${sym}${(v / 1e7).toFixed(1)} Cr`;
+    }
+    if (v >= 1e12) return `${sym}${(v / 1e12).toFixed(2)}T`;
+    if (v >= 1e9) return `${sym}${(v / 1e9).toFixed(2)}B`;
+    return `${sym}${(v / 1e6).toFixed(1)}M`;
+};
+
 function Loading({ label }: { label: string }) {
     return (
         <div className="flex items-center justify-center gap-3 py-10 text-[var(--ink-tertiary)]">
@@ -410,9 +441,9 @@ interface SearchHit {
     go: string;
 }
 
-/** The header's search: an icon that opens into a field with results under
- *  it. One component, two datasources — industries on the left board, stocks
- *  on the right. */
+/** The header's search: an always-expanded field with results under it —
+ *  no icon-to-open step. One component, two datasources — industries on the
+ *  left board, stocks on the right. */
 function RowSearch({
     placeholder,
     search,
@@ -420,7 +451,6 @@ function RowSearch({
     placeholder: string;
     search: (q: string, signal: AbortSignal) => Promise<SearchHit[]>;
 }) {
-    const [open, setOpen] = useState(false);
     const [q, setQ] = useState("");
     const [hits, setHits] = useState<SearchHit[]>([]);
     const [busy, setBusy] = useState(false);
@@ -429,7 +459,7 @@ function RowSearch({
 
     // Debounce, then fetch — an in-flight answer is dropped on the next key.
     useEffect(() => {
-        if (!open || !q.trim()) {
+        if (!q.trim()) {
             setHits([]);
             return;
         }
@@ -446,82 +476,74 @@ function RowSearch({
             }
         }, 250);
         return () => clearTimeout(t);
-    }, [q, open, search]);
+    }, [q, search]);
 
-    // Click away closes it — the field is a popover, not a layout change.
+    // Click away drops the results — the field itself stays put.
     useEffect(() => {
-        if (!open) return;
         const away = (e: MouseEvent) => {
-            if (boxRef.current && !boxRef.current.contains(e.target as Node)) {
-                setOpen(false);
-                setQ("");
-            }
+            if (boxRef.current && !boxRef.current.contains(e.target as Node)) setHits([]);
         };
         document.addEventListener("mousedown", away);
         return () => document.removeEventListener("mousedown", away);
-    }, [open]);
+    }, []);
 
     return (
-        <div ref={boxRef} className="relative flex items-center gap-2">
-            <button
-                type="button"
+        <div ref={boxRef} className="relative w-40 sm:w-56">
+            <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]" />
+            <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder={placeholder}
                 aria-label={placeholder}
-                title={placeholder}
-                onClick={() => setOpen((v) => !v)}
-                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-[6px] border border-[var(--hairline)] text-[var(--ink-tertiary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-            >
-                {open ? <X aria-hidden className="size-4" /> : <Search aria-hidden className="size-4" />}
-            </button>
-            {open && (
-                <div className="relative">
-                    <Search aria-hidden className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-[var(--ink-tertiary)]" />
-                    <input
-                        autoFocus
-                        type="text"
-                        value={q}
-                        onChange={(e) => setQ(e.target.value)}
-                        placeholder={placeholder}
-                        aria-label={placeholder}
-                        className={`${FIELD_SEARCH} h-8 w-full font-app-body sm:w-60`}
-                    />
-                    {(busy || hits.length > 0) && (
-                        <ul className="card-shadow absolute top-full right-0 left-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-[8px] bg-[var(--surface-floating)] py-1">
-                            {busy && hits.length === 0 && (
-                                <li className="px-3 py-2 font-app-body text-body-sm text-[var(--ink-tertiary)]">Searching…</li>
-                            )}
-                            {hits.map((h) => (
-                                <li key={h.key}>
-                                    <button
-                                        type="button"
-                                        onClick={() => {
-                                            navigate(h.go);
-                                            setOpen(false);
-                                            setQ("");
-                                        }}
-                                        className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:[background-color:var(--surface-recessed)]"
-                                    >
-                                        <span className="min-w-0 truncate font-app-body text-body-sm text-[var(--ink-primary)]">{h.label}</span>
-                                        {h.sub && (
-                                            <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">{h.sub}</span>
-                                        )}
-                                    </button>
-                                </li>
-                            ))}
-                            {!busy && hits.length === 0 && (
-                                <li className="px-3 py-2 font-app-body text-body-sm text-[var(--ink-tertiary)]">Nothing found.</li>
-                            )}
-                        </ul>
+                className={`${FIELD_SEARCH} h-8 w-full font-app-body ${q ? "pr-7" : ""}`}
+            />
+            {q && (
+                <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => setQ("")}
+                    className="absolute top-1/2 right-1 flex size-5 -translate-y-1/2 cursor-pointer items-center justify-center rounded-[4px] text-[var(--ink-tertiary)] transition-colors hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                >
+                    <X aria-hidden className="size-3.5" />
+                </button>
+            )}
+            {(busy || hits.length > 0) && (
+                <ul className="card-shadow absolute top-full right-0 left-0 z-30 mt-1 max-h-64 overflow-y-auto rounded-[8px] bg-[var(--surface-floating)] py-1">
+                    {busy && hits.length === 0 && (
+                        <li className="px-3 py-2 font-app-body text-body-sm text-[var(--ink-tertiary)]">Searching…</li>
                     )}
-                </div>
+                    {hits.map((h) => (
+                        <li key={h.key}>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    navigate(h.go);
+                                    setHits([]);
+                                    setQ("");
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between gap-3 px-3 py-2 text-left transition-colors hover:[background-color:var(--surface-recessed)]"
+                            >
+                                <span className="min-w-0 truncate font-app-body text-body-sm text-[var(--ink-primary)]">{h.label}</span>
+                                {h.sub && (
+                                    <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">{h.sub}</span>
+                                )}
+                            </button>
+                        </li>
+                    ))}
+                    {!busy && hits.length === 0 && (
+                        <li className="px-3 py-2 font-app-body text-body-sm text-[var(--ink-tertiary)]">Nothing found.</li>
+                    )}
+                </ul>
             )}
         </div>
     );
 }
 
-function SectionHead({ title, children }: { title: string; children?: ReactNode }) {
+function SectionHead({ title, children }: { title: ReactNode; children?: ReactNode }) {
     return (
-        <div className="flex flex-wrap items-center justify-between gap-2 px-1 pb-2">
-            <h2 className="font-app-body text-title leading-[1.3] font-normal text-[var(--ink-primary)]">{title}</h2>
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
+            <h2 className="flex items-center gap-2 font-app-body text-title leading-[1.3] font-normal text-[var(--ink-primary)]">{title}</h2>
             {children}
         </div>
     );
@@ -641,16 +663,23 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
     );
 
     return (
-        <section aria-label="Indices and ETFs" data-testid="indices-board" className={`${PANEL} p-3`}>
-            <SectionHead title="Indices & ETFs">
+        <section aria-label="Indices and ETFs" data-testid="indices-board" className={`${PANEL} p-3 pb-0`}>
+            <SectionHead
+                title={
+                    <>
+                        <FlagLogo source={region === "in" ? "NSE" : "SEC"} size={18} />
+                        {region === "in" ? "Indian indices & ETFs" : "US indices & ETFs"}
+                    </>
+                }
+            >
                 <RowSearch placeholder="Search more industries…" search={industrySearch} />
             </SectionHead>
 
             {loading ? (
                 <Loading label="Loading moves…" />
             ) : (
-                <div className="dt-scroll">
-                    <table className="dt dt-plain dt-flat" aria-label="Index and ETF moves">
+                <div className="dt-scroll -mx-3 rounded-b-[8px]">
+                    <table className="dt dt-plain dt-flat dt-board" aria-label="Index and ETF moves">
                         <thead>
                             <tr>
                                 <Th label="Instrument" k="name" sort={sort} onSort={onSort} />
@@ -693,7 +722,7 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                                             </Link>
                                         </td>
                                         <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)]">
-                                            {money(r.price)}
+                                            {money(r.price, region)}
                                         </td>
                                         <td className="num font-app-body text-body-sm">
                                             <Pct v={r.d1} />
@@ -710,7 +739,11 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                                         <td className="num">
                                             <Link
                                                 to={screen}
-                                                className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                /* DESIGN.md "med" button: tinted fill, blue ink,
+                                                    thin edge in dark (transparent in light). The
+                                                    hover uses background-color (not bg-*) so the
+                                                    global no-hover-fill rule leaves the fill alone. */
+                                                className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--btn-med-border)] bg-[var(--btn-med-bg)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--btn-med-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--btn-med-ink)_10%,var(--btn-med-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                             >
                                                 Find awesome stocks
                                                 <ArrowRight aria-hidden className="size-3.5" />
@@ -738,10 +771,13 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
 
 type MoverTab = "gainers" | "losers" | "actives";
 
-const TABS: { key: MoverTab; label: string }[] = [
-    { key: "gainers", label: "Daily gainers" },
-    { key: "losers", label: "Daily losers" },
-    { key: "actives", label: "Most actives" },
+/** Each tab wears the glyph its own column already wears — the green up /
+ *  red down chevrons on the two movers screens, a live pulse on most
+ *  actives (volume, not direction). */
+const TABS: { key: MoverTab; label: string; icon: ReactNode; ink: string }[] = [
+    { key: "gainers", label: "Daily gainers", icon: <ChevronsUp aria-hidden className="size-3.5" />, ink: UP },
+    { key: "losers", label: "Daily losers", icon: <ChevronsDown aria-hidden className="size-3.5" />, ink: DOWN },
+    { key: "actives", label: "Most actives", icon: <Activity aria-hidden className="size-3.5" />, ink: "var(--signal-live)" },
 ];
 
 export function MoversBoard({ region }: { region: "us" | "in" }) {
@@ -793,12 +829,24 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
     );
 
     return (
-        <section aria-label="Stock movers" data-testid="movers-board" className={`${PANEL} p-3`}>
-            <SectionHead title="Stock movers">
+        <section aria-label="Stock movers" data-testid="movers-board" className={`${PANEL} p-3 pb-0`}>
+            <SectionHead
+                title={
+                    <>
+                        <FlagLogo source={region === "in" ? "NSE" : "SEC"} size={18} />
+                        {region === "in" ? "Indian stock movers" : "US stock movers"}
+                        {/* The junk filter, stated where it bites: the board
+                            only lists real companies above the floor. */}
+                        <span className="shrink-0 whitespace-nowrap rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-caption font-normal leading-[1.4] tabular-nums text-[var(--ink-tertiary)]">
+                            {region === "in" ? "Mkt cap > ₹1000 Cr" : "Mkt cap > $100M"}
+                        </span>
+                    </>
+                }
+            >
                 <RowSearch placeholder="Search stocks…" search={stockSearch} />
             </SectionHead>
 
-            <div className="mb-1 flex flex-wrap gap-x-1 gap-y-1 px-1" role="tablist" aria-label="Mover screens">
+            <div className="mb-1 flex flex-wrap gap-x-1 gap-y-1" role="tablist" aria-label="Mover screens">
                 {TABS.map((t) => (
                     <button
                         key={t.key}
@@ -807,12 +855,15 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
                         aria-selected={tab === t.key}
                         onClick={() => setTab(t.key)}
                         className={cn(
-                            "cursor-pointer rounded-[6px] px-2.5 py-1 font-app-body text-body-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
+                            "flex cursor-pointer items-center gap-1.5 rounded-[6px] px-2.5 py-1 font-app-body text-body-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]",
                             tab === t.key
                                 ? "bg-[var(--surface-recessed)] text-[var(--ink-primary)]"
                                 : "text-[var(--ink-tertiary)] hover:text-[var(--ink-primary)]",
                         )}
                     >
+                        <span className="inline-flex shrink-0 items-center" style={{ color: t.ink }}>
+                            {t.icon}
+                        </span>
                         {t.label}
                     </button>
                 ))}
@@ -821,8 +872,8 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
             {loading ? (
                 <Loading label="Loading movers…" />
             ) : (
-                <div className="dt-scroll">
-                    <table className="dt dt-plain dt-flat" aria-label={TABS.find((t) => t.key === tab)?.label}>
+                <div className="dt-scroll -mx-3 rounded-b-[8px]">
+                    <table className="dt dt-plain dt-flat dt-board" aria-label={TABS.find((t) => t.key === tab)?.label}>
                         <thead>
                             <tr>
                                 <Th label="Stock" k="name" sort={sort} onSort={onSort} />
@@ -849,14 +900,19 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
                                                 <span className="block truncate font-app-body text-body font-normal text-[var(--ink-primary)]">
                                                     {r.name}
                                                 </span>
-                                                <span className="block truncate font-app-body text-caption text-[var(--ink-tertiary)]">
-                                                    {r.symbol}
-                                                </span>
+                                                {/* The sub-line is the ticker — pointless when
+                                                    Yahoo had no company name and the row fell
+                                                    back to the symbol itself ("XRX / XRX"). */}
+                                                {r.symbol.toLowerCase() !== r.name.toLowerCase() && (
+                                                    <span className="block truncate font-app-body text-caption text-[var(--ink-tertiary)]">
+                                                        {r.symbol}
+                                                    </span>
+                                                )}
                                             </span>
                                         </Link>
                                     </td>
                                     <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)]">
-                                        {money(r.price)}
+                                        {money(r.price, region)}
                                     </td>
                                     <td className="num font-app-body text-body-sm">
                                         <Pct v={r.change_pct} />
@@ -865,12 +921,15 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
                                         {compact(r.volume, region)}
                                     </td>
                                     <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-tertiary)]">
-                                        {compact(r.market_cap, region)}
+                                        {compactCap(r.market_cap, region)}
                                     </td>
                                     <td className="num">
+                                        {/* DESIGN.md "med" button: tinted fill, blue ink,
+                                            thin edge in dark (transparent in light). Same
+                                            treatment as the indices board's action button. */}
                                         <Link
                                             to={`/research?tab=new-run&card=analyze&symbol=${encodeURIComponent(r.symbol)}&source=${source}`}
-                                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--hairline)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--ink-secondary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                            className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--btn-med-border)] bg-[var(--btn-med-bg)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--btn-med-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--btn-med-ink)_10%,var(--btn-med-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                         >
                                             <Play aria-hidden className="size-3.5" />
                                             Run an agent
