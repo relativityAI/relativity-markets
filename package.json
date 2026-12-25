@@ -38,7 +38,7 @@
   },
   "devDependencies": {
     "concurrently": "^10.1.0",
-    "eslint": "^9.39.5",
-    "typescript": "~5.9.3"
+    "eslint": "^10.17.0",
+    "typescript": "~6.0.3"
   }
 }
