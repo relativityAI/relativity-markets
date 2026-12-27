@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.30.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.29.1...relativity-markets-v0.30.0) (2026-12-27)
+
+
+### Features
+
+* **dashboard:** modular card dashboard replaces the fixed homepage ([#301](https://github.com/relativityAI/relativity-markets/issues/301)) ([b3b720a](https://github.com/relativityAI/relativity-markets/commit/b3b720a6114c729817b741d4ad141cfbda3c2ffd))
+
 ## [0.29.1](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.29.0...relativity-markets-v0.29.1) (2026-12-25)
 
 
