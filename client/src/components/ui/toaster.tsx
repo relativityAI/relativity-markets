@@ -43,7 +43,7 @@ export const toaster = {
 
 /**
  * No `richColors` — sonner's candy backgrounds are the old look. Every toast
- * is a homepage card instead: the surface/hairline/ink tokens, tinted by type.
+ * is a dashboard card instead: the surface/hairline/ink tokens, tinted by type.
  * The styling lives in index.css (§ Toasts), where sonner's runtime-injected
  * stylesheet is outranked by selector specificity.
  */

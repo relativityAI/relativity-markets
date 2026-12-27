@@ -1,9 +1,9 @@
 import type { ReactNode } from "react";
 
 /**
- * A status pill in the homepage's scheduled-agents treatment: a translucent
+ * A status pill in the dashboard's scheduled-agents treatment: a translucent
  * wash of its hue as the fill, the hue as ink, the card's shadow lifting it.
- * One component so the Settings tables and the homepage agree — `positive`
+ * One component so the Settings tables and the dashboard agree — `positive`
  * for "this is live", `quiet` for "nothing here yet".
  */
 export type StatusBadgeTone = "positive" | "quiet";

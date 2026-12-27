@@ -8,7 +8,7 @@ import "./reportMarkdown.css";
 /**
  * One report figure — the harness's own figure-kit drawing (Almanac design,
  * hover crosshair/readout CSS baked into the SVG), framed as a floating card
- * (the homepage's surface language): title + measure on top, the plot, the
+ * (the dashboard's surface language): title + measure on top, the plot, the
  * caption, and live downloads (SVG / PNG / CSV) on the footer row.
  *
  * The agent authors a fenced ```chart block (JSON); this parses it and renders

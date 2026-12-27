@@ -27,7 +27,7 @@ import { FIELD, FIELD_SEARCH } from "@/lib/fields";
 
 /** TradingView-style watchlist table: list switcher + add/options in the
  *  header, one hairline row per symbol (logo, ticker, status dot, tiny chart,
- *  Last/Chg%, verdict badges). Shared by the homepage rail (`page=false`)
+ *  Last/Chg%, verdict badges). Shared by the dashboard rail (`page=false`)
  *  and the full-page /watchlists route. */
 
 /** Shared shell of every header icon button; colour comes per button so the
@@ -40,7 +40,7 @@ const ICON_BTN_MUTED =
 const MENU_CLS = "rounded-[12px] [&_[data-slot=dropdown-menu-item]]:rounded-[8px]";
 
 /** The app's card shell — top rule only, no shadow — so the page-mode
- *  card matches the homepage's. */
+ *  card matches the dashboard's. */
 const CARD_CLS = "rounded-[8px] border-t border-[var(--hairline)] bg-[var(--surface-floating)]";
 
 /** Row remove control: a fixed 28px box, so the icon sits on the row's
@@ -1232,7 +1232,7 @@ export function ViewToggle({ view, onView, label = "Watchlist view" }: {
 type StockRow = { ticker?: string; SYMBOL?: string; name?: string; NAME?: string; source?: string };
 
 /** `reorder` (home rail only): ↑/↓ in the icon row move this card in the
- *  homepage's stack — `up`/`down` disable the dead direction. */
+ *  dashboard's stack — `up`/`down` disable the dead direction. */
 export default function WatchlistPanel({ runs, plugins, page = false }: { runs: any[]; plugins: PluginSummary[]; page?: boolean }) {
     const [lists, setLists] = useState<WatchlistRow[]>([]);
     const [activeId, setActiveId] = useState<string | null>(() => {
@@ -1842,7 +1842,7 @@ export default function WatchlistPanel({ runs, plugins, page = false }: { runs: 
             )}
 
             {/* Page mode sits the whole list on one card — the shell every
-                other page's table lives in. The homepage rail already sits
+                other page's table lives in. The dashboard rail already sits
                 in a card, so it stays bare. */}
             <div className={page ? `${CARD_CLS} p-3` : undefined}>
             {/* Header — list switcher left, then the icon row (+ / open /

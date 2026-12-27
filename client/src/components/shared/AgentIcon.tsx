@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 /**
  * An agent card's icon: the card's image when it resolves, else a monogram
  * chip of the name's first letter. Used by the library, the form, the run
- * form and the homepage strip, so every agent reads as the same thing.
+ * form and the dashboard strip, so every agent reads as the same thing.
  */
 export default function AgentIcon({ name, icon, size = 32, className }: {
     name: string;

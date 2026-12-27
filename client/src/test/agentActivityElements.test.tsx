@@ -81,7 +81,7 @@ describe("AgentActivity — harness reasoning feed (assistant-ui elements)", () 
     expect(screen.getAllByText("get_shareholdings").length).toBeGreaterThan(0);
     expect(screen.getAllByText(/ON CONFLICT specification/i).length).toBeGreaterThan(0);
 
-    // The homepage-card agent header: the agent's name stands alone.
+    // The dashboard-card agent header: the agent's name stands alone.
     expect(screen.getAllByText(fixture.agent_name).length).toBeGreaterThan(0);
   });
 

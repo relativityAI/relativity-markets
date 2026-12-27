@@ -29,7 +29,7 @@ import "@/portfolio.css";
 /** The fifth card's key — a run, not a workflow, so it has no slug. */
 const HEALTH_SLUG = "portfolio-health-check";
 
-/** The four flow cards, by the short key the homepage's buttons deep-link with
+/** The four flow cards, by the short key the dashboard's buttons deep-link with
  *  (?card=) — one key per card, one card per slug. */
 const CARD_SLUG: Record<string, string> = {
     analyze: "analyst-report",
@@ -39,7 +39,7 @@ const CARD_SLUG: Record<string, string> = {
     health: HEALTH_SLUG,
 };
 
-/** Each card's icon — the same animated glyphs the homepage's finder pills
+/** Each card's icon — the same animated glyphs the dashboard's finder pills
  *  wear, so a flow reads as the same thing on both surfaces. They animate
  *  themselves on hover (no ref needed). */
 const FLOW_ICON: Record<string, ReactNode> = {
@@ -76,7 +76,7 @@ export default function ModePanel() {
         if (sel === null && defs.length && !cardSlug) setSel(defs[0].slug);
     }, [defs, sel, cardSlug]);
 
-    // The homepage's buttons land here on their own card — re-pick whenever
+    // The dashboard's buttons land here on their own card — re-pick whenever
     // the link changes (or the list arrives after the link was read). The
     // health card is not in the workflow list, so it picks itself.
     useEffect(() => {

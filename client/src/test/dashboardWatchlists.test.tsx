@@ -66,7 +66,9 @@ vi.mock("@/db", () => ({
   },
   PluginService: { list: vi.fn(async () => []) },
   AgentService: { list: vi.fn(async () => []) },
-  // The home market board — empty baskets keep these tests off Yahoo.
+  // The dashboard's Opportunities card fetches its own list — empty here.
+  OpportunityService: { list: vi.fn(async () => []) },
+  // The dashboard market board — empty baskets keep these tests off Yahoo.
   MarketService: {
     movements: vi.fn(async () => []),
     movers: vi.fn(async () => ({ region: "us", gainers: [], losers: [], actives: [], fetched_at: "" })),
@@ -113,7 +115,7 @@ vi.mock("@/db", () => ({
   },
 }));
 
-import HomePage from "@/pages/HomePage";
+import DashboardPage from "@/pages/DashboardPage";
 import WatchlistPanel from "@/components/WatchlistPanel";
 import { badgeAge, badgeFill, badgeIcons } from "@/lib/analysisFormat";
 import { AnalysisService, PluginService, WatchlistService } from "@/db";
@@ -142,14 +144,14 @@ const toTable = async () => {
   fireEvent.click(await screen.findByRole("button", { name: /^table$/i }));
 };
 
-describe("home watchlists", () => {
-  it("lays the home out as the inbox, the opportunities bar and the watchlist", async () => {
-    render(wrap(<HomePage />));
-    // The surfaces of the new home: the scheduled-agents inbox, the
+describe("dashboard watchlists", () => {
+  it("lays the dashboard out as the inbox, the opportunities bar and the watchlist", async () => {
+    render(wrap(<DashboardPage />));
+    // The surfaces of the new dashboard: the scheduled-agents inbox, the
     // opportunities bar riding with the run actions, and the watchlist.
     expect(screen.getByRole("region", { name: "Scheduled agents" })).toBeTruthy();
     expect(screen.getByTestId("opportunities")).toBeTruthy();
-    expect(screen.getByText("Coming soon")).toBeTruthy();
+    expect(screen.getByRole("link", { name: /my research/i })).toBeTruthy();
     expect(screen.getByRole("region", { name: "Watchlist" })).toBeTruthy();
 
     // The watchlist/portfolio switch is gone — one section, no dead toggle.
@@ -161,7 +163,7 @@ describe("home watchlists", () => {
     state.nextId = 1;
     localStorage.removeItem("relativity.watchlist");
     localStorage.removeItem("relativity.watchlist.active");
-    // The homepage's mount reads ride the market cache (sessionStorage) —
+    // The dashboard's mount reads ride the market cache (sessionStorage) —
     // without this, one test's mocked lists leak into the next.
     sessionStorage.clear();
     vi.clearAllMocks();
@@ -174,7 +176,7 @@ describe("home watchlists", () => {
   });
 
   it("shows a spinner while lists load, then the default list behind the switcher", async () => {
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     expect(screen.getByRole("status", { name: /loading watchlists/i })).toBeTruthy();
 
     const switcher = await screen.findByRole("button", { name: /switch watchlist/i });
@@ -184,7 +186,7 @@ describe("home watchlists", () => {
   });
 
   it("creates a list from the switcher and renames it from the options menu", async () => {
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     const menu = await openSwitcher();
@@ -215,7 +217,7 @@ describe("home watchlists", () => {
       }
       return { ok: false, status: 503, json: async () => ({}) };
     }));
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     fireEvent.click(screen.getByRole("button", { name: /add stock/i }));
@@ -243,7 +245,7 @@ describe("home watchlists", () => {
       }
       return { ok: false, status: 503, json: async () => ({}) };
     }));
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     fireEvent.click(screen.getByRole("button", { name: /add stock/i }));
@@ -271,7 +273,7 @@ describe("home watchlists", () => {
     state.lists = [
       { id: "w0", user_id: "u1", name: "My Watchlist", items: [], created_at: "2026-01-01T00:00:00Z", updated_at: "2026-01-01T00:00:00Z" },
     ];
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     expect(await screen.findByText("add stocks to watchlist")).toBeTruthy();
@@ -287,7 +289,7 @@ describe("home watchlists", () => {
   });
 
   it("confirms through the app's dialog before deleting a watchlist", async () => {
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await screen.findByRole("button", { name: /switch watchlist/i });
 
     press(await screen.findByRole("button", { name: /more options/i }));
@@ -310,7 +312,7 @@ describe("home watchlists", () => {
 
   it("imports the old localStorage watchlist into SQLite on first load", async () => {
     localStorage.setItem("relativity.watchlist", JSON.stringify(["AAPL", "NIFTY"]));
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
 
     const menu = await openSwitcher();
     expect(within(menu as HTMLElement).getByRole("menuitem", { name: /my watchlist/i })).toHaveTextContent("2");
@@ -326,7 +328,7 @@ describe("home watchlists", () => {
       created_at: "2026-01-01", updated_at: "2026-01-01",
     }];
     localStorage.setItem("relativity.watchlist", JSON.stringify(["TSLA"]));
-    // The home rail pins each list (no switcher); the switcher lives on the
+    // The dashboard rail pins each list (no switcher); the switcher lives on the
     // standalone panel, which is where this behavior runs.
     render(wrap(<WatchlistPanel runs={[]} plugins={[]} />));
 
@@ -348,12 +350,12 @@ describe("home watchlists", () => {
   });
 
   it("shows an error when the lists cannot be loaded instead of looking empty", async () => {
-    // Two callers now read the lists on home: the "My watchlists" pill's
+    // Two callers now read the lists on dashboard: the "My watchlists" pill's
     // avatar stack (ignores a failure) and the panel that must report it.
     vi.mocked(WatchlistService.list)
       .mockRejectedValueOnce(new Error("offline"))
       .mockRejectedValueOnce(new Error("offline"));
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(/couldn’t load your watchlists/i);
     expect(WatchlistService.create).not.toHaveBeenCalled();
@@ -365,17 +367,17 @@ describe("home watchlists", () => {
       items: [{ symbol: "AAPL", source: "SEC" }, { symbol: "MSFT", source: "SEC" }],
       created_at: "2026-01-01", updated_at: "2026-01-01",
     }];
-    // The home page and the panel both queue listAnalyses in this fixture —
+    // The dashboard page and the panel both queue listAnalyses in this fixture —
     // queue it twice so neither call drains the other's rows.
     const fixture = [
       { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", duration: 125, created_at: "2026-01-01T10:00:00Z" },
       { id: "r2", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Risk Agent", verdict: "Fair", created_at: "2026-01-01T09:00:00Z" },
       { id: "r3", symbol: "MSFT", source: "SEC", share_name: "Microsoft", agent_name: "Chartist Analyst", verdict: "Sell", created_at: "2026-01-01T08:00:00Z" },
     ] as any;
-    // One consumer now: the home page passes runs to the panel (the old
+    // One consumer now: the dashboard page passes runs to the panel (the old
     // second consumer was the calendar, which is gone).
     vi.mocked(AnalysisService.listAnalyses).mockResolvedValueOnce(fixture);
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
 
     await toTable();
     await waitFor(() => expect(document.querySelectorAll("table").length).toBeGreaterThan(0), { timeout: 15000 });
@@ -484,7 +486,7 @@ describe("home watchlists", () => {
     ] as never[]);
     vi.mocked(PluginService.list).mockResolvedValue([{ id: "p1", display_name: "Chartist Analyst" }] as never[]);
     const openSpy = vi.spyOn(window, "open").mockReturnValue(null);
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     await toTable();
 
     // The chip reads the verdict alone — the agent's name moved to its own
@@ -519,7 +521,7 @@ describe("home watchlists", () => {
   });
 
   it("puts the switcher left and add / open / more-options right", async () => {
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     const region = await screen.findByRole("region", { name: "Watchlist" });
     const header = region.firstElementChild as HTMLElement;
 
@@ -548,7 +550,7 @@ describe("home watchlists", () => {
       { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", created_at: "2026-01-01T10:00:00Z" },
       { id: "r2", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Risk Agent", verdict: "Fair", created_at: "2026-01-01T09:00:00Z" },
     ] as never[]);
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     // Radar is what a reader sees first — the toggle only shows once the
     // list has rows to draw.
     const radarBtn = await screen.findByRole("button", { name: /^radar$/i });
@@ -586,7 +588,7 @@ describe("home watchlists", () => {
     vi.mocked(AnalysisService.listAnalyses).mockResolvedValue([
       { id: "r1", symbol: "AAPL", source: "SEC", share_name: "Apple Inc.", agent_name: "Chartist Analyst", verdict: "Strong", created_at: "2026-01-01T10:00:00Z" },
     ] as never[]);
-    render(wrap(<HomePage />));
+    render(wrap(<DashboardPage />));
     // Radar is what a reader sees first — the toggle only shows once the
     // list has rows to draw.
     const radarBtn = await screen.findByRole("button", { name: /^radar$/i });

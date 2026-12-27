@@ -3,7 +3,7 @@ import { lastRunFor } from "@/lib/scheduleFormat";
 import { timeUntil } from "@/lib/relativeTime";
 
 /**
- * One row language for every surface that shows a schedule: the homepage's
+ * One row language for every surface that shows a schedule: the dashboard's
  * overview card and the workspace's Schedule tab. Same clock chip, same
  * last-run line, same tones — so a schedule reads the same whichever one
  * you meet it on. The tab adds controls; the overview stops at the facts.

@@ -112,7 +112,7 @@ function GroupImage({ hit }: { hit: EntityHit }) {
 
 /** Neutral type badge — small, softly-rounded chip after the name: uncolored,
  *  tinted muted bg, static (never clickable, never vanishes on row hover).
- *  Also the agent rows' category chip on the homepage rail. */
+ *  Also the agent rows' category chip on the dashboard rail. */
 export function TypeTag({ children }: { children: ReactNode }) {
     return (
         <span

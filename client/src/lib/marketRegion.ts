@@ -5,7 +5,7 @@ import { useSyncExternalStore } from "react";
  *  It is set once and remembered across pages and reloads (localStorage),
  *  so a page never silently reverts the choice the user already made.
  *
- *  A module store rather than a context: the navbar and the homepage are
+ *  A module store rather than a context: the navbar and the dashboard are
  *  siblings under different routes, and this needs no provider between
  *  them. `useMarketRegion` subscribes the component to it. */
 export type MarketRegion = "us" | "in";

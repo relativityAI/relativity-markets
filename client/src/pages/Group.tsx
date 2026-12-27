@@ -190,7 +190,7 @@ export default function Group() {
                                 {group.level !== "index" && (
                                     <div className="flex min-w-0 flex-wrap items-center gap-2">
                                         {/* DESIGN.md button types, as on the
-                                            homepage: heavy, then med — each
+                                            dashboard: heavy, then med — each
                                             lands on its research card with
                                             this group prefilled. */}
                                         <Link

@@ -13,7 +13,7 @@ import { AuthProvider } from "./auth/AuthContext";
 import { useAuth } from "./auth/useAuth";
 import Login from "./pages/Login";
 import AuthCallback from "./pages/AuthCallback";
-import HomePage from "./pages/HomePage";
+import DashboardPage from "./pages/DashboardPage";
 import Watchlists from "./pages/Watchlists";
 import Portfolios from "./pages/Portfolios";
 import AnalysisList from "./pages/AnalysisList";
@@ -48,10 +48,10 @@ function Protected({ children }: { children: ReactNode }) {
   return <div style={{ height: "100%" }}>{children}</div>;
 }
 
-function Home() {
+function Dashboard() {
   return (
     <div style={{ height: "100%" }}>
-      <HomePage />
+      <DashboardPage />
     </div>
   );
 }
@@ -173,7 +173,7 @@ function AppRoutes() {
     const getTitle = (path: string) => {
       // One name per concept (same words as the nav): New Run / Runs / Workspace.
       if (path === "/login") return "Sign in";
-      if (path === "/") return "Relativity";
+      if (path === "/") return "Dashboard";
       if (path === "/new-run" || path === "/new-analysis" || path === "/analysis") return "New Run";
       if (path === "/research" || path === "/analysis-list") return "Research";
       if (path === "/watchlists") return "Watchlist";
@@ -199,7 +199,7 @@ function AppRoutes() {
   const isConsole = locationPath.startsWith("/workspace") || locationPath.startsWith("/plugins");
   const isPublicPage = PUBLIC_PATHS.includes(locationPath);
   // The new run page owns the whole viewport — no footer under it.
-  // "/" is always footerless: HomePage renders its own.
+  // "/" is always footerless: DashboardPage renders its own.
   // /research (+ result) keep the old /analysis* footerless behavior.
   const isAnalysisPage =
     locationPath.startsWith("/analysis") ||
@@ -243,7 +243,7 @@ function AppRoutes() {
                   <Routes location={location}>
                     <Route path="/login" element={<Login />} />
                     <Route path="/auth/callback" element={<AuthCallback />} />
-                    <Route path="/" element={<Home />} />
+                    <Route path="/" element={<Dashboard />} />
                     <Route path="/watchlists" element={<Watchlists />} />
                     <Route path="/portfolios" element={<Portfolios />} />
                     {/* Legacy URLs → their new homes. */}
