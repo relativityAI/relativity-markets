@@ -1,5 +1,5 @@
 /**
- * Home's market board — the three surfaces the right column stacks:
+ * Dashboard's market board — the three surfaces the right column stacks:
  *
  *  - `TickerTape`   one static row per index: logo, price, change, sparkline.
  *                   Nothing scrolls, nothing repeats — a quote, not a marquee.
@@ -27,10 +27,6 @@ import { cachedJson } from "@/lib/marketCache";
 import { cn } from "@/lib/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
 import { Img } from "@/components/shared/Img";
-
-/** The same shell every home panel wears — no rule between them, and the
- *  full card edge in light only (DESIGN.md; dark stays rule-less). */
-const PANEL = "rounded-[8px] card-edge bg-[var(--surface-floating)]";
 
 const UP = "var(--electric-up)";
 const DOWN = "var(--electric-down)";
@@ -254,7 +250,7 @@ export function TickerTape({ region }: { region: "us" | "in" }) {
     }, [region]);
 
     return (
-        <div data-testid="ticker-tape" className={`${PANEL} overflow-hidden`}>
+        <div data-testid="ticker-tape" className="overflow-hidden">
             {rows.map((t) => {
                 const q = quotes[t.symbol];
                 const groupKey = indexKeys[t.symbol];
@@ -318,17 +314,21 @@ function Th({
     sort,
     onSort,
     num,
+    cls,
 }: {
     label: string;
     k: string;
     sort: Sort;
     onSort: (k: string) => void;
     num?: boolean;
+    /** Container-query classes — a column the narrow card drops (`hidden
+     *  @sm:table-cell`) so the important ones fit without sideways scroll. */
+    cls?: string;
 }) {
     const active = sort.k === k;
     const Icon = !active ? ChevronsUpDown : sort.dir === "desc" ? ChevronsUp : ChevronsDown;
     return (
-        <th scope="col" className={num ? "num" : undefined}>
+        <th scope="col" className={cn(num && "num", cls)}>
             <button
                 type="button"
                 onClick={() => onSort(k)}
@@ -541,10 +541,13 @@ function RowSearch({
 }
 
 function SectionHead({ title, children }: { title: ReactNode; children?: ReactNode }) {
+    /* The card's strip paints the visible heading (flag and badge
+       included); this keeps it for the document outline without saying it
+       twice, and pushes the controls right on their own line. */
     return (
         <div className="flex flex-wrap items-center justify-between gap-2 pb-2">
-            <h2 className="flex items-center gap-2 font-app-body text-title leading-[1.3] font-normal text-[var(--ink-primary)]">{title}</h2>
-            {children}
+            <h2 className="sr-only">{title}</h2>
+            {children && <div className="ml-auto">{children}</div>}
         </div>
     );
 }
@@ -636,7 +639,7 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
     );
 
     return (
-        <section aria-label="Indices" data-testid="indices-board" className={`${PANEL} p-3 pb-0`}>
+        <section aria-label="Indices" data-testid="indices-board" className="p-3 pb-0">
             <SectionHead
                 title={
                     <>
@@ -656,11 +659,11 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                         <thead>
                             <tr>
                                 <Th label="Instrument" k="name" sort={sort} onSort={onSort} />
-                                <Th label="Price" k="price" sort={sort} onSort={onSort} num />
+                                <Th label="Price" k="price" sort={sort} onSort={onSort} num cls="hidden @md:table-cell" />
                                 <Th label="1d" k="d1" sort={sort} onSort={onSort} num />
-                                <Th label="1w" k="w1" sort={sort} onSort={onSort} num />
-                                <Th label="1m" k="m1" sort={sort} onSort={onSort} num />
-                                <Th label="3m" k="m3" sort={sort} onSort={onSort} num />
+                                <Th label="1w" k="w1" sort={sort} onSort={onSort} num cls="hidden @xl:table-cell" />
+                                <Th label="1m" k="m1" sort={sort} onSort={onSort} num cls="hidden @2xl:table-cell" />
+                                <Th label="3m" k="m3" sort={sort} onSort={onSort} num cls="hidden @4xl:table-cell" />
                                 <th scope="col" className="num">
                                     <span className="sr-only">Actions</span>
                                 </th>
@@ -694,19 +697,19 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                                                 </span>
                                             </Link>
                                         </td>
-                                        <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)]">
+                                        <td className="num hidden font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)] @md:table-cell">
                                             {money(r.price, region)}
                                         </td>
                                         <td className="num font-app-body text-body-sm">
                                             <Pct v={r.d1} />
                                         </td>
-                                        <td className="num font-app-body text-body-sm">
+                                        <td className="num hidden font-app-body text-body-sm @xl:table-cell">
                                             <Pct v={r.w1} />
                                         </td>
-                                        <td className="num font-app-body text-body-sm">
+                                        <td className="num hidden font-app-body text-body-sm @2xl:table-cell">
                                             <Pct v={r.m1} />
                                         </td>
-                                        <td className="num font-app-body text-body-sm">
+                                        <td className="num hidden font-app-body text-body-sm @4xl:table-cell">
                                             <Pct v={r.m3} />
                                         </td>
                                         <td className="num">
@@ -719,7 +722,10 @@ export function IndicesBoard({ region }: { region: "us" | "in" }) {
                                                 className="inline-flex items-center gap-1.5 rounded-[6px] border border-[var(--btn-med-border)] bg-[var(--btn-med-bg)] px-2.5 py-1 font-app-body text-caption whitespace-nowrap text-[var(--btn-med-ink)] transition-colors hover:[background-color:color-mix(in_srgb,var(--btn-med-ink)_10%,var(--btn-med-bg))] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
                                             >
                                                 Find awesome stocks
-                                                <ArrowRight aria-hidden className="size-3.5" />
+                                                {/* The arrow goes first at a 3-col card's
+                                                    ~315px — the button's text is the point,
+                                                    the glyph is the luxury. */}
+                                                <ArrowRight aria-hidden className="size-3.5 hidden @sm:block" />
                                             </Link>
                                         </td>
                                     </tr>
@@ -802,7 +808,7 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
     );
 
     return (
-        <section aria-label="Stock movers" data-testid="movers-board" className={`${PANEL} p-3 pb-0`}>
+        <section aria-label="Stock movers" data-testid="movers-board" className="p-3 pb-0">
             <SectionHead
                 title={
                     <>
@@ -850,10 +856,10 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
                         <thead>
                             <tr>
                                 <Th label="Stock" k="name" sort={sort} onSort={onSort} />
-                                <Th label="Price" k="price" sort={sort} onSort={onSort} num />
+                                <Th label="Price" k="price" sort={sort} onSort={onSort} num cls="hidden @sm:table-cell" />
                                 <Th label="Change" k="change_pct" sort={sort} onSort={onSort} num />
-                                <Th label="Volume" k="volume" sort={sort} onSort={onSort} num />
-                                <Th label="Mkt cap" k="market_cap" sort={sort} onSort={onSort} num />
+                                <Th label="Volume" k="volume" sort={sort} onSort={onSort} num cls="hidden @lg:table-cell" />
+                                <Th label="Mkt cap" k="market_cap" sort={sort} onSort={onSort} num cls="hidden @xl:table-cell" />
                                 <th scope="col" className="num">
                                     <span className="sr-only">Actions</span>
                                 </th>
@@ -884,16 +890,16 @@ export function MoversBoard({ region }: { region: "us" | "in" }) {
                                             </span>
                                         </Link>
                                     </td>
-                                    <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)]">
+                                    <td className="num hidden font-app-body text-body-sm tabular-nums text-[var(--ink-secondary)] @sm:table-cell">
                                         {money(r.price, region)}
                                     </td>
                                     <td className="num font-app-body text-body-sm">
                                         <Pct v={r.change_pct} />
                                     </td>
-                                    <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-tertiary)]">
+                                    <td className="num hidden font-app-body text-body-sm tabular-nums text-[var(--ink-tertiary)] @lg:table-cell">
                                         {compact(r.volume, region)}
                                     </td>
-                                    <td className="num font-app-body text-body-sm tabular-nums text-[var(--ink-tertiary)]">
+                                    <td className="num hidden font-app-body text-body-sm tabular-nums text-[var(--ink-tertiary)] @xl:table-cell">
                                         {compactCap(r.market_cap, region)}
                                     </td>
                                     <td className="num">

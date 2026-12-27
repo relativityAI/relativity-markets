@@ -236,7 +236,7 @@ html.dark .card-shadow {
 /* ── Home run-action pills ──────────────────────────────────────────────────
    The three CTA pills wear the scheduled-agents time badge's treatment at
    button size: a translucent wash of their own hue, the hue as ink, and
-   no shadow — flat like the homepage cards now are. The tint
+   no shadow — flat like the dashboard cards now are. The tint
    and its hover step live here rather than in a hover:bg utility — the
    global no-hover-fill rule below strips every one of those, and its
    arbitrary-property twin (class*="hover:bg" matches hover:[background-…])
@@ -246,7 +246,7 @@ html.dark .card-shadow {
   --cta-ink: var(--accent-primary);
   background-color: color-mix(in srgb, var(--cta-hue) 14%, transparent);
   color: var(--cta-ink);
-  /* Flat: the homepage cards carry no elevation either, so the pills don't. */
+  /* Flat: the dashboard cards carry no elevation either, so the pills don't. */
   box-shadow: none;
 }
 @media (hover: hover) {
@@ -257,7 +257,7 @@ html.dark .card-shadow {
 
 /* ── DESIGN.md heavy / med buttons ─────────────────────────────────────────
    The spec's first two button types as plain classes, so any link can wear
-   them (the homepage's "Find awesome stocks" / "Screen awesome stocks" do).
+   them (the dashboard's "Find awesome stocks" / "Screen awesome stocks" do).
    Hover fills live here for the same reason as above — the global
    no-hover-fill rule would strip any hover:bg utility. */
 .btn-heavy {
@@ -281,6 +281,22 @@ html.dark .card-shadow {
 @media (hover: hover) {
 .btn-med:hover {
   background-color: color-mix(in srgb, var(--btn-med-ink) 10%, var(--btn-med-bg));
+}
+
+/* The quiet one: DESIGN.md's light button — grey fill, muted ink, no
+   border, lifting to the hover tint (#E5EEFA / #21253B = the raised
+   surface token in both modes) instead of taking a fill of its own. */
+.btn-light {
+  background-color: var(--btn-light-bg);
+  color: var(--btn-light-ink);
+  border: 1px solid var(--btn-light-border);
+  box-shadow: none;
+}
+@media (hover: hover) {
+.btn-light:hover {
+  background-color: var(--surface-raised);
+  color: var(--ink-primary);
+}
 }
 }
 
@@ -1047,7 +1063,7 @@ html.dark .sectoral-title {
 
 /* ── Toasts ─────────────────────────────────────────────────────────────────
    Every toaster.create() notice — the run-completed popup above all — is a
-   homepage card wearing a status: --surface-floating fill, the hairline edge,
+   dashboard card wearing a status: --surface-floating fill, the hairline edge,
    an 8px radius, no shadow (nothing in this system casts one), Inter at card
    sizes, and the tinted-chip recipe on the type icon. Sonner's own look
    (richColors candy backgrounds, a solid black action, a circular corner
@@ -1399,6 +1415,38 @@ table.dt.dt-flat tbody th {
 table.dt.dt-board thead th:first-child,
 table.dt.dt-board tbody td:first-child {
   max-width: 200px;
+}
+
+/* The boards live in a dashboard card, where a 2/3-col cell is narrower
+   than the 560px floor every other table keeps — the floor would force a
+   horizontal scroll at every width. The card body is the container query
+   root instead: each column names the container width it needs and hides
+   below it (MarketBoard), so the important columns always fit. */
+table.dt.dt-board {
+  min-width: 0;
+}
+
+/* The instrument column's cap steps down with the container — the
+   truncating name yields first so the numbers and the action button
+   always fit inside the card. Padding stays at the table's normal
+   rhythm; only the name column gives way. */
+@container (max-width: 767px) {
+  table.dt.dt-board thead th:first-child,
+  table.dt.dt-board tbody td:first-child {
+    max-width: 120px;
+  }
+}
+@container (max-width: 511px) {
+  table.dt.dt-board thead th:first-child,
+  table.dt.dt-board tbody td:first-child {
+    max-width: 90px;
+  }
+}
+@container (max-width: 383px) {
+  table.dt.dt-board thead th:first-child,
+  table.dt.dt-board tbody td:first-child {
+    max-width: 64px;
+  }
 }
 
 /* One weight across the app — no bold anywhere, by request. `!important` so

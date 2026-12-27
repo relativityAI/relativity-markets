@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { AnalysisService, PluginService, type PluginSummary } from "@/db";
 import WatchlistPanel from "@/components/WatchlistPanel";
 
-/** Full-page watchlist — the same panel as the homepage rail, at page width. */
+/** Full-page watchlist — the same panel as the dashboard rail, at page width. */
 export default function Watchlists() {
     const [runs, setRuns] = useState<any[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);

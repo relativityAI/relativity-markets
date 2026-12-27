@@ -10,7 +10,7 @@ import { cn } from "@/lib/utils";
  * lives on the workspace's Schedule drawer, so the fields are their own
  * piece — a preset chip bar (what an investor means, not how cron reads),
  * the one input that preset needs, and a plain-English preview in the
- * accent, the same way the homepage wears its cadence.
+ * accent, the same way the dashboard wears its cadence.
  */
 
 /** Presets in the order an investor thinks about them — each compiles down to
@@ -319,7 +319,7 @@ export function ScheduleFields({ s }: { s: ScheduleControls }) {
             </div>
 
             {/* Plain-English preview — the cadence is the live part, so it
-                wears the accent, exactly like the homepage's rows. */}
+                wears the accent, exactly like the dashboard's rows. */}
             <p className="flex items-center gap-1.5 font-app-body text-label text-[var(--accent-primary)]">
                 <Clock size={13} aria-hidden />
                 <span data-testid="schedule-preview">{s.label()}</span>

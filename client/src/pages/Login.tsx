@@ -75,7 +75,7 @@ export default function Login() {
               className="flex items-center gap-2 text-sm text-[var(--ink-primary)] hover:opacity-60 transition-opacity select-none"
             >
               <ArrowLeft size={16} />
-              Home page
+              Dashboard
             </Link>
           </div>
         </div>

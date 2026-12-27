@@ -34,7 +34,7 @@ import { FIELD_SEARCH } from "@/lib/fields";
 
 /**
  * Schedule — every scheduled agent at full width, in the same row language
- * the homepage's overview card uses (mark, name, outcome · cadence in the
+ * the dashboard's overview card uses (mark, name, outcome · cadence in the
  * accent, the time as a mini card), grown into a manage surface with search,
  * an active/paused filter and the row's own controls. "Schedule agent" opens
  * the cadence popup.

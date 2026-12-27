@@ -1,9 +1,9 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ArrowUpRight, Star } from "lucide-react";
 import { SectorsIcon } from "@/components/icons/sectors";
 import { StocksIcon } from "@/components/icons/stocks";
-import { PortfolioIcon } from "@/components/icons/portfolio";
+import { ReportIcon } from "@/components/icons/report";
 import { motion, useReducedMotion } from "motion/react";
 import { ClockIcon } from "@/components/icons/clock";
 import { UsersIcon } from "@/components/icons/users";
@@ -16,25 +16,22 @@ import { LastRunLine, WhenChip } from "@/components/schedule/scheduleRow";
 import { lastRunFor } from "@/lib/scheduleFormat";
 import { useMarketRegion } from "@/lib/marketRegion";
 import WatchlistPanel, { ListAvatar } from "@/components/WatchlistPanel";
-import ComingSoonBadge from "@/components/ComingSoonBadge";
-import { IndicesBoard, MoversBoard, TickerTape } from "@/components/home/MarketBoard";
+import { IndicesBoard, MoversBoard, TickerTape } from "@/components/dashboard/MarketBoard";
+import Showcase from "@/components/dashboard/Showcase";
+import { ALL_CARDS, CARD_ICONS, CARD_TITLES, DashboardCard, TitleChip, type CardId } from "@/components/dashboard/DashboardCard";
+import { DashboardToolbar } from "@/components/dashboard/DashboardToolbar";
+import { InsightsCard, MyResearchCard, OpportunitiesCard } from "@/components/dashboard/ExtraCards";
 
 import AgentIcon from "@/components/shared/AgentIcon";
-import { TickerLogo } from "@/lib/sourceLogos";
+import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
 import { sectorArtMatch } from "@/lib/sectorImages";
-
-/** Shared card shell: the inbox and every watchlist on home. DESIGN.md's
- *  full card edge in light; dark keeps its top rule only (see .card-shadow). */
-const CARD_CLS = "rounded-[8px] card-shadow bg-[var(--surface-floating)]";
-
-/** The right column stacks four panels with no rule between them. */
-const PANEL = "rounded-[8px] card-edge bg-[var(--surface-floating)]";
 
 /** Scheduled agents — the overview. One entry per agent, each schedule it
  *  rides listed underneath in the Schedule tab's own row language (mark,
  *  symbol, outcome · cadence, the clock chip), so the two surfaces read as
  *  one component at two sizes. No controls here: the tab owns those, and
- *  the arrow in the header is the way to them. */
+ *  the arrow in the header is the way to them. Wears the card body's own
+ *  padding — the dashboard's card shell supplies the edge. */
 function ScheduledAgentsCard({ jobs, agents, runs }: {
     jobs: CronJobRow[];
     agents: AgentCardSummary[];
@@ -106,17 +103,15 @@ function ScheduledAgentsCard({ jobs, agents, runs }: {
     const usersHover = useIconHover();
 
     return (
-        <section aria-label="Scheduled agents" data-testid="scheduled-agents" className={`${CARD_CLS} p-3`}>
+        <section aria-label="Scheduled agents" data-testid="scheduled-agents" className="p-3">
             {/* Header shares the rows' 8px inset (p-3 + px-2 = 20px), so the
                 title, the groups and the arrow read on one edge. The arrow
                 *is* the manage affordance — one glyph on the title's own
                 line, no button label competing with the heading. */}
             <div className="flex items-start justify-between gap-2 px-2 pb-2.5">
                 <div className="min-w-0">
-                    <h2 className="font-app-body text-title leading-[1.3] font-normal text-[var(--ink-primary)]">
-                        Scheduled agents
-                    </h2>
-                    <p className="mt-0.5 font-app-body text-label font-normal leading-[1.4] text-[var(--ink-tertiary)]">
+                    <h2 className="sr-only">Scheduled agents</h2>
+                    <p className="font-app-body text-label font-normal leading-[1.4] text-[var(--ink-tertiary)]">
                         {groups.length
                             ? `${groups.length} agent${groups.length === 1 ? "" : "s"} · ${jobs.length} schedule${jobs.length === 1 ? "" : "s"}`
                             : "No schedules yet"}
@@ -282,13 +277,12 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
     }, []);
 
     const PILL =
-        "cta-pill group/pill flex h-9 w-fit cursor-pointer items-center gap-2.5 rounded-[10px] px-5 font-app-body text-base font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
-    /* DESIGN.md button types on the two stock finders: "Find awesome stocks"
-       is the heavy (solid blue, white ink), "Screen awesome stocks" the med
-       (tinted fill, blue ink, thin edge in dark). The classes live in
-       index.css beside .cta-pill — hover fills can't be utilities here. */
+        "cta-pill group/pill flex h-7 w-fit cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]";
+    /* DESIGN.md button types on the stock finders: "Find awesome stocks"
+       is the heavy (solid blue, white ink). The classes live in index.css
+       beside .cta-pill — hover fills can't be utilities here. Every other
+       finder is a cta-pill in its own hue, so no pill wears a border. */
     const HEAVY = PILL.replace("cta-pill", "btn-heavy");
-    const MED = PILL.replace("cta-pill", "btn-med");
     const COUNT =
         "inline-flex shrink-0 items-center rounded-[5px] px-1.5 py-0.5 font-app-body text-caption leading-none tabular-nums";
     /* The overlapping preview: each chip punches out of the last with a ring
@@ -298,7 +292,9 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
         "relative -ml-2 flex shrink-0 rounded-full ring-2 ring-[var(--surface-canvas)] transition-[margin,transform] duration-200 ease-out first:ml-0 first:group-hover/pill:ml-0 group-hover/pill:ml-1 hover:z-10 hover:scale-[1.35]";
 
     return (
-        <nav aria-label="Research shortcuts" data-testid="finder-actions" className="flex flex-wrap gap-2.5">
+        // `contents` so the pills become items of the parent row and wrap
+        // together with the run actions — one section, not two.
+        <nav aria-label="Research shortcuts" data-testid="finder-actions" className="contents">
             <Link
                 to="/workspace/agents"
                 onMouseEnter={agentsHover.onMouseEnter}
@@ -306,7 +302,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                 className={PILL}
                 style={{ "--cta-hue": "var(--signal-caution)", "--cta-ink": "var(--signal-caution-text)" } as CSSProperties}
             >
-                <UsersIcon ref={agentsHover.ref} size={20} className="shrink-0" aria-hidden="true" />
+                <UsersIcon ref={agentsHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                 Browse agents
                 {featured.length > 0 ? (
                     <span
@@ -316,7 +312,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                     >
                         {featured.map((a) => (
                             <span key={a.id} className={AVATAR}>
-                                <AgentIcon name={a.name} icon={a.icon} size={22} />
+                                <AgentIcon name={a.name} icon={a.icon} size={18} />
                             </span>
                         ))}
                     </span>
@@ -341,7 +337,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                 className={PILL}
                 style={{ "--cta-hue": "var(--signal-positive)", "--cta-ink": "var(--signal-positive-text)" } as CSSProperties}
             >
-                <SectorsIcon ref={sectorsHover.ref} size={20} className="shrink-0" aria-hidden="true" />
+                <SectorsIcon ref={sectorsHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                 Find awesome sectors
                 {/* The same preview stack the Browse pill wears, in sector
                     art: the sectors this user actually ran on, then the
@@ -358,7 +354,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                             key={s.image}
                             src={s.image}
                             alt=""
-                            className={`${AVATAR} size-[22px] object-cover`}
+                            className={`${AVATAR} size-[18px] object-cover`}
                         />
                     ))}
                 </span>
@@ -369,16 +365,17 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                 onMouseLeave={stocksHover.onMouseLeave}
                 className={HEAVY}
             >
-                <StocksIcon ref={stocksHover.ref} size={20} className="shrink-0" aria-hidden="true" />
+                <StocksIcon ref={stocksHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                 Find awesome stocks
             </Link>
             <Link
                 to="/research?tab=new-run&card=screen&fresh=1"
                 onMouseEnter={screenHover.onMouseEnter}
                 onMouseLeave={screenHover.onMouseLeave}
-                className={MED}
+                className={PILL}
+                style={{ "--cta-hue": "var(--signal-negative)", "--cta-ink": "var(--signal-negative-text)" } as CSSProperties}
             >
-                <FilterIcon ref={screenHover.ref} size={20} className="shrink-0" aria-hidden="true" />
+                <FilterIcon ref={screenHover.ref} size={18} className="shrink-0" aria-hidden="true" />
                 Screen awesome stocks
                 {/* The sector preview stack again — a screen is aimed at a
                     universe, and the tiles say which ones. */}
@@ -392,7 +389,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                             key={s.image}
                             src={s.image}
                             alt=""
-                            className={`${AVATAR} size-[22px] object-cover`}
+                            className={`${AVATAR} size-[18px] object-cover`}
                         />
                     ))}
                 </span>
@@ -405,7 +402,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                 data-testid="my-watchlists"
                 className={PILL}
             >
-                <Star size={20} className="shrink-0" aria-hidden="true" />
+                <Star size={18} className="shrink-0" aria-hidden="true" />
                 My watchlists
                 {lists.length > 0 && (
                     <span
@@ -415,7 +412,7 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                     >
                         {lists.slice(0, 3).map((l) => (
                             <span key={l.id} className={AVATAR}>
-                                <ListAvatar seed={l.id} size={22} />
+                                <ListAvatar seed={l.id} size={18} />
                             </span>
                         ))}
                     </span>
@@ -425,7 +422,112 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
     );
 }
 
-export default function HomePage() {
+// ── The card layout ──────────────────────────────────────────────────────────
+// One uniform grid: order, hidden set and column count live in localStorage
+// under one key, so the arrangement is the user's across sessions.
+
+type LayoutState = { order: CardId[]; hidden: CardId[]; columns: 1 | 2 | 3 };
+
+const LAYOUT_KEY = "relativity.dashboard";
+const DEFAULT_LAYOUT: LayoutState = { order: [...ALL_CARDS], hidden: [], columns: 2 };
+
+/** Read the saved arrangement, dropping ids that no longer exist and
+ *  re-adding any card shipped since as visible (new cards ship at the end). */
+function loadLayout(): LayoutState {
+    try {
+        const raw = localStorage.getItem(LAYOUT_KEY);
+        if (!raw) return DEFAULT_LAYOUT;
+        const v = JSON.parse(raw);
+        const valid = (id: unknown): id is CardId =>
+            typeof id === "string" && (ALL_CARDS as readonly string[]).includes(id);
+        const order: CardId[] = [];
+        for (const id of Array.isArray(v?.order) ? v.order : []) {
+            if (valid(id) && !order.includes(id)) order.push(id);
+        }
+        const hidden: CardId[] = [];
+        for (const id of Array.isArray(v?.hidden) ? v.hidden : []) {
+            if (valid(id) && !hidden.includes(id) && !order.includes(id)) hidden.push(id);
+        }
+        for (const id of ALL_CARDS) if (!order.includes(id) && !hidden.includes(id)) order.push(id);
+        const columns = v?.columns === 1 || v?.columns === 2 || v?.columns === 3 ? v.columns : 2;
+        return order.length ? { order, hidden, columns } : DEFAULT_LAYOUT;
+    } catch {
+        return DEFAULT_LAYOUT;
+    }
+}
+
+/** Tailwind can't see interpolated class names, so the counts are literals:
+ *  the phone always stacks, the chosen count applies from md (3 gets a
+ *  two-up step at md before going three-up at lg). */
+const COLS_CLASS: Record<1 | 2 | 3, string> = {
+    1: "",
+    2: "md:grid-cols-2",
+    3: "md:grid-cols-2 lg:grid-cols-3",
+};
+
+/** The strip's heading: the two boards wear their region's own name —
+ *  flag and floor badge ride along — every other card its registry title
+ *  behind a TitleChip glyph (the shared chip + map live with the card). */
+function titleFor(id: CardId, region: "us" | "in"): ReactNode {
+    if (id !== "indices" && id !== "movers") {
+        const Icon = CARD_ICONS[id];
+        return (
+            <>
+                {Icon && <TitleChip icon={Icon} />}
+                <span className="truncate">{CARD_TITLES[id]}</span>
+            </>
+        );
+    }
+    /* No wrapper span: FlagLogo's root is an inline-block, and a plain
+       block parent would seat it on the text baseline (a line box taller
+       than the flag) — as a direct flex child it blockifies to a fixed
+       16×16 box and align-items centers it optically with the name. */
+    const flag = <FlagLogo source={region === "in" ? "NSE" : "SEC"} size={16} />;
+    const name =
+        id === "indices"
+            ? region === "in"
+                ? "Indian indices"
+                : "US indices"
+            : region === "in"
+              ? "Indian stock movers"
+              : "US stock movers";
+    return (
+        <>
+            {flag}
+            <span className="truncate">{name}</span>
+            {id === "movers" && (
+                <span className="shrink-0 whitespace-nowrap rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-caption font-normal leading-[1.4] tabular-nums text-[var(--ink-tertiary)]">
+                    {region === "in" ? "Mkt cap > ₹1000 Cr" : "Mkt cap > $100M"}
+                </span>
+            )}
+        </>
+    );
+}
+
+/** What every card draws — one shared fetch at the page top feeds them all;
+ *  Opportunities fetches its own list so it can mount alone. */type CardCtx = {
+    jobs: CronJobRow[];
+    agents: AgentCardSummary[];
+    runs: any[];
+    plugins: PluginSummary[];
+    region: "us" | "in";
+};
+const CARD_RENDER: Record<CardId, (c: CardCtx) => ReactNode> = {
+    overview: (c) => <TickerTape region={c.region} />,
+    indices: (c) => <IndicesBoard region={c.region} />,
+    movers: (c) => <MoversBoard region={c.region} />,
+    scheduled: (c) => <ScheduledAgentsCard jobs={c.jobs} agents={c.agents} runs={c.runs} />,
+    watchlists: (c) => (
+        <div className="p-3">
+            <WatchlistPanel runs={c.runs} plugins={c.plugins} />
+        </div>
+    ),
+    opportunities: () => <OpportunitiesCard />,
+    research: (c) => <MyResearchCard runs={c.runs} agents={c.agents} />,
+    insights: (c) => <InsightsCard runs={c.runs} agents={c.agents} />,
+};
+
+export default function DashboardPage() {
     const [jobs, setJobs] = useState<CronJobRow[]>([]);
     const [runs, setRuns] = useState<any[]>([]);
     const [plugins, setPlugins] = useState<PluginSummary[]>([]);
@@ -437,8 +539,77 @@ export default function HomePage() {
     // glyph (the clock winds, the play triangle nudges into its frame).
     const scheduleHover = useIconHover();
     const runHover = useIconHover();
-    const portfolioHover = useIconHover();
+    const researchHover = useIconHover();
+    // The "My research" pill stacks the same agent marks the finder pill does.
+    const featured = featuredAgents(agents, runs);
     const navigate = useNavigate();
+
+    // ── the arrangement ──
+    const [layout, setLayout] = useState<LayoutState>(loadLayout);
+    const gridRef = useRef<HTMLDivElement>(null);
+    useEffect(() => {
+        try {
+            localStorage.setItem(LAYOUT_KEY, JSON.stringify(layout));
+        } catch {
+            /* private mode — the arrangement just won't persist */
+        }
+    }, [layout]);
+
+    const removeCard = (id: CardId) =>
+        setLayout((l) =>
+            // The membership guard: a card already out of the order (a
+            // double-click mid-exit) must not land in hidden twice.
+            l.order.length <= 1 || !l.order.includes(id)
+                ? l
+                : { order: l.order.filter((x) => x !== id), hidden: [...l.hidden, id], columns: l.columns },
+        );
+    const addCard = (id: CardId) =>
+        setLayout((l) =>
+            l.order.includes(id)
+                ? l
+                : { order: [...l.order, id], hidden: l.hidden.filter((x) => x !== id), columns: l.columns },
+        );
+    const moveBy = (id: CardId, delta: -1 | 1) =>
+        setLayout((l) => {
+            const from = l.order.indexOf(id);
+            const to = from + delta;
+            if (from < 0 || to < 0 || to >= l.order.length) return l;
+            const order = [...l.order];
+            order.splice(from, 1);
+            order.splice(to, 0, id);
+            return { ...l, order };
+        });
+    /** A drag ended at `point`: drop the card before (or after) the nearest
+     *  card's centre — measured from the live grid, since nothing reflows
+     *  until the drop. */
+    const dropAt = (id: CardId, point: { x: number; y: number }) => {
+        const grid = gridRef.current;
+        if (!grid) return;
+        let bestId: CardId | null = null;
+        let bestD = Number.POSITIVE_INFINITY;
+        let bestAfter = false;
+        for (const el of Array.from(grid.children) as HTMLElement[]) {
+            const cid = el.dataset.card as CardId | undefined;
+            if (!cid || cid === id) continue;
+            const r = el.getBoundingClientRect();
+            const d = Math.hypot(r.left + r.width / 2 - point.x, r.top + r.height / 2 - point.y);
+            if (d < bestD) {
+                bestD = d;
+                bestId = cid;
+                bestAfter = point.x > r.left + r.width / 2;
+            }
+        }
+        if (!bestId) return;
+        const from = layout.order.indexOf(id);
+        const without = layout.order.filter((x) => x !== id);
+        let to = without.indexOf(bestId);
+        if (from < 0 || to < 0) return;
+        if (bestAfter) to += 1;
+        const order = [...without];
+        order.splice(to, 0, id);
+        if (order.join("|") === layout.order.join("|")) return;
+        setLayout((l) => ({ ...l, order }));
+    };
 
     // The CTAs' "N" / "S" hints have to be true: press N or S anywhere
     // outside a field. N runs a new run, S opens the schedule drawer.
@@ -466,8 +637,8 @@ export default function HomePage() {
         return () => window.removeEventListener("runs-changed", reload);
     }, []);
 
-    // The watchlist panel fetches its own lists; home feeds it the runs and
-    // knowledge it reads verdicts and agent names from.
+    // The cards fetch their own data through this one effect; home feeds
+    // them the runs and knowledge it reads verdicts and agent names from.
     useEffect(() => {
         Promise.allSettled([
             AnalysisService.listCronJobs(),
@@ -482,14 +653,17 @@ export default function HomePage() {
         });
     }, []);
 
+    const ctx: CardCtx = { jobs, agents, runs, plugins, region };
+
     return (
         <div className="min-h-full flex flex-col bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
-            <h1 className="sr-only">Relativity</h1>
+            <h1 className="sr-only">Dashboard</h1>
             {/* One gutter: the page's 24px side inset, kept between the
                 navbar and the first row (navbar pad 12 + pt-3 12). */}
             <div className="pb-12">
-                {/* The two run actions — small, quiet, out of the way of the
-                    finders that now own the right column. */}
+                {/* The run actions and the finders — one wrapping row; a
+                    narrow screen pushes the tail onto the next line instead
+                    of splitting them into sections. */}
                 <div className="flex flex-wrap items-center gap-2.5 pt-3">
                     <Link
                         to="/workspace/agents?tab=schedule"
@@ -525,43 +699,71 @@ export default function HomePage() {
                             N
                         </kbd>
                     </Link>
-                    <span
-                        aria-disabled="true"
-                        onMouseEnter={portfolioHover.onMouseEnter}
-                        onMouseLeave={portfolioHover.onMouseLeave}
-                        className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal opacity-55 transition-colors"
-                        style={{ "--cta-hue": "var(--ink-tertiary)", "--cta-ink": "var(--ink-tertiary)" } as CSSProperties}
+                    {/* The finders ride the same row as the run actions —
+                        one wrapping flex, so they flow onto the next line
+                        on narrow screens instead of forming a 2nd section. */}
+                    <FinderActions agents={agents} runs={runs} />
+                    {/* The right end — my research: the same overlap stack
+                        the finder pills wear, over a quiet accent tint. */}
+                    <Link
+                        to="/research"
+                        onMouseEnter={researchHover.onMouseEnter}
+                        onMouseLeave={researchHover.onMouseLeave}
+                        className="cta-pill flex h-7 cursor-pointer items-center gap-2.5 rounded-[8px] px-4 font-app-body text-body-sm font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                        style={{ "--cta-hue": "var(--accent-primary)", "--cta-ink": "var(--accent-primary)" } as CSSProperties}
                     >
-                        <PortfolioIcon ref={portfolioHover.ref} size={18} className="shrink-0" aria-hidden="true" />
-                        Generate an awesome AI portfolio
-                        <ComingSoonBadge />
-                    </span>
+                        <ReportIcon ref={researchHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                        My research
+                        {featured.length > 0 && (
+                            <span role="img" aria-label={`${featured.length} agents`} className="flex shrink-0 items-center">
+                                {featured.slice(0, 3).map((a) => (
+                                    <span
+                                        key={a.id}
+                                        className="relative -ml-1.5 flex shrink-0 rounded-full ring-2 ring-[var(--surface-canvas)] transition-[margin] duration-200 ease-out first:ml-0"
+                                    >
+                                        <AgentIcon name={a.name} icon={a.icon} size={18} />
+                                    </span>
+                                ))}
+                            </span>
+                        )}
+                    </Link>
                 </div>
 
-                {/* Two columns, the original split: the narrow left runs the
-                    tape over the inbox and stays put while the page scrolls;
-                    the wide right stacks the finders (also pinned) over the
-                    two market boards and the watchlist — only those three
-                    move. */}
-                <div className="mt-4 grid items-start gap-4 lg:grid-cols-[minmax(260px,1fr)_minmax(0,3fr)]">
-                    <div className="flex min-w-0 flex-col gap-4 lg:sticky lg:top-3 lg:max-h-[calc(100vh-1.5rem)] lg:self-start lg:overflow-y-auto lg:[&::-webkit-scrollbar]:hidden lg:[scrollbar-width:none]">
-                        <TickerTape region={region} />
-                        <ScheduledAgentsCard jobs={jobs} agents={agents} runs={runs} />
-                    </div>
+                {/* Precomputed showcase — static JSON for first-time visitors;
+                    null until a run publishes, so the local dashboard is
+                    unchanged. */}
+                <Showcase />
 
-                    <div className="flex min-w-0 flex-col gap-4">
-                        {/* Pinned above the boards: its own canvas wash and a
-                            16px tail (`-mb-4` + `pb-4`) so the cards slide
-                            under it instead of showing through the gap. */}
-                        <div className="bg-[var(--surface-canvas)] lg:sticky lg:top-3 lg:z-20 lg:-mb-4 lg:pt-1 lg:pb-4">
-                            <FinderActions agents={agents} runs={runs} />
-                        </div>
-                        <IndicesBoard region={region} />
-                        <MoversBoard region={region} />
-                        <div className={`${PANEL} p-3 lg:max-h-[60vh] lg:overflow-y-auto [&::-webkit-scrollbar]:hidden [scrollbar-width:none] [&>section]:pb-0`}>
-                            <WatchlistPanel runs={runs} plugins={plugins} />
-                        </div>
-                    </div>
+                {/* Add a card back, pick the column count — the two menus
+                    that own the grid below. */}
+                <DashboardToolbar
+                    hidden={layout.hidden}
+                    columns={layout.columns}
+                    region={region}
+                    onAdd={addCard}
+                    onColumns={(columns) => setLayout((l) => ({ ...l, columns }))}
+                />
+
+                {/* The grid: every card one uniform cell, order and presence
+                    owned by `layout`, reflow animated by Motion's layout
+                    springs (reduced motion snaps instead — MotionConfig).
+                    No AnimatePresence: a removed card unmounts at once and
+                    the neighbours spring into the gap — exit choreography
+                    that never completes (leaving ghosts) is worse than none. */}
+                <div ref={gridRef} className={`mt-4 grid grid-cols-1 gap-4 ${COLS_CLASS[layout.columns]}`}>
+                    {layout.order.map((id) => (
+                        <DashboardCard
+                            key={id}
+                            id={id}
+                            title={titleFor(id, region)}
+                            canRemove={layout.order.length > 1}
+                            onRemove={() => removeCard(id)}
+                            onMoveBy={(delta) => moveBy(id, delta)}
+                            onDropAt={(point) => dropAt(id, point)}
+                        >
+                            {CARD_RENDER[id](ctx)}
+                        </DashboardCard>
+                    ))}
                 </div>
             </div>
         </div>

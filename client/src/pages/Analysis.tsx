@@ -989,7 +989,7 @@ export function NewRunPanel({ preset, onStarted, flow = "analyst-report" }: {
         }));
     }, [searchParams, preset?.symbol, preset?.source]);
 
-    // ?agent=<id> preselects the agent card: the homepage rail's run/schedule
+    // ?agent=<id> preselects the agent card: the dashboard rail's run/schedule
     // shortcuts land here with the agent chosen. Applied once, after the agent
     // list lands so the picker can show the card; an unknown id is ignored and
     // the fallback below keeps the built-in default.

@@ -796,7 +796,7 @@ export default function AgentActivity({
         );
     }
 
-    // The agent's name — the homepage-card identity line. `agentLabel`
+    // The agent's name — the dashboard-card identity line. `agentLabel`
     // overrides it (run result shows the skill, not the plugin it ships
     // under) and, with agentHref, becomes a link to that skill in a new tab.
     const agentName = agentLabel || (typeof agent === "string" ? agent : (agent as { name?: string } | null | undefined)?.name);
@@ -819,7 +819,7 @@ export default function AgentActivity({
             minW={0}
             flexDirection={{ base: "column", md: showIdentity ? "row" : "column" }}
         >
-            {/* Left column — the agent identity (homepage-card layout) with the
+            {/* Left column — the agent identity (dashboard-card layout) with the
                 plan under it, exactly where they render today. The run-result
                 sidebar owns this when showIdentity is false. */}
             {showIdentity && (

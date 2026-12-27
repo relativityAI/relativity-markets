@@ -72,10 +72,10 @@ const chipRank = (id: string) => {
 };
 
 // One name per concept, used by nav, page h1s and the document title.
-// "Home" is the root tab; NavLink needs `end` there or "/" would match
+// "Dashboard" is the root tab; NavLink needs `end` there or "/" would match
 // every route and keep the tab lit everywhere.
 const NAV_LINKS = [
-  { to: "/", label: "Home" },
+  { to: "/", label: "Dashboard" },
   { to: "/workspace", label: "Agents" },
   { to: "/research", label: "Research" },
   { to: "/opportunities", label: "Opportunities" },
@@ -212,7 +212,7 @@ export default function NavBar() {
 
   // Ongoing badge: one list poll — fast (2.5s) while runs are live so the
   // badge clears promptly when one completes, 10s once idle. Paused while
-  // the tab is hidden. The homepage's inbox reads the same feed.
+  // the tab is hidden. The dashboard's inbox reads the same feed.
   const [ongoingCount, setOngoingCount] = useState(0);
   useEffect(() => {
     let alive = true;

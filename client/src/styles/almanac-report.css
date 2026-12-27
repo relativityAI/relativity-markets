@@ -132,7 +132,7 @@ html.dark .almanac-report.dom-economy {
 }
 
 /* Figure frame (rule 7): title, measure, plot, caption, downloads — one
- * floating card (the homepage's surface language), not an open block. */
+ * floating card (the dashboard's surface language), not an open block. */
 .almanac-report .fig-frame {
   margin: 26px 0 30px;
 }

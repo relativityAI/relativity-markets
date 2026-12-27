@@ -112,12 +112,17 @@ export default function RunsInsights({
     runs,
     labelPlugin,
     agentIcon,
+    header = true,
 }: {
     runs: any[];
     /** Resolve a run to its plugin display name (page owns the lookup). */
     labelPlugin: (a: any) => string;
     /** Resolve a run to its agent card's icon (page owns the lookup). */
     agentIcon?: (a: any) => string | undefined;
+    /** The page's own title / range / period line. The dashboard card
+     *  passes false — its strip already titles the card and the plots
+     *  speak for themselves. */
+    header?: boolean;
 }) {
     const [period, setPeriod] = useState("7");
     /** The calendar's year — null picks the newest year that has runs. */
@@ -332,20 +337,22 @@ export default function RunsInsights({
 
     return (
         <section className="flex flex-col gap-9">
-            <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-                <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
-                    <h2 className="font-app-body text-[32px] leading-none font-normal tracking-tight text-[var(--gh-fg)]">
-                        Insights
-                    </h2>
-                    {range && <span className="text-body text-[var(--gh-muted)]">{range}</span>}
+            {header && (
+                <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+                    <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
+                        <h2 className="font-app-body text-[32px] leading-none font-normal tracking-tight text-[var(--gh-fg)]">
+                            Insights
+                        </h2>
+                        {range && <span className="text-body text-[var(--gh-muted)]">{range}</span>}
+                    </div>
+                    <InsightSelect
+                        value={period}
+                        ariaLabel="Period"
+                        options={PERIODS.map((p) => ({ value: p.key, label: p.label }))}
+                        onChange={setPeriod}
+                    />
                 </div>
-                <InsightSelect
-                    value={period}
-                    ariaLabel="Period"
-                    options={PERIODS.map((p) => ({ value: p.key, label: p.label }))}
-                    onChange={setPeriod}
-                />
-            </div>
+            )}
 
             {/* Overview — the period's days as one calendar, each cell
                 shaded by how many runs landed on it, with the headline
