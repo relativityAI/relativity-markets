@@ -8,7 +8,9 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const PROMPT_DIR = join(dirname(fileURLToPath(import.meta.url)), "prompts");
+const PROMPT_DIR = process.env.SERVICES_ROOT
+  ? join(process.env.SERVICES_ROOT, "harness", "agents", "prompts") // cloud bundle: repo layout, not bundle layout
+  : join(dirname(fileURLToPath(import.meta.url)), "prompts");
 
 export type PromptVars = Record<string, string | number | boolean | null | undefined>;
 

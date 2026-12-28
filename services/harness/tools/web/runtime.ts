@@ -20,7 +20,7 @@
  * Recovered from the retired SearXNG client (3d829c4^): "bursts at 200ms/4
  * got our IP suspended (CAPTCHA/429)".
  */
-import { circuitBreaker, ConsecutiveBreaker, handleAll } from "cockatiel";
+import { circuitBreaker, CircuitState, ConsecutiveBreaker, handleAll } from "cockatiel";
 import { SEARCH_PROVIDERS, type SearchArgs, type SearchPayload, type SearchProvider } from "./providers.js";
 
 /** OpenClaw's default: 15 minutes, 100 entries, `cacheTtlMinutes: 0` disables. */
@@ -135,7 +135,7 @@ function breakerFor(id: string) {
     });
     // Open breaker → the NEXT search falls through to the next candidate
     // instead of waiting out the cooldown on a dead lane.
-    b.onBreak(() => console.warn(`[web] search provider "${id}" circuit open for ${BREAKER_COOLDOWN_MS / 1000}s`));
+    b.onBreak(() => console.warn(`[web] search provider "${id}" is rate-limited — skipping it for ${BREAKER_COOLDOWN_MS / 60_000} minutes`));
     breakers.set(id, b);
   }
   return b;
@@ -312,11 +312,29 @@ export async function runSearch(args: SearchArgs, cfg: WebSearchConfig): Promise
   }
   const explicit = Boolean((cfg.provider ?? "").trim());
 
+  /** An open breaker is cooling down: calling into it pays its full timeout
+   *  to fail the same way. Say so as DATA, not an error — an error gets
+   *  retried, and the retry is the waste we're cutting. */
+  const unavailable = (id: string) =>
+    JSON.stringify({
+      kind: "unavailable",
+      provider: id,
+      retry_after_s: Math.ceil(BREAKER_COOLDOWN_MS / 1000),
+      message: `${id} is rate-limited after repeated failures — do not retry it for the next ${Math.ceil(BREAKER_COOLDOWN_MS / 60_000)} minutes; use web_read on the page you need.`,
+    });
+
   let firstFailure: { provider: string; error: any } | undefined;
+  const openLanes: string[] = [];
   for (const p of candidates) {
     const key = cacheKey(p, args);
     const hit = cacheGet(key);
     if (hit) return normalize(p.id, args, hit.payload, hit.tookMs, true);
+
+    if (breakerFor(p.id).state === CircuitState.Open) {
+      if (explicit) return unavailable(p.id); // pinned lane: no substitution
+      openLanes.push(p.id); // auto: fall through to the next candidate
+      continue;
+    }
 
     try {
       const started = Date.now();
@@ -333,6 +351,10 @@ export async function runSearch(args: SearchArgs, cfg: WebSearchConfig): Promise
       // fall through to the next candidate
     }
   }
+
+  // Every lane is open (or the pinned one is): the model gets a stop signal
+  // rather than an error it would burn another round on.
+  if (!firstFailure && openLanes.length) return unavailable(openLanes[0]);
 
   const f = firstFailure!;
   throw new Error(

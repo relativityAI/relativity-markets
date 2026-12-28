@@ -1,0 +1,90 @@
+{
+  "version": "1.0",
+  "slug": "portfolio-health-check",
+  "name": "Portfolio Health Check",
+  "description": "Review holdings, allocation, risk and rebalance plan.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Portfolio",
+    "config": {
+      "entity": "portfolio",
+      "agentTypes": [
+        "portfolio-manager"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "research",
+      "function": "agent",
+      "description": "Portfolio review",
+      "agentTypes": [
+        "portfolio-manager"
+      ],
+      "defaultAgent": "portfolio-review-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 150,
+        "maxMs": 1800000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.research.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.research.outputs.workspace"
+    },
+    {
+      "name": "summary",
+      "function": "table",
+      "description": "Holdings summary",
+      "document": "$nodes.research.outputs.report",
+      "instruction": "Extract the portfolio holdings summary: allocation, performance, risk metrics. You decide the columns and rows."
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Portfolio health",
+      "document": "$nodes.research.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "research",
+      "target": "report"
+    },
+    {
+      "source": "START",
+      "target": "research"
+    },
+    {
+      "source": "summary",
+      "target": "END"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    },
+    {
+      "source": "research",
+      "target": "rating"
+    },
+    {
+      "source": "research",
+      "target": "summary"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    }
+  ]
+}

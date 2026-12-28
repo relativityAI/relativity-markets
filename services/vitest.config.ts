@@ -10,6 +10,6 @@ export default defineConfig({
     // Vendored plugin packs under harness/plugins/ carry their OWN upstream
     // test suites (node:test, their own deps); they aren't ours to run and
     // would make this suite depend on third-party repo health.
-    exclude: ["**/node_modules/**", "dist/**", "**/harness/plugins/**"],
+    exclude: ["**/node_modules/**", "dist/**", "**/harness/plugins/**", "data/**"],
   },
 });

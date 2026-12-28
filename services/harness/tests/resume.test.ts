@@ -20,7 +20,7 @@
 import { describe, it, expect } from "vitest";
 import { AIMessage } from "@langchain/core/messages";
 import { FakeListChatModel } from "@langchain/core/utils/testing";
-import { runAgent, resumeAgent, runWorkspaceDir } from "../engine.js";
+import { runAgent, resumeAgent, runWorkspaceDir, readReport } from "../engine.js";
 import { mkdirSync, rmSync } from "node:fs";
 
 /** Every model call's message list, in order, across both phases of a test. */
@@ -83,10 +83,12 @@ describe("resume — continues the thread it left", () => {
     log = [];
     cursor = 0;
 
-    // A run that gives up before writing report.md → failed, the state the
-    // Resume button exists for.
+    // A run that answers but never writes report.md: the answer ships as the
+    // report (never lost to a missing file) — and the thread it left is what
+    // the resume below continues.
     const run = await runAgent(agentOptions(runId, scripted(["stopping here"]), "gather the evidence for ACME"));
-    expect(run.status).toBe("failed");
+    expect(run.status).toBe("completed");
+    expect(readReport(ws)).toBe("");
     const afterRun = log.length;
 
     const resumedResult = await resumeAgent(
@@ -115,10 +117,11 @@ describe("resume — continues the thread it left", () => {
     log = [];
     cursor = 0;
 
-    // 15 tool rounds, then a final answer with no report → the loop ends
-    // normally in the failed state Resume exists for. (Ending on the round
-    // budget aborts mid-superstep and leaves pending writes, which resume
-    // replays — a different path than the one users hit.)
+    // 15 tool rounds, then a silent final reply (no text, no tool call) and
+    // no report.md → the loop ends normally in the failed state Resume
+    // exists for. (Ending on the round budget aborts mid-superstep and leaves
+    // pending writes, which resume replays — a different path than the one
+    // users hit.)
     const rounds = 15;
     const replies = [
       ...Array.from({ length: rounds }, (_, i) =>
@@ -129,7 +132,7 @@ describe("resume — continues the thread it left", () => {
           ],
         }),
       ),
-      new AIMessage({ content: "no report yet" }),
+      new AIMessage({ content: "" }),
     ];
     const run = await runAgent({
       ...agentOptions(runId, scripted(replies), "gather the evidence for ACME"),

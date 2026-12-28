@@ -328,18 +328,6 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   finished_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_workflow_steps_run ON workflow_steps(workflow_run_id, seq);
-CREATE TABLE IF NOT EXISTS opportunity_cards (
-  id              TEXT PRIMARY KEY,
-  user_id         TEXT NOT NULL,
-  kind            TEXT NOT NULL,
-  workflow_run_id TEXT,
-  analysis_run_id TEXT,
-  title           TEXT NOT NULL,
-  one_liner       TEXT NOT NULL DEFAULT '',
-  payload         TEXT NOT NULL DEFAULT '{}',
-  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS idx_opportunity_cards_user ON opportunity_cards(user_id, kind, created_at DESC);
 ALTER TABLE analysis_runs ADD COLUMN workflow_run_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_workflow ON analysis_runs(workflow_run_id);
 `;
@@ -598,9 +586,9 @@ ALTER TABLE analysis_runs ADD COLUMN tokens_out INTEGER NOT NULL DEFAULT 0;`,
   // yfinance toolbox, so a rerun/resume reproduces the same toolbox.
   { version: 16, sql: "ALTER TABLE analysis_runs ADD COLUMN yahoo_enabled INTEGER;" },
   // v17: workflows — a workflow run chains typed steps (input → agent-run →
-  // card) over analysis_runs; each finished card lands in opportunity_cards.
-  // The run↔workflow link rides analysis_runs.workflow_run_id (the batch_id
-  // pattern), so the research table can jump from a run to its workflow.
+  // output) over analysis_runs. The run↔workflow link rides
+  // analysis_runs.workflow_run_id (the batch_id pattern), so the research
+  // table can jump from a run to its workflow.
   // Appended past v16, never slotted below it: every database that already
   // shipped sits at user_version 16 and would skip a v15 entry entirely.
   {
@@ -638,18 +626,6 @@ CREATE TABLE IF NOT EXISTS workflow_steps (
   finished_at     TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_workflow_steps_run ON workflow_steps(workflow_run_id, seq);
-CREATE TABLE IF NOT EXISTS opportunity_cards (
-  id              TEXT PRIMARY KEY,
-  user_id         TEXT NOT NULL,
-  kind            TEXT NOT NULL,
-  workflow_run_id TEXT,
-  analysis_run_id TEXT,
-  title           TEXT NOT NULL,
-  one_liner       TEXT NOT NULL DEFAULT '',
-  payload         TEXT NOT NULL DEFAULT '{}',
-  created_at      TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
-);
-CREATE INDEX IF NOT EXISTS idx_opportunity_cards_user ON opportunity_cards(user_id, kind, created_at DESC);
 ALTER TABLE analysis_runs ADD COLUMN workflow_run_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_analysis_runs_workflow ON analysis_runs(workflow_run_id);`,
   },

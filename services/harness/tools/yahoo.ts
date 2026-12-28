@@ -14,7 +14,7 @@ import { TOOL_CATALOG } from "./catalog.js";
 const desc = (name: string) => TOOL_CATALOG.find((t) => t.name === name)?.description ?? name;
 type YF = InstanceType<typeof YahooFinance>;
 
-const Opts = z.record(z.string(), z.unknown()).optional().describe("Optional yahoo-finance2 query options, e.g. period1/period2 (epoch seconds), interval, modules, fields.");
+const Opts = z.record(z.string(), z.unknown()).optional().describe("Optional yahoo-finance2 query options (tool-specific fields only, e.g. modules/fields — NOT date ranges; chart/historical take period1/period2, quote does not).");
 const Sym = z.string().describe("Yahoo Finance symbol, e.g. AAPL, RELIANCE.NS, TCS.BO.");
 const SymOrList = z.union([z.string(), z.array(z.string())]).describe("Symbol or list of symbols, e.g. \"AAPL\" or [\"AAPL\",\"MSFT\"].");
 
@@ -25,7 +25,7 @@ const Criterion = z.object({
 });
 
 const ScreenerSchema = z.object({
-  scrId: z.string().optional().describe("Predefined screen id, e.g. \"day_gainers\", \"day_losers\", \"most_actives\"."),
+  scrId: z.string().optional().describe("Predefined screen id — US only, e.g. \"day_gainers\", \"day_losers\", \"most_actives\". For non-US markets use `criteria` instead."),
   criteria: z.array(Criterion).optional().describe("Custom filters — supply this instead of scrId to build your own screen (all criteria are AND-ed)."),
   anyOf: z.array(Criterion).optional().describe("Optional OR group — matches if ANY of these criteria hold; AND-ed with `criteria`."),
   region: z.string().optional().describe("Region for the screen, e.g. \"US\", \"IN\", \"GB\"."),
@@ -117,33 +117,101 @@ function yfTool(yf: YF, name: string, schema: z.ZodTypeAny, call: (a: any, yf: Y
       try {
         return (JSON.stringify(await call(args, yf)) ?? "null");
       } catch (e: any) {
-        return e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        // One readable line — never a multi-KB ajv dump in the model's context.
+        const msg = e instanceof Error ? `${e.name}: ${e.message}` : String(e);
+        return msg.replace(/\s+/g, " ").slice(0, 400);
       }
     },
     { name, description: desc(name), schema },
   ) as unknown as StructuredTool;
 }
 
+/** A queryOptions bound → epoch ms (Yahoo takes epoch seconds; ISO strings
+ *  are accepted too). Null when the value isn't a date the model meant. */
+function rangeMs(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return v < 1e12 ? v * 1000 : v; // epoch seconds
+  if (typeof v === "string" && v.trim()) {
+    const t = Date.parse(v);
+    return Number.isNaN(t) ? null : t;
+  }
+  return null;
+}
+
+/** period1 > period2 is a model mistake, not a Yahoo failure — Yahoo answers
+ *  with an empty series and the agent re-asks the same range forever. Fail fast
+ *  with a NAMED error (yfTool returns `name: message`) so the next call carries
+ *  corrected args instead of the same ones. */
+function assertRange(q: Record<string, unknown> | undefined): void {
+  const p1 = rangeMs(q?.period1);
+  const p2 = rangeMs(q?.period2);
+  if (p1 == null || p2 == null || p1 <= p2) return;
+  const e = new Error(
+    `period1 (${String(q?.period1)}) is after period2 (${String(q?.period2)}) — period1 must be the earlier bound; swap them.`,
+  );
+  e.name = "InvalidRange";
+  throw e;
+}
+
+/** period1/period2 → epoch seconds. The model sends yyyy-mm-dd (the tool
+ *  descriptions say so); epoch numbers still pass through untouched. */
+function normalizeRange(q: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...q };
+  for (const k of ["period1", "period2"]) {
+    const ms = rangeMs(out[k]);
+    if (ms != null) out[k] = Math.floor(ms / 1000);
+  }
+  return out;
+}
+
+/** Chart-only keys are meaningless on quote/quoteSummary/search… — Yahoo's
+ *  schema rejects them with a giant ajv dump. Drop them silently. */
+const CHART_ONLY = ["period1", "period2", "interval", "events"];
+function stripChartOpts(q: Record<string, unknown> | undefined): Record<string, unknown> | undefined {
+  if (!q) return q;
+  const out = { ...q };
+  for (const k of CHART_ONLY) delete out[k];
+  return out;
+}
+
 export function yahooFinanceTools(): StructuredTool[] {
   const yf = new YahooFinance({ suppressNotices: ["yahooSurvey"], validation: { logErrors: false }, versionCheck: false });
   return [
-    yfTool(yf, "quote", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.quote(a.query, a.queryOptions)),
-    yfTool(yf, "search", z.object({ query: z.string().describe("Search term, company name, or symbol, e.g. \"Apple\" or \"AAPL\"."), queryOptions: Opts }), (a, yf) => yf.search(a.query, a.queryOptions)),
-    yfTool(yf, "quoteSummary", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.quoteSummary(a.symbol, a.queryOptions)),
-    yfTool(yf, "chart", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Chart options; must include period1 (epoch seconds). interval, period2, events optional.") }), (a, yf) => yf.chart(a.symbol, a.queryOptions)),
-    yfTool(yf, "historical", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Historical options; must include period1 (epoch seconds).") }), (a, yf) => yf.historical(a.symbol, a.queryOptions)),
-    yfTool(yf, "options", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.options(a.symbol, a.queryOptions)),
-    yfTool(yf, "trendingSymbols", z.object({ region: z.string().describe("Region code, e.g. \"US\", \"GB\", \"IN\"."), queryOptions: Opts }), (a, yf) => yf.trendingSymbols(a.region, a.queryOptions)),
+    yfTool(yf, "quote", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.quote(a.query, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "search", z.object({ query: z.string().describe("Search term, company name, or symbol, e.g. \"Apple\" or \"AAPL\"."), queryOptions: Opts }), (a, yf) => yf.search(a.query, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "quoteSummary", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.quoteSummary(a.symbol, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "chart", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Chart options; include period1 as a yyyy-mm-dd date (e.g. \"2025-04-25\"), period2 optional (default: today), interval, events. period1 must be before period2.") }), (a, yf) => {
+      assertRange(a.queryOptions);
+      return yf.chart(a.symbol, normalizeRange(a.queryOptions));
+    }),
+    yfTool(yf, "historical", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Historical options; include period1 as a yyyy-mm-dd date (e.g. \"2025-04-25\"), period2 optional. period1 must be before period2.") }), (a, yf) => {
+      assertRange(a.queryOptions);
+      return yf.historical(a.symbol, normalizeRange(a.queryOptions));
+    }),
+    yfTool(yf, "options", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.options(a.symbol, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "trendingSymbols", z.object({ region: z.string().describe("Region code, e.g. \"US\", \"GB\", \"IN\"."), queryOptions: Opts }), (a, yf) => yf.trendingSymbols(a.region, stripChartOpts(a.queryOptions))),
     yfTool(yf, "screener", ScreenerSchema, async (a, yf) => {
       if (Array.isArray(a.criteria) && a.criteria.length) return customScreen(yf, a);
+      // Predefined screens (day_gainers…) are US-only — Yahoo silently drops
+      // `region` on scrIds, so an IN request comes back with US names. Fail
+      // fast with the fix instead of letting the agent trust bad data.
+      const region = String(a.region ?? "US").toUpperCase();
+      if (a.scrId && region !== "US") {
+        const e = new Error(
+          `predefined screen "${a.scrId}" is US-only — Yahoo ignores region on scrIds (that is why you got US names). ` +
+            `For ${region} build a custom screen: criteria [{"field":"exchange","operator":"EQ","operands":["NSI"]}] plus your filters ` +
+            `(NSI=NSE; sort with sortField/sortType).`,
+        );
+        e.name = "RegionUnsupported";
+        throw e;
+      }
       const opts: any = { ...(a.queryOptions ?? {}) };
       if (a.count != null) opts.count = a.count;
       if (a.region) opts.region = a.region;
       if (a.lang) opts.lang = a.lang;
       return typeof a.scrId === "string" ? yf.screener(a.scrId, opts) : yf.screener(opts);
     }),
-    yfTool(yf, "recommendationsBySymbol", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.recommendationsBySymbol(a.query, a.queryOptions)),
-    yfTool(yf, "insights", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.insights(a.symbol, a.queryOptions)),
-    yfTool(yf, "fundamentalsTimeSeries", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Fundamentals options; must include period1 (epoch seconds) and module.") }), (a, yf) => yf.fundamentalsTimeSeries(a.symbol, a.queryOptions)),
+    yfTool(yf, "recommendationsBySymbol", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.recommendationsBySymbol(a.query, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "insights", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.insights(a.symbol, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "fundamentalsTimeSeries", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Fundamentals options; must include period1 as a yyyy-mm-dd date (e.g. \"2024-01-01\") and module.") }), (a, yf) => yf.fundamentalsTimeSeries(a.symbol, normalizeRange(a.queryOptions))),
   ];
 }

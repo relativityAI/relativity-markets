@@ -551,7 +551,7 @@ app.get("/agents/:id/default-prompt", requireAuth, async (req, res) => {
     const requested = qSkills.length ? qSkills : cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
     const skillIds = selectRunSkills(pluginsForSkills(requested ?? []), requested);
     const prompt =
-      renderPrompt(card.type === "screener" ? "task-screener" : "task-research", {
+      renderPrompt(card.type, {
         symbol: entity,
         source,
         skill: skillIds[0] ?? "the assigned skill",
@@ -1466,99 +1466,19 @@ app.post("/watchlists/:id/batch-runs", requireAuth, async (req, res) => {
   }
 });
 
-// ── Workflows + opportunity cards ────────────────────────────────────────────
-// A workflow run chains typed steps (input → agent-run → card) over the same
-// run engine; cards are the thin pointers the opportunities feed renders.
-// Definitions live as JSON on disk (services/workflows/definitions/) — the
-// list endpoint reads them, no table to keep in sync.
+// ── Workflow runs ────────────────────────────────────────────────────────────
+// Read-only history of the rows the workflow engine wrote. Starting, listing
+// definitions and aborting lived in services/workflows/ and went with it;
+// these two only touch the DB, so they stay.
 
-app.get("/workflows", requireAuth, async (_req, res) => {
-  try {
-    const { listWorkflowDefs } = await import("../workflows/engine.js"); // light: fs + zod
-    res.json(
-      listWorkflowDefs().map((d) => ({
-        slug: d.slug,
-        name: d.name,
-        description: d.description ?? null,
-        schedule: d.schedule ?? null,
-        builtin: !!d.builtin,
-        nodes: d.nodes.map((n) => ({
-          id: n.id,
-          kind: n.kind,
-          label: n.label ?? null,
-          after: n.kind === "input" ? [] : n.after,
-          format: n.kind === "output" ? n.config.format : null,
-        })),
-      })),
-    );
-  } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not list workflows" });
-  }
-});
-
-/** One workflow's full definition — the editor reads the configs the list omits. */
-app.get("/workflows/:slug", requireAuth, async (req, res) => {
-  try {
-    const { getWorkflowDef } = await import("../workflows/engine.js");
-    const def = getWorkflowDef(String(req.params.slug));
-    if (!def) return res.status(404).json({ error: "Workflow not found" });
-    res.json(def);
-  } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not load the workflow" });
-  }
-});
-
-/** Create a user workflow (JSON in the data dir; built-in slugs refused). */
-app.post("/workflows", requireAuth, async (req, res) => {
-  try {
-    const { saveWorkflowDef } = await import("../workflows/engine.js");
-    res.status(201).json(saveWorkflowDef(req.body));
-  } catch (e: any) {
-    res.status(e?.status || 400).json({ error: e?.message || "Could not save the workflow" });
-  }
-});
-
-/** Replace a user workflow — slug comes from the URL, never the body. */
-app.put("/workflows/:slug", requireAuth, async (req, res) => {
-  try {
-    const { saveWorkflowDef } = await import("../workflows/engine.js");
-    res.json(saveWorkflowDef({ ...(req.body as object), slug: String(req.params.slug) }));
-  } catch (e: any) {
-    res.status(e?.status || 400).json({ error: e?.message || "Could not save the workflow" });
-  }
-});
-
-app.delete("/workflows/:slug", requireAuth, async (req, res) => {
-  try {
-    const { deleteWorkflowDef } = await import("../workflows/engine.js");
-    const result = deleteWorkflowDef(String(req.params.slug));
-    if (result === "builtin") return res.status(403).json({ error: "Built-in workflows can’t be deleted." });
-    if (result === "missing") return res.status(404).json({ error: "Workflow not found" });
-    res.json({ deleted: true });
-  } catch (e: any) {
-    res.status(e?.status || 500).json({ error: e?.message || "Could not delete the workflow" });
-  }
-});
-
-/** Start a workflow run — 202: the chain runs on its own (fire-and-forget).
- *  `config` carries the run dialog's per-node picks (group, agent). */
-app.post("/workflows/:slug/run", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const { startWorkflowRun } = await import("../workflows/engine.js");
-    let config: Record<string, Record<string, unknown>> | undefined;
-    const raw = (req.body as any)?.config;
-    if (raw != null) {
-      const parsed = z.record(z.string(), z.record(z.string(), z.unknown())).safeParse(raw);
-      if (!parsed.success) return res.status(400).json({ error: "Invalid run config" });
-      config = parsed.data;
-    }
-    const id = await startWorkflowRun({ userId, slug: String(req.params.slug), config });
-    res.status(202).json({ id, status: "QUEUED" });
-  } catch (e: any) {
-    res.status(e?.status || 503).json({ error: e?.message || "Could not start the workflow" });
-  }
-});
+/** The engine's own totals (context.__tokens) — present on every run the new
+ *  engine wrote; legacy rows fall back to the child analysis runs' sums. */
+function runTokensFromContext(context: Record<string, unknown> | undefined | null): { tokens_in: number; tokens_out: number; runs: number } | null {
+  const t = context?.__tokens as { tokens_in?: number; tokens_out?: number; runs?: number } | undefined;
+  return t && typeof t === "object"
+    ? { tokens_in: t.tokens_in ?? 0, tokens_out: t.tokens_out ?? 0, runs: t.runs ?? 0 }
+    : null;
+}
 
 app.get("/workflow-runs", requireAuth, async (req, res) => {
   try {
@@ -1577,7 +1497,7 @@ app.get("/workflow-runs", requireAuth, async (req, res) => {
       runs.map((r) => ({
         ...r,
         steps: counts.get(r.id) ?? { total: r.total_steps, done: 0 },
-        tokens: totals.get(r.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 },
+        tokens: runTokensFromContext(r.context) ?? totals.get(r.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 },
       })),
     );
   } catch (e: any) {
@@ -1592,35 +1512,224 @@ app.get("/workflow-runs/:id", requireAuth, async (req, res) => {
     const { getWorkflowRunRowForUser, listWorkflowStepDetails, workflowTokenTotals } = await import("../db/repo.js");
     const run = getWorkflowRunRowForUser(userId, String(req.params.id));
     if (!run) return res.status(404).json({ error: "Workflow run not found" });
-    const tokens = workflowTokenTotals([run.id]).get(run.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 };
+    const tokens =
+      runTokensFromContext(run.context) ??
+      workflowTokenTotals([run.id]).get(run.id) ?? { tokens_in: 0, tokens_out: 0, runs: 0 };
     res.json({ ...run, steps: listWorkflowStepDetails(run.id), tokens });
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not load the workflow run" });
   }
 });
 
-app.post("/workflow-runs/:id/abort", requireAuth, async (req, res) => {
+// ── Workflow definitions + run ─────────────────────────────────────────────
+
+app.get("/workflows", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    const { abortWorkflowRun } = await import("../workflows/engine.js");
-    const ok = await abortWorkflowRun(userId, String(req.params.id));
-    res.json({ aborted: ok });
+    const { listWorkflowDefs } = await import("../workflows/store.js");
+    res.json(listWorkflowDefs(userId));
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not abort the workflow" });
+    res.status(503).json({ error: e?.message || "Could not list workflows" });
   }
 });
 
-/** The opportunities feed — cards with the source run's LIVE verdict/status
- *  (the background grade may land minutes after the card was written). */
-app.get("/opportunities", requireAuth, async (req, res) => {
+app.get("/workflows/:slug", requireAuth, async (req, res) => {
   try {
     const userId = (req as AuthedRequest).user.id;
-    const kind = typeof req.query.kind === "string" ? req.query.kind : undefined;
-    if (kind && !["sector", "stock", "portfolio"].includes(kind)) return res.status(400).json({ error: "kind must be sector, stock or portfolio" });
-    const { listOpportunityCardRows } = await import("../db/repo.js");
-    res.json(listOpportunityCardRows(userId, kind));
+    const { getWorkflowDef } = await import("../workflows/store.js");
+    const def = getWorkflowDef(userId, String(req.params.slug));
+    if (!def) return res.status(404).json({ error: "Workflow not found" });
+    res.json(def);
   } catch (e: any) {
-    res.status(503).json({ error: e?.message || "Could not list opportunities" });
+    res.status(503).json({ error: e?.message || "Could not load workflow" });
+  }
+});
+
+app.post("/workflows", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { saveWorkflowDef } = await import("../workflows/store.js");
+    const def = saveWorkflowDef(userId, req.body);
+    res.status(201).json(def);
+  } catch (e: any) {
+    res.status(400).json({ error: e?.message || "Invalid workflow definition" });
+  }
+});
+
+app.delete("/workflows/:slug", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { deleteWorkflowDef } = await import("../workflows/store.js");
+    const ok = deleteWorkflowDef(userId, String(req.params.slug));
+    if (!ok) return res.status(404).json({ error: "Workflow not found" });
+    res.status(204).end();
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not delete workflow" });
+  }
+});
+
+app.post("/workflows/:slug/run", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const slug = String(req.params.slug);
+    const { getWorkflowDef } = await import("../workflows/store.js");
+    const def = getWorkflowDef(userId, slug);
+    if (!def) return res.status(404).json({ error: "Workflow not found" });
+
+    const cfg = req.body?.config ?? {};
+    const inputCfg = cfg.input ?? {};
+    const input = {
+      symbol: inputCfg.symbol || inputCfg.group || inputCfg.market || inputCfg.portfolio || "",
+      name: inputCfg.name || inputCfg.symbol || inputCfg.group || "",
+      source: inputCfg.source || "SEC",
+      config: cfg,
+    };
+    if (!input.symbol) return res.status(400).json({ error: "input.symbol is required" });
+
+    // Start in the background and answer the moment the run row exists —
+    // the run takes minutes; the UI opens its stream with the id right away.
+    const { runWorkflow } = await import("../workflows/engine.js");
+    let resolveId: (id: string) => void = () => {};
+    const idPromise = new Promise<string>((r) => {
+      resolveId = r;
+    });
+    const run = runWorkflow({ userId, slug, input, trigger: "manual", onCreated: resolveId });
+    const id = await Promise.race([
+      idPromise,
+      // A failure before the row exists rejects the race with its message;
+      // Promise.race keeps handling `run`, so a later failure stays quiet
+      // (it already landed in the run row + the run_status event).
+      run.then(() => Promise.reject(new Error("the workflow run ended before it started"))),
+    ]);
+    res.status(202).json({ id, status: "RUNNING" });
+  } catch (e: any) {
+    res.status(500).json({ error: e?.message || "Workflow run failed" });
+  }
+});
+
+/** Live SSE for one workflow run: replays the persisted trace (a finished
+ *  run, or a restart that emptied the hub) then streams live events — the
+ *  same `data:` frames the analysis stream sends, each carrying a workflow
+ *  event (step transitions, tool calls, usage, budget, the final status). */
+app.get("/workflow-runs/:id/stream", requireAuth, async (req, res) => {
+  const runId = String(req.params.id);
+  const { getWorkflowRunRowForUser } = await import("../db/repo.js");
+  const run = getWorkflowRunRowForUser((req as AuthedRequest).user.id, runId);
+  if (!run) return res.status(404).json({ error: "Workflow run not found" });
+
+  const { traceHub } = await import("../harness/trace.js"); // lazy: langchain-core messages
+  const { readTrace } = await import("../workflows/artifacts.js");
+
+  res.setHeader("Content-Type", "text/event-stream");
+  res.setHeader("Cache-Control", "no-cache, no-transform");
+  res.setHeader("Connection", "keep-alive");
+  res.setHeader("X-Accel-Buffering", "no");
+  res.flushHeaders?.();
+
+  const send = (data: unknown) => res.write(`data: ${JSON.stringify(data)}\n\n`);
+  const heartbeat = setInterval(() => res.write(": ping\n\n"), 15000);
+
+  // One seq per event, so file replay and the hub's ring buffer can overlap
+  // without the client ever seeing an event twice.
+  const sent = new Set<number>();
+  const push = (ev: any) => {
+    const seq = ev?.seq;
+    if (typeof seq === "number") {
+      if (sent.has(seq)) return;
+      sent.add(seq);
+    }
+    send({ type: "trace", event: ev });
+  };
+
+  for (const ev of readTrace(runId)) push(ev);
+  // Subscribing replays the hub's buffer — deduped against the file above.
+  const unsubscribe = traceHub.subscribe(runId, push);
+  // A run that settled before this reader arrived (or across a restart)
+  // still gets its final state.
+  if (["COMPLETED", "FAILED", "ABORTED"].includes(run.status)) {
+    push({
+      type: "run_status",
+      status: run.status,
+      ...(run.error ? { error: run.error } : {}),
+      seq: Number.MAX_SAFE_INTEGER,
+      ts: Date.now(),
+    });
+  }
+  send({ type: "ready", runId });
+
+  req.on("close", () => {
+    clearInterval(heartbeat);
+    unsubscribe();
+    res.end();
+  });
+});
+
+/** One node's artifact content — the report markdown, table or rating the
+ *  run produced, read from the run's own directory (never a client path). */
+app.get("/workflow-runs/:id/artifact", requireAuth, async (req, res) => {
+  try {
+    const runId = String(req.params.id);
+    const { getWorkflowRunRowForUser, listWorkflowStepRows } = await import("../db/repo.js");
+    if (!getWorkflowRunRowForUser((req as AuthedRequest).user.id, runId)) {
+      return res.status(404).json({ error: "Workflow run not found" });
+    }
+    const node = String(req.query.node ?? "");
+    const kind = String(req.query.kind ?? "");
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(node) || !["report", "table", "rating"].includes(kind)) {
+      return res.status(400).json({ error: "node and kind (report|table|rating) are required" });
+    }
+    const { artifactsDir } = await import("../workflows/artifacts.js");
+    const base = artifactsDir(runId);
+    // The step row names the exact file it wrote; the conventional name is
+    // the fallback (and the startsWith check keeps `node` from escaping it).
+    const step = listWorkflowStepRows(runId).find((s) => s.node_id === node && (s.output as { uri?: string } | null)?.uri);
+    const recorded = step ? String((step.output as { uri: string }).uri) : "";
+    let file = recorded.startsWith(base) ? recorded : "";
+    if (!file) {
+      const { join } = await import("node:path");
+      file = join(base, `${node}-${kind}.${kind === "report" ? "md" : "json"}`);
+    }
+    if (!file.startsWith(base)) return res.status(400).json({ error: "Invalid artifact path" });
+    const { readFileSync } = await import("node:fs");
+    const content = readFileSync(file, "utf8");
+    res.type(kind === "report" ? "text/markdown; charset=utf-8" : "application/json; charset=utf-8").send(content);
+  } catch {
+    res.status(404).json({ error: "Artifact not found" });
+  }
+});
+
+app.post("/workflow-runs/:id/abort", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { getWorkflowRunRowForUser, updateWorkflowRunRow } = await import("../db/repo.js");
+    const run = getWorkflowRunRowForUser(userId, String(req.params.id));
+    if (!run) return res.status(404).json({ error: "Workflow run not found" });
+    if (run.status !== "RUNNING") return res.status(400).json({ error: "Run is not active" });
+    const { abortWorkflowRun } = await import("../workflows/engine.js");
+    // Live → the abort controller stops the loop and the engine writes the
+    // final row itself; a row still marked RUNNING with nothing behind it
+    // (a crash) is settled here so the UI never waits on a ghost.
+    if (!abortWorkflowRun(run.id)) {
+      updateWorkflowRunRow(run.id, { status: "ABORTED", error: "stopped", finished_at: new Date().toISOString() });
+    }
+    res.json({ id: run.id, status: "ABORTED" });
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not abort workflow" });
+  }
+});
+
+// Delete a workflow run (Past research's ⋯ → Delete): steps, child agent
+// runs, then the run row itself. Running rows are stopped first by the UI —
+// this only removes what a finished run left behind.
+app.delete("/workflow-runs/:id", requireAuth, async (req, res) => {
+  try {
+    const userId = (req as AuthedRequest).user.id;
+    const { deleteWorkflowRunRow } = await import("../db/repo.js");
+    const ok = deleteWorkflowRunRow(userId, String(req.params.id));
+    if (!ok) return res.status(404).json({ error: "Run not found" });
+    res.status(204).end();
+  } catch (e: any) {
+    res.status(503).json({ error: e?.message || "Could not delete run" });
   }
 });
 

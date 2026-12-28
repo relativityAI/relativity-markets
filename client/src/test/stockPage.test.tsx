@@ -40,6 +40,15 @@ vi.mock("@/db", () => ({
   },
   AgentService: { list: vi.fn(async () => []) },
   PluginService: { mcpSources: vi.fn(async () => ({ servers: [] })) },
+  // The new-run form's web-search provider dropdown reads the registry.
+  SettingsService: {
+    getWebProviders: vi.fn(async () => ({
+      provider: "",
+      ready: true,
+      autoDetect: ["tavily"],
+      providers: [{ id: "tavily", label: "Tavily", hint: "Search", keyName: "TAVILY_API_KEY", requiresCredential: true, autoDetectOrder: 1, envVars: [], configured: true }],
+    })),
+  },
   PortfolioService: { list: vi.fn(async () => []) },
   TaxonomyService: {
     groupsFor: vi.fn(async () => state.groups),

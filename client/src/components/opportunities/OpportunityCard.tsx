@@ -8,7 +8,7 @@
  */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { ChevronDown, ListPlus, Play, Search } from "lucide-react";
+import { ChevronDown, Cloud, ListPlus, Play, Search } from "lucide-react";
 import {
     DropdownMenu,
     DropdownMenuContent,
@@ -21,7 +21,7 @@ import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { badgeAge } from "@/lib/analysisFormat";
-import { sectorImage } from "@/lib/sectorImages";
+import { sectorArtMatch } from "@/lib/sectorImages";
 import type { AgentCardSummary, OpportunityCard as CardRow, WatchlistRow } from "@/db";
 
 const STRIP_H = "h-28"; // 112px — the logo rides ~85% of it
@@ -103,15 +103,37 @@ export default function OpportunityCard({
 }) {
     const isStock = card.kind === "stock";
     const isSector = card.kind === "sector";
+    /** Cloud feed card — the browser's Supabase read tagged it; its pointer
+     *  is the funnel run, not a local analysis run. */
+    const isCloud = !!card.payload?.cloud;
     const name = card.payload?.name || card.share_name || card.symbol || "Opportunity";
-    const runHref = card.analysis_run_id ? `/research/${card.analysis_run_id}` : null;
+    const runId = card.payload?.run_id || null;
+    /** Taxonomy group key — `US:INDUSTRY:…`, the shape /group/:key accepts. */
+    const groupKey = String(card.payload?.entity || "");
+    const isGroupKey = /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):/.test(groupKey);
+    /** Where the card points: a local run's report; a cloud card points at
+     *  the entity itself — an industry opens its constituent page, a stock
+     *  its own ticker page. The reasoning behind either is one click from
+     *  the stock page's "Read more" and the run drill-down. */
+    const runHref = card.analysis_run_id
+        ? `/research/${card.analysis_run_id}`
+        : isCloud
+          ? isSector && isGroupKey
+              ? `/group/${encodeURIComponent(groupKey)}`
+              : isStock && card.symbol
+                ? `/stock/${encodeURIComponent(card.symbol)}?source=${encodeURIComponent(String(card.payload?.source || card.source || "NSE"))}`
+                : runId
+                  ? `/opportunities/run/${runId}`
+                  : null
+          : null;
     const tone = ageTone(card.created_at);
     const age = badgeAge(card.created_at);
     // Sector art lives in client/public/sectors/ (see lib/sectorImages.ts).
-    // Until a file exists the strip degrades to the stock-style tint — the
-    // card never shows a broken image.
+    // No match → NO image: a flat tint beats a confidently wrong picture,
+    // and the card never shows a broken one either.
     const [artFailed, setArtFailed] = useState(false);
-    const onArt = isSector && !artFailed;
+    const art = isSector && !artFailed ? sectorArtMatch(card.payload?.name || name) : null;
+    const onArt = !!art;
 
     // The footer's menus: stocks offer watchlist + the analyst clones, sectors
     // offer the analysts that dissect them. Anything else renders no footer.
@@ -126,7 +148,7 @@ export default function OpportunityCard({
                 {onArt ? (
                     <>
                         <img
-                            src={sectorImage(card.payload?.name || name)}
+                            src={art ?? ""}
                             alt=""
                             loading="lazy"
                             onError={() => setArtFailed(true)}
@@ -181,10 +203,21 @@ export default function OpportunityCard({
                     {card.one_liner}
                 </span>
                 <span className="flex min-w-0 items-center gap-2">
-                    <AgentIcon name={agent?.name || card.agent_name || "Agent"} icon={agent?.icon} size={18} />
-                    <span className="min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-secondary)]">
-                        {agent?.name || card.agent_name || "Agent"}
-                    </span>
+                    {isCloud ? (
+                        <>
+                            <Cloud size={18} aria-hidden className="shrink-0 text-[var(--ink-tertiary)]" />
+                            <span className="min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-secondary)]" title="Made by the daily cloud run">
+                                Cloud feed
+                            </span>
+                        </>
+                    ) : (
+                        <>
+                            <AgentIcon name={agent?.name || card.agent_name || "Agent"} icon={agent?.icon} size={18} />
+                            <span className="min-w-0 flex-1 truncate font-app-body text-label font-normal text-[var(--ink-secondary)]">
+                                {agent?.name || card.agent_name || "Agent"}
+                            </span>
+                        </>
+                    )}
                     <VerdictStars label={verdictLabel(card.verdict)} size={12} />
                     <span
                         className="shrink-0 font-app-body text-caption font-normal tabular-nums text-[var(--ink-tertiary)]"
@@ -205,7 +238,7 @@ export default function OpportunityCard({
                 <Link
                     to={runHref}
                     className="flex min-w-0 flex-1 flex-col focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--accent-primary)]"
-                    aria-label={`Open the report behind “${card.title}”`}
+                    aria-label={`Open “${card.title}”`}
                 >
                     {body}
                 </Link>

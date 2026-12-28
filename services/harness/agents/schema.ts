@@ -40,19 +40,15 @@ export const AGENT_TYPES = [
   {
     id: "screener",
     description: "Screen / filter stocks",
+    // No criteria field: the screener cards carry their own screening
+    // arguments inbuilt — the form only hands them a universe.
     inputs: [
       {
         key: "entity",
         kind: "entity",
-        label: "Universe",
+        label: "Industry / sector",
         hint: "index, sector or industry",
         required: true,
-      },
-      {
-        key: "criteria",
-        kind: "text",
-        label: "Screen criteria",
-        placeholder: "e.g. market cap > $1B, ROE > 15%",
       },
     ],
   },

@@ -1,0 +1,4 @@
+{
+  "$comment": "Homepage display config — edit freely, no code change. `sections` is the display order of section ids from index.json; ids not listed still show, at the end. Empty list = data order.",
+  "sections": []
+}

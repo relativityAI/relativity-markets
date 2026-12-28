@@ -1,0 +1,92 @@
+{
+  "version": "1.0",
+  "slug": "find-awesome-stocks-industry",
+  "name": "Find awesome stocks in an industry",
+  "description": "Screen the best stocks within a chosen industry or sector.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Industry / Sector",
+    "config": {
+      "entity": "group",
+      "agentTypes": [
+        "screener",
+        "sector-analyst"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "screen",
+      "function": "agent",
+      "description": "Stock screening",
+      "agentTypes": [
+        "screener",
+        "sector-analyst"
+      ],
+      "defaultAgent": "quality-screen-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2400000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.screen.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.screen.outputs.workspace"
+    },
+    {
+      "name": "stocks",
+      "function": "table",
+      "description": "Stocks table",
+      "document": "$nodes.screen.outputs.report",
+      "instruction": "Extract the final table of stocks from this screening report. One row per stock with its key metrics. You decide the columns."
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Screen quality",
+      "document": "$nodes.screen.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "screen",
+      "target": "report"
+    },
+    {
+      "source": "START",
+      "target": "screen"
+    },
+    {
+      "source": "stocks",
+      "target": "END"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    },
+    {
+      "source": "screen",
+      "target": "rating"
+    },
+    {
+      "source": "screen",
+      "target": "stocks"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    }
+  ]
+}

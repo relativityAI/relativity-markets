@@ -9,8 +9,8 @@ describe("agent type inputs", () => {
     });
 
     // The screener's universe is an entity — it rides `symbol`, never inputs —
-    // so only its optional criteria field survives validation.
-    expect(validateRunInputs("screener", { criteria: "ROE > 15%" })).toEqual({ criteria: "ROE > 15%" });
+    // and it declares no other fields, so anything else is dropped.
+    expect(validateRunInputs("screener", { criteria: "ROE > 15%" })).toEqual({});
     expect(validateRunInputs("screener", {})).toEqual({});
     expect(validateRunInputs("screener", { market: "NSE" })).toEqual({});
 
@@ -30,10 +30,8 @@ describe("agent type inputs", () => {
   });
 
   it("formats the inputs as the run prompt's block", () => {
-    // The screener's universe rides `symbol`, so only its criteria is spelled out.
-    expect(formatRunInputs("screener", { criteria: "ROE > 15%" })).toBe(
-      "\n\nRun inputs:\n- Screen criteria: ROE > 15%",
-    );
+    // The screener declares no fields of its own, so there is nothing to spell out.
+    expect(formatRunInputs("screener", { criteria: "ROE > 15%" })).toBe("");
     // The entity rides `symbol`, so it is never spelled out here.
     expect(formatRunInputs("equity-analyst", { focus: "margins" })).toBe("\n\nRun inputs:\n- Focus: margins");
     expect(formatRunInputs("equity-analyst", null)).toBe("");

@@ -1,5 +1,6 @@
 import axios from "axios";
 import { supabase, SUPABASE_AUTH } from "@/lib/supabase";
+import { fetchFeed } from "@/lib/feed";
 import { cachedJson } from "@/lib/marketCache";
 import type { ReportDocument } from "@/lib/reportContract";
 import type { TraceEvent } from "@/lib/traceTypes";
@@ -1256,7 +1257,21 @@ export interface OpportunityCard {
     analysis_run_id: string | null;
     title: string;
     one_liner: string;
-    payload: { entity?: string; name?: string; source?: string | null };
+    payload: {
+        entity?: string;
+        name?: string;
+        source?: string | null;
+        /** Cloud feed cards — set by the feed read path. */
+        cloud?: boolean;
+        market?: string;
+        trade_date?: string;
+        score?: number | null;
+        rank?: number | null;
+        /** The agent's one-line reasoning (feed cards). */
+        rationale?: string | null;
+        /** The Supabase run this card came from — the drill-down entry. */
+        run_id?: string | null;
+    };
     created_at: string;
     verdict?: string | { label?: string } | null;
     run_status?: string | null;
@@ -1267,39 +1282,102 @@ export interface OpportunityCard {
     source?: string | null;
 }
 
+/** Cloud feed status — last-updated stamp, stale notice, kill switch. */
+export interface OpportunityFeedStatus {
+    configured: boolean;
+    kill_switch: boolean;
+    last_published_at: string | null;
+    stale: boolean;
+    cards: number;
+}
+
+/**
+ * The server serves LangGraph definitions verbatim — `nodes` (each naming a
+ * registered function) plus `edges`.  The UI still reads its own view model:
+ * a flat node list with `after` derived from the edges, and the run form's
+ * `input` block rendered as the first node.  One function converts; nothing
+ * else in the client knows about edges.
+ */
+function toWorkflowView(raw: any): WorkflowDef {
+    const after = new Map<string, string[]>();
+    const add = (from: string, to: string) => {
+        const list = after.get(to) ?? [];
+        list.push(from);
+        after.set(to, list);
+    };
+    // START reads as the input node, so the first real step still names its
+    // parent — that is what `after` has always meant to this UI.
+    const root = raw.input ? "input" : null;
+    for (const e of raw.edges ?? []) {
+        if (e.target === "END") continue;
+        if (e.source === "START") {
+            if (root) add(root, e.target);
+            continue;
+        }
+        add(e.source, e.target);
+    }
+
+    const nodes: WorkflowNode[] = [];
+    if (raw.input) {
+        // The DSL nests the input's own config ({ label, config: { entity } });
+        // legacy defs were flat. Flatten either shape, so the form reads
+        // `input.config.entity` — never `config.config.entity`.
+        const { label, config: inner, ...rest } = raw.input;
+        nodes.push({
+            id: "input",
+            kind: "input",
+            label: label || "Input",
+            after: [],
+            config: { ...(inner ?? {}), ...rest },
+        });
+    }
+    for (const n of raw.nodes ?? []) {
+        const { name, description, function: fn, ...config } = n;
+        nodes.push({ id: name, kind: fn, label: description || name, after: after.get(name) ?? [], config });
+    }
+    return {
+        slug: raw.slug,
+        name: raw.name,
+        description: raw.description ?? null,
+        schedule: raw.schedule ?? null,
+        builtin: raw.builtin,
+        nodes,
+    };
+}
+
 export const WorkflowService = {
     async list(): Promise<WorkflowSummary[]> {
         const response = await axios.get(`${API_BASE}/workflows`);
-        return response.data;
+        return (response.data as any[]).map((raw) => {
+            const view = toWorkflowView(raw);
+            return {
+                slug: view.slug,
+                name: view.name,
+                description: view.description ?? null,
+                schedule: view.schedule ?? null,
+                builtin: view.builtin,
+                nodes: view.nodes.map((n) => ({
+                    id: n.id,
+                    kind: n.kind,
+                    label: n.label ?? null,
+                    after: n.after,
+                    format: n.kind === "output" ? (n.config.format ?? null) : null,
+                })),
+            };
+        });
     },
 
-    /** Fire a workflow run — resolves as soon as the chain is queued.
+    /** Fire a workflow run — resolves as soon as the graph is queued.
      *  `config` = the run dialog's per-node picks ({ nodeId: { group, agent } }). */
     async run(slug: string, config?: Record<string, Record<string, unknown>>): Promise<{ id: string; status: string }> {
         const response = await axios.post(`${API_BASE}/workflows/${encodeURIComponent(slug)}/run`, config ? { config } : {});
         return response.data;
     },
 
-    /** One workflow's full definition (configs the list omits). */
+    /** One workflow's full definition. */
     async get(slug: string): Promise<WorkflowDef> {
         const response = await axios.get(`${API_BASE}/workflows/${encodeURIComponent(slug)}`);
-        return response.data;
-    },
-
-    /** Create a user workflow; 409 when the slug is a built-in's. */
-    async create(def: WorkflowDef): Promise<WorkflowDef> {
-        const response = await axios.post(`${API_BASE}/workflows`, def);
-        return response.data;
-    },
-
-    async update(slug: string, def: WorkflowDef): Promise<WorkflowDef> {
-        const response = await axios.put(`${API_BASE}/workflows/${encodeURIComponent(slug)}`, def);
-        return response.data;
-    },
-
-    async remove(slug: string): Promise<{ deleted: boolean }> {
-        const response = await axios.delete(`${API_BASE}/workflows/${encodeURIComponent(slug)}`);
-        return response.data;
+        return toWorkflowView(response.data);
     },
 
     async runs(): Promise<WorkflowRun[]> {
@@ -1317,12 +1395,25 @@ export const WorkflowService = {
         const response = await axios.post(`${API_BASE}/workflow-runs/${encodeURIComponent(id)}/abort`);
         return response.data;
     },
+
+    /** Delete a finished flow run (steps + its child agent runs). */
+    async deleteRun(id: string): Promise<void> {
+        await axios.delete(`${API_BASE}/workflow-runs/${encodeURIComponent(id)}`);
+    },
 };
 
 export const OpportunityService = {
-    /** The feed. kind: "sector" | "stock" | "portfolio" — absent = all. */
+    /** The feed. kind: "sector" | "stock" | "portfolio" — absent = all.
+     *  Reads Supabase straight from the browser with the public anon key
+     *  (lib/feed.ts) — there is no /opportunities route any more. */
     async list(kind?: "sector" | "stock" | "portfolio"): Promise<OpportunityCard[]> {
-        const response = await axios.get(`${API_BASE}/opportunities`, { params: kind ? { kind } : {} });
-        return response.data;
+        const { cards } = await fetchFeed();
+        return kind ? cards.filter((c) => c.kind === kind) : cards;
+    },
+
+    /** Cloud feed status (last-updated, stale, kill switch). */
+    async status(): Promise<{ cloud: OpportunityFeedStatus }> {
+        const { status } = await fetchFeed();
+        return { cloud: status };
     },
 };

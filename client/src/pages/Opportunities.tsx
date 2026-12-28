@@ -18,6 +18,7 @@ import {
     WorkflowService,
     type AgentCardSummary,
     type OpportunityCard as CardRow,
+    type OpportunityFeedStatus,
     type WatchlistRow,
 } from "@/db";
 import OpportunityCard from "@/components/opportunities/OpportunityCard";
@@ -61,6 +62,8 @@ export default function Opportunities() {
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [watchlists, setWatchlists] = useState<WatchlistRow[]>([]);
     const [loading, setLoading] = useState(true);
+    /** The cloud feed's status — last-updated stamp, stale notice, kill switch. */
+    const [feed, setFeed] = useState<OpportunityFeedStatus | null>(null);
     /** The workflow's readiness — blocked until its nodes hold every value
      *  (the group, the agents). Starts blocked; a missing def stays blocked. */
     const [runBlocked, setRunBlocked] = useState(true);
@@ -75,10 +78,11 @@ export default function Opportunities() {
 
     const refresh = useCallback(() => {
         const kind = tab === "portfolios" ? undefined : KIND[tab];
-        OpportunityService.list(kind)
-            .then((rows) => setCards(Array.isArray(rows) ? rows : []))
-            .catch(() => {})
-            .finally(() => setLoading(false));
+        Promise.allSettled([OpportunityService.list(kind), OpportunityService.status()]).then(([rows, status]) => {
+            if (rows.status === "fulfilled" && Array.isArray(rows.value)) setCards(rows.value);
+            if (status.status === "fulfilled") setFeed(status.value.cloud);
+            setLoading(false);
+        });
     }, [tab]);
 
     // Cards land as workflows finish — re-read on tab change and every 15s
@@ -197,6 +201,24 @@ export default function Opportunities() {
                     <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                         Market opportunities, surfaced daily by your agents.
                     </p>
+                    {/* Cloud feed line — last-updated stamp; caution tint when
+                        runs are overdue or the kill switch paused the feed. */}
+                    {feed?.configured && feed.last_published_at && (
+                        <p
+                            data-testid="opportunities-feed-status"
+                            className="mt-1.5 font-app-body text-caption font-normal"
+                            style={{
+                                color:
+                                    feed.kill_switch || feed.stale
+                                        ? "var(--signal-caution-text)"
+                                        : "var(--ink-tertiary)",
+                            }}
+                        >
+                            Cloud feed · updated{" "}
+                            {new Date(feed.last_published_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
+                            {feed.kill_switch ? " · paused" : feed.stale ? " · daily runs are overdue" : ""}
+                        </p>
+                    )}
                 </div>
                 {SLUG[tab] && (
                     <Button

@@ -1,64 +1,45 @@
-name: CI
+# Tests + config validation on every push/PR; deploys the Trigger.dev
+# tasks (and syncs the Healthchecks alerts) when main moves. This is the
+# ONLY thing GitHub Actions runs for the feed — its terms allow building
+# and deploying the repo's software, not serving the product itself.
+name: ci
 
 on:
-  pull_request:
   push:
     branches: [main]
+  pull_request:
 
 jobs:
-  client:
+  test:
     runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: client
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-          cache-dependency-path: package-lock.json
       - run: npm ci
-        # Workspace repo: install resolves against the ROOT lockfile.
-        working-directory: .
-        # ponytail: typecheck/lint NOT gated here yet — client has ~170 legacy
-      # tsc errors and ~420 lint errors (vite build never ran tsc). Keep CI
-      # green on tests + build; re-enable `npm run typecheck` and
-      # `npm run lint` steps once those counts hit zero.
-      - run: npm test
-      - run: npm run build
-
-  services:
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        working-directory: services
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: package-lock.json
-      - run: npm ci
-        # Workspace repo: install resolves against the ROOT lockfile.
-        working-directory: .
+      - run: node scripts/validate-opportunities-schedule.mjs
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
-      # Fresh-install smoke test: boot the built API on an empty SQLite file
-      # and hit the health endpoint.
-      - name: Boot smoke test (fresh SQLite)
-        run: |
-          rm -f /tmp/smoke.db /tmp/smoke.db-wal /tmp/smoke.db-shm
-          SQLITE_PATH=/tmp/smoke.db PORT=8099 node dist/api/index.js &
-          timeout 30 bash -c 'until curl -fsS http://localhost:8099/health > /dev/null; do sleep 1; done'
-          curl -fsS http://localhost:8099/health
 
-  docker:
+  deploy:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-      # One combined image (UI + API). Needs no .env: .dockerignore strips it
-      # and the build falls back to /api defaults.
-      - run: docker build .
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Deploy Trigger.dev tasks (syncs the declarative schedules)
+        run: npx trigger.dev@4.9.10 deploy
+        env:
+          TRIGGER_ACCESS_TOKEN: ${{ secrets.TRIGGER_ACCESS_TOKEN }}
+          TRIGGER_PROJECT_REF: ${{ secrets.TRIGGER_PROJECT_REF }}
+      - name: Sync Healthchecks alert schedules
+        run: node scripts/sync-healthchecks.mjs
+        env:
+          HEALTHCHECKS_API_KEY: ${{ secrets.HEALTHCHECKS_API_KEY }}

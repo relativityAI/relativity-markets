@@ -82,7 +82,6 @@ export interface RunOptions {
    *  The loop, the tools and the trace are identical either way. */
   mode?: "analysis" | "chat";
   /** Chat-mode role doc name in agents/prompts/ — absent = portfolio-chat. */
-  rolePrompt?: string;
   symbol: string;
   source: string;
   prompt: string;
@@ -132,8 +131,9 @@ export interface RunResult {
 /** The report is this file in the run workspace, written by the agent itself. */
 export const REPORT_FILE = "report.md";
 
-/** User-initiated continue: no forced mode, just "carry on, finish the report". */
-const continueNudge = () => promptFile("continue-nudge").trim();
+/** User-initiated continue: no forced mode, just "carry on". The assignment
+ *  itself rides `## Task` (composeAssignment) — this is only the nudge, and it
+ *  lives in agents/prompts/continue.md like every other prompt. */
 
 export function runWorkspaceDir(runId: string): string {
   return join(process.cwd(), "data", "runs", runId, "workspace");
@@ -258,8 +258,23 @@ const DUP_GUARDED = new Set([
   ...WEB_TOOLS,
   "quote", "quoteSummary", "chart", "historical", "options",
   "trendingSymbols", "recommendationsBySymbol", "insights",
-  "fundamentalsTimeSeries", "screener", "resolve_group",
+  "fundamentalsTimeSeries", "screener", "list_constituents", "list_groups", "search_groups",
 ]);
+
+/** JSON with keys sorted — the model builds the same arg object in different
+ *  orders ({modules,symbol} vs {symbol,modules}), and an order-sensitive sig
+ *  called quoteSummary twice for identical data. */
+function stableSig(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableSig).join(",")}]`;
+  if (v && typeof v === "object") {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableSig(o[k])}`)
+      .join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
 
 const toolDupGuard = (cache: Map<string, string>) =>
   createMiddleware({
@@ -267,7 +282,7 @@ const toolDupGuard = (cache: Map<string, string>) =>
     wrapToolCall: async (request, handler) => {
       const call = request.toolCall;
       if (!call || !DUP_GUARDED.has(call.name)) return handler(request);
-      const sig = call.name + "|" + JSON.stringify(call.args ?? {});
+      const sig = call.name + "|" + stableSig(call.args ?? {});
       const cached = cache.get(sig);
       if (cached !== undefined) {
         console.warn(`[engine] duplicate ${call.name} call served from cache`);
@@ -410,11 +425,9 @@ export function buildSystemPrompt(o: {
    *  replacement for it. */
   instructions?: string;
   /** "chat" drops AGENTS.md, the task and the plan for a conversational role
-   *  (agents/prompts/portfolio-chat.md; `rolePrompt` swaps that role doc —
-   *  workflow agents ride flow-agent.md instead). */
+   *  agents/prompts/portfolio-chat.md). */
   mode?: "analysis" | "chat";
   /** Chat-mode role doc name in agents/prompts/ — absent = portfolio-chat. */
-  rolePrompt?: string;
   /** The agent's display name — the chat role speaks as it. */
   agentName?: string;
 }): string {
@@ -422,21 +435,16 @@ export function buildSystemPrompt(o: {
   if (o.mode === "chat") {
     // A conversation, not a research assignment: no AGENTS.md (its whole
     // contract is "write report.md"), no ## Task, no ## Plan.
-    const role = renderPrompt(o.rolePrompt || "portfolio-chat", { agent: o.agentName || "your portfolio manager" });
-    if (role) parts.push(role);
+    parts.push(renderPrompt("portfolio-chat", { agent: o.agentName || "your portfolio manager" }));
     if (o.instructions) parts.push("## Instructions\n" + o.instructions);
-    if (o.skills.length) {
-      parts.push("## Skills\n" + renderPrompt("skills", { skills: o.skills.map((s) => s.id).join(", ") }));
-    }
+    // No "## Skills" block here: deepagents' SkillsMiddleware already appends
+    // its own section listing every skill with its exact SKILL.md path.
     return parts.join("\n\n");
   }
   const agentsDoc = (o.template?.body || promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents") || "").trim();
   if (agentsDoc) parts.push(agentsDoc);
   if (o.instructions) parts.push("## Instructions\n" + o.instructions);
   if (o.task) parts.push("## Task\n" + o.task);
-  if (o.skills.length) {
-    parts.push("## Skills\n" + renderPrompt("skills", { skills: o.skills.map((s) => s.id).join(", ") }));
-  }
   // The round/wall-clock budget is enforced by the loop, never narrated to the
   // model: "no time pressure, 500 rounds" reads as permission to burn turns,
   // which is the waste we're avoiding.
@@ -456,6 +464,7 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
   const middleware = [
     ...(todoList !== false ? [todoListMiddleware()] : []),
     toolErrorGuard,
+    largeResultPaths,
     toolDupGuard(new Map()),
     createSummarizationMiddleware(o.model, o.modelId),
     ...(o.maxRpm ? [rateLimitMiddleware(o.maxRpm)] : []),
@@ -471,7 +480,6 @@ async function createRunAgent(o: RunOptions & { tools: StructuredTool[]; task?: 
       todoList,
       instructions: o.instructions,
       mode: o.mode,
-      rolePrompt: o.rolePrompt,
       agentName: o.agent.name,
     }),
     tools: o.tools,
@@ -505,6 +513,50 @@ function rateLimitMiddleware(maxRpm: number) {
   });
 }
 
+/**
+ * deepagents evicts an oversized tool result to `<workspace>/large_tool_results/…`
+ * and hands the model the VIRTUAL absolute path. read_file resolves that, the
+ * shell does not (its cwd IS the workspace) — so the model burns turns cat-ing
+ * a path that only exists inside the virtual FS. Hand back the workspace-relative
+ * path: the shell runs it as-is, and read_file/grep/glob resolve it the same way
+ * (a card ships no permission rules, so the backend takes relative paths).
+ *
+ * Runs on the MODEL REQUEST, not the tool result: deepagents' FilesystemMiddleware
+ * sits OUTER to every custom middleware, so a wrapToolCall rewrite would run
+ * before the eviction ever happened. The request always carries the evicted
+ * state, so this sees the notice every round.
+ */
+const LARGE_RESULT_DIR = "/large_tool_results/";
+const largeResultPaths = createMiddleware({
+  name: "LargeResultPaths",
+  wrapModelCall: async (request, handler) =>
+    handler({
+      ...request,
+      messages: request.messages.map((m) => {
+        if (!(m instanceof ToolMessage)) return m;
+        const fix = (s: string) => s.replaceAll(LARGE_RESULT_DIR, "large_tool_results/");
+        const rebuilt = (content: unknown) =>
+          new ToolMessage({
+            content: content as any,
+            tool_call_id: m.tool_call_id,
+            ...(m.name ? { name: m.name } : {}),
+            ...(m.status ? { status: m.status } : {}),
+          });
+        if (typeof m.content === "string") {
+          return m.content.includes(LARGE_RESULT_DIR) ? rebuilt(fix(m.content)) : m;
+        }
+        if (!Array.isArray(m.content)) return m;
+        let touched = false;
+        const content = (m.content as any[]).map((b: any) => {
+          if (b?.type !== "text" || typeof b?.text !== "string" || !b.text.includes(LARGE_RESULT_DIR)) return b;
+          touched = true;
+          return { ...b, text: fix(b.text) };
+        });
+        return touched ? rebuilt(content) : m;
+      }),
+    }),
+});
+
 /** Cards with no configured subagents don't use delegation; hide the default
  *  deepagents `task` tool so it doesn't add schema/cost or tempt fan-out. */
 function noTaskToolMiddleware() {
@@ -521,6 +573,12 @@ function noTaskToolMiddleware() {
 function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal }): Record<string, unknown> {
   return {
     configurable: { thread_id: o.runId },
+    // Pin updates-mode explicitly. A workflow node calls this run inside its
+    // own LangGraph execution context, and the inherited __pregel_task_id
+    // forces streamMode ["values"] (pregel _defaults) — raw state chunks the
+    // trace mapper can't read, so the whole timeline goes silent. Updates is
+    // the normal root-run shape; explicit config beats the ambient force.
+    streamMode: "updates",
     // Emergency safeguard ONLY — the round budget (maxSteps) is enforced
     // exactly on the model-call stream (runAgent/resumeAgent). This cap is
     // 8× headroom so it can only fire if that enforcement fails.
@@ -531,67 +589,6 @@ function runConfig(o: { runId: string; budget: Budget; abortSignal?: AbortSignal
 }
 
 // ── The run ─────────────────────────────────────────────────────────────────
-
-/**
- * The chat's bounded answer round. A research run that runs out of rounds
- * still has whatever it wrote to report.md; a conversation has nothing to
- * fall back on — so when the loop ends with no answer (round budget, a
- * silent model death), ONE extra model call answers from the evidence
- * already gathered. No tools, no loop, one shot, and its tokens are counted.
- */
-async function answerNow(
-  o: RunOptions,
-  mapper: TraceMapper,
-  emit: (e: TraceEvent) => void,
-): Promise<{ text: string; usage?: { input: number; output: number } }> {
-  try {
-    const system = buildSystemPrompt({
-      template: null,
-      skills: o.skills,
-      instructions: o.instructions,
-      mode: "chat",
-      agentName: o.agent.name,
-    });
-    const evidence = mapper.events
-      .filter((e) => e.type === "tool_result")
-      .slice(-6)
-      .map((e) => `${e.tool ?? "tool"}: ${typeof e.result === "string" ? e.result : JSON.stringify(e.result ?? "")}`)
-      .join("\n\n")
-      .slice(0, 9_000);
-    const reply = await o.model.invoke([
-      new SystemMessage(system),
-      new HumanMessage(
-        `${o.prompt}\n\n${evidence ? `Evidence you gathered:\n${evidence}\n\n` : ""}` + renderPrompt("answer-now"),
-      ),
-    ]);
-    const usage = (reply as { usage_metadata?: { input_tokens?: number; output_tokens?: number } }).usage_metadata;
-    const content = reply.content;
-    const text = (
-      typeof content === "string"
-        ? content
-        : Array.isArray(content)
-          ? content
-              .map((b) =>
-                b && typeof b === "object" && (b as { type?: string }).type === "text"
-                  ? String((b as { text?: unknown }).text ?? "")
-                  : "",
-              )
-              .join("")
-          : ""
-    ).trim();
-    if (!text) return { text: "" };
-    emit({ type: "log", text: "Answered in one bounded round after the tool budget ran out" });
-    return {
-      text,
-      ...(usage
-        ? { usage: { input: Number(usage.input_tokens ?? 0), output: Number(usage.output_tokens ?? 0) } }
-        : {}),
-    };
-  } catch (e: any) {
-    emit({ type: "log", text: `The final answer round failed — ${friendlyError(e?.message || String(e))}` });
-    return { text: "" };
-  }
-}
 
 export async function runAgent(o: RunOptions): Promise<RunResult> {
   const trace: TraceEvent[] = [];
@@ -606,19 +603,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   }
   stagePluginTools(workspaceDir, o.pluginIds);
   const chat = o.mode === "chat";
-  // AGENTS.md is the research contract ("write report.md") — a chat turn is
-  // told its rules by the chat role instead, and gets no file to write.
-  if (!chat) {
-    const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
-    const agentsPath = join(workspaceDir, "AGENTS.md");
-    if (agentsDoc && !existsSync(agentsPath)) {
-      try {
-        writeFileSync(agentsPath, agentsDoc);
-      } catch {
-        // seeding is best-effort
-      }
-    }
-  }
+  // AGENTS.md is never seeded into the workspace — it reaches the model as
+  // part of the system prompt (buildSystemPrompt), which is the only place a
+  // run's contract needs to live.
 
   emit(
     chat
@@ -641,13 +628,12 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   const baseTools: StructuredTool[] = applyToolAllowlist(o.tools, o.allowedTools);
 
   const mapper = new TraceMapper(emit, { answersAsThoughts: !chat });
-  // Research opens on the dated assignment (also its SYSTEM `## Task`); chat
-  // opens on whatever the user typed — the caller has already wrapped it with
-  // the portfolio context and the thread.
-  const userPrompt = chat
-    ? ""
-    : datedPrompt(o.prompt || renderPrompt("task-research", { symbol: o.symbol, source: o.source }));
-  const agent = await createRunAgent({ ...o, tools: baseTools, task: chat ? undefined : userPrompt });
+  // Research opens on the dated assignment (also its SYSTEM `## Task`) — the
+  // caller composed it from the agent type's own prompt doc; chat opens on
+  // whatever the user typed, the caller having wrapped it with the portfolio
+  // context and the thread. No assignment = no `## Task`.
+  const userPrompt = chat || !o.prompt ? "" : datedPrompt(o.prompt);
+  const agent = await createRunAgent({ ...o, tools: baseTools, task: userPrompt || undefined });
 
   const input = {
     messages: [{ role: "user" as const, content: o.prompt || userPrompt || "Hello" }],
@@ -664,6 +650,9 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   // Exact round budget — the mapper counts every model round (AIMessage) on
   // the live stream; maxSteps stops the run here, not via a graph-step guess.
   let roundBudgetHit = false;
+  // Token budget — same graceful stop, counted off the mapper's cumulative
+  // input+output tokens (input grows every round, which a step count misses).
+  let tokenBudgetHit = false;
   // Wall-clock backstop: budget.maxMs aborts the stream mid-run; whatever is
   // already in report.md ships as the report. Off unless maxMs is configured.
   const wallClock = new AbortController();
@@ -699,6 +688,12 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
         roundBudgetHit = true;
         wallClock.abort();
       }
+      // Same graceful stop for the token budget — input tokens grow every
+      // round, so this is the bound a step count alone leaves open.
+      if (!tokenBudgetHit && o.budget.maxTokens && mapper.stats.inputTokens + mapper.stats.tokens >= o.budget.maxTokens) {
+        tokenBudgetHit = true;
+        wallClock.abort();
+      }
     }
   };
   try {
@@ -708,12 +703,14 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
     stoppedByUser = !!o.abortSignal?.aborted && !wallClock.signal.aborted;
     const aborted = wallClock.signal.aborted || e?.name === "AbortError";
     const recursion = /recursion limit/i.test(String(e?.message || e));
-    crashed = !(stoppedByUser || roundBudgetHit || aborted || recursion);
+    crashed = !(stoppedByUser || roundBudgetHit || tokenBudgetHit || aborted || recursion);
     terminalCause = stoppedByUser
       ? "stopped by the user — keeping what was written"
       : roundBudgetHit
         ? "hit the round budget — keeping what was written"
-        : aborted
+        : tokenBudgetHit
+          ? "hit the token budget — keeping what was written"
+          : aborted
           ? "hit the wall-clock budget — keeping what was written"
           : recursion
             ? "hit the round backstop — keeping what was written"
@@ -723,23 +720,23 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
   }
   if (wallClockTimer) clearTimeout(wallClockTimer);
 
-  // A chat always answers: if the loop ended without one (round budget, a
-  // silent model death), take the bounded answer round over the evidence it
-  // already gathered — research falls back to report.md, chat has no file.
+  // A chat's answer IS its final message — there is no second chance call.
+  // Ending with none is a failure, the same rule the SDKs apply to a run
+  // that stops before producing a final output.
   const chatAnswer = chat ? mapper.finalAnswer() : "";
-  const fallback = chat && !chatAnswer ? await answerNow(o, mapper, emit) : null;
 
   Object.assign(budgetUsed, mapper.stats);
-  if (fallback?.usage) {
-    budgetUsed.inputTokens += fallback.usage.input;
-    budgetUsed.tokens += fallback.usage.output;
-    budgetUsed.lastInput = fallback.usage.input;
-    if (fallback.usage.input > budgetUsed.peakInput) budgetUsed.peakInput = fallback.usage.input;
-  }
 
   // Research reads the file the agent wrote; a chat has no file — its answer
   // is the last message the model produced (RunResult.report carries it).
-  const report = chat ? chatAnswer || (fallback?.text ?? "") : readReport(workspaceDir);
+  // A research run that never wrote report.md but DID end on an answer ships
+  // that answer: the report is never lost to a missing file. The gate keeps
+  // the true-empty case failing with its honest reason — no crash, no
+  // interrupt, and a model that actually said something.
+  const fileReport = chat ? "" : readReport(workspaceDir).trim();
+  const answerFallback =
+    !chat && !fileReport && !crashed && !endedOnInterrupt && !mapper.endedEmpty && mapper.hasAnswer();
+  const report = chat ? chatAnswer : fileReport || (answerFallback ? mapper.finalAnswer() : "");
   const status: RunStatus = endedOnInterrupt
     ? "partial"
     : crashed && chat
@@ -767,7 +764,14 @@ export async function runAgent(o: RunOptions): Promise<RunResult> {
           : "the model stopped without writing report.md",
     );
   }
-  if (report.trim() && !chat) emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
+  if (report.trim() && !chat) {
+    emit({
+      type: "log",
+      text: answerFallback
+        ? `Report from the final message (no ${REPORT_FILE}) — ${(report.length / 1000).toFixed(1)}k chars, ${status}`
+        : `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}`,
+    });
+  }
 
   const saveFull = shouldSaveWorkspace(o.saveWorkspace);
   const workspace = compactWorkspace(workspaceDir);
@@ -826,6 +830,9 @@ export interface ResumeOptions {
   systemPromptName?: string;
   symbol: string;
   source: string;
+  /** The run's original assignment, re-anchored as `## Task` — the thread
+   *  being resumed may have summarized it away. Absent = no task section. */
+  task?: string;
   /** Agent-card knobs (deepagents passthrough) — absent = deepagents defaults. */
   permissions?: unknown[];
   subagents?: unknown[];
@@ -871,15 +878,6 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
   }
   const workspaceDir = runWorkspaceDir(o.runId);
   mkdirSync(workspaceDir, { recursive: true });
-  const agentsDoc = promptDoc(o.systemPromptName ?? "agents") || promptDoc("agents");
-  const agentsPath = join(workspaceDir, "AGENTS.md");
-  if (agentsDoc && !existsSync(agentsPath)) {
-    try {
-      writeFileSync(agentsPath, agentsDoc);
-    } catch {
-      // best-effort
-    }
-  }
   const agent = await createRunAgent({
     runId: o.runId,
     userId: o.userId,
@@ -898,7 +896,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
     prompt: "",
     // Resumes re-anchor the assignment in the system message — the thread
     // being resumed may have summarized its task away.
-    task: datedPrompt(renderPrompt("wrap-up", { symbol: o.symbol, source: o.source })),
+    task: o.task ? datedPrompt(o.task) : undefined,
     budget: o.budget,
     ...(o.permissions?.length ? { permissions: o.permissions } : {}),
     ...(o.subagents?.length ? { subagents: o.subagents } : {}),
@@ -927,7 +925,7 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
   });
   const mapperResume = new TraceMapper(emit);
   const resumeInput: unknown = continued
-    ? { messages: [new HumanMessage(continueNudge())] }
+    ? { messages: [new HumanMessage(renderPrompt("continue"))] }
     : new Command({ resume: { decisions } });
   const budgetUsed: RunStats = { steps: 0, tokens: 0, inputTokens: 0, peakInput: 0, lastInput: 0, toolCalls: 0, userMessages: 0 };
   let lastReport = "";
@@ -965,10 +963,19 @@ export async function resumeAgent(o: ResumeOptions, decisions?: ReviewDecision[]
   }
   Object.assign(budgetUsed, mapperResume.stats);
 
-  const report = readReport(workspaceDir);
+  // Same rule as a fresh run: no report file but a real answer → the answer
+  // IS the report (a resume that ends on the model's reply must not fail).
+  const fileReport = readReport(workspaceDir).trim();
+  const answerFallback = !fileReport && !mapperResume.endedEmpty && mapperResume.hasAnswer();
+  const report = fileReport || (answerFallback ? mapperResume.finalAnswer() : "");
   const status: RunStatus = report.trim() ? "completed" : "failed";
   const workspace = compactWorkspace(workspaceDir);
-  emit({ type: "log", text: `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}` });
+  emit({
+    type: "log",
+    text: answerFallback
+      ? `Report from the final message (no ${REPORT_FILE}) — ${(report.length / 1000).toFixed(1)}k chars, ${status}`
+      : `Report read from ${REPORT_FILE} — ${(report.length / 1000).toFixed(1)}k chars, ${status}`,
+  });
   return {
     status,
     report,

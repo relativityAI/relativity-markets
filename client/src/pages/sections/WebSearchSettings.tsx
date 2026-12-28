@@ -1,19 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { Check, ChevronDown, ExternalLink, KeyRound, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, KeyRound, Trash2 } from "lucide-react";
 import { DeskPanel } from "@/components/shared/PageDesk";
 import { StatusBadge } from "@/components/shared/StatusBadge";
-import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorCopy } from "@/lib/utils";
-import { FIELD_TRIGGER } from "@/lib/fields";
 import { toaster } from "@/components/ui/toaster";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { SettingsService, type WebSearchProviderInfo, type WebSearchProviders } from "@/db";
@@ -22,22 +14,12 @@ import { SettingsService, type WebSearchProviderInfo, type WebSearchProviders } 
 type SearchProviderRow = WebSearchProviderInfo;
 type ProvidersResponse = WebSearchProviders;
 
-/** The dropdown's "let the backend pick" choice — stored in prefs, read back
- *  by the server as an empty pin. Everything else is a provider id. */
-const AUTO = "auto";
-
 /**
- * Platform config for web search: which provider serves `web_search`, and the
- * credential behind it. Mirrors OpenClaw's Settings → Search — a pin (or
- * auto-detect across credentialed providers) plus one row per provider.
+ * Platform config for web search: the credential behind each backend, plus
+ * which one auto-detect would serve a search with right now. Which provider
+ * a run uses is picked per run — New Run's own form — not pinned here.
  */
-export function WebSearchSettings({
-    prefs,
-    savePrefs,
-}: {
-    prefs: Record<string, string>;
-    savePrefs: (patch: Record<string, string>) => Promise<void>;
-}) {
+export function WebSearchSettings() {
     const [data, setData] = useState<ProvidersResponse | null>(null);
     const [failed, setFailed] = useState(false);
     const [keyDlg, setKeyDlg] = useState<SearchProviderRow | null>(null);
@@ -57,32 +39,9 @@ export function WebSearchSettings({
         load();
     }, [load]);
 
-    // The server resolves the choice: "" means auto-detect, which is also the
-    // default — DuckDuckGo until a keyed provider shows up. One source of
-    // truth, so the dropdown and what runs use can’t disagree.
-    const pin = data?.provider ?? prefs.web_search_provider ?? "";
-    const isAuto = !pin || pin === AUTO;
-    // What a search would actually be served by right now.
-    const effectiveId = (isAuto ? data?.autoDetect[0] : pin) || "";
-    const effective = data?.providers.find((p) => p.id === effectiveId);
-    const effectiveLabel = effective?.label ?? (isAuto ? "Auto-detect" : pin);
-    const effectiveLogo = MCP_LOGOS[effectiveId];
-
-    // The provider that will actually answer a search right now.
-    const servingId = effectiveId;
-    // What Auto itself would pick — shown beside it when something is pinned.
-    const autoLabel =
-        data?.providers.find((p) => p.id === data.autoDetect[0])?.label ?? "DuckDuckGo";
-
-    const setPin = async (id: string) => {
-        setData((d) => (d ? { ...d, provider: id === AUTO ? "" : id } : d));
-        try {
-            await savePrefs({ web_search_provider: id });
-            load();
-        } catch {
-            // savePrefs already toasted.
-        }
-    };
+    // What auto-detect would serve a search with right now — the row marked
+    // Connected. Which provider a run actually uses is picked on the run form.
+    const servingId = data?.autoDetect[0] ?? "";
 
     const openKey = (row: SearchProviderRow) => {
         setDraft("");
@@ -140,94 +99,6 @@ export function WebSearchSettings({
                 </div>
             )}
 
-            {/* The choice: one control, its own icon, and the provider that
-                would actually serve a search right now. */}
-            <div className="flex flex-wrap items-center gap-3 px-4 py-3" style={{ borderBottom: "1px solid var(--hairline)" }}>
-                <span id="web-provider-label" className="font-app-body text-body-sm text-[var(--ink-secondary)]">
-                    Choose provider
-                </span>
-                <DropdownMenu>
-                    <DropdownMenuTrigger asChild>
-                        <button
-                            type="button"
-                            data-testid="web-provider-pin"
-                            aria-labelledby="web-provider-label"
-                            disabled={!data}
-                            className={`${FIELD_TRIGGER} group flex h-11 min-w-[248px] max-w-full cursor-pointer items-center gap-2.5 pr-2.5 pl-2 text-left disabled:cursor-default disabled:opacity-60`}
-                        >
-                            {effectiveLogo ? (
-                                <img src={effectiveLogo} alt="" aria-hidden className="size-7 shrink-0 object-contain" />
-                            ) : (
-                                <span
-                                    aria-hidden
-                                    className="flex size-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)]"
-                                >
-                                    <RefreshCw size={14} className="text-[var(--ink-secondary)]" />
-                                </span>
-                            )}
-                            <span className="flex min-w-0 flex-col">
-                                <span className="truncate font-app-body text-body leading-tight font-medium text-[var(--ink-primary)]">
-                                    {effectiveLabel}
-                                </span>
-                                <span className="font-app-body text-caption leading-tight text-[var(--ink-tertiary)]">
-                                    {isAuto ? "Auto" : "Pinned"}
-                                </span>
-                            </span>
-                            <ChevronDown
-                                size={16}
-                                aria-hidden
-                                className="ml-auto shrink-0 text-[var(--ink-tertiary)] transition-transform group-data-[state=open]:rotate-180"
-                            />
-                        </button>
-                    </DropdownMenuTrigger>
-                    {/* collisionPadding keeps the menu off the viewport edges
-                        at any window size; the kit’s max-height already clamps
-                        it to the space left and scrolls inside that. */}
-                    <DropdownMenuContent align="start" collisionPadding={16} className="w-[276px]">
-                        <DropdownMenuItem
-                            onSelect={() => void setPin(AUTO)}
-                            className="gap-2.5 py-2 font-app-body text-body-sm"
-                        >
-                            <span
-                                aria-hidden
-                                className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)]"
-                            >
-                                <RefreshCw size={13} className="text-[var(--ink-secondary)]" />
-                            </span>
-                            <span className="min-w-0 flex-1 truncate">Auto</span>
-                            {isAuto ? (
-                                <Check className="ml-auto size-4 shrink-0 text-[var(--accent-primary)]" />
-                            ) : (
-                                <span className="shrink-0 font-app-body text-caption text-[var(--ink-tertiary)]">
-                                    {autoLabel}
-                                </span>
-                            )}
-                        </DropdownMenuItem>
-                        <DropdownMenuSeparator />
-                        {data?.providers.map((p) => (
-                            <DropdownMenuItem
-                                key={p.id}
-                                onSelect={() => void setPin(p.id)}
-                                className="gap-2.5 py-2 font-app-body text-body-sm"
-                            >
-                                {MCP_LOGOS[p.id] ? (
-                                    <img src={MCP_LOGOS[p.id]} alt="" aria-hidden className="size-6 shrink-0 object-contain" />
-                                ) : (
-                                    <span
-                                        aria-hidden
-                                        className="flex size-6 shrink-0 items-center justify-center rounded-full bg-[var(--surface-recessed)] font-app-body text-caption text-[var(--ink-secondary)]"
-                                    >
-                                        {p.label.slice(0, 1).toUpperCase()}
-                                    </span>
-                                )}
-                                <span className="min-w-0 flex-1 truncate">{p.label}</span>
-                                {pin === p.id && <Check className="ml-auto size-4 text-[var(--accent-primary)]" />}
-                            </DropdownMenuItem>
-                        ))}
-                    </DropdownMenuContent>
-                </DropdownMenu>
-            </div>
-
             {data && (
                 <div className="dt-scroll pt-1 pb-3">
                     <table className="dt dt-inset" aria-label="Web search providers">
@@ -250,7 +121,7 @@ export function WebSearchSettings({
                                         ? "No key"
                                         : needsKey
                                             ? "Configured"
-                                            : "Pin to use";
+                                            : "Available";
                                 return (
                                     <tr key={p.id} data-testid={`web-provider-${p.id}`}>
                                         <td>

@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { AgentCardSchema, DEFAULT_LLM, getAgentTypes, isValidAgentType } from "./schema.js";
+import { promptFile } from "./promptFiles.js";
 import { builtinAgentCards, cardToRunInputs, defaultAgentCard, DEFAULT_AGENT_ID, isBuiltinAgentId } from "./store.js";
 import { pluginsForSkills, selectRunSkills } from "../plugins.js";
 import type { HarnessSkill } from "../skills.js";
@@ -25,7 +26,7 @@ describe("agent cards", () => {
     expect(card.skills).toEqual(["i-have-adhd", "uptrend-analyzer"]); // the default agent's skills
     // The default card names every tool the catalog knows.
     expect(card.tools).toContain("web_search");
-    expect(card.tools).toContain("resolve_group");
+    expect(card.tools).toContain("list_constituents");
     expect(card.max_rpm).toBe(60); // default rate limit
     expect(card.max_retry_limit).toBe(3); // default retries
     expect(card.allow_code_execution).toBe(true); // the default agent's value
@@ -229,5 +230,11 @@ describe("agent cards", () => {
     ]);
     expect(isValidAgentType("investor-clone")).toBe(true);
     expect(isValidAgentType("commodities")).toBe(false);
+  });
+
+  // composeAssignment renders agents/prompts/<type>.md — a type added without
+  // its doc would silently open a run with no assignment at all.
+  it("every type has its own prompt doc", () => {
+    for (const t of getAgentTypes()) expect(promptFile(t.id).trim(), `prompts/${t.id}.md`).not.toBe("");
   });
 });

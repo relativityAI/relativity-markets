@@ -91,7 +91,12 @@ describe("analysis list stock deep link", () => {
   it("deletes immediately on confirm: deleteAnalysis fires now, no Undo toast", async () => {
     renderList("/analysis-list");
     const link = await screen.findByRole("link", { name: "Exide Industries Limited" });
-    fireEvent.click(within(link.closest("tr")!).getByRole("button", { name: "Delete run" }));
+    // The row's delete lives in its kebab now (Radix opens on pointerdown).
+    const kebab = within(link.closest("tr")!).getByRole("button", { name: "Run actions" });
+    fireEvent.pointerDown(kebab, { button: 0 });
+    fireEvent.click(kebab);
+    const menu = await screen.findByRole("menu");
+    fireEvent.click(within(menu).getByRole("menuitem", { name: /delete/i }));
     await screen.findByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Delete run" })); // confirm
     await act(async () => {}); // flush the async delete

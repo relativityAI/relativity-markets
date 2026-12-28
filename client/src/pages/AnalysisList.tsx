@@ -17,6 +17,7 @@ import { Button as ChakraButton } from "@/compat/ui";
 import {
     DropdownMenu,
     DropdownMenuContent,
+    DropdownMenuItem,
     DropdownMenuLabel,
     DropdownMenuRadioGroup,
     DropdownMenuRadioItem,
@@ -26,7 +27,7 @@ import ConfirmDialog from "@/components/ConfirmDialog";
 import { cn } from "@/lib/utils";
 import { runIncomplete, runVerdict, verdictPending } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
-import { Activity, ArrowUpDown, BookOpen, Calendar, ChevronDown, Clock, Cpu, Gavel, Layers, RotateCw, Search, Square, Trash2, type LucideIcon } from "lucide-react";
+import { Activity, ArrowUpDown, BookOpen, Calendar, ChevronDown, Clock, Cpu, Gavel, Layers, MoreHorizontal, RotateCw, Search, Square, Trash2, type LucideIcon } from "lucide-react";
 import { PlayIcon } from "@/components/icons/play";
 import { ClockIcon } from "@/components/icons/clock";
 import { BrainIcon } from "@/components/icons/brain";
@@ -533,10 +534,14 @@ export default function AnalysisList() {
         // page reload, so the row came back and the delete never reached the
         // server. The confirm dialog is the only guard.
         if (!id) return;
+        // A flow row is a workflow run — its own endpoint takes the steps and
+        // the child agent runs with it.
+        const flow = !!deleteTarget?.__flow;
         setDeleteTarget(null);
         setUniqueAnalysis((prev) => prev.filter((a) => (a.analysis_id || a._id || a.id) !== id));
         try {
-            await AnalysisService.deleteAnalysis(id);
+            if (flow) await WorkflowService.deleteRun(id);
+            else await AnalysisService.deleteAnalysis(id);
             toaster.create({ title: "Run deleted", type: "info" });
         } catch (error) {
             console.error("Delete analysis error:", error);
@@ -938,7 +943,7 @@ export default function AnalysisList() {
                                         <tr>
                                             <th scope="col">Run</th>
                                             <th scope="col">Tokens</th>
-                                            <th scope="col">Flow</th>
+                                            <th scope="col">Workflow</th>
                                             <th scope="col">Status</th>
                                             <th scope="col">When</th>
                                             <th scope="col" className="num">
@@ -1210,9 +1215,9 @@ export default function AnalysisList() {
                                                         </td>
 
                                                         {/* Row actions — Stop for ongoing runs,
-                                                            Rerun for dead ones, trash for the
-                                                            rest: all of it right here in the
-                                                            Actions column, always visible. The
+                                                            Rerun for dead ones, a kebab holding
+                                                            Delete for everything else: all of it
+                                                            right here in the Actions column. The
                                                             Stop control mirrors the result
                                                             page's kill switch exactly. */}
                                                         <td className="num">
@@ -1266,19 +1271,41 @@ export default function AnalysisList() {
                                                                             </button>
                                                                         </span>
                                                                     )}
-                                                                    {!item.__flow && (
-                                                                        <button
-                                                                            type="button"
-                                                                            aria-label="Delete run"
-                                                                            onClick={(e) => {
-                                                                                e.stopPropagation();
-                                                                                setDeleteTarget(item);
-                                                                            }}
-                                                                            className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--signal-negative-text)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
-                                                                        >
-                                                                            <Trash2 aria-hidden className="size-4" />
-                                                                        </button>
-                                                                    )}
+                                                                    {/* One kebab per finished row —
+                                                                            Delete sits inside it, for plain
+                                                                            runs and flow rows alike (flows
+                                                                            had no action at all). */}
+                                                                        <DropdownMenu>
+                                                                            <DropdownMenuTrigger asChild>
+                                                                                <button
+                                                                                    type="button"
+                                                                                    aria-label="Run actions"
+                                                                                    title="Run actions"
+                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                    className="inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-[var(--gh-muted)] transition-colors hover:bg-[var(--surface-raised)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                                                                >
+                                                                                    <MoreHorizontal aria-hidden className="size-4" />
+                                                                                </button>
+                                                                            </DropdownMenuTrigger>
+                                                                            {/* stopPropagation here too: the
+                                                                                    menu is a portal, and React
+                                                                                    bubbles a portal's click back
+                                                                                    through THIS row — without it,
+                                                                                    Delete navigates to the run. */}
+                                                                                <DropdownMenuContent
+                                                                                    align="end"
+                                                                                    className="min-w-[160px]"
+                                                                                    onClick={(e) => e.stopPropagation()}
+                                                                                >
+                                                                                <DropdownMenuItem
+                                                                                    onSelect={() => setDeleteTarget(item)}
+                                                                                    className="gap-2 text-[var(--signal-negative-text)] focus:text-[var(--signal-negative-text)]"
+                                                                                >
+                                                                                    <Trash2 aria-hidden className="size-4" />
+                                                                                    Delete
+                                                                                </DropdownMenuItem>
+                                                                            </DropdownMenuContent>
+                                                                        </DropdownMenu>
                                                                 </div>
                                                             )}
                                                         </td>

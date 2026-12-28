@@ -19,7 +19,12 @@ export interface ModelLimits {
 let cache: Map<string, ModelLimits> | null = null;
 
 function catalogFile(): string | null {
-  // harness/ → services/config/models.yaml; walk up like config.ts does.
+  // services/config/models.yaml — SERVICES_ROOT first (the cloud bundle can't
+  // walk up to it from a flattened layout), then the local walk-up.
+  if (process.env.SERVICES_ROOT) {
+    const f = join(process.env.SERVICES_ROOT, "config", "models.yaml");
+    if (existsSync(f)) return f;
+  }
   let dir = dirname(fileURLToPath(import.meta.url));
   for (let i = 0; i < 8; i++) {
     const file = join(dir, "config", "models.yaml");

@@ -128,6 +128,21 @@ const ALIASES: Record<string, string> = {
     tourism: "consumer-staples",
     "ancillary": "industrials",
     "dyes & dye intermediates": "chemicals",
+    // Taxonomy labels that ship as their own group name (screener / GICS)
+    // and would otherwise land on no art at all. Slug-form keys — the
+    // lookup tries the slug first.
+    "automobile-and-auto-components": "auto",
+    commodities: "materials",
+    construction: "capital-goods",
+    diversified: "industrials",
+    "forest-materials": "materials",
+    "media-entertainment-publication": "telecom",
+    "oil-gas-consumable-fuels": "energy",
+    services: "industrials",
+    telecommunication: "telecom",
+    finance: "financials",
+    miscellaneous: "industrials",
+    other: "industrials",
 };
 
 const slugify = (s: string) =>
@@ -150,7 +165,9 @@ export function sectorArtMatch(nameOrKey?: string | null): string | null {
 }
 
 /** The image path for a sector/industry name or taxonomy key — always a
- *  path: an explicit match, else the default tile. */
+ *  path: an explicit match, else the default tile. Card strips use
+ *  sectorArtMatch() instead: no match there means NO image (a flat tint
+ *  beats a confidently wrong picture). */
 export function sectorImage(nameOrKey?: string | null): string {
     return sectorArtMatch(nameOrKey) ?? `/sectors/industrials${EXT}`;
 }

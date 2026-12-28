@@ -1,0 +1,90 @@
+{
+  "version": "1.0",
+  "slug": "macro-analysis",
+  "name": "Macro Analysis",
+  "description": "Economic and market regime analysis for a chosen market.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Market",
+    "config": {
+      "entity": "market",
+      "agentTypes": [
+        "macro-analyst"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "research",
+      "function": "agent",
+      "description": "Macro research",
+      "agentTypes": [
+        "macro-analyst"
+      ],
+      "defaultAgent": "market-breadth-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 150,
+        "maxMs": 1800000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.research.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.research.outputs.workspace"
+    },
+    {
+      "name": "summary",
+      "function": "table",
+      "description": "Key macro indicators",
+      "document": "$nodes.research.outputs.report",
+      "instruction": "Extract the key macro indicators, data points, and regime signals from this report. You decide the columns and rows."
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Macro outlook",
+      "document": "$nodes.research.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "research",
+      "target": "report"
+    },
+    {
+      "source": "START",
+      "target": "research"
+    },
+    {
+      "source": "summary",
+      "target": "END"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    },
+    {
+      "source": "research",
+      "target": "rating"
+    },
+    {
+      "source": "research",
+      "target": "summary"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    }
+  ]
+}

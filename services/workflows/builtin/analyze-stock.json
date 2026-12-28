@@ -1,0 +1,77 @@
+{
+  "version": "1.0",
+  "slug": "analyze-stock",
+  "name": "Analyze a stock",
+  "description": "One analyst, one company — research report and investment rating.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Company",
+    "config": {
+      "entity": "stock",
+      "agentTypes": [
+        "equity-analyst",
+        "investor-clone"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "research",
+      "function": "agent",
+      "description": "Equity research",
+      "agentTypes": [
+        "equity-analyst",
+        "investor-clone"
+      ],
+      "defaultAgent": "company-valuation-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 150,
+        "maxMs": 1800000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.research.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.research.outputs.workspace"
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Investment rating",
+      "document": "$nodes.research.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "research",
+      "target": "report"
+    },
+    {
+      "source": "START",
+      "target": "research"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    },
+    {
+      "source": "research",
+      "target": "rating"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    }
+  ]
+}

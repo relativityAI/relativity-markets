@@ -5,7 +5,6 @@ import { ArrowLeft } from "lucide-react";
 import { Helmet } from "react-helmet-async";
 import { supabase } from "@/lib/supabase";
 import { useAuth } from "@/auth/useAuth";
-import Footer from "@/components/Footer";
 
 interface GoogleGsiId {
   initialize(settings: { client_id: string; callback: (res: { credential?: string }) => void }): void;
@@ -108,7 +107,6 @@ export default function Login() {
         </p>
       </section>
 
-      <Footer />
     </div>
   );
 }

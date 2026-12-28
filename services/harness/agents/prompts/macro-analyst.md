@@ -1,0 +1,1 @@
+Analyze the run inputs below — they name the region and the topic. Use the tools to gather the evidence a rigorous macro research report needs for them: growth, inflation, rates, FX and the policy path, then write the report to report.md in your workspace.

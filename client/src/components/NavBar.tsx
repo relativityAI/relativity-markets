@@ -1,23 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, NavLink, useNavigate } from "react-router-dom";
-import { ArrowUpRight, Menu, Search } from "lucide-react";
+import { ArrowUpRight, GlobeCheck, Menu, Search } from "lucide-react";
 import { MoonIcon } from "@/components/icons/moon";
 import { SunIcon } from "@/components/icons/sun";
 import { SettingsIcon as SettingsAnimated } from "@/components/icons/settings";
-import { EarthIcon } from "@/components/icons/earth";
 import { useIconHover } from "@/components/icons/useIconHover";
 import { useColorMode } from "@/components/ui/color-mode";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
-import ComingSoonBadge from "@/components/ComingSoonBadge";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
 import ScrollEdge from "@/components/ScrollEdge";
 import { FlagLogo } from "@/lib/sourceLogos";
 import { FX_SOURCE_URL } from "@/lib/portfolio/fx";
 import { useMarketRegion, type MarketRegion } from "@/lib/marketRegion";
-import { AnalysisService, API_BASE, SettingsService } from "@/db";
+import { AnalysisService, API_BASE, SettingsService, WorkflowService } from "@/db";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { isOngoingStatus, ongoingLabel } from "@/lib/runStatus";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Popover, PopoverContent } from "@/components/ui/popover";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -96,11 +94,26 @@ export default function NavBar() {
   const [searchSource, setSearchSource] = useState<Record<string, SourceStatus>>({});
 
   // The navbar's icons are the animated kind — hovering the control plays
-  // the glyph's motion (the globe rocks, the moon darkens, the gear turns).
-  const aboutHover = useIconHover();
+  // the glyph's motion (the moon darkens, the gear turns).
   const moonHover = useIconHover();
   const sunHover = useIconHover();
   const settingsHover = useIconHover();
+
+  // About data opens on hover, like the day/night tooltip: the button's own
+  // gap to the panel would close it mid-travel, so the close is deferred
+  // a beat and cancelled when the pointer reaches the panel.
+  const [aboutOpen, setAboutOpen] = useState(false);
+  const aboutCloseTimer = useRef<number | null>(null);
+  const aboutEnter = () => {
+    if (aboutCloseTimer.current != null) {
+      window.clearTimeout(aboutCloseTimer.current);
+      aboutCloseTimer.current = null;
+    }
+    setAboutOpen(true);
+  };
+  const aboutLeave = () => {
+    aboutCloseTimer.current = window.setTimeout(() => setAboutOpen(false), 120);
+  };
 
   // Built-ins first (they never change), then whatever the probe returned.
   const allSources = useMemo<Record<string, SourceStatus>>(
@@ -227,7 +240,14 @@ export default function NavBar() {
         return;
       }
       try {
-        const rows = await AnalysisService.listAnalyses();
+        // Both run families are "in flight": the analysis rows AND the
+        // workflow runs the engine writes (they no longer spawn child
+        // analysis rows, so counting only /analysis hid the badge for
+        // every run started from the new-run form).
+        const [rows, wfRows] = await Promise.all([
+          AnalysisService.listAnalyses(),
+          WorkflowService.runs().catch(() => [] as { status?: string }[]),
+        ]);
         if (!alive || !Array.isArray(rows)) return;
         const list: {
           id?: string;
@@ -236,7 +256,10 @@ export default function NavBar() {
           created_at?: string;
           status?: string;
         }[] = rows;
-        live = list.filter((r) => isOngoingStatus(r.status)).length;
+        // One narrow shape for both lists — the union of the two array
+        // types has no callable filter.
+        const wfList: { status?: string }[] = Array.isArray(wfRows) ? wfRows : [];
+        live = list.filter((r) => isOngoingStatus(r.status)).length + wfList.filter((r) => isOngoingStatus(r.status)).length;
         setOngoingCount(live);
       } catch {
         // Transient — the next tick retries.
@@ -437,14 +460,7 @@ export default function NavBar() {
                 >
                   {({ isActive }) => (
                     <>
-                      {/* One link wears the mark: Opportunities is the only
-                          section that hasn't launched, so its badge rides
-                          inline with the label — same line, same baseline
-                          row as every other link. */}
-                      <span className="flex items-center gap-1.5">
-                        {item.label}
-                        {item.to === "/opportunities" && <ComingSoonBadge />}
-                      </span>
+                      {item.label}
                       {isActive && (
                         <span
                           aria-hidden="true"
@@ -517,25 +533,29 @@ export default function NavBar() {
               <Search size={16} strokeWidth={2} aria-hidden="true" />
             </button>
 
-            {/* About data — one quiet control; the popover carries the
-                sources (logo, name, live status) the old chip fan used to. */}
-            <Popover>
-              <PopoverTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="About data — sources and status"
-                  title="About data"
-                  onMouseEnter={aboutHover.onMouseEnter}
-                  onMouseLeave={aboutHover.onMouseLeave}
-                  className="hidden h-8 cursor-pointer items-center gap-1.5 rounded-full px-2.5 font-app-body text-label text-[var(--ink-tertiary)] transition-colors hover:[background-color:var(--surface-raised-hover)] hover:text-[var(--ink-primary)] sm:flex"
-                >
-                  <EarthIcon ref={aboutHover.ref} size={14} className="shrink-0" aria-hidden="true" />
-                  <span className="hidden md:inline">About data</span>
-                </button>
-              </PopoverTrigger>
+            {/* About data — icon only, opening on hover (no click needed);
+                the popover carries the sources (logo, name, live status)
+                the old chip fan used to. Chrome matches the day/night toggle. */}
+            <Popover open={aboutOpen} onOpenChange={setAboutOpen}>
+              <button
+                type="button"
+                aria-label="About data — sources and status"
+                aria-haspopup="dialog"
+                aria-expanded={aboutOpen}
+                title="About data"
+                onMouseEnter={aboutEnter}
+                onMouseLeave={aboutLeave}
+                onFocus={aboutEnter}
+                onBlur={aboutLeave}
+                className="hidden size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] sm:flex"
+              >
+                <GlobeCheck size={17} aria-hidden="true" />
+              </button>
               <PopoverContent
                 align="end"
                 sideOffset={8}
+                onPointerEnter={aboutEnter}
+                onPointerLeave={aboutLeave}
                 className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4"
               >
                 <p className="font-app-body text-body font-normal text-[var(--ink-primary)]">Data sources</p>

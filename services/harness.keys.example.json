@@ -1,0 +1,6 @@
+{
+  "_help": "CLI key fallback — copy to harness.keys.json (gitignored) and fill in. Precedence: DB keys (Settings UI) > env vars > this file. Provider ids: openai, gemini, anthropic, cerebras, groq, openrouter, mistral, nvidia, cohere, zai, opencode, tavily, firecrawl, brave, exa, perplexity, ...",
+  "openai": "",
+  "anthropic": "",
+  "tavily": ""
+}

@@ -21,7 +21,7 @@
     "recommendationsBySymbol",
     "insights",
     "fundamentalsTimeSeries",
-    "resolve_group"
+    "list_constituents"
   ],
   "max_rpm": 60,
   "max_retry_limit": 3,
