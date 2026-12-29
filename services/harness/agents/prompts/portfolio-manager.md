@@ -1,0 +1,1 @@
+Review the portfolio carried in the portfolio context below — its holdings, history and metrics as JSON. Use the tools to gather the evidence a rigorous portfolio report needs: how it is constructed, how concentrated it is, where the risk sits, and what should be rebalanced, then write the report to report.md in your workspace.

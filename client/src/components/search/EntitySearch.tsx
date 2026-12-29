@@ -241,6 +241,7 @@ export default function EntitySearch({
     placeholder = "Search company, sector, industry…",
     showTabs = true,
     groupsOnly = false,
+    stocksOnly = false,
     hotkey = false,
     autoFocus = false,
     picked,
@@ -254,6 +255,8 @@ export default function EntitySearch({
     showTabs?: boolean;
     /** A universe picker (screener): groups and indices only, never stocks. */
     groupsOnly?: boolean;
+    /** A company picker: stocks only, never a sector or industry. */
+    stocksOnly?: boolean;
     /** Clears the parent's picked entity — what the bar's ✕ does when a
      *  selection is showing and the query is empty. */
     onClear?: () => void;
@@ -266,6 +269,9 @@ export default function EntitySearch({
     const [query, setQuery] = useState("");
     const [tab, setTab] = useState<"symbols" | "plugins" | "runs">("symbols");
     const [pill, setPill] = useState<"all" | "indices" | "stocks" | "sectors" | "industries" | "subs">("all");
+    // The picker's mode is the flow's: a pill left over from another mode
+    // filters against a pool that no longer holds it.
+    useEffect(() => setPill("all"), [groupsOnly, stocksOnly]);
     const [hits, setHits] = useState<EntityHit[]>([]);
     const [searching, setSearching] = useState(false);
     const [recents, setRecents] = useState<EntityHit[]>([]);
@@ -486,7 +492,11 @@ export default function EntitySearch({
     const querying = query.trim() !== "";
     const filteredRows: EntityHit[] = useMemo(() => {
         if (!querying) return [];
-        const pool = groupsOnly ? hits.filter((h) => h.type === "group") : hits;
+        const pool = groupsOnly
+            ? hits.filter((h) => h.type === "group")
+            : stocksOnly
+              ? hits.filter((h) => h.type === "stock")
+              : hits;
         switch (pill) {
             case "indices":
                 return pool.filter((h) => h.level === "index");
@@ -501,12 +511,16 @@ export default function EntitySearch({
             default:
                 return pool;
         }
-    }, [querying, hits, pill, groupsOnly]);
+    }, [querying, hits, pill, groupsOnly, stocksOnly]);
     // Default view: recents first, then what's on offer — Popular for a stock
     // picker, every group level for a universe picker (which has no stocks).
     const defaultSections: { label: string; rows: EntityHit[]; clearable?: boolean }[] = useMemo(() => {
         if (querying) return [];
-        const recent = groupsOnly ? recents.filter((h) => h.type === "group") : recents;
+        const recent = groupsOnly
+            ? recents.filter((h) => h.type === "group")
+            : stocksOnly
+              ? recents.filter((h) => h.type === "stock")
+              : recents;
         const browseSections = groupsOnly
             ? browse === null
                 ? [{ label: "Loading groups…", rows: [] as EntityHit[] }]
@@ -519,7 +533,7 @@ export default function EntitySearch({
             ...(recent.length ? [{ label: "Recent searches", rows: recent, clearable: true }] : []),
             ...browseSections,
         ];
-    }, [querying, recents, groupsOnly, browse]);
+    }, [querying, recents, groupsOnly, stocksOnly, browse]);
 
     // Flat cursor order across whatever list is showing.
     const flat: { id: string; pick: () => void }[] = useMemo(() => {
@@ -555,13 +569,18 @@ export default function EntitySearch({
     };
 
     const PILLS: { id: typeof pill; label: string }[] = [
-        { id: "all", label: "All" },
-        { id: "indices", label: "Indices" },
-        // A universe picker never offers stocks.
+        { id: "all" as const, label: "All" },
+        ...(stocksOnly ? [] : [{ id: "indices" as const, label: "Indices" }]),
+        // A universe picker never offers stocks; a company picker never
+        // offers the group levels.
         ...(groupsOnly ? [] : [{ id: "stocks" as const, label: "Stocks" }]),
-        { id: "sectors", label: "Sectors" },
-        { id: "industries", label: "Industries" },
-        { id: "subs", label: "Sub-industries" },
+        ...(stocksOnly
+            ? []
+            : [
+                  { id: "sectors" as const, label: "Sectors" },
+                  { id: "industries" as const, label: "Industries" },
+                  { id: "subs" as const, label: "Sub-industries" },
+              ]),
     ];
 
     return (

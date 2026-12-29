@@ -31,7 +31,9 @@ const REPO_SKILLS: Record<string, { repoId: string; path: string }> = {
 };
 
 const DEFAULT_CARD_FILE = fileURLToPath(new URL("./default-agent.json", import.meta.url));
-const BUILTIN_DIR = join(dirname(DEFAULT_CARD_FILE), "builtin");
+const BUILTIN_DIR = process.env.SERVICES_ROOT
+  ? join(process.env.SERVICES_ROOT, "harness", "agents", "builtin") // cloud bundle: repo layout
+  : join(dirname(DEFAULT_CARD_FILE), "builtin");
 
 /** Repo-shipped recommended agents (builtin/*.json) — read-only, like the
  *  default card. Adding one is dropping a JSON file in that folder; the

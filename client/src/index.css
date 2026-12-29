@@ -980,6 +980,15 @@ html.dark .sectoral-title {
   from { opacity: 0; transform: translateY(-4px); }
 }
 
+/* The selected flow card's tick — a quick overshoot pop, so the pick reads
+   as an event rather than a colour swap. */
+@keyframes check-pop {
+  from { opacity: 0; transform: scale(0.5); }
+}
+.mode-tick {
+  animation: check-pop 280ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
 /* compat/ui primitives' keyframes — Spinner and Skeleton name them
    (compat-spin / compat-pulse); they shipped without definitions, so the
    group page's spinner sat frozen. Compositor-friendly transform rotation,

@@ -104,14 +104,25 @@ export function OpportunitiesCard() {
 function OpportunityTile({ card, agent }: { card: CardRow; agent?: AgentCardSummary }) {
     const isStock = card.kind === "stock";
     const name = card.payload?.name || card.share_name || card.symbol || "Opportunity";
-    const href = card.analysis_run_id ? `/research/${encodeURIComponent(card.analysis_run_id)}` : "/opportunities";
+    /** Cloud tiles point at the entity itself — a stock its page, an
+     *  industry its constituent page — like the Opportunities cards. */
+    const isCloud = !!card.payload?.cloud;
+    const groupKey = String(card.payload?.entity || "");
+    const href = card.analysis_run_id
+        ? `/research/${encodeURIComponent(card.analysis_run_id)}`
+        : isCloud && isStock && card.symbol
+            ? `/stock/${encodeURIComponent(card.symbol)}?source=${encodeURIComponent(String(card.payload?.source || card.source || "NSE"))}`
+            : isCloud && /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):/.test(groupKey)
+                ? `/group/${encodeURIComponent(groupKey)}`
+                : "/opportunities";
     const verdict = verdictOf(card.verdict);
     const age = badgeAge(card.created_at);
     // Sector art lives in client/public/sectors/; a miss degrades to the
     // stock-style tint so the tile never shows a broken image.
     const [artFailed, setArtFailed] = useState(false);
     const onArt = !isStock && !artFailed;
-    const agentName = agent?.name || card.agent_name || "Agent";
+    // Cloud cards have no local agent — the run that made them says so.
+    const agentName = isCloud ? "Daily cloud run" : agent?.name || card.agent_name || "Agent";
 
     return (
         <li>

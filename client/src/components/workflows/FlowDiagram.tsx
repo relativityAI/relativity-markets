@@ -1,20 +1,26 @@
 /**
- * FlowDiagram — the fixed node diagram shared by both research surfaces:
- * the new-run preview (states come from the form) and the run view (states
- * come from workflow_steps).
+ * FlowDiagram — the workflow viewer, on React Flow.
  *
- * Compact by design: a chip-height card per node (icon, label, one line of
- * the form's picks), packed by dependency depth to the row's width. Nothing
- * here scrolls — the diagram is short enough to sit whole on the page.
- * Hovering (or keyboard-focusing) a node opens a small dossier: what the
- * step does, its state in words, its clock, and what went into it.
+ * Same public surface as before (DiagramNode in, one diagram out) so both
+ * call sites are untouched; only the rendering changed.  React Flow draws the
+ * edges between the real node bounds — arrowheads, curves and all — instead of
+ * the old hand-placed wire stubs, and gives us pan/zoom for free.
  *
- * Alive on purpose: the wires crawl toward their arrowheads, an
- * unconfigured node breathes amber, the running node spins, and cards
- * cascade in on first load. Every one of those collapses under
- * prefers-reduced-motion (the global kill-switch + Motion's config).
+ * It is a diagram, not a canvas: nodes are not draggable or connectable, and
+ * selection is ours (a click on the card, not React Flow's), so the keyboard
+ * and screen-reader story is unchanged.  Every state still carries an icon AND
+ * words, never colour alone.
  */
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+    ReactFlow,
+    Handle,
+    Position,
+    MarkerType,
+    type Edge,
+    type Node,
+    type NodeProps,
+} from "@xyflow/react";
 import { motion, useReducedMotion } from "motion/react";
 import { AlertTriangle, Bot, CheckCircle2, Clock, FileText, Loader2, Settings2, XCircle } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -63,6 +69,49 @@ export interface DiagramNode {
     finishedAt?: string | null;
 }
 
+// ── layout ──────────────────────────────────────────────────────────────────
+
+/** Fixed card pitch.  A card is one line plus at most one row of chips, so a
+ *  generous pitch never overlaps — and React Flow measures the real bounds
+ *  for the edges either way. */
+const COL_W = 240;
+const COL_GAP = 72;
+const ROW_H = 132;
+
+/** Dependency depth → column, siblings stacked in their parent's column. */
+function layout(nodes: DiagramNode[]): Map<string, { x: number; y: number }> {
+    const depths = new Map<string, number>();
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const depthOf = (id: string): number => {
+        const hit = depths.get(id);
+        if (hit !== undefined) return hit;
+        const parents = byId.get(id)?.after ?? [];
+        const d = parents.length ? 1 + Math.max(...parents.map(depthOf)) : 0;
+        depths.set(id, d);
+        return d;
+    };
+
+    const columns = new Map<number, DiagramNode[]>();
+    for (const n of nodes) {
+        const d = depthOf(n.id);
+        const col = columns.get(d) ?? [];
+        col.push(n);
+        columns.set(d, col);
+    }
+
+    const pos = new Map<string, { x: number; y: number }>();
+    const tallest = Math.max(1, ...[...columns.values()].map((c) => c.length));
+    for (const [d, col] of columns) {
+        // Centre a short column against the tallest one, so a one-node column
+        // doesn't hang off the top of the diagram.
+        const y0 = ((tallest - col.length) / 2) * ROW_H;
+        col.forEach((n, i) => pos.set(n.id, { x: d * (COL_W + COL_GAP), y: Math.round(y0 + i * ROW_H) }));
+    }
+    return pos;
+}
+
+// ── the card ────────────────────────────────────────────────────────────────
+
 /** Duration as a node prints it: 45s · 12m 9s · 1h 04m. */
 function clock(ms: number): string {
     const s = Math.max(0, Math.round(ms / 1000));
@@ -102,8 +151,7 @@ function RunClock({ startedAt, finishedAt, live }: { startedAt?: string | null; 
     );
 }
 
-/** Big, bright status glyphs — the run's state must read at a glance.
- *  Chip-sized now: the words live in the hover dossier. */
+/** Big, bright status glyphs — the run's state must read at a glance. */
 function StateGlyph({ state }: { state: NodeState }) {
     if (state === "running") return <Loader2 size={18} className="motion-safe:animate-spin text-[var(--signal-live)]" aria-hidden />;
     if (state === "done") return <CheckCircle2 size={18} className="text-[var(--signal-positive)]" aria-hidden />;
@@ -116,38 +164,20 @@ function StateGlyph({ state }: { state: NodeState }) {
 const kindIcon = (kind: DiagramNode["kind"]) =>
     kind === "input" ? <Settings2 className="size-4" aria-hidden /> : kind === "agent" ? <Bot className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />;
 
-/** The connector: a dashed wire that crawls toward its arrowhead, so the
- *  diagram reads as flowing even at rest. The reduced-motion kill-switch
- *  freezes the dash in place. */
-function Wire({ vertical = false }: { vertical?: boolean }) {
-    return vertical ? (
-        <svg width="22" height="22" viewBox="0 0 22 22" fill="none" aria-hidden className="text-[var(--ink-tertiary)]">
-            <path d="M11 0v15" stroke="currentColor" strokeWidth="1.5" className="flow-wire" />
-            <path d="m6 11.5 5 5 5-5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    ) : (
-        <svg width="28" height="12" viewBox="0 0 28 12" fill="none" aria-hidden className="shrink-0 self-center text-[var(--ink-tertiary)]">
-            <path d="M0 6h21" stroke="currentColor" strokeWidth="1.5" className="flow-wire" />
-            <path d="m17.5 1.5 4.5 4.5-4.5 4.5" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </svg>
-    );
-}
+/** Edge anchors: present for React Flow to measure, invisible to the eye. */
+const HANDLE = "pointer-events-none !h-0 !w-0 !border-0 !opacity-0";
 
-function NodeCard({
-    node,
-    selected,
-    onSelect,
-    index = 0,
-}: {
-    node: DiagramNode;
-    selected: boolean;
-    onSelect?: (id: string) => void;
-    /** Position in the flow — the first-load stagger steps 100ms apart. */
-    index?: number;
-}) {
+type StepData = { step: DiagramNode; selected: boolean; onSelect?: (id: string) => void; index: number };
+type StepNode = Node<StepData, "step">;
+
+/** React Flow's custom node — the card body, exactly as it always rendered.
+ *  The handles are invisible: they only give the edges something to anchor to. */
+function StepNodeCard({ data }: NodeProps<StepNode>) {
+    const { step: node, selected, onSelect, index } = data;
     const reduce = useReducedMotion();
     const interactive = !!onSelect;
     const live = node.state === "running";
+
     const body = (
         <>
             <span className="flex min-w-0 items-center gap-2">
@@ -195,9 +225,7 @@ function NodeCard({
                     <StateGlyph state={node.state} />
                     {STATE_WORDS[node.state]}
                 </span>
-                <span className="block font-app-body text-caption leading-[1.5] text-[var(--ink-secondary)]">
-                    {KIND_BLURB[node.kind]}
-                </span>
+                <span className="block font-app-body text-caption leading-[1.5] text-[var(--ink-secondary)]">{KIND_BLURB[node.kind]}</span>
                 {node.chips && node.chips.length > 0 && (
                     <span className="mt-2 flex flex-wrap gap-1 border-t border-[var(--hairline)] pt-2">
                         {node.chips.map((c, i) => (
@@ -217,6 +245,7 @@ function NodeCard({
             <span className="sr-only">{STATE_WORDS[node.state]}</span>
         </>
     );
+
     const cls = cn(
         "group/node relative w-full rounded-[10px] border bg-[var(--surface-floating)] px-3.5 py-3 text-left",
         selected ? "border-[var(--accent-primary)] ring-2 ring-[var(--accent-primary)]" : "border-[var(--hairline)]",
@@ -235,7 +264,8 @@ function NodeCard({
         ? { initial: { opacity: 0 }, animate: { opacity: 1 } }
         : { initial: { opacity: 0, y: 12, filter: "blur(4px)" }, animate: { opacity: 1, y: 0, filter: "blur(0px)" } };
     const transition = { duration: dur.slow, ease, delay: index * 0.1 };
-    return interactive ? (
+
+    const card = interactive ? (
         <motion.button
             type="button"
             data-testid={`flow-node-${node.id}`}
@@ -252,7 +282,22 @@ function NodeCard({
             {body}
         </motion.article>
     );
+    // The handles are siblings of the card, not children: they exist only to
+    // anchor the edges, and a <div> inside a <button> is not valid HTML.
+    return (
+        <>
+            <Handle type="target" position={Position.Left} isConnectable={false} className={HANDLE} />
+            {card}
+            <Handle type="source" position={Position.Right} isConnectable={false} className={HANDLE} />
+        </>
+    );
 }
+
+/** Registered once, outside the component — React Flow re-creates nodeTypes
+ *  on every render otherwise and remounts every card. */
+const NODE_TYPES = { step: StepNodeCard };
+
+// ── the diagram ─────────────────────────────────────────────────────────────
 
 export default function FlowDiagram({
     nodes,
@@ -263,71 +308,67 @@ export default function FlowDiagram({
     selectedId?: string | null;
     onSelect?: (id: string) => void;
 }) {
-    // Responsive packing: measure the row and fit as many depth-columns
-    // as can hold their minimum width — then the columns stretch to fill
-    // the room that's left, so no space is wasted. One compact column
-    // costs: min card 170 + wire 28 + its two 16px gaps = 230, minus the
-    // 58px the first column doesn't pay for.
-    const rowRef = useRef<HTMLDivElement>(null);
-    const [perRow, setPerRow] = useState(4);
-    useEffect(() => {
-        const el = rowRef.current;
-        if (!el) return;
-        const measure = () => setPerRow(Math.max(1, Math.floor((el.clientWidth + 58) / 230)));
-        measure();
-        const ro = new ResizeObserver(measure);
-        ro.observe(el);
-        return () => ro.disconnect();
-    }, []);
-
-    // Dependency depth → column (input roots at 0), siblings share one
-    // column (the report/rating branch stacks under its parent's row).
-    const depths = new Map<string, number>();
-    const depthOf = (id: string): number => {
-        const hit = depths.get(id);
-        if (hit !== undefined) return hit;
-        const node = nodes.find((n) => n.id === id);
-        const parents = node?.after ?? [];
-        const d = parents.length ? 1 + Math.max(...parents.map(depthOf)) : 0;
-        depths.set(id, d);
-        return d;
-    };
-    const maxDepth = Math.max(0, ...nodes.map((n) => depthOf(n.id)));
-    const columns: DiagramNode[][] = [];
-    for (let d = 0; d <= maxDepth; d++) columns.push(nodes.filter((n) => depthOf(n.id) === d));
-    const bands: DiagramNode[][][] = [];
-    for (let i = 0; i < columns.length; i += perRow) bands.push(columns.slice(i, i + perRow));
-    // Stagger order: flow order, regardless of how the rows pack.
-    const order = new Map(columns.flat().map((n, i) => [n.id, i]));
+    const { flowNodes, flowEdges, content } = useMemo(() => {
+        const pos = layout(nodes);
+        const order = new Map(nodes.map((n, i) => [n.id, i]));
+        const flowNodes: StepNode[] = nodes.map((n) => ({
+            id: n.id,
+            type: "step",
+            position: pos.get(n.id) ?? { x: 0, y: 0 },
+            // Fixed width: React Flow measures height, width comes from us.
+            style: { width: COL_W },
+            data: { step: n, selected: selectedId === n.id, onSelect, index: order.get(n.id) ?? 0 },
+        }));
+        const running = new Set(nodes.filter((n) => n.state === "running").map((n) => n.id));
+        const flowEdges: Edge[] = [];
+        for (const n of nodes) {
+            for (const p of n.after ?? []) {
+                if (!pos.has(p)) continue; // START reads as no parent
+                flowEdges.push({
+                    id: `${p}→${n.id}`,
+                    source: p,
+                    target: n.id,
+                    type: "smoothstep",
+                    animated: running.has(p) || running.has(n.id),
+                    markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16 },
+                });
+            }
+        }
+        const xs = [...pos.values()].map((p) => p.x);
+        const ys = [...pos.values()].map((p) => p.y);
+        const content = {
+            w: (xs.length ? Math.max(...xs) : 0) + COL_W,
+            h: (ys.length ? Math.max(...ys) : 0) + ROW_H,
+        };
+        return { flowNodes, flowEdges, content };
+    }, [nodes, selectedId, onSelect]);
 
     return (
-        <div ref={rowRef} className="flex w-full flex-col items-center gap-4" data-testid="flow-diagram">
-            {bands.map((band, bi) => (
-                <Fragment key={bi}>
-                    {bi > 0 && <Wire vertical />}
-                    <div className="flex w-full flex-wrap items-stretch justify-center gap-4">
-                        {band.map((col, ci) => (
-                            <Fragment key={col[0]?.id ?? ci}>
-                                {ci > 0 && <Wire />}
-                                {/* flex-1 + min/max: the cell claims its
-                                    minimum, then grows into the leftover
-                                    width — the row always fills itself. */}
-                                <div className="flex min-w-[min(170px,100%)] max-w-[420px] flex-1 flex-col justify-center gap-4">
-                                    {col.map((n) => (
-                                        <NodeCard
-                                            key={n.id}
-                                            node={n}
-                                            selected={selectedId === n.id}
-                                            onSelect={onSelect}
-                                            index={order.get(n.id) ?? 0}
-                                        />
-                                    ))}
-                                </div>
-                            </Fragment>
-                        ))}
-                    </div>
-                </Fragment>
-            ))}
+        <div
+            data-testid="flow-diagram"
+            className="relative w-full overflow-hidden rounded-[12px]"
+            // The canvas is as tall as the flow needs and no taller — a
+            // diagram should not leave a hole under a four-step run.
+            style={{ height: Math.max(content.h, 1) }}
+        >
+            <ReactFlow
+                nodes={flowNodes}
+                edges={flowEdges}
+                nodeTypes={NODE_TYPES}
+                fitView
+                fitViewOptions={{ padding: 0.12, minZoom: 0.65, maxZoom: 1 }}
+                minZoom={0.4}
+                nodesDraggable={false}
+                nodesConnectable={false}
+                elementsSelectable={false}
+                nodesFocusable={false}
+                edgesFocusable={false}
+                preventScrolling={false}
+                proOptions={{ hideAttribution: true }}
+                defaultEdgeOptions={{ type: "smoothstep" }}
+                // Selection stays ours: the card is a real <button>, so the
+                // keyboard and aria-pressed story is unchanged.
+            />
         </div>
     );
 }

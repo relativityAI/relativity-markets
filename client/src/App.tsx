@@ -19,16 +19,17 @@ import Portfolios from "./pages/Portfolios";
 import AnalysisList from "./pages/AnalysisList";
 import Analysis from "./pages/Analysis";
 import RunView from "./pages/RunView";
+import WorkflowConsole from "./pages/WorkflowConsole";
 import Stock from "./pages/Stock";
 import Group from "./pages/Group";
 import Opportunities from "./pages/Opportunities";
+import OpportunityRun from "./pages/OpportunityRun";
 import Settings from "./pages/Settings";
 import NotFound from "./pages/NotFound";
 import Privacy from "./pages/Privacy";
 import Terms from "./pages/Terms";
 import ThankYou from "./pages/ThankYou";
 import NavBar from "./components/NavBar";
-import Footer from "./components/Footer";
 import ApiKeySetupDialog from "./components/ApiKeySetupDialog";
 import RunWatcher from "./components/RunWatcher";
 import { MotionConfig } from "motion/react";
@@ -145,8 +146,6 @@ function MyWorkspaceRedirect() {
   );
 }
 
-const PUBLIC_PATHS = ["/login", "/privacy", "/terms", "/thank-you", "/auth/callback"];
-
 function AppRoutes() {
   const location = useLocation();
   const locationPath = location.pathname;
@@ -197,22 +196,7 @@ function AppRoutes() {
 
   const isLogin = locationPath === "/login";
   const isConsole = locationPath.startsWith("/workspace") || locationPath.startsWith("/plugins");
-  const isPublicPage = PUBLIC_PATHS.includes(locationPath);
-  // The new run page owns the whole viewport — no footer under it.
-  // "/" is always footerless: DashboardPage renders its own.
-  // /research (+ result) keep the old /analysis* footerless behavior.
-  const isAnalysisPage =
-    locationPath.startsWith("/analysis") ||
-    locationPath === "/new-run" ||
-    locationPath === "/research" ||
-    locationPath.startsWith("/research/") ||
-    locationPath === "/" ||
-    locationPath === "/watchlists" ||
-    locationPath === "/portfolios" ||
-    locationPath.startsWith("/agent/");
   const showNav = !isLogin;
-  // Remove footer from analysis result page (and analysis-related pages as requested)
-  const showFooter = showNav && !isPublicPage && !isConsole && !isAnalysisPage && locationPath !== "/settings" && !locationPath.startsWith("/stock") && !locationPath.startsWith("/group") && locationPath !== "/opportunities" && locationPath !== "/explore" && locationPath !== "/sectors";
 
   return (
     <Flex direction="column" h="100dvh" overflow="hidden">
@@ -275,6 +259,15 @@ function AppRoutes() {
                         </Protected>
                       }
                     />
+                    {/* The workflow run console — every number the CLI shows. */}
+                    <Route
+                      path="/workflows/run/:id"
+                      element={
+                        <Protected>
+                          <WorkflowConsole />
+                        </Protected>
+                      }
+                    />
                     {/* The old workflow-run URL folds into the one run view. */}
                     <Route
                       path="/research/workflows/:id"
@@ -311,6 +304,10 @@ function AppRoutes() {
                     <Route path="/stock/:symbol" element={<Stock />} />
                     <Route path="/group/:key" element={<Group />} />
                     <Route path="/opportunities" element={<Opportunities />} />
+                    {/* The results behind a card — the funnel's end result,
+                        or one industry's reasoning. */}
+                    <Route path="/opportunities/run/:runId" element={<OpportunityRun />} />
+                    <Route path="/opportunities/industry/:runId/:entity" element={<OpportunityRun />} />
                     {/* The old feed URLs fold into Opportunities. */}
                     <Route path="/explore" element={<Navigate to="/opportunities" replace />} />
                     <Route path="/sectors" element={<Navigate to="/opportunities" replace />} />
@@ -358,7 +355,6 @@ function AppRoutes() {
               </div>
         </Box>
 
-      {showFooter && <Footer />}
       <Toaster />
     </Flex>
   );

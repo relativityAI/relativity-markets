@@ -22,6 +22,43 @@ import { TraceCollector } from "../harness/trace.js";
 import { resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js";
 import { formatRunInputs, validateRunInputs, type AgentCard } from "../harness/agents/schema.js";
 import { renderPrompt } from "../harness/agents/promptFiles.js";
+import { workflowPrompt } from "../workflows/prompts.js";
+
+/** The assignment a run opens with: an explicit override, else a prompt per
+ *  agent type (agents/prompts/<type>.md), plus whatever the form handed it.
+ *  Fresh runs and resumes share it, so a re-anchored task is never a
+ *  different document than the original. */
+function composeAssignment(o: {
+  promptOverride?: string;
+  /** Task prompt doc (agents/prompts/) — the def's way of picking a prompt
+   *  that isn't its type's. Absent = the card type's own doc. */
+  promptFile?: string;
+  cardType?: string | undefined;
+  symbol: string;
+  source: string;
+  skill: string;
+  group: ReturnType<typeof getGroup>;
+  inputs: Record<string, string> | null | undefined;
+  /** Appended after the inputs — portfolio context, chat history. Override
+   *  replaces the whole thing, matching the old `||` short-circuit. */
+  tail?: string;
+}): string {
+  if (o.promptOverride) return o.promptOverride;
+  return (
+    renderPrompt(o.promptFile || o.cardType || "", {
+      symbol: o.symbol,
+      source: o.source,
+      skill: o.skill,
+      group: o.group ? "1" : "",
+      level: o.group?.level.replace(/_/g, " "),
+      name: o.group?.name,
+      count: o.group?.count,
+      key: o.group?.key,
+    }) +
+    formatRunInputs(o.cardType, o.inputs) +
+    (o.tail ?? "")
+  );
+}
 import {
   insertRunRow,
   updateRunRow,
@@ -89,23 +126,6 @@ async function gradeInBackground(markdown: string, modelId: string, llmKeys: Rec
     return verdict;
   } catch (e: any) {
     log.warn("harness", `background verdict error for run ${runId}: ${e?.message || e}`);
-    return null;
-  }
-}
-
-/** Grade arbitrary markdown on demand (a workflow's verdict output step) —
- *  same cheap call as the background grade, minus the write. Exported for
- *  services/workflows/outputs.ts; null on any failure, never a fake grade. */
-export async function gradeMarkdown(userId: string, markdown: string): Promise<Verdict | null> {
-  if (!markdown.trim()) return null;
-  try {
-    const { llmKeys } = await fetchUserKeys(userId);
-    const base = keyPool.getDefaultModel(llmKeys);
-    if (!base) return null;
-    const id = pickSmallModel(keyPool.modelProvider(base), base);
-    const { apiKey } = keyPool.pickKey(id, llmKeys);
-    return await gradeReport({ text: markdown, model: buildModel(id, llmKeys as LlmKeys, apiKey) });
-  } catch {
     return null;
   }
 }
@@ -223,19 +243,14 @@ interface RunHarnessOptions {
   /** Failure text from the attempt this run replaces — Retry clears the row's
    *  error, so it is carried here and re-published with the final notes. */
   priorError?: string;
-  /** Off = the background verdict step never fires — a workflow whose output
-   *  chain grades itself (verdict output node) is the run's only grader. */
-  skipGrade?: boolean;
   /** Extra research context appended after the composed prompt (a chained
    *  workflow agent hands its predecessor's report along). */
   extraContext?: string;
   /** Workflow agent runs ride chat mode: no report contract, the answer comes
    *  back as the run's final message (see harness RunOptions.mode). */
   mode?: "analysis" | "chat";
-  /** Chat-mode role doc (agents/prompts/) — workflow agents ride flow-agent. */
-  rolePrompt?: string;
-  /** Task prompt doc (agents/prompts/) — absent = the card type's default
-   *  (task-screener for screeners, task-research otherwise). */
+  /** Task prompt doc (agents/prompts/) — absent = a prompt per agent type
+   *  (agents/prompts/<type>.md). */
   promptFile?: string;
 }
 
@@ -323,7 +338,7 @@ export async function runHarnessSymbol(
   if (cardInputs?.tools.length) profile.allowedTools = cardInputs.tools;
 
   // A sector/industry run: `symbol` is a taxonomy key — resolve the group so
-  // the prompt reads naturally and the agent gets pointed at resolve_group.
+  // the prompt reads naturally and the agent gets pointed at list_constituents.
   const group = GROUP_KEY.test(symbol) ? getGroup(symbol) : null;
 
   // A run handed a portfolio (the portfolio-manager type) rides its full
@@ -453,32 +468,27 @@ export async function runHarnessSymbol(
         tools,
         template: compiled.template,
         systemPromptName: systemPrompt,
-        instructions: cardInputs?.instructions,
+        // The report contract lives in workflows/prompts/report-writer.md
+        // (AGENTS.md no longer carries it — research agents stay compile-free).
+        instructions: [cardInputs?.instructions, workflowPrompt("report-writer")].filter(Boolean).join("\n\n"),
         symbol,
         source,
-        // The prompt the agent opens with: the type's own objective (a screener
-        // runs its skill, everything else writes a research report), plus
+        // The prompt the agent opens with: the type's own objective, plus
         // whatever the form handed it (screen criteria, region, portfolio…).
         prompt:
-          (o.promptOverride ||
-            renderPrompt(
-              o.promptFile || (o.agentCard?.type === "screener" ? "task-screener" : "task-research"),
-              {
-                symbol,
-                source,
-                skill: compiled.skills[0]?.id ?? "the assigned skill",
-                group: group ? "1" : "",
-                level: group?.level.replace(/_/g, " "),
-                name: group?.name,
-                count: group?.count,
-                key: group?.key,
-              },
-            ) +
-              formatRunInputs(o.agentCard?.type, o.inputs) + portfolioBlock + historyBlock(o.history)) +
-          (o.extraContext ? `\n\n${o.extraContext}` : ""),
+          composeAssignment({
+            promptOverride: o.promptOverride,
+            promptFile: o.promptFile,
+            cardType: o.agentCard?.type,
+            symbol,
+            source,
+            skill: compiled.skills[0]?.id ?? "the assigned skill",
+            group,
+            inputs: o.inputs,
+            tail: portfolioBlock + historyBlock(o.history),
+          }) + (o.extraContext ? `\n\n${o.extraContext}` : ""),
         budget,
         mode: o.mode,
-        rolePrompt: o.rolePrompt,
         // Agent-card knobs — absent fields keep deepagents' own defaults.
         ...(cardInputs?.permissions.length ? { permissions: cardInputs.permissions } : {}),
         ...(cardInputs?.subagents.length ? { subagents: cardInputs.subagents } : {}),
@@ -572,7 +582,7 @@ export async function runHarnessSymbol(
     } catch (e: any) {
       log.warn("harness", `final run write failed for ${o.existingRunId}: ${e?.message || e}`);
     }
-    if (!o.skipGrade && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, o.existingRunId);
+    if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, o.existingRunId);
     finish();
     return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId: o.existingRunId };
   }
@@ -594,7 +604,7 @@ export async function runHarnessSymbol(
     finish();
     throw new Error(`run persist failed: ${e?.message || e}`);
   }
-  if (!o.skipGrade && result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, runId);
+  if (result.status !== "failed" && !paused && !stopped) void gradeInBackground(result.report, modelId, llmKeys, runId);
   finish();
   return { status: paused ? "paused" : result.status, report: result.report, errors: result.errors, verdict: null, runId };
 }
@@ -712,9 +722,21 @@ async function resumeRun(
       ...(cardInputs.tools.length ? { allowedTools: cardInputs.tools } : {}),
       template: compiled.template,
       systemPromptName: systemPrompt ?? undefined,
-      instructions: cardInputs.instructions,
+      // The report contract lives in workflows/prompts/report-writer.md
+      // (AGENTS.md no longer carries it — research agents stay compile-free).
+      instructions: [cardInputs.instructions, workflowPrompt("report-writer")].filter(Boolean).join("\n\n"),
       symbol,
       source,
+      // Re-anchor the assignment: the thread may have summarized its task
+      // away, and a resume needs the SAME document the run opened with.
+      task: composeAssignment({
+        cardType: card.type,
+        symbol,
+        source,
+        skill: compiled.skills[0]?.id ?? "the assigned skill",
+        group: GROUP_KEY.test(symbol) ? getGroup(symbol) : null,
+        inputs: (row.inputs as Record<string, string> | null) ?? null,
+      }),
       budget,
       // Agent-card knobs — absent fields keep deepagents' own defaults.
       ...(cardInputs.permissions.length ? { permissions: cardInputs.permissions } : {}),
@@ -790,16 +812,12 @@ export interface StartAnalysisRunOpts {
   batchId?: string;
   /** Workflow run this run is a step of — the research table's "Workflow →". */
   workflowRunId?: string;
-  /** Off = no background verdict — the workflow's verdict output step grades. */
-  skipGrade?: boolean;
   /** Predecessor research appended after the prompt (chained workflow agents). */
   extraContext?: string;
   /** Workflow agent runs ride chat mode (no report contract; the final
    *  message is the run's report — see harness RunOptions.mode). */
   mode?: "analysis" | "chat";
-  /** Chat-mode role doc (agents/prompts/) — workflow agents ride flow-agent. */
-  rolePrompt?: string;
-  /** Task prompt doc (agents/prompts/) — absent = the card type's default. */
+  /** Task prompt doc (agents/prompts/) — absent = a prompt per agent type. */
   promptFile?: string;
   /** Completion signal for schedulers: null when the run finishes, the error
    *  when it dies — with the run id either way. Fires once. */
@@ -818,7 +836,7 @@ async function portfolioContextBlock(
   const id = typeof inputs?.portfolio === "string" ? inputs.portfolio : "";
   if (!id) return "";
   const row = await getPortfolioRow(userId, id);
-  if (!row) return `\n\nPortfolio context: no portfolio "${id}" exists — say so in the report.`;
+  if (!row) return `\n\n${renderPrompt("portfolio-missing", { id })}`;
   return portfolioContextFor(row);
 }
 
@@ -840,7 +858,7 @@ function portfolioContextFor(row: PortfolioRow): string {
 function historyBlock(history?: string): string {
   if (!history) return "";
   const body = history.slice(0, 8000);
-  return `\n\nConversation so far (user messages and your earlier replies — answer the newest message as a continuation):\n${body}`;
+  return `\n\n${renderPrompt("history")}\n${body}`;
 }
 
 /**
@@ -898,7 +916,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
     o.source,
     o.model,
     o.systemPrompt,
-    { existingRunId: runId, promptOverride: o.prompt, promptFile: o.promptFile, mode: o.mode, rolePrompt: o.rolePrompt, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, yahooEnabled: o.yahooEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history, skipGrade: o.skipGrade, extraContext: o.extraContext },
+    { existingRunId: runId, promptOverride: o.prompt, promptFile: o.promptFile, mode: o.mode, pluginIds, skillIds, mcpEnabled: o.mcpEnabled, yahooEnabled: o.yahooEnabled, budgetOverride: o.budget, agentCard: card, inputs, history: o.history, extraContext: o.extraContext },
   ).then((result) => {
     if (!result) throw new Error("run did not start");
     o.onDone?.(null, runId);

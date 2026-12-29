@@ -10,7 +10,7 @@
  */
 import { useEffect, useMemo, useState, useCallback, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { ArrowUpRight, CalendarClock, Loader2, Play, RotateCw, X } from "lucide-react";
+import { ArrowUpRight, CalendarClock, Cloud, Loader2, Play, RotateCw, X } from "lucide-react";
 import { Tooltip } from "radix-ui";
 import { API_BASE, AnalysisService, AgentService, type AgentCardSummary } from "@/db";
 import { toaster } from "@/compat/ui";
@@ -25,6 +25,7 @@ import TvWidget, { EMBED } from "@/components/shared/TvWidget";
 import { MarketChart, type MarketRow } from "@/components/builder/MarketChart";
 import PeersCard from "@/components/PeersCard";
 import { NewRunPanel } from "@/pages/Analysis";
+import { fetchFeed } from "@/lib/feed";
 // The watchlist's own radar + format switch, reused: same verdict bands,
 // same axes, one control that picks between them.
 import { RadarCell, ViewToggle } from "@/components/WatchlistPanel";
@@ -104,6 +105,27 @@ export default function Stock() {
             .catch(() => { /* rows fall back to plugin/skill identity */ });
         return () => { alive = false; };
     }, []);
+
+    /** The cloud feed's card for this ticker — the daily run that named it
+     *  an opportunity. Public anon-key read; no card → no note. */
+    const [cloud, setCloud] = useState<{ runId: string; created_at: string } | null>(null);
+    useEffect(() => {
+        let alive = true;
+        fetchFeed()
+            .then(({ cards }) => {
+                if (!alive) return;
+                const hit = cards.find(
+                    (c) => c.kind === "stock" && String(c.symbol || "").toUpperCase() === symbol.toUpperCase(),
+                );
+                setCloud(hit?.payload?.run_id ? { runId: String(hit.payload.run_id), created_at: hit.created_at } : null);
+            })
+            .catch(() => {
+                if (alive) setCloud(null);
+            });
+        return () => {
+            alive = false;
+        };
+    }, [symbol]);
 
     // Only saved runs in the analysis DB are shown here — nothing is seeded.
     const loadRuns = useCallback(() => {
@@ -556,6 +578,22 @@ export default function Stock() {
                                     );
                                 })}
                             </ul>
+                            )}
+                            {/* The cloud run that named this ticker an
+                                opportunity — the note under the runs. */}
+                            {cloud && (
+                                <div className="mt-1 rounded-[8px] border border-[var(--hairline)] px-3 py-2.5">
+                                    <p className="flex items-center gap-1.5 font-app-body text-label font-normal text-[var(--ink-secondary)]">
+                                        <Cloud size={13} aria-hidden className="shrink-0 text-[var(--ink-tertiary)]" />
+                                        Identified as an opportunity by the daily cloud run · {timeAgo(cloud.created_at)}
+                                    </p>
+                                    <Link
+                                        to={`/opportunities/run/${encodeURIComponent(cloud.runId)}`}
+                                        className="mt-1.5 inline-flex items-center gap-1 font-app-body text-label font-normal text-[var(--accent-primary)] hover:underline"
+                                    >
+                                        Read more <ArrowUpRight size={13} aria-hidden />
+                                    </Link>
+                                </div>
                             )}
                         </div>
                         </div>

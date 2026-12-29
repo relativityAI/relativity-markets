@@ -531,11 +531,11 @@ export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraft
     .map((m) => `${m.role === "assistant" ? "Assistant" : "User"}: ${m.content}`)
     .join("\n\n");
 
-  const promptParts: string[] = [];
-  if (conversation) promptParts.push(`## Conversation so far\n${conversation}`);
-  if (req.current_draft) promptParts.push(`## Current draft (refine this; output the FULL updated skill)\n\`\`\`markdown\n${req.current_draft}\n\`\`\``);
-  promptParts.push(`## User's latest requirements\n${req.requirements || "(no new input)"}`);
-  promptParts.push("\nRespond now.");
+  const prompt = renderPrompt("skill-author-turn", {
+    conversation,
+    draft: req.current_draft,
+    requirements: req.requirements,
+  });
 
   const searchRequested = req.web_search !== false;
   const searchTools = await webSearchToolset(req.llm_keys as Record<string, string>, req.web_provider);
@@ -559,7 +559,7 @@ export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraft
   let finalMessages: unknown[] = [];
   try {
     const stream = await agent.stream(
-      { messages: [{ role: "user", content: promptParts.join("\n\n") }] },
+      { messages: [{ role: "user", content: prompt }] },
       { streamMode: ["updates"], recursionLimit: 6 },
     );
     for await (const chunk of stream) {

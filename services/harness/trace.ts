@@ -191,6 +191,13 @@ export class TraceMapper {
   finalAnswer(): string {
     return (this.answer || this.lastText).trim();
   }
+
+  /** True only when the model actually ANSWERED (text, no tool calls) — never
+   *  mere narration, so a run killed mid-gather can't ship its own status
+   *  updates as the report. */
+  hasAnswer(): boolean {
+    return this.answer.trim().length > 0;
+  }
 }
 
 function textFromBlocks(content: unknown): string {
@@ -249,6 +256,8 @@ export interface TraceRowEvent {
   value?: unknown;
   label?: string;
   summary?: string;
+  /** Extra payload for a narrating event (an interrupt's actionRequests). */
+  detail?: string;
   error?: string;
   phase?: string;
 }
@@ -263,6 +272,17 @@ const BUFFER_CAP = 1024;
 export class TraceHub {
   private readonly emitter = new EventEmitter();
   private readonly buffers = new Map<string, TraceRowEvent[]>();
+  private readonly anyListeners = new Set<(runId: string, event: TraceRowEvent) => void>();
+
+  /** Wildcard subscription across every run — the headless feed runner
+   *  mirrors the same live timeline the UI's SSE endpoint streams, without
+   *  knowing its run ids up front. */
+  subscribeAll(listener: (runId: string, event: TraceRowEvent) => void): () => void {
+    this.anyListeners.add(listener);
+    return () => {
+      this.anyListeners.delete(listener);
+    };
+  }
 
   subscribe(runId: string, listener: (event: TraceRowEvent) => void): () => void {
     const buffered = this.buffers.get(runId);
@@ -282,6 +302,7 @@ export class TraceHub {
     buf.push(event);
     if (buf.length > BUFFER_CAP) buf.splice(0, buf.length - BUFFER_CAP);
     this.emitter.emit(runId, event);
+    for (const listener of this.anyListeners) listener(runId, event);
   }
 
   reset(runId: string): void {

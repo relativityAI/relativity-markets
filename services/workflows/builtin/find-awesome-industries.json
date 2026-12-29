@@ -1,0 +1,90 @@
+{
+  "version": "1.0",
+  "slug": "find-awesome-industries",
+  "name": "Find awesome industries",
+  "description": "Discover the most attractive industries in a market.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Market",
+    "config": {
+      "entity": "market",
+      "agentTypes": [
+        "sector-analyst"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "research",
+      "function": "agent",
+      "description": "Industry discovery",
+      "agentTypes": [
+        "sector-analyst"
+      ],
+      "defaultAgent": "theme-detector-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2400000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.research.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.research.outputs.workspace"
+    },
+    {
+      "name": "industries",
+      "function": "table",
+      "description": "Industries table",
+      "document": "$nodes.research.outputs.report",
+      "instruction": "Extract the list of attractive industries from this research. One row per industry with its key thesis. You decide the columns."
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Overall market read",
+      "document": "$nodes.research.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "research",
+      "target": "report"
+    },
+    {
+      "source": "START",
+      "target": "research"
+    },
+    {
+      "source": "industries",
+      "target": "END"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    },
+    {
+      "source": "research",
+      "target": "rating"
+    },
+    {
+      "source": "research",
+      "target": "industries"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    }
+  ]
+}

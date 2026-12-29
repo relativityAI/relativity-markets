@@ -33,7 +33,10 @@ vi.mock("@/db", () => ({
   API_BASE: "/api",
   AgentService: { list: vi.fn(async () => state.agents) },
   WatchlistService: { list: vi.fn(async () => state.watchlists) },
-  OpportunityService: { list: vi.fn(async () => state.cards) },
+  OpportunityService: {
+    list: vi.fn(async () => state.cards),
+    status: vi.fn(async () => ({ cloud: { configured: false, kill_switch: false, last_published_at: null, stale: false, cards: 0 } })),
+  },
   WorkflowService: {
     run: state.run,
     runs: vi.fn(async () => []),
@@ -138,5 +141,30 @@ describe("opportunities page", () => {
     expect(screen.getByText("Sector Rotation Agent")).toBeTruthy();
     const link = card.querySelector("a");
     expect(link?.getAttribute("href")).toBe("/research/run-42");
+  });
+
+  it("badges cloud feed cards and never links them to a local run", async () => {
+    state.cards = [
+      {
+        id: "cloud:market-funnel:india:2026-12-27:sector:it",
+        kind: "sector",
+        workflow_run_id: null,
+        analysis_run_id: null,
+        title: "Information Technology",
+        one_liner: "#1 of 5 in the india sector screen · score: 8.4",
+        payload: { entity: "it", name: "Information Technology", source: "NSE", cloud: true },
+        created_at: new Date().toISOString(),
+        verdict: null,
+        agent_name: null,
+        agent_id: null,
+        symbol: null,
+        share_name: "Information Technology",
+        source: "NSE",
+      },
+    ];
+    renderOpportunities();
+    const card = await screen.findByTestId(/opportunity-/);
+    expect(await screen.findByText("Cloud feed")).toBeTruthy();
+    expect(card.querySelector("a")).toBeNull(); // no local run behind a cloud card
   });
 });

@@ -14,15 +14,13 @@ export const MARKET_REGIONS: Record<MarketRegion, { label: string; flag: string;
 
 /** The app's market switch — one dropdown in the navbar, so the ticker
  *  tape and every market surface read the same choice wherever the user
- *  is. The trigger is the watchlist's Schedule agent button — hairline
- *  border, no fill, the accent lighting the edge on hover — wearing the
- *  flag, the country and its currency mark instead of a label. The
+ *  is. The trigger is a hairline chip — flag and country only; each
+ *  menu row carries the currency mark. The
  *  choice lives in `useMarketRegion`'s localStorage store, so it
  *  survives reloads until changed here. */
 export default function MarketRegionToggle({ className }: { className?: string }) {
     const [region, setRegion] = useMarketRegion();
     const current = MARKET_REGIONS[region];
-    const Currency = current.currency;
 
     return (
         <DropdownMenu>
@@ -31,11 +29,12 @@ export default function MarketRegionToggle({ className }: { className?: string }
                     type="button"
                     aria-label={`Market region — ${current.hint}`}
                     title="Market region"
-                    className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-3 font-app-body text-label font-normal text-[var(--ink-tertiary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${className ?? ""}`}
+                    className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-3 font-app-body text-label font-normal text-[var(--ink-primary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${className ?? ""}`}
                 >
                     <FlagLogo source={current.flag} size={16} title={current.hint} />
                     {current.label}
-                    <Currency size={14} aria-hidden="true" className="text-[var(--accent-primary)]" />
+                    {/* The currency mark lives in the menu, not on the trigger —
+                        the bar shows flag + market only. */}
                     <ChevronDown size={13} aria-hidden="true" />
                 </button>
             </DropdownMenuTrigger>

@@ -85,6 +85,9 @@ export function parseDailyCaps(env: Record<string, string | undefined> = process
   return caps;
 }
 
+/** The services/ dir — env-overridden by the cloud feed's bundled runs. */
+const servicesRoot = process.env.SERVICES_ROOT || path.resolve(__dirname, "..");
+
 export const config = {
   port: Number(process.env.PORT || 7649),
   // Scoring must be deterministic (plan 0.4/A6): the LLM quant judge is OFF
@@ -117,6 +120,9 @@ export const config = {
   supabaseProjectUrl: process.env.SUPABASE_PROJECT_URL || "",
   supabaseUrl: process.env.SUPABASE_URL || "",
   supabaseServiceRoleKey: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+  // Public anon key — the cloud feed's read path (RLS serves published rows
+  // only). Ships to every installed app by design; never a secret.
+  supabaseAnonKey: process.env.SUPABASE_ANON_KEY || "",
   // AES-256-GCM key for encrypting stored API keys (64 hex chars = 32 bytes)
   encryptionKey: process.env.ENCRYPTION_KEY || "",
   // Server-side LLM key pools + model lists + daily caps (multiple keys per provider)
@@ -124,9 +130,13 @@ export const config = {
   serverModels: parseServerModels(),
   dailyCaps: parseDailyCaps(),
   // Paths
-  assetsDir: path.resolve(__dirname, "..", "assets"),
-  taxonomyDir: path.resolve(__dirname, "..", "taxonomy", "data"),
-  modelsFile: path.resolve(__dirname, "..", "config", "models.yaml"),
+  // SERVICES_ROOT: the services/ dir, derived from this file's location by
+  // default. The cloud feed runner and Trigger.dev task set it explicitly
+  // (their bundle flattens module-relative paths), pointing at the copied
+  // services/ tree inside the build directory.
+  assetsDir: path.join(servicesRoot, "assets"),
+  taxonomyDir: path.join(servicesRoot, "taxonomy", "data"),
+  modelsFile: path.join(servicesRoot, "config", "models.yaml"),
   // The output format is the harness's one file: harness/config/prompts/AGENTS.md.
   // Limits
   maxToolSteps: 10,

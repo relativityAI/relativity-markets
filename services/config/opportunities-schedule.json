@@ -1,0 +1,4 @@
+{
+  "india": { "enabled": true, "cron": "0 17 * * 1-5", "timezone": "Asia/Kolkata", "holidays": [] },
+  "us": { "enabled": true, "cron": "30 17 * * 1-5", "timezone": "America/New_York", "holidays": [] }
+}

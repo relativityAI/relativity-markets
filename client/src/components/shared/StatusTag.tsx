@@ -1,3 +1,4 @@
+import { Loader2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 /**
@@ -27,7 +28,7 @@ export function statusTone(status: string | null | undefined): {
             color: "var(--signal-negative-text)",
         };
     }
-    if (["canceled", "cancelled", "paused"].includes(key)) {
+    if (["canceled", "cancelled", "paused", "aborted"].includes(key)) {
         return { label: key === "paused" ? "Paused" : "Stopped", bg: "var(--surface-recessed)", color: "var(--ink-secondary)" };
     }
     if (["pending", "queued"].includes(key)) {
@@ -49,14 +50,18 @@ export default function StatusTag({
     className?: string;
 }) {
     const tone = statusTone(status);
+    const running = tone.label === "Running";
     return (
         <span
             className={cn(
-                "card-shadow inline-flex w-fit shrink-0 items-center rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal leading-none whitespace-nowrap",
+                "card-shadow inline-flex w-fit shrink-0 items-center gap-1 rounded-[6px] px-1.5 py-0.5 font-app-body text-caption font-normal leading-none whitespace-nowrap",
                 className,
             )}
             style={{ background: tone.bg, color: tone.color }}
         >
+            {/* A live run wears the spinner — same mark the run view's
+                steps use, so "still going" reads the same everywhere. */}
+            {running && <Loader2 size={11} className="shrink-0 animate-spin" aria-hidden />}
             {tone.label}
         </span>
     );

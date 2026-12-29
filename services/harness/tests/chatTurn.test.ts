@@ -69,7 +69,10 @@ describe("chat system prompt", () => {
 
     expect(prompt).toContain("Portfolio Review Agent");
     expect(prompt).toContain("Always answer in rupees.");
-    expect(prompt).toContain("fundamentals");
+    // Skills are NOT ours to announce: deepagents' SkillsMiddleware appends its
+    // own section with every skill's name and exact SKILL.md path.
+    expect(prompt).not.toContain("## Skills");
+    expect(prompt).not.toContain("fundamentals");
     // What a chat must never be told: the report contract.
     expect(prompt).not.toContain("report.md");
     expect(prompt).not.toContain("## Task");

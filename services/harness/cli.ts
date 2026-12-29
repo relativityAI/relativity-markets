@@ -22,6 +22,7 @@ import { buildRunTools, type ToolSourcesConfig } from "./tools/index.js";
 import { loadRunFileConfig, resolveRunConfig } from "./run-config.js";
 import { getSystemPrompt } from "./prompts.js";
 import { renderPrompt } from "./agents/promptFiles.js";
+import { workflowPrompt } from "../workflows/prompts.js";
 import { clampBudget } from "./types.js";
 import { agentSeed } from "./identity.js";
 
@@ -116,9 +117,13 @@ async function main(): Promise<void> {
     tools,
     template: compiled.template,
     systemPromptName,
+    // The report contract lives in workflows/prompts/report-writer.md
+    // (AGENTS.md no longer carries it — research agents stay compile-free).
+    instructions: workflowPrompt("report-writer"),
     symbol,
     source,
-    prompt: renderPrompt("task-research", { symbol, source }),
+    // The CLI rides no card, so it takes the default card's type doc.
+    prompt: renderPrompt("equity-analyst", { symbol, source }),
     budget: profile.budget,
     saveWorkspace: flags["save-workspace"] === true,
     onEvent: (e) => {

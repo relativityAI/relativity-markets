@@ -63,7 +63,8 @@ export function webSearchTool(cfg: WebSearchConfig = {}): StructuredTool {
         "Search the open web with the configured provider. Returns JSON: " +
         "{kind:\"results\", provider, query, results:[{title,url,content,published,siteName}]} — " +
         "`provider` names the search backend that served it. Use freshness/date_after/date_before " +
-        "for recency, topic:\"news\" for news.",
+        "for recency, topic:\"news\" for news. " +
+        "kind:\"unavailable\" = the search lane is cooling down (retry_after_s) — do not retry it, use web_read instead.",
       schema: z.object({
         query: z.string().describe("Search query."),
         count: z.number().int().min(1).max(20).default(5).describe("How many results (default 5)."),

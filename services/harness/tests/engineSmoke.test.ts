@@ -138,7 +138,7 @@ describe("engine — file-report run", () => {
     rmSync(runWorkspaceDir(runId), { recursive: true, force: true });
   });
 
-  it("a run whose agent never writes report.md is failed", async () => {
+  it("a run that answers without writing report.md ships that answer", async () => {
     const runId = `smoke2-${Date.now()}`;
     rmSync(runWorkspaceDir(runId), { recursive: true, force: true });
     mkdirSync(runWorkspaceDir(runId), { recursive: true });
@@ -157,6 +157,42 @@ describe("engine — file-report run", () => {
       source: "TEST",
       prompt: "do nothing",
       budget: { maxSteps: 3, cbSessions: 1, cbSessionSteps: 1 },
+    });
+    // The report is never lost to a missing file: the answer IS the report.
+    expect(result.status).toBe("completed");
+    expect(result.report).toBe("no report");
+    expect(result.errors).toEqual([]);
+    rmSync(runWorkspaceDir(runId), { recursive: true, force: true });
+  });
+
+  it("a run that neither answers nor writes report.md is failed", async () => {
+    const runId = `smoke2b-${Date.now()}`;
+    rmSync(runWorkspaceDir(runId), { recursive: true, force: true });
+    mkdirSync(runWorkspaceDir(runId), { recursive: true });
+    // Narration with tool calls, cut off by the round budget: no answer, no
+    // report.md — the honest failure (narration is not a report).
+    const model = new FakeListChatModel({
+      responses: [
+        new AIMessage({
+          content: "still gathering evidence",
+          tool_calls: [{ name: "write_file", args: { file_path: "notes.md", content: "scratch" }, id: "c1", type: "tool_call" }],
+        }),
+      ],
+    } as any);
+    const result = await runAgent({
+      runId,
+      userId: "smoke",
+      model: model as never,
+      agent: { name: "Smoke" },
+      pluginIds: [],
+      skills: [],
+      allowedTools: [],
+      tools: [],
+      template: null,
+      symbol: "SMOKE",
+      source: "TEST",
+      prompt: "loop",
+      budget: { maxSteps: 2, cbSessions: 1, cbSessionSteps: 1 },
     });
     expect(result.status).toBe("failed");
     expect(result.report).toBe("");

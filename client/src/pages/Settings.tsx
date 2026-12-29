@@ -1019,7 +1019,7 @@ export default function Settings() {
                         />
                     )}
 
-                    {tab === "websearch" && <WebSearchSettings prefs={prefs} savePrefs={savePrefs} />}
+                    {tab === "websearch" && <WebSearchSettings />}
 
                     {tab === "tools" && <McpPanel prefs={prefs} savePrefs={savePrefs} />}
 

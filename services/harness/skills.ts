@@ -76,7 +76,9 @@ export interface SkillParseResult {
  * into the one convention below:
  *   data/plugin-mirrors/<pluginId>/skills/<skillId>/SKILL.md
  */
-export const RELATIVITY_PLUGINS_DIR = join(process.cwd(), "harness", "plugins");
+export const RELATIVITY_PLUGINS_DIR = process.env.SERVICES_ROOT
+  ? join(process.env.SERVICES_ROOT, "harness", "plugins") // cloud bundle: repo layout
+  : join(process.cwd(), "harness", "plugins");
 export const MY_SKILLS_PLUGIN_ID = "my-skills";
 
 /** Hub cache root — the relativity-hub tarball extracted here by harness/hub.ts

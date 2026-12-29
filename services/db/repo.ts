@@ -1082,6 +1082,18 @@ export function listWorkflowRunRows(userId: string, limit = 100): WorkflowRunRow
     .all(userId, limit) as any[]).map(workflowRunOut);
 }
 
+/** Delete a workflow run: its steps, the child agent runs it spawned, then
+ *  the run row. Returns false when the id isn't this user's, so the route
+ *  404s instead of reporting a phantom delete. */
+export function deleteWorkflowRunRow(userId: string, id: string): boolean {
+  const sql = getSqlite();
+  if (!getWorkflowRunRowForUser(userId, id)) return false;
+  sql.prepare("DELETE FROM workflow_steps WHERE workflow_run_id = ?").run(id);
+  sql.prepare("DELETE FROM analysis_runs WHERE workflow_run_id = ? AND user_id = ?").run(id, userId);
+  sql.prepare("DELETE FROM workflow_runs WHERE id = ? AND user_id = ?").run(id, userId);
+  return true;
+}
+
 /** Live RUNNING steps of a workflow run — the abort path's run ids. */
 export function runningAnalysisRunIds(workflowRunId: string): string[] {
   return (getSqlite()
@@ -1183,49 +1195,3 @@ export function listWorkflowStepDetails(workflowRunId: string): WorkflowStepRow[
     });
 }
 
-export function insertOpportunityCardRow(row: {
-  id: string;
-  user_id: string;
-  kind: string;
-  workflow_run_id?: string | null;
-  analysis_run_id?: string | null;
-  title: string;
-  one_liner?: string;
-  payload?: Record<string, unknown>;
-}): void {
-  getSqlite()
-    .prepare(
-      `INSERT INTO opportunity_cards (id, user_id, kind, workflow_run_id, analysis_run_id, title, one_liner, payload)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      row.id,
-      row.user_id,
-      row.kind,
-      row.workflow_run_id ?? null,
-      row.analysis_run_id ?? null,
-      row.title,
-      row.one_liner ?? "",
-      toJson(row.payload ?? {}),
-    );
-}
-
-/** Cards for the opportunities feed, verdict/status live off the source run
- *  (the background grade may land long after the card was written). */
-export function listOpportunityCardRows(userId: string, kind?: string): OpportunityCardRow[] {
-  return (getSqlite()
-    .prepare(
-      `SELECT c.*, json_extract(r.report, '$.verdict') AS verdict,
-              r.status AS run_status, r.agent_name, r.agent_id, r.symbol, r.share_name, r.source
-       FROM opportunity_cards c
-       LEFT JOIN analysis_runs r ON r.id = c.analysis_run_id
-       WHERE c.user_id = ? AND (? = '' OR c.kind = ?)
-       ORDER BY c.created_at DESC, c.rowid DESC`,
-    )
-    .all(userId, kind ?? "", kind ?? "") as any[])
-    .map((r) => {
-      const out = { ...r, payload: fromJson<Record<string, unknown>>(r.payload, {}) } as OpportunityCardRow;
-      out.verdict = fromJson<Record<string, unknown> | null>(r.verdict, null);
-      return out;
-    });
-}

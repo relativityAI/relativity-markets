@@ -1,0 +1,127 @@
+{
+  "version": "1.0",
+  "slug": "find-awesome-stocks-market",
+  "name": "Find awesome stocks in the market",
+  "description": "Two-stage: discover the best industries, then screen the best stocks within them. Final table of stocks.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Market",
+    "config": {
+      "entity": "market",
+      "agentTypes": [
+        "sector-analyst",
+        "screener"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "awesome_industries",
+      "function": "agent",
+      "description": "Find the awesome industries",
+      "agentTypes": [
+        "sector-analyst"
+      ],
+      "defaultAgent": "theme-detector-agent",
+      "context": [],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2400000
+      }
+    },
+    {
+      "name": "industries_table",
+      "function": "table",
+      "description": "Industries table",
+      "document": "$nodes.awesome_industries.outputs.report",
+      "instruction": "Extract the list of attractive industries from this research. One row per industry with its key thesis. You decide the columns."
+    },
+    {
+      "name": "awesome_stocks",
+      "function": "agent",
+      "description": "Find the awesome stocks in those industries",
+      "agentTypes": [
+        "screener",
+        "sector-analyst"
+      ],
+      "defaultAgent": "quality-screen-agent",
+      "context": [
+        "$nodes.awesome_industries.outputs.report"
+      ],
+      "bounds": {
+        "maxSteps": 300,
+        "maxMs": 3600000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the report",
+      "evidence": [
+        "$nodes.awesome_stocks.outputs.report"
+      ],
+      "instruction": "Compile the research findings below into /report.md. Do not gather new data or run analysis — the research is complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.awesome_stocks.outputs.workspace"
+    },
+    {
+      "name": "stock_table",
+      "function": "table",
+      "description": "Final table of stocks",
+      "document": "$nodes.awesome_stocks.outputs.report",
+      "instruction": "Extract the final table of stocks endorsed by this report. One row per stock with key metrics. You decide the columns."
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Overall screen quality",
+      "document": "$nodes.awesome_stocks.outputs.report"
+    }
+  ],
+  "edges": [
+    {
+      "source": "START",
+      "target": "awesome_industries"
+    },
+    {
+      "source": "awesome_industries",
+      "target": "awesome_stocks"
+    },
+    {
+      "source": "awesome_industries",
+      "target": "industries_table"
+    },
+    {
+      "source": "industries_table",
+      "target": "END"
+    },
+    {
+      "source": "awesome_stocks",
+      "target": "report"
+    },
+    {
+      "source": "awesome_stocks",
+      "target": "stock_table"
+    },
+    {
+      "source": "awesome_stocks",
+      "target": "rating"
+    },
+    {
+      "source": "report",
+      "target": "END"
+    },
+    {
+      "source": "stock_table",
+      "target": "END"
+    },
+    {
+      "source": "rating",
+      "target": "END"
+    }
+  ]
+}

@@ -20,13 +20,15 @@
 export const FIELD_BASE =
     "min-w-0 rounded-[8px] bg-transparent px-3 text-base md:text-sm font-normal text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-tertiary)]";
 
-export const FIELD = `${FIELD_BASE} border border-[var(--field-line)] hover:border-[var(--ink-tertiary)]`;
+// Light: DESIGN.md's input edge (#e4e7ec = --field-line). Dark: same edge as
+// the agent chips (--hairline), not --field-line.
+export const FIELD = `${FIELD_BASE} border border-[var(--field-line)] dark:border-[var(--hairline)] hover:border-[var(--ink-tertiary)]`;
 
 /** The same, with room for a leading icon (search fields) — and the
  *  market button's own edge: a hairline at rest, the accent lighting it
  *  on hover, so every search bar in the app answers the pointer the way
  *  the navbar's country select does. */
-export const FIELD_SEARCH = `${FIELD_BASE} border border-[var(--hairline)] pl-8 hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))]`;
+export const FIELD_SEARCH = `${FIELD_BASE} border border-[var(--field-line)] dark:border-[var(--hairline)] pl-8 hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))]`;
 
 /** The same, for a textarea — content padding instead of a line height. */
 export const FIELD_AREA = `${FIELD} py-2`;

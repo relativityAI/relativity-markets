@@ -143,7 +143,7 @@ function load(): void {
 
   // Indices — a screener's universe when it isn't a sector/industry. No
   // bundled constituents: the agent quotes the index symbol and screens the
-  // market itself, so `symbol` is what resolve_group hands back.
+  // market itself, so `symbol` is what list_constituents hands back.
   const indices = parseCsv(path.join(config.taxonomyDir, "indices.csv")).rows;
   for (const r of indices) {
     const name = (r.name || "").trim();

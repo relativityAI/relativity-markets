@@ -1,9 +1,15 @@
+# Render Blueprint — the public static site only.
+# Showcase data (client/public/data/*.json) ships with the build as seed
+# content; no pipeline regenerates it yet.
+# No web service on purpose: precomputed JSON + a CDN is the whole backend.
 services:
   - type: static
     # name must match the existing Render service exactly, or Render creates
     # a second service instead of updating the current one.
     name: relativity-portfolio
     rootDir: ./
-    buildCommand: cd client && npm ci && npm run build
+    # Workspace install from the ROOT lockfile — client/ has no lockfile of
+    # its own, so `cd client && npm ci` fails.
+    buildCommand: npm ci && npm --prefix client run build
     staticPublishPath: ./client/dist
     spa: true

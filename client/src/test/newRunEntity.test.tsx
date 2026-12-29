@@ -95,6 +95,15 @@ vi.mock("@/db", () => ({
     browse: vi.fn(async () => [GROUP]),
   },
   fetchQuoteChanges: vi.fn(async () => ({})),
+  // The run form's web-search provider dropdown reads the registry.
+  SettingsService: {
+    getWebProviders: vi.fn(async () => ({
+      provider: "",
+      ready: true,
+      autoDetect: ["tavily"],
+      providers: [{ id: "tavily", label: "Tavily", hint: "Search", keyName: "TAVILY_API_KEY", requiresCredential: true, autoDetectOrder: 1, envVars: [], configured: true }],
+    })),
+  },
   AgentService: {
     list: vi.fn(async () => [DEFAULT_CARD, USER_CARD, MACRO_CARD, SCREENER_CARD]),
   },

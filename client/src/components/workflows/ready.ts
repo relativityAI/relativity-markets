@@ -12,8 +12,20 @@ export function missingStepIds(nodes: WorkflowNode[]): string[] {
     const fallbackAgent = String(nodes.find((n) => n.kind === "input")?.config?.agent ?? "").trim();
     return nodes
         .filter((n) => {
-            if (n.kind === "input") return !String(n.config?.group ?? "").trim() && !String(n.config?.symbol ?? "").trim();
-            if (n.kind === "agent") return !String(n.config?.agent ?? "").trim() && !fallbackAgent;
+            if (n.kind === "input") {
+                const c = n.config ?? {};
+                // New defs declare the entity KIND — the run form collects
+                // the target — while legacy defs could pin a group/symbol
+                // in the definition itself.
+                if (c.entity) return false;
+                return !String(c.group ?? "").trim() && !String(c.symbol ?? "").trim();
+            }
+            if (n.kind === "agent") {
+                const c = n.config ?? {};
+                // New defs pin the card as defaultAgent; legacy ones as agent.
+                const pick = String(c.agent ?? c.defaultAgent ?? "").trim();
+                return !pick && !fallbackAgent;
+            }
             return false;
         })
         .map((n) => n.id);

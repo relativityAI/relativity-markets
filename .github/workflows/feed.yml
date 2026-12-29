@@ -1,0 +1,63 @@
+# The daily Opportunities feed — runs the market funnel in the cloud and
+# writes cards + every intermediate to Supabase (the app reads them back
+# with the public anon key; no server of ours is in the read path).
+#
+# Two jobs, one per market: they close at different times and one market's
+# failure must never take the other down with it. Timezone-free cron (UTC):
+#   india  11:30 UTC = 17:00 IST (no DST, always right)
+#   us     21:30 UTC = 16:30 ET in winter / 17:30 ET in summer — after the
+#          16:00 ET close in both cases, and the trade date rolls with New
+#          York, not with UTC.
+#
+# Run it by hand from the Actions tab (workflow_dispatch) before trusting
+# the schedule. Healthchecks are deliberately absent: GitHub emails on a
+# failed run, and the app's own badge says "daily runs are overdue" when
+# nothing has published for 72h.
+name: feed
+
+on:
+  schedule:
+    - cron: "30 11 * * 1-5"
+    - cron: "30 21 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "which market to run"
+        required: true
+        default: "both"
+        type: choice
+        options: [india, us, both]
+
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    # The funnel's own bounds allow one agent node 60m — leave room for the
+    # whole two-stage run before GitHub kills it.
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        market: [india, us]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Run the market funnel
+        if: github.event_name == 'schedule' || github.event.inputs.market == 'both' || github.event.inputs.market == matrix.market
+        working-directory: services
+        run: npm run feed -- --market ${{ matrix.market }}
+        env:
+          # Supabase — write side only. The service key never reaches a user.
+          SUPABASE_PROJECT_URL: ${{ secrets.SUPABASE_PROJECT_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          # LLM keys — your default model rides opencode; the pool form
+          # (CSV for rotation) and the single-key form both work. The other
+          # providers are optional fallbacks.
+          OPENCODE_API_KEY: ${{ secrets.OPENCODE_API_KEY }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          OPENAI_API_KEYS: ${{ secrets.OPENAI_API_KEYS }}
+          GROQ_API_KEYS: ${{ secrets.GROQ_API_KEYS }}
+          GIT_SHA: ${{ github.sha }}

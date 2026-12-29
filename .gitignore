@@ -230,9 +230,15 @@ pyrightconfig.json
 ### Node (services) ###
 services/dist/
 services/.env
+# CLI key fallback (services/harness/keys.ts) — never commit secrets
+services/harness.keys.json
+harness.keys.json
 
 ### relativity launcher runtime (bin/relativity) ###
 relativity.log
 
 ### brag output ###
 brag-output/
+
+# runtime output of scheduled runs — never committed
+services/runs/

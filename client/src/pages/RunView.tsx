@@ -16,7 +16,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Bot, FileText, RotateCw, Settings2, Star, Table2 } from "lucide-react";
+import { ArrowLeft, Bot, FileText, RotateCw, Settings2, Square, Star, Table2 } from "lucide-react";
 import {
     AgentService,
     AnalysisService,
@@ -28,6 +28,7 @@ import {
     type WorkflowStep,
 } from "@/db";
 import StatusTag from "@/components/shared/StatusTag";
+import CollapsibleCard from "@/components/shared/CollapsibleCard";
 import AgentIcon from "@/components/shared/AgentIcon";
 import AgentActivity from "@/components/shared/AgentActivity";
 import { GroupMark, TickerLogo } from "@/lib/sourceLogos";
@@ -35,11 +36,13 @@ import { ModelLogo } from "@/lib/modelLogos";
 import { ReportMarkdown } from "@/components/report/ReportMarkdown";
 import FlowDiagram, { type DiagramNode, type NodeState } from "@/components/workflows/FlowDiagram";
 import { toaster } from "@/components/ui/toaster";
-import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { isOngoingStatus } from "@/lib/runStatus";
 
-type FlowRun = WorkflowRun & { steps: WorkflowStep[]; tokens?: { tokens_in: number; tokens_out: number; runs: number } };
+/** One run's live shape: the detail payload's steps are full rows, not the
+ *  list endpoint's { done, total } counter — Omit keeps the intersection
+ *  from demanding both at once. */
+type FlowRun = Omit<WorkflowRun, "steps"> & { steps: WorkflowStep[]; tokens?: { tokens_in: number; tokens_out: number; runs: number } };
 
 const stamp = (iso: string | null | undefined) => {
     if (!iso) return "—";
@@ -94,7 +97,7 @@ const colLabel = (s: string) =>
         : s;
 
 /** A structured table (screener rows) or an object list (ranking rows). */
-function OutputTable({ output }: { output: Record<string, any> }) {
+export function OutputTable({ output }: { output: Record<string, any> }) {
     if (Array.isArray(output?.rows) && output.rows.length) {
         if (Array.isArray(output.rows[0])) {
             const columns = (output.columns as string[]) ?? [];
@@ -183,10 +186,12 @@ function RatingCard({ output }: { output: Record<string, any> }) {
 export default function RunView() {
     const { id } = useParams<{ id: string }>();
     const navigate = useNavigate();
-    const [run, setRun] = useState<FlowRun | null>(null);
+    // Workflow runs redirect to their console above — `run`/`def` only ever
+    // hold for the legacy analysis path, which rides in through `orphan`.
+    const [run] = useState<FlowRun | null>(null);
     /** Legacy analysis run with no flow behind it — rendered as one node. */
     const [orphan, setOrphan] = useState<any | null>(null);
-    const [def, setDef] = useState<WorkflowDef | null>(null);
+    const [def] = useState<WorkflowDef | null>(null);
     const [error, setError] = useState<string | null>(null);
     const [selected, setSelected] = useState<string | null>(null);
     /** Auto-follow the running node until the user picks one themselves. */
@@ -215,10 +220,10 @@ export default function RunView() {
         }
         WorkflowService.read(id)
             .then(async (row) => {
-                setRun(row);
-                setError(null);
-                const d = await WorkflowService.get(row.workflow_slug).catch(() => null);
-                setDef(d);
+                // Workflow runs have their own console — the full CLI display
+                // (config block, live counters, log, tokens summary). Any
+                // address that resolves to one lands there.
+                navigate(`/workflows/run/${encodeURIComponent(row.id)}`, { replace: true });
             })
             .catch(async (e) => {
                 try {
@@ -352,7 +357,18 @@ export default function RunView() {
                     );
                 chips.push({
                     icon: fmt === "rating" ? <Star className="size-3.5" aria-hidden /> : fmt === "report" ? <FileText className="size-3.5" aria-hidden /> : <Table2 className="size-3.5" aria-hidden />,
-                    label: fmt === "report" ? "Markdown report" : fmt === "rating" ? "Structured rating" : fmt === "ranking" ? "Ranked table" : fmt === "screener-table" ? "Stock table" : fmt || "Output",
+                    label:
+                        fmt === "report"
+                            ? "Markdown report"
+                            : fmt === "rating"
+                                ? "Structured rating"
+                                : fmt === "ranking"
+                                    ? "Ranked table"
+                                    : fmt === "screener-table"
+                                        ? (n.config as any)?.card_kind === "sector"
+                                            ? "Sector table"
+                                            : "Stock table"
+                                        : fmt || "Output",
                 });
             }
             // The node's clock: earliest start over its rows, latest finish.
@@ -548,18 +564,34 @@ export default function RunView() {
                         {rr.error ? ` · ${rr.error}` : ""}
                     </p>
                 </div>
-                <div className="flex shrink-0 items-center gap-2">
-                    {!ongoing && (
-                        <Button variant="outline" size="sm" onClick={() => void rerun()} disabled={reruning} className="mt-1" data-testid="run-rerun">
-                            <RotateCw size={13} aria-hidden />
-                            {reruning ? "Starting…" : "Rerun"}
-                        </Button>
-                    )}
-                    {ongoing && (
-                        <Button variant="outline" size="sm" onClick={() => void abort()} disabled={aborting} className="mt-1" data-testid="run-stop">
-                            {aborting ? "Stopping…" : "Stop run"}
-                        </Button>
-                    )}
+                <div className="mt-1 flex shrink-0 items-center gap-2">
+                    {/* DESIGN.md button anatomy — 28px canvas height, 0 13px,
+                        radius 6px, 6px gap, 0.8rem sentence-case label, a 14px
+                        leading icon, no border. Stop = light, Rerun = med. */}
+                    <button
+                        type="button"
+                        onClick={() => void abort()}
+                        disabled={!ongoing || aborting}
+                        data-testid="run-stop"
+                        title={ongoing ? "Stop this run" : "This run has already finished"}
+                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                        style={{ background: "var(--btn-light-bg)", color: ongoing ? "var(--signal-negative-text)" : "var(--btn-light-ink)" }}
+                    >
+                        <Square size={14} fill="currentColor" aria-hidden />
+                        {aborting ? "Stopping…" : "Stop"}
+                    </button>
+                    <button
+                        type="button"
+                        onClick={() => void rerun()}
+                        disabled={ongoing || reruning}
+                        data-testid="run-rerun"
+                        title={ongoing ? "Available once the run finishes" : "Start this run again with the same settings"}
+                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                        style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
+                    >
+                        <RotateCw size={14} aria-hidden />
+                        {reruning ? "Starting…" : "Rerun"}
+                    </button>
                 </div>
             </div>
 
@@ -568,9 +600,17 @@ export default function RunView() {
                 real breathing room between them. */}
             <div className="mt-6 flex flex-col gap-8">
                 {/* The flow: fixed status nodes, click to inspect. */}
-                <div className="card-shadow min-w-0 rounded-[10px] bg-[var(--surface-floating)] px-4 py-8 sm:px-8">
+                <CollapsibleCard
+                    header={
+                        <span className="font-[family-name:var(--font-body)] text-[21px] leading-snug font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                            Flow
+                        </span>
+                    }
+                    headerClass="px-4 pt-6 pb-3 sm:px-8"
+                    bodyClass="px-4 pb-8 sm:px-8"
+                >
                     <FlowDiagram nodes={diagramNodes} selectedId={selected} onSelect={select} />
-                </div>
+                </CollapsibleCard>
 
                 {/* The detail: the selected node's working history + output. */}
                 <aside className="w-full" aria-label="Node detail">
@@ -587,18 +627,25 @@ export default function RunView() {
                             ongoing={ongoing}
                         />
                     ) : selectedNode && !primaryRow ? (
-                        <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-6">
-                            <PanelHead node={selectedNode} state={stateOf([], rr.status)} />
-                            <p className="mt-3 font-app-body text-body-sm text-[var(--ink-tertiary)]">
+                        <CollapsibleCard header={<PanelHead node={selectedNode} state={stateOf([], rr.status)} />}>
+                            <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">
                                 {stateOf([], rr.status) === "pending"
                                     ? "This step hasn’t started yet — its working history appears here as soon as it runs."
                                     : "This step never ran."}
                             </p>
-                        </div>
+                        </CollapsibleCard>
                     ) : (
-                        <div className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-6 text-body text-[var(--ink-tertiary)]">
-                            Select a node to see its working history and output.
-                        </div>
+                        <CollapsibleCard
+                            header={
+                                <span className="font-[family-name:var(--font-body)] text-[21px] leading-snug font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
+                                    Node detail
+                                </span>
+                            }
+                        >
+                            <p className="text-body text-[var(--ink-tertiary)]">
+                                Select a node to see its working history and output.
+                            </p>
+                        </CollapsibleCard>
                     )}
                 </aside>
             </div>
@@ -606,6 +653,7 @@ export default function RunView() {
     );
 }
 
+/** One result card that folds — see the shared component. */
 function PanelHead({ node, state }: { node: WorkflowNode; state: NodeState }) {
     const pill = STATE_PILL[state];
     return (
@@ -687,9 +735,7 @@ function NodePanel({
     }
 
     return (
-        <div className="card-shadow flex flex-col gap-5 rounded-[10px] bg-[var(--surface-floating)] p-5">
-            <PanelHead node={node} state={state} />
-
+        <CollapsibleCard header={<PanelHead node={node} state={state} />} bodyClass="flex flex-col gap-5 px-5 pb-5">
             {/* Multi-entity rows (a fanned group): which entity each run was. */}
             {rows.length > 1 && (
                 <ul className="flex flex-wrap gap-1.5">
@@ -775,6 +821,6 @@ function NodePanel({
                     )}
                 </div>
             )}
-        </div>
+        </CollapsibleCard>
     );
 }

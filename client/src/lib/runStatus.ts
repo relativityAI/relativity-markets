@@ -9,6 +9,9 @@ const TERMINAL = new Set([
     "failed",
     "canceled",
     "cancelled",
+    // Workflow runs end here too — without it an aborted run counted as
+    // ongoing forever and the badge never cleared.
+    "aborted",
     "timeout",
     "budget_exhausted",
 ]);

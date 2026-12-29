@@ -22,7 +22,7 @@ import type { StructuredTool } from "langchain";
 import { log } from "../../api/logger.js";
 import { yahooFinanceTools } from "./yahoo.js";
 import { webSearchTool, webReadTool, searchConfigured, resolvePin, type WebSearchConfig } from "./search.js";
-import { resolveGroupTool } from "./taxonomy.js";
+import { listConstituentsTool, listGroupsTool, searchGroupsTool } from "./taxonomy.js";
 import { portfolioTools } from "../portfolio.js";
 
 export const McpSourceSchema = z
@@ -194,7 +194,9 @@ export async function buildRunTools(
   push("local", webReadTool(webCfg));
 
   // Sector/industry runs: resolve the run's group key to constituents.
-  push("local", resolveGroupTool());
+  push("local", listConstituentsTool());
+  push("local", listGroupsTool());
+  push("local", searchGroupsTool());
 
   return { tools, skipped, close: () => Promise.allSettled(clients.map((c) => c.close())).then(() => undefined) };
 }

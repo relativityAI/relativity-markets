@@ -10,6 +10,9 @@ export interface Budget {
   maxSteps: number;
   /** Wall-clock cap in ms; absent/0 = off. */
   maxMs?: number;
+  /** Cumulative token cap for the run (input + output); absent/0 = off.
+   *  Catches the gap a step limit leaves open: few steps, enormous context. */
+  maxTokens?: number;
   /** Legacy fields — no longer used by the deepagents engine, kept so old
    *  agent rows/requests parse. */
   cbSessions: number;
@@ -22,6 +25,8 @@ export const DEFAULT_BUDGET: Budget = {
   maxSteps: 500,
   // Off by default: no wall clock unless configured (budget.maxMs).
   maxMs: undefined,
+  // Off by default: no token ceiling unless configured (budget.maxTokens).
+  maxTokens: undefined,
   cbSessions: 3,
   cbSessionSteps: 8,
 };
@@ -36,9 +41,11 @@ export function clampBudget(partial: Partial<Budget> | undefined): Budget {
   const b = { ...DEFAULT_BUDGET, ...(partial ?? {}) };
   // maxMs: explicit 0 keeps "off"; absent = off too (no default clock — long runs).
   const maxMs = b.maxMs ? clampNum(b.maxMs, b.maxMs, 30_000, 24 * 3_600_000) : undefined;
+  const maxTokens = b.maxTokens ? clampNum(b.maxTokens, b.maxTokens, 1_000, 100_000_000) : undefined;
   return {
     maxSteps: clampNum(b.maxSteps, DEFAULT_BUDGET.maxSteps, 1, 5_000),
     ...(maxMs ? { maxMs } : {}),
+    ...(maxTokens ? { maxTokens } : {}),
     cbSessions: clampNum(b.cbSessions, DEFAULT_BUDGET.cbSessions, 1, 10),
     cbSessionSteps: clampNum(b.cbSessionSteps, DEFAULT_BUDGET.cbSessionSteps, 1, 20),
   };

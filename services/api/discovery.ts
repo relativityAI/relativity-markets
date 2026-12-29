@@ -83,11 +83,18 @@ function sources(): Record<string, string>[] {
 }
 
 let nseSymbols: Set<string> | null = null;
+let secSymbols: Set<string> | null = null;
 
 /** True when the bare symbol is listed on the NSE (India) equity list. */
 export function isNseSymbol(symbol: string): boolean {
   if (!nseSymbols) nseSymbols = new Set(nse().map((r) => (r.SYMBOL || r.ticker || "").toUpperCase()));
   return nseSymbols.has(String(symbol || "").trim().toUpperCase());
+}
+
+/** True when the bare ticker is listed on the SEC (US) equity list. */
+export function isSecSymbol(symbol: string): boolean {
+  if (!secSymbols) secSymbols = new Set(sec().map((r) => (r.ticker || r.SYMBOL || "").toUpperCase()));
+  return secSymbols.has(String(symbol || "").trim().toUpperCase());
 }
 
 export function getSources(): { SYMBOL: string; NAME: string }[] {
