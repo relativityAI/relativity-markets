@@ -32,9 +32,9 @@ on:
 jobs:
   feed:
     runs-on: ubuntu-latest
-    # The funnel's own bounds allow one agent node 60m — leave room for the
-    # whole two-stage run before GitHub kills it.
-    timeout-minutes: 90
+    # The funnel's own bounds allow one agent node 60m and the first 40m —
+    # give the whole two-stage run room before GitHub kills it.
+    timeout-minutes: 180
     strategy:
       fail-fast: false
       matrix:
