@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.2](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.1...relativity-markets-v0.31.2) (2026-12-29)
+
+
+### Bug Fixes
+
+* **feed:** 180m job ceiling — india's screen stage outlived 90m ([6fd8855](https://github.com/relativityAI/relativity-markets/commit/6fd88555a2b5ce163a38da7a410320b8d579a82a))
+
 ## [0.31.1](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.0...relativity-markets-v0.31.1) (2026-12-29)
 
 
