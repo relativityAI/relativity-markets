@@ -8,6 +8,9 @@
  * and industry groups, plus the US's broad sectors. US *industry groups*
  * (157 fine-grained GICS names) are deliberately out: they render the tint
  * until someone draws art for them, which is the honest outcome, not a bug.
+ *
+ * @vitest-environment node — it reads the filesystem, and jsdom's
+ * import.meta.url is an http URL (fileURLToPath would throw).
  */
 import { describe, expect, it } from "vitest";
 import { readFileSync, existsSync } from "node:fs";
