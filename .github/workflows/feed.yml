@@ -1,9 +1,10 @@
-# The daily Opportunities feed — runs the market funnel in the cloud and
+# The weekly Opportunities feed — runs the market funnel in the cloud and
 # writes cards + every intermediate to Supabase (the app reads them back
 # with the public anon key; no server of ours is in the read path).
 #
 # Two jobs, one per market: they close at different times and one market's
-# failure must never take the other down with it. Timezone-free cron (UTC):
+# failure must never take the other down with it. Timezone-free cron (UTC),
+# Friday only — after the last close of the trading week:
 #   india  11:30 UTC = 17:00 IST (no DST, always right)
 #   us     21:30 UTC = 16:30 ET in winter / 17:30 ET in summer — after the
 #          16:00 ET close in both cases, and the trade date rolls with New
@@ -17,8 +18,8 @@ name: feed
 
 on:
   schedule:
-    - cron: "30 11 * * 1-5"
-    - cron: "30 21 * * 1-5"
+    - cron: "30 11 * * 5"
+    - cron: "30 21 * * 5"
   workflow_dispatch:
     inputs:
       market:
