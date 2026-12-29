@@ -1,11 +1,11 @@
 /**
  * Cloud feed runner — GitHub Actions' `npm run feed`.
  *
- * Runs the market funnel headlessly, then publishes its two tables to
- * Supabase: one feed_cards row per industry/stock the tables name, one
- * feed_steps row per intermediate (both reports, both tables, the rating).
- * The browser reads everything back with the public anon key — no server
- * of ours is in the read path.
+ * Runs the market funnel headlessly, then publishes its output to
+ * Supabase: one feed_cards row per subject the ratings lists name, one
+ * feed_steps row per intermediate (both ratings lists, the report, the
+ * rating). The browser reads everything back with the public anon key — no
+ * server of ours is in the read path.
  *
  *   npm run feed -- --market india|us|both [--dry-run]
  *
@@ -36,7 +36,7 @@ const MARKETS = {
 export type MarketSlug = keyof typeof MARKETS;
 
 /** The def's node order — feed_steps seq follows it, not completion order. */
-const STEP_ORDER = ["awesome_industries", "industries_table", "awesome_stocks", "report", "stock_table", "rating"];
+const STEP_ORDER = ["awesome_industries", "industry_ratings", "awesome_stocks", "report", "stock_ratings", "rating"];
 
 // ── small helpers ────────────────────────────────────────────────────────────
 
@@ -52,33 +52,9 @@ function tradeDate(tz: string): string {
   return new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
 }
 
-/** First column whose header matches any pattern. */
-function findCol(columns: string[], patterns: RegExp[], skip = -1): number {
-  for (const p of patterns) {
-    const i = columns.findIndex((c, idx) => idx !== skip && p.test(c));
-    if (i >= 0) return i;
-  }
-  return -1;
-}
-
 /** A ticker as tables spell it: 1–10 letters/digits (HDFCBANK), an
  *  occasional & (M&M), optional exchange suffix (.NS). */
 const TICKER_RE = /^[A-Z][A-Z0-9&]{0,9}(\.[A-Z]{1,3})?$/;
-
-/** The symbol column when no header admits it: the column whose cells are
- *  mostly ticker-shaped. */
-function detectSymCol(columns: string[], rows: string[][]): number {
-  let best = -1;
-  let bestHits = 0;
-  columns.forEach((_, i) => {
-    const hits = rows.filter((r) => TICKER_RE.test((r[i] ?? "").trim())).length;
-    if (rows.length && hits / rows.length >= 0.7 && hits > bestHits) {
-      best = i;
-      bestHits = hits;
-    }
-  });
-  return best;
-}
 
 function safeJson<T>(a: Artifact | undefined): T | null {
   if (!a) return null;
@@ -128,10 +104,9 @@ async function feedKinds(): Promise<string[]> {
 
 // ── card mapping ─────────────────────────────────────────────────────────────
 
-interface TableJson {
-  title?: string;
-  columns: string[];
-  rows: string[][];
+/** A `ratings` node's artifact — one entry per subject it rated. */
+interface RatingsJson {
+  ratings: { subject: string; kind?: "stock" | "industry"; score?: number; rationale?: string }[];
 }
 
 interface Card {
@@ -175,22 +150,20 @@ function resolveGroup(label: string, want: "NSE" | "SEC"): string | null {
   return all?.key ?? null;
 }
 
-/** industries_table rows → sector cards. The industry name resolves to a
- *  taxonomy key when it confidently matches (the card then opens its
- *  constituent page); an unresolved name still publishes, without the key. */
-function industryCards(t: TableJson, runId: string, market: MarketSlug, date: string): Card[] {
-  const cols = t.columns ?? [];
-  const rows = t.rows ?? [];
-  const entIdx = findCol(cols, [/industry/i, /sector/i, /group/i, /theme/i, /segment/i], -1);
-  const whyIdx = findCol(cols, [/thesis/i, /why/i, /rationale/i, /reason/i, /case/i, /summary/i, /argument/i], entIdx);
+/** The ratings list's industry entries → sector cards. The industry name
+ *  resolves to a taxonomy key when it confidently matches (the card then
+ *  opens its constituent page); an unresolved name still publishes, without
+ *  the key. Rank is the list's own order — the model keeps it. */
+export function industryRatingsCards(r: RatingsJson, runId: string, market: MarketSlug, date: string): Card[] {
   const source = MARKETS[market].source;
   const want = source === "NSE" ? "NSE" : "SEC";
   const cards: Card[] = [];
   const seen = new Set<string>();
-  rows.forEach((row, i) => {
-    const name = truncate(String(row[entIdx >= 0 ? entIdx : 0] ?? ""), 120);
+  r.ratings.forEach((entry, i) => {
+    const name = truncate(String(entry.subject ?? ""), 120);
     if (!name) return;
-    const why = whyIdx >= 0 ? truncate(String(row[whyIdx] ?? "")) : "";
+    const why = truncate(String(entry.rationale ?? ""));
+    const score = Number.isFinite(entry.score) ? Math.round(Number(entry.score) * 10) / 10 : null;
     const key = resolveGroup(name, want);
     const ref = key ?? name;
     if (seen.has(ref)) return;
@@ -204,61 +177,51 @@ function industryCards(t: TableJson, runId: string, market: MarketSlug, date: st
       kind: "sector",
       ref,
       rank: i + 1,
-      score: null,
+      score,
       rationale: why || null,
       title: name,
       one_liner: why || name,
-      payload: { ...(key ? { entity: key } : {}), name, source },
+      payload: { ...(key ? { entity: key } : {}), name, source, score, rationale: why || null },
     });
   });
   return cards;
 }
 
-/** stock_table rows → stock cards. The symbol column is found by header
- *  (ticker/symbol/stock), else by shape; rows without a plausible ticker
- *  are skipped. */
-export function stockCards(t: TableJson, runId: string, market: MarketSlug, date: string): Card[] {
-  const cols = t.columns ?? [];
-  const rows = t.rows ?? [];
-  let symIdx = findCol(cols, [/^\s*ticker\b/i, /^\s*symbol\b/i, /\bticker\b/i, /\bsymbol\b/i, /^\s*stocks?\b/i, /\bcode\b/i]);
-  if (symIdx < 0) symIdx = detectSymCol(cols, rows);
-  if (symIdx < 0) {
-    log(`  ! no symbol column in "${t.title ?? "stock table"}" — skipping stock cards`);
-    return [];
-  }
-  const nameIdx = findCol(cols, [/company/i, /\bname\b/i, /\bstock\b/i, /security/i], symIdx);
-  const scoreIdx = findCol(cols, [/score/i, /rating/i, /conviction/i], symIdx);
-  let whyIdx = findCol(cols, [/thesis/i, /rationale/i, /why/i, /reason/i, /summary/i, /case/i], Math.max(symIdx, nameIdx, scoreIdx));
-  if (whyIdx === nameIdx) whyIdx = -1;
+/** The ratings list's stock entries → stock cards. A subject that is already
+ *  a ticker passes through; a company name resolves to its listing through
+ *  the same search the app's search bar uses. A name that resolves to
+ *  nothing is skipped — no card, never a wrong ticker. */
+export function stockRatingsCards(r: RatingsJson, runId: string, market: MarketSlug, date: string): Card[] {
   const source = MARKETS[market].source;
   const want = source === "NSE" ? "NSE" : "SEC";
   const cards: Card[] = [];
   const seen = new Set<string>();
-  rows.forEach((row, i) => {
-    const cell = String(row[symIdx] ?? "").trim();
+  r.ratings.forEach((entry, i) => {
+    const cell = String(entry.subject ?? "").trim();
     let raw = cell.toUpperCase().replace(/\.(NS|BO)$/, "");
     let named = "";
     if (!TICKER_RE.test(raw)) {
-      // The cell is a company name ("Bank of Baroda") — resolve it to its
-      // listing through the same search the app's search bar uses. Among
-      // prefix matches the shortest name wins: "Sun Pharma" must land on
-      // Sun Pharmaceutical, not its long-named R&D subsidiary.
+      // A company name ("Bank of Baroda") — resolve it to its listing.
+      // Among prefix matches the shortest name wins: "Sun Pharma" must land
+      // on Sun Pharmaceutical, not its long-named R&D subsidiary.
       const cands = searchEntities(cell, want).filter((h) => h.type === "stock" && h.symbol);
       const q = cell.toLowerCase();
       const prefix = cands.filter((h) => h.name.toLowerCase().startsWith(q));
       const pool = prefix.length ? prefix : cands;
-      if (!pool.length) return;
+      if (!pool.length) {
+        log(`  ! no listing matches "${cell}" — skipping its card`);
+        return;
+      }
       const hit = pool.reduce((best, h) => (h.name.length < best.name.length ? h : best), pool[0]);
       raw = String(hit.symbol).toUpperCase();
-      named = truncate(cell, 120);
+      named = truncate(hit.name, 120);
       if (!TICKER_RE.test(raw)) return;
     }
     if (seen.has(raw)) return;
     seen.add(raw);
-    const name = named || (nameIdx >= 0 ? truncate(String(row[nameIdx] ?? ""), 120) : "");
-    const why = whyIdx >= 0 ? truncate(String(row[whyIdx] ?? "")) : "";
-    const scoreRaw = scoreIdx >= 0 ? String(row[scoreIdx] ?? "").replace(/[%,]/g, "") : "";
-    const score = scoreRaw && !Number.isNaN(parseFloat(scoreRaw)) ? parseFloat(scoreRaw) : null;
+    const name = named || truncate(cell, 120);
+    const why = truncate(String(entry.rationale ?? ""));
+    const score = Number.isFinite(entry.score) ? Math.round(Number(entry.score) * 10) / 10 : null;
     cards.push({
       id: `${WF}:${market}:${date}:stock:${raw}`,
       run_id: runId,
@@ -339,14 +302,16 @@ async function runOne(market: MarketSlug, dry: boolean): Promise<void> {
     throw new Error(err);
   }
 
-  // Artifacts → cards + steps.
+  // Artifacts → cards + steps. Cards come from the ratings lists — the
+  // tables are gone from the def, and nothing else decides what publishes.
   const byNode = new Map(res.artifacts.map((a) => [a.nodeId, a]));
-  const industries = safeJson<TableJson>(byNode.get("industries_table"));
-  const stocks = safeJson<TableJson>(byNode.get("stock_table"));
+  const industryRatings = safeJson<RatingsJson>(byNode.get("industry_ratings"));
+  const stockRatings = safeJson<RatingsJson>(byNode.get("stock_ratings"));
   const cards: Card[] = [
-    ...(industries ? industryCards(industries, runId, market, date) : []),
-    ...(stocks ? stockCards(stocks, runId, market, date) : []),
+    ...(industryRatings ? industryRatingsCards(industryRatings, runId, market, date) : []),
+    ...(stockRatings ? stockRatingsCards(stockRatings, runId, market, date) : []),
   ];
+  if (!industryRatings && !stockRatings) log("  ! no ratings artifact in this run — publishing no cards");
 
   const steps = STEP_ORDER.map((nodeId, seq) => {
     const a = byNode.get(nodeId);

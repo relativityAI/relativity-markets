@@ -1675,8 +1675,8 @@ app.get("/workflow-runs/:id/artifact", requireAuth, async (req, res) => {
     }
     const node = String(req.query.node ?? "");
     const kind = String(req.query.kind ?? "");
-    if (!/^[A-Za-z0-9_-]{1,64}$/.test(node) || !["report", "table", "rating"].includes(kind)) {
-      return res.status(400).json({ error: "node and kind (report|table|rating) are required" });
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(node) || !["report", "table", "rating", "ratings"].includes(kind)) {
+      return res.status(400).json({ error: "node and kind (report|table|rating|ratings) are required" });
     }
     const { artifactsDir } = await import("../workflows/artifacts.js");
     const base = artifactsDir(runId);

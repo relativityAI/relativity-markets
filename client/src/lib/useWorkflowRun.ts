@@ -146,7 +146,7 @@ export function useWorkflowRun(runId: string | undefined) {
     const ensureArtifact = useCallback(
         (nodeId: string, output: Record<string, unknown> | null | undefined) => {
             const kind = String(output?.kind ?? "");
-            if (!runId || !nodeId || !["report", "table", "rating"].includes(kind)) return;
+            if (!runId || !nodeId || !["report", "table", "rating", "ratings"].includes(kind)) return;
             if (fetchedRef.current.has(nodeId)) return;
             fetchedRef.current.add(nodeId);
             const title = String(output?.title ?? nodeId);

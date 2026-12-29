@@ -106,7 +106,7 @@ export default function Stock() {
         return () => { alive = false; };
     }, []);
 
-    /** The cloud feed's card for this ticker — the daily run that named it
+    /** The cloud feed's card for this ticker — the weekly run that named it
      *  an opportunity. Public anon-key read; no card → no note. */
     const [cloud, setCloud] = useState<{ runId: string; created_at: string } | null>(null);
     useEffect(() => {
@@ -585,7 +585,7 @@ export default function Stock() {
                                 <div className="mt-1 rounded-[8px] border border-[var(--hairline)] px-3 py-2.5">
                                     <p className="flex items-center gap-1.5 font-app-body text-label font-normal text-[var(--ink-secondary)]">
                                         <Cloud size={13} aria-hidden className="shrink-0 text-[var(--ink-tertiary)]" />
-                                        Identified as an opportunity by the daily cloud run · {timeAgo(cloud.created_at)}
+                                        Identified as an opportunity by the weekly cloud run · {timeAgo(cloud.created_at)}
                                     </p>
                                     <Link
                                         to={`/opportunities/run/${encodeURIComponent(cloud.runId)}`}

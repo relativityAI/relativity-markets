@@ -16,6 +16,8 @@ import { Link, useParams } from "react-router-dom";
 import { ArrowLeft, Cloud } from "lucide-react";
 import { fetchRunSteps, type FeedStep } from "@/lib/feed";
 import { ReportMarkdown } from "@/components/report/ReportMarkdown";
+import ScoreDonut from "@/components/ScoreDonut";
+import RatingsList from "@/components/RatingsList";
 import { OutputTable } from "@/pages/RunView";
 
 /** Heading + body for one step, or null when the step isn't there. */
@@ -32,19 +34,51 @@ function Step({ step, title, children }: { step?: FeedStep | null; title: string
     );
 }
 
-/** Node id → the title it wears — the daily funnel's ids, then the
+/** Node id → the title it wears — the weekly funnel's ids, then the
  *  original's. Unknown ids fall back to the row's own label. */
 const STEP_TITLES: Record<string, string> = {
     awesome_industries: "The industries the market picked",
     industries_table: "The industries table",
+    industry_ratings: "The industry ratings",
     awesome_stocks: "What the screen found",
     report: "The report",
     stock_table: "The final table of stocks",
+    stock_ratings: "The stock ratings",
     rating: "Overall market read",
     industries: "Why it ranked where it did",
     ranking: "The ranking",
     analyse: "The analysis behind the ranking",
 };
+
+/** A single rating — the donut with the 0–10 score, then the reasoning
+ *  that produced it. */
+function ScoreBlock({ output }: { output: Record<string, unknown> }) {
+    const score = Number(output?.score);
+    return (
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+            <ScoreDonut score={Number.isFinite(score) ? score : null} />
+            <p className="min-w-0 flex-1 font-app-body text-body leading-[1.65] whitespace-pre-line text-[var(--ink-secondary)]">
+                {String(output?.rationale ?? "No reasoning was produced.")}
+            </p>
+        </div>
+    );
+}
+
+/** The ratings list — one row per subject: rank, donut, reasoning. */
+function RatingsBlock({ output }: { output: Record<string, unknown> }) {
+    return <RatingsList value={output} />;
+}
+
+/** One step's output, by SHAPE — the node ids changed when the tables
+ *  became ratings, published runs carry both. */
+function stepBody(s: FeedStep): ReactNode {
+    const o = s.output;
+    if (!o) return null;
+    if (Array.isArray(o.ratings)) return <RatingsBlock output={o} />;
+    if (typeof o.score === "number") return <ScoreBlock output={o} />;
+    if (Array.isArray(o.rows)) return <OutputTable output={o} />;
+    return <Fields output={o} />;
+}
 
 /** Scalar fields of a step's output (the rating's verdict, sizes) — shown
  *  when the output isn't a table. */
@@ -85,7 +119,7 @@ export default function OpportunityRun() {
     const ranking = find("ranking", "output");
     const analysis = find("analyse", "agent");
     /** The original funnel's steps are present → render them the way they
-     *  always read. Else (the daily funnel) every intermediate renders, in
+     *  always read. Else (the weekly funnel) every intermediate renders, in
      *  order, under its own title. */
     const legacy = !!(industry ? screening || ranker : ranking || analysis);
 
@@ -111,7 +145,7 @@ export default function OpportunityRun() {
             <p className="mt-2 mb-6 max-w-[68ch] font-app-body text-body-sm text-[var(--ink-tertiary)]">
                 {industry
                     ? "The full reasoning this recommendation came from — the market's pick, then what the screen found inside it."
-                    : "Everything the daily funnel concluded, in the order it concluded it."}
+                    : "Everything the weekly funnel concluded, in the order it concluded it."}
             </p>
 
             {steps === null ? (
@@ -130,14 +164,10 @@ export default function OpportunityRun() {
                             {!industry && <Step step={analysis} title="The analysis behind the ranking" />}
                         </>
                     ) : (
-                        /* The daily funnel: every intermediate, in order. */
+                        /* The weekly funnel: every intermediate, in order. */
                         (steps ?? []).map((s) => (
                             <Step key={`${s.seq}-${s.node_id}`} step={s} title={STEP_TITLES[s.node_id] ?? s.label ?? s.node_id}>
-                                {s.output && Array.isArray(s.output.rows) ? (
-                                    <OutputTable output={s.output} />
-                                ) : s.output ? (
-                                    <Fields output={s.output} />
-                                ) : null}
+                                {stepBody(s)}
                             </Step>
                         ))
                     )}

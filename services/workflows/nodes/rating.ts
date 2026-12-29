@@ -1,4 +1,6 @@
-/** rating node — one structured-output LLM call → {verdict} on the 5-band scale. */
+/** rating node — one structured-output LLM call → {score, rationale} on the
+ *  0–10 scale. The stars and the donut downstream are drawn from the number;
+ *  no band words are ever produced here. */
 import { z } from "zod";
 import { HumanMessage, SystemMessage } from "@langchain/core/messages";
 import type { NodeType, NodeCtx } from "./types.js";
@@ -20,24 +22,24 @@ export const ratingNode: NodeType<z.infer<typeof RatingConfig>> = {
 
     trace({ type: "log", text: "rating" });
     const m = await model();
-    const { promptFile } = await import("../../harness/agents/promptFiles.js");
     const { invokeStructured } = await import("./structured.js");
     const parsed = await invokeStructured<z.infer<typeof RatingSchema>>(
       m,
       RatingSchema,
       [
-        new SystemMessage(promptFile("verdict")),
+        new SystemMessage(promptFile("rating")),
         new HumanMessage(doc),
       ],
-      { maxTokens: 256 },
+      { maxTokens: 768 },
       trace,
     );
 
+    const score = Math.round(parsed.score * 10) / 10;
     const artifact = await put({
       kind: "rating",
-      title: `Rating: ${parsed.verdict}`,
+      title: `Rating: ${score}/10`,
       mimeType: "application/json",
-      content: JSON.stringify(parsed, null, 2),
+      content: JSON.stringify({ ...parsed, score }, null, 2),
     });
     return { rating: artifact };
   },

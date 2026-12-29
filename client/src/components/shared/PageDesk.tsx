@@ -1,4 +1,5 @@
 import type { ReactNode } from "react";
+import { Loader2 } from "lucide-react";
 import { useIconHover } from "@/components/icons/useIconHover";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +23,8 @@ export type DeskTab = {
 };
 
 /** One drawer, as a horizontal tab: the animated glyph answers the tab's own
- *  hover; the active tab sits on the accent underline. */
+ *  hover; the active tab sits on the accent underline. `busy` swaps the glyph
+ *  for a spinner — the tab's own work is live (a run in flight). */
 export function RailTab({
     active,
     icon: Icon,
@@ -32,6 +34,7 @@ export function RailTab({
     disabled,
     onClick,
     testid,
+    busy,
 }: {
     active: boolean;
     icon: React.ComponentType<any>;
@@ -41,6 +44,7 @@ export function RailTab({
     disabled?: boolean;
     onClick: () => void;
     testid?: string;
+    busy?: boolean;
 }) {
     const glyph = useIconHover();
     return (
@@ -62,7 +66,11 @@ export function RailTab({
                 "focus-visible:outline-1 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]",
             )}
         >
-            <Icon ref={glyph.ref} size={15} aria-hidden className="shrink-0" />
+            {busy ? (
+                <Loader2 size={15} aria-hidden className="shrink-0 motion-safe:animate-spin text-[var(--signal-live)]" />
+            ) : (
+                <Icon ref={glyph.ref} size={15} aria-hidden className="shrink-0" />
+            )}
             <span className="min-w-0 flex-1 truncate">{label}</span>
             {note && (
                 <span className="shrink-0 rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-micro leading-none text-[var(--ink-tertiary)]">
@@ -163,6 +171,7 @@ export function DeskPanel({
     strip,
     children,
     className,
+    testId,
 }: {
     heading?: ReactNode;
     count?: ReactNode;
@@ -171,9 +180,10 @@ export function DeskPanel({
     strip?: ReactNode;
     children: ReactNode;
     className?: string;
+    testId?: string;
 }) {
     return (
-        <div className={cn("card-shadow overflow-hidden rounded-[10px] bg-[var(--surface-floating)]", className)}>
+        <div data-testid={testId} className={cn("card-shadow overflow-hidden rounded-[10px] bg-[var(--surface-floating)]", className)}>
             {(heading || actions) && (
                 <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 px-4 py-3">
                     <div className="flex min-w-0 items-baseline gap-2">

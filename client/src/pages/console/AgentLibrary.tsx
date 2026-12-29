@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { ChevronLeft, ChevronRight, Info, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { Tooltip } from "radix-ui";
@@ -145,20 +145,34 @@ function AgentCard({
     onDelete: (a: AgentCardSummary) => void;
 }) {
     const href = `/workspace/agents/${encodeURIComponent(agent.id)}`;
-    /** One row of the ledger: label left, value right. Zero and unknown both
-     *  read as an em dash — a zero here means "nothing happened", not a
-     *  number worth printing. Values are tabular so the column never jitters
-     *  as a count changes. */
-    const row = (label: string, value: number | undefined) => (
-        <div key={label} className="flex items-baseline justify-between gap-2">
-            <dt className="truncate font-app-body text-label font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
+    /** One tile of the 2×2 ledger: label above, value below. Zero and
+     *  unknown both read as an em dash — a zero here means "nothing
+     *  happened", not a number worth printing. Values are tabular so the
+     *  figure never jitters as a count changes. */
+    const tile = (
+        label: string,
+        value: ReactNode,
+        opts?: { title?: string; color?: string },
+    ) => (
+        <div key={label} className="min-w-0">
+            <dt
+                title={label}
+                className="truncate font-app-body text-caption font-medium tracking-[0.01em] text-[var(--ink-tertiary)]"
+            >
                 {label}
             </dt>
-            <dd className="shrink-0 font-app-body text-label font-semibold tabular-nums text-[var(--ink-primary)]">
-                {value === undefined || value === 0 ? "—" : value}
+            <dd
+                title={opts?.title}
+                className="truncate font-app-body text-title leading-[1.2] font-semibold tabular-nums"
+                style={{ color: opts?.color ?? "var(--ink-primary)" }}
+            >
+                {value}
             </dd>
         </div>
     );
+    /** Zero and unknown counts both read as an em dash. */
+    const count = (n: number | undefined) =>
+        n === undefined || n === 0 ? "—" : n;
     const view = acc ? accView(acc.acc) : null;
     return (
         <li
@@ -196,28 +210,24 @@ function AgentCard({
                     </span>
                 )}
                 {/* Ledger — pushed to the foot so cards of different
-                    description lengths still line their numbers up. Rating
-                    accuracy leads it, cut off from the counts by a hairline
-                    so it reads as the headline figure. */}
-                <dl className="mt-auto w-full space-y-1 pt-3">
-                    <div className="flex items-baseline justify-between gap-2 border-b border-[var(--hairline)] pb-1.5">
-                        <dt className="truncate font-app-body text-label font-medium tracking-[0.01em] text-[var(--ink-tertiary)]">
-                            {acc ? `Accuracy · ${HORIZON_LABEL[acc.horizon]}` : "Accuracy"}
-                        </dt>
-                        <dd
-                            title={
+                    description lengths still line their numbers up. Four
+                    tiles in a 2×2: the label sits above its value, and a
+                    hairline cuts the block off from the description above
+                    so it reads as one panel. */}
+                <dl className="mt-auto grid w-full grid-cols-2 gap-x-3 gap-y-2.5 border-t border-[var(--hairline)] pt-2.5">
+                    {tile(
+                        acc ? `Accuracy · ${HORIZON_LABEL[acc.horizon]}` : "Accuracy",
+                        view?.text ?? "—",
+                        {
+                            title:
                                 view?.title ??
-                                "Not enough verdicts yet to score this window"
-                            }
-                            className="shrink-0 font-app-body text-label font-semibold tabular-nums"
-                            style={{ color: view?.color ?? "var(--ink-tertiary)" }}
-                        >
-                            {view?.text ?? "—"}
-                        </dd>
-                    </div>
-                    {row("Runs", stat?.runs)}
-                    {row("Schedules", stat?.schedules)}
-                    {row("Stocks analyzed", stat?.stocks)}
+                                "Not enough verdicts yet to score this window",
+                            color: view?.color ?? "var(--ink-tertiary)",
+                        },
+                    )}
+                    {tile("Runs", count(stat?.runs))}
+                    {tile("Schedules", count(stat?.schedules))}
+                    {tile("Stocks analyzed", count(stat?.stocks))}
                 </dl>
             </Link>
             {!agent.built_in && (

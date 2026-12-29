@@ -4,7 +4,7 @@ import { ArrowUpRight } from "lucide-react";
 import { AgentService, OpportunityService, type AgentCardSummary, type OpportunityCard as CardRow } from "@/db";
 import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
-import { TickerLogo } from "@/lib/sourceLogos";
+import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
 import { badgeAge } from "@/lib/analysisFormat";
 import { sectorImage } from "@/lib/sectorImages";
 import { useMarketRegion } from "@/lib/marketRegion";
@@ -40,12 +40,6 @@ function CardHeading({ title, to, label, pill }: { title: string; to: string; la
             )}
         </div>
     );
-}
-
-function verdictOf(v: CardRow["verdict"]): string | null {
-    if (!v) return null;
-    if (typeof v === "string") return v;
-    return typeof (v as any).label === "string" ? (v as any).label : null;
 }
 
 /** Opportunities — the feed's freshest few as the page's own listing
@@ -87,7 +81,16 @@ export function OpportunitiesCard() {
         (c.agent_name && agents.find((a) => a.name === c.agent_name)) ||
         undefined;
 
-    const top = (cards || []).slice(0, 6);
+    const top = (() => {
+        const list = cards || [];
+        // The mix: industries first (they publish before the stocks, so a
+        // plain "newest six" is always all stocks), then the rest filled
+        // with stocks. One side empty → the other fills the card.
+        const industries = list.filter((c) => c.kind === "sector").slice(0, 3);
+        const taken = new Set(industries.map((c) => c.id));
+        const stocks = list.filter((c) => !taken.has(c.id)).slice(0, 6 - industries.length);
+        return [...industries, ...stocks];
+    })();
     return (
         <section aria-label="Opportunities" data-testid="opportunities-card" className="p-3">
             <CardHeading title="Opportunities" to="/opportunities" label="View all" pill />
@@ -124,14 +127,15 @@ function OpportunityTile({ card, agent }: { card: CardRow; agent?: AgentCardSumm
             : isCloud && /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):/.test(groupKey)
                 ? `/group/${encodeURIComponent(groupKey)}`
                 : "/opportunities";
-    const verdict = verdictOf(card.verdict);
+    /** The run's 0–10 rating — the stars are drawn from it. */
+    const score = typeof card.payload?.score === "number" ? card.payload.score : null;
     const age = badgeAge(card.created_at);
     // Sector art lives in client/public/sectors/; a miss degrades to the
     // stock-style tint so the tile never shows a broken image.
     const [artFailed, setArtFailed] = useState(false);
     const onArt = !isStock && !artFailed;
     // Cloud cards have no local agent — the run that made them says so.
-    const agentName = isCloud ? "Daily cloud run" : agent?.name || card.agent_name || "Agent";
+    const agentName = isCloud ? "Weekly cloud run" : agent?.name || card.agent_name || "Agent";
 
     return (
         <li>
@@ -204,7 +208,8 @@ function OpportunityTile({ card, agent }: { card: CardRow; agent?: AgentCardSumm
                         >
                             {agentName}
                         </span>
-                        <VerdictStars label={verdict} size={11} />
+                        <VerdictStars score={score} size={11} />
+                        <FlagLogo source={String(card.payload?.source || card.source || "NSE")} size={14} />
                     </span>
                 </span>
             </Link>

@@ -1,19 +1,23 @@
 import { Star } from "lucide-react";
-import { verdictInk, verdictStars } from "@/lib/analysisFormat";
+import { scoreInk, scoreStars, verdictInk, verdictStars } from "@/lib/analysisFormat";
 
-/** Five stars for a five-band verdict — all five always drawn, the rating
- *  filling them (1 = worst … 5 = best; a word the scale doesn’t know leaves
- *  every star empty). The ink is the verdict's own signal colour, so a row
- *  reads green through amber to red before a single word is read, and the
- *  count alone carries the rating for anyone who doesn’t read colour. */
+/** Five stars — all five always drawn, the rating filling them. Three ways
+ *  to read one: a 0–10 `score` (the workflow's rating), a `value` in stars
+ *  (an average has no single word), or a verdict `label` (the word bands
+ *  the local runs still use). The ink is the signal colour, so a row reads
+ *  green through amber to red before a single number is read, and the count
+ *  alone carries the rating for anyone who doesn't read colour. */
 export function VerdictStars({
+    score,
     label,
     size = 12,
     className,
     value,
     ink: inkOverride,
 }: {
-    /** A verdict word — omitted when `value` carries the rating instead. */
+    /** A 0–10 rating — the workflow's own scale. Wins over value/label. */
+    score?: number | null;
+    /** A verdict word — omitted when score or value carries the rating. */
     label?: string | null;
     /** Star edge in px — 12 in a table cell, larger on the report hero. */
     size?: number;
@@ -24,16 +28,23 @@ export function VerdictStars({
     /** Ink override — a caller's own colour (the radar's ramp). */
     ink?: string;
 }) {
-    const filled = value != null ? Math.round(value) : verdictStars(label);
-    const ink = inkOverride ?? verdictInk(label) ?? "var(--ink-tertiary)";
-    const desc =
-        value != null
-            ? `Average ${value.toFixed(1)} of 5 stars`
-            : label
-              ? `${label} — ${filled ?? 0} of 5 stars`
-              : "Not rated yet — 0 of 5 stars";
-    const title =
-        value != null ? `Average ${value.toFixed(1)}/5` : label ? `${label} — ${filled ?? 0}/5` : "Not rated yet";
+    const onScore = score != null && Number.isFinite(score);
+    const filled = onScore ? scoreStars(score) : value != null ? Math.round(value) : verdictStars(label);
+    const ink = inkOverride ?? (onScore ? scoreInk(score) : verdictInk(label)) ?? "var(--ink-tertiary)";
+    const desc = onScore
+        ? `${score.toFixed(1)} of 10 — ${filled ?? 0} of 5 stars`
+        : value != null
+          ? `Average ${value.toFixed(1)} of 5 stars`
+          : label
+            ? `${label} — ${filled ?? 0} of 5 stars`
+            : "Not rated yet — 0 of 5 stars";
+    const title = onScore
+        ? `${score.toFixed(1)}/10 — ${filled ?? 0}/5 stars`
+        : value != null
+          ? `Average ${value.toFixed(1)}/5`
+          : label
+            ? `${label} — ${filled ?? 0}/5`
+            : "Not rated yet";
     return (
         <span
             role="img"

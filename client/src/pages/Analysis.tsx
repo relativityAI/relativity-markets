@@ -1037,13 +1037,16 @@ export function NewRunPanel({ preset, onStarted, flow = "analyst-report" }: {
             // The new defs name it by function (report/table/rating); legacy
             // defs carry a format field.
             const fn = String(n.kind);
-            const fmt = fn === "report" || fn === "rating" || fn === "table" ? fn : String(n.config?.format ?? "");
+            const fmt =
+                fn === "report" || fn === "rating" || fn === "ratings" || fn === "table" ? fn : String(n.config?.format ?? "");
             const chip =
                 fmt === "report"
                     ? { icon: <FileText className="size-3.5" />, label: "Markdown report" }
                     : fmt === "rating"
                         ? { icon: <Star className="size-3.5" />, label: "Structured rating" }
-                        : fmt === "table"
+                        : fmt === "ratings"
+                            ? { icon: <Star className="size-3.5" />, label: "Ratings list" }
+                            : fmt === "table"
                             ? { icon: <Table2 className="size-3.5" />, label: "Table" }
                             : fmt === "ranking"
                                 ? { icon: <Table2 className="size-3.5" />, label: "Ranked table" }

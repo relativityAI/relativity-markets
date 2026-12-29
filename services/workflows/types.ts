@@ -2,11 +2,12 @@
 import type { TraceEvent } from "../harness/types.js";
 export type { TraceEvent };
 
-/** A generated output: report markdown, a table, or a rating. Content lives
- *  on disk; the state carries only this reference. */
+/** A generated output: report markdown, a table, or a rating (single or
+ *  the ratings list). Content lives on disk; the state carries only this
+ *  reference. */
 export interface Artifact {
   id: string;
-  kind: "report" | "table" | "rating";
+  kind: "report" | "table" | "rating" | "ratings";
   title: string;
   nodeId: string;
   /** Relative path to the content file under the workflow run dir. */

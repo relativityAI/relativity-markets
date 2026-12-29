@@ -16,17 +16,20 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, CheckCircle2, FileText, Folder, Loader2, RotateCw, Settings2, Square, Star, Table2, XCircle } from "lucide-react";
+import { ArrowLeft, Bot, CheckCircle2, FileText, Folder, Loader2, RotateCw, Settings2, Sparkles, Square, Star, Table2, XCircle } from "lucide-react";
 import { WorkflowService, type WorkflowNode, type WorkflowStep } from "@/db";
 import StatusTag from "@/components/shared/StatusTag";
-import CollapsibleCard from "@/components/shared/CollapsibleCard";
+import { RailTab, DeskPanel } from "@/components/shared/PageDesk";
+import VerdictStars from "@/components/VerdictStars";
+import ScoreDonut from "@/components/ScoreDonut";
+import RatingsList from "@/components/RatingsList";
 import AgentIcon from "@/components/shared/AgentIcon";
 import FlowGraph, { type FlowGraphNode, type FlowState } from "@/components/workflows/FlowGraph";
 import { ReportMarkdown } from "@/components/report/ReportMarkdown";
 import { OutputTable } from "@/pages/RunView";
 import { GroupMark, TickerLogo } from "@/lib/sourceLogos";
 import { MCP_LOGOS } from "@/lib/mcp";
-import { useWorkflowRun, type LogLine, type NodeUsage } from "@/lib/useWorkflowRun";
+import { useWorkflowRun, type LogLine, type NodeUsage, type WfArtifact } from "@/lib/useWorkflowRun";
 import { snapshotOf, type WfSnapshot } from "@/lib/workflowRun";
 import { toaster } from "@/components/ui/toaster";
 import { cn } from "@/lib/utils";
@@ -50,6 +53,47 @@ const roundMin = (ms?: number): string | null => (ms ? `${Math.round(ms / 60_000
 
 const TERMINAL = new Set(["COMPLETED", "FAILED", "ABORTED", "CANCELED", "CANCELLED"]);
 
+/** The page's three drawers. */
+type TabKey = "config" | "agent" | "result";
+
+/** One hue per artifact sub-tab — blue, green, amber, red on rotation, so
+ *  two reports never read as the same tab. Tints for the pill, ink for its
+ *  label, a soft line for the selected border. */
+const HUES = [
+    {
+        bg: "color-mix(in srgb, var(--accent-primary) 12%, transparent)",
+        ink: "var(--accent-primary)",
+        line: "color-mix(in srgb, var(--accent-primary) 35%, transparent)",
+    },
+    {
+        bg: "color-mix(in srgb, var(--signal-positive) 14%, transparent)",
+        ink: "var(--signal-positive-text)",
+        line: "color-mix(in srgb, var(--signal-positive) 35%, transparent)",
+    },
+    {
+        bg: "color-mix(in srgb, var(--signal-caution) 16%, transparent)",
+        ink: "var(--signal-caution-text)",
+        line: "color-mix(in srgb, var(--signal-caution) 40%, transparent)",
+    },
+    {
+        bg: "color-mix(in srgb, var(--signal-negative) 14%, transparent)",
+        ink: "var(--signal-negative-text)",
+        line: "color-mix(in srgb, var(--signal-negative) 35%, transparent)",
+    },
+] as const;
+
+/** A rating artifact's JSON — {verdict, rationale} — empty strings when the
+ *  content isn't that shape (the caller shows it raw). */
+function parseRating(content: string): { score: number | null; verdict: string; rationale: string } {
+    try {
+        const raw = JSON.parse(content) as { score?: number; verdict?: string; rationale?: string };
+        const score = typeof raw?.score === "number" && Number.isFinite(raw.score) ? raw.score : null;
+        return { score, verdict: String(raw?.verdict ?? ""), rationale: String(raw?.rationale ?? "") };
+    } catch {
+        return { score: null, verdict: "", rationale: "" };
+    }
+}
+
 /** One config-block line: a muted label column + the value, the CLI's pad(11). */
 function CfgRow({ label, children }: { label: string; children: ReactNode }) {
     return (
@@ -60,19 +104,26 @@ function CfgRow({ label, children }: { label: string; children: ReactNode }) {
     );
 }
 
-/** The five-point verdict — the app's own scale, shown as words + band. */
+/** A single rating: the donut with the 0–10 score, then the reasoning
+ *  behind it. Runs graded before the scale changed still show their word. */
 function VerdictCard({ content }: { content: string }) {
-    let verdict = "";
-    let rationale = "";
-    try {
-        const raw = JSON.parse(content) as { verdict?: string; rationale?: string };
-        verdict = String(raw?.verdict ?? "");
-        rationale = String(raw?.rationale ?? "");
-    } catch {
-        /* not JSON — show it raw below */
-    }
-    if (!verdict) {
+    const { score, verdict, rationale } = parseRating(content);
+    if (score == null && !verdict) {
         return <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">{content}</p>;
+    }
+    if (score != null) {
+        return (
+            <div className="rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-recessed)] p-5">
+                <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                    <ScoreDonut score={score} />
+                    {rationale && (
+                        <p className="min-w-0 flex-1 font-app-body text-body leading-[1.65] whitespace-pre-line text-[var(--ink-secondary)]">
+                            {rationale}
+                        </p>
+                    )}
+                </div>
+            </div>
+        );
     }
     const BANDS = ["Very Poor", "Poor", "Fair", "Good", "Excellent"];
     const band = BANDS.findIndex((b) => b.toLowerCase() === verdict.toLowerCase());
@@ -101,6 +152,15 @@ function VerdictCard({ content }: { content: string }) {
 /** A node's output, rendered once — the CLI's printArtifactContent. */
 function NodeOutput({ artifact }: { artifact: { kind: string; title: string; content: string } }) {
     if (artifact.kind === "rating") return <VerdictCard content={artifact.content} />;
+    if (artifact.kind === "ratings") {
+        let parsed: Record<string, unknown> | null = null;
+        try {
+            parsed = JSON.parse(artifact.content) as Record<string, unknown>;
+        } catch {
+            parsed = null;
+        }
+        return <RatingsList value={parsed ?? artifact.content} />;
+    }
     if (artifact.kind === "table") {
         let parsed: Record<string, unknown> | null = null;
         try {
@@ -158,6 +218,10 @@ export default function WorkflowConsole() {
     const [now, setNow] = useState(() => Date.now());
     const [aborting, setAborting] = useState(false);
     const [reruning, setReruning] = useState(false);
+    // Tab and artifact picks: null means "follow the run" — the default tab
+    // is the working one while it moves and Result once it lands.
+    const [tabPick, setTabPick] = useState<TabKey | null>(null);
+    const [subPick, setSubPick] = useState<number | null>(null);
     const logRef = useRef<HTMLDivElement>(null);
     const stickRef = useRef(true);
 
@@ -172,6 +236,8 @@ export default function WorkflowConsole() {
     // over again until the user picks a node.
     useEffect(() => {
         setSelected(null);
+        setTabPick(null);
+        setSubPick(null);
         followRef.current = true;
     }, [id]);
 
@@ -246,7 +312,7 @@ export default function WorkflowConsole() {
                 // the same person as the card in Config and in the form.
                 // No snapshot (a legacy run) → the kind's default glyph.
                 icon = agent ? <AgentIcon name={agent.card} icon={agent.icon} size={26} /> : undefined;
-            } else if (kind === "rating") {
+            } else if (kind === "rating" || kind === "ratings") {
                 icon = <Star className="size-6" aria-hidden />;
             } else if (kind === "table" || kind === "output") {
                 icon = <Table2 className="size-6" aria-hidden />;
@@ -371,6 +437,22 @@ export default function WorkflowConsole() {
     const terminal = TERMINAL.has(status.toUpperCase());
     const doneCount = steps.filter((s) => String(s.status).toUpperCase() === "DONE").length;
 
+    // The default drawer: the working one while the run moves, Result once
+    // it lands — unless the user picked one themselves.
+    const activeTab: TabKey = tabPick ?? (terminal ? "result" : "agent");
+
+    // The Result drawer's artifacts, in run order: a rating rides the banner
+    // over the sub-tabs, everything else gets a sub-tab of its own.
+    const ratingEntries: { id: string; label: string; art: WfArtifact }[] = [];
+    const subEntries: { id: string; label: string; art: WfArtifact }[] = [];
+    for (const n of nodeOrder) {
+        const art = artifacts[n.id];
+        if (!art) continue;
+        (art.kind === "rating" ? ratingEntries : subEntries).push({ id: n.id, label: art.title || n.label || n.id, art });
+    }
+    const ratingRationale = ratingEntries.map((e) => parseRating(e.art.content).rationale).find(Boolean) ?? "";
+    const activeSub = Math.min(subPick ?? 0, Math.max(0, subEntries.length - 1));
+
     return (
         <div className="min-h-full bg-[var(--surface-canvas)] pt-8 pb-16 text-[var(--ink-primary)]">
             <Link
@@ -403,87 +485,105 @@ export default function WorkflowConsole() {
                         {error ? ` · ${error}` : ""}
                     </p>
                 </div>
-                <div className="mt-1 flex shrink-0 items-center gap-2">
+                <div className="mt-1 flex flex-wrap items-center justify-end gap-2">
+                    {/* The live counters, compact — one recessed chip each,
+                        right beside the controls they explain, Stop and Rerun
+                        leading the row. */}
+                    <div className="flex flex-wrap items-center gap-1.5" data-testid="wf-counters">
+                        <Chip label="elapsed" value={fmtElapsed(elapsedMs)} />
+                        {ctx.limit > 0 && (
+                            <Chip label="ctx" value={`${pctOf(ctx.last, ctx.limit)}%`} extra={`${fmtTok(ctx.last)}/${fmtTok(ctx.limit)}`} accent="magenta" />
+                        )}
+                        <Chip label="in" value={fmtTok(totals.tIn)} accent="green" />
+                        <Chip label="out" value={fmtTok(totals.tOut)} accent="yellow" />
+                        {totals.stepsCap > 0 && (
+                            <Chip label="steps" value={`${pctOf(totals.stepsUsed, totals.stepsCap)}%`} extra={`${totals.stepsUsed}/${totals.stepsCap}`} accent="magenta" />
+                        )}
+                        {totals.msCap > 0 && (
+                            <Chip label="time" value={`${pctOf(totals.ms, totals.msCap)}%`} extra={fmtElapsed(totals.ms)} accent="magenta" />
+                        )}
+                        {!connected && ongoing && (
+                            <span className="rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-caption leading-[1.4] text-[var(--signal-caution-text)]">
+                                reconnecting…
+                            </span>
+                        )}
+                    </div>
                     {/* DESIGN.md button anatomy — 28px canvas height, 0 13px,
                         radius 6px, 6px gap, 0.8rem sentence-case label, a 14px
                         leading icon, no border. Stop = light, Rerun = med;
                         both always on screen, each disabled when it has
                         nothing to do. */}
-                    <button
-                        type="button"
-                        onClick={() => void abort()}
-                        disabled={aborting || terminal}
-                        data-testid="run-stop"
-                        title={terminal ? "This run has already finished" : "Stop this run"}
-                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                        style={{ background: "var(--btn-light-bg)", color: terminal ? "var(--btn-light-ink)" : "var(--signal-negative-text)" }}
-                    >
-                        <Square size={14} fill="currentColor" aria-hidden />
-                        {aborting ? "Stopping…" : "Stop"}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => void rerun()}
-                        disabled={reruning || !terminal}
-                        data-testid="run-rerun"
-                        title={terminal ? "Start this run again with the same settings" : "Available once the run finishes"}
-                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                        style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
-                    >
-                        <RotateCw size={14} aria-hidden />
-                        {reruning ? "Starting…" : "Rerun"}
-                    </button>
+                    <div className="flex shrink-0 items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={() => void abort()}
+                            disabled={aborting || terminal}
+                            data-testid="run-stop"
+                            title={terminal ? "This run has already finished" : "Stop this run"}
+                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                            style={{ background: "var(--btn-light-bg)", color: terminal ? "var(--btn-light-ink)" : "var(--signal-negative-text)" }}
+                        >
+                            <Square size={14} fill="currentColor" aria-hidden />
+                            {aborting ? "Stopping…" : "Stop"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void rerun()}
+                            disabled={reruning || !terminal}
+                            data-testid="run-rerun"
+                            title={terminal ? "Start this run again with the same settings" : "Available once the run finishes"}
+                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                            style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
+                        >
+                            <RotateCw size={14} aria-hidden />
+                            {reruning ? "Starting…" : "Rerun"}
+                        </button>
+                    </div>
                 </div>
             </div>
 
-            {/* Live counters — the CLI's spinner line, always on screen. */}
-            <CollapsibleCard
-                testId="wf-counters"
-                header={<span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Live counters</span>}
-                headerClass="mt-5 px-4 pt-3 pb-1"
-                bodyClass="flex flex-wrap items-center gap-x-6 gap-y-2 px-4 pb-3"
-            >
-                <Counter label="elapsed" value={fmtElapsed(elapsedMs)} />
-                {ctx.limit > 0 && (
-                    <Counter
-                        label="ctx"
-                        value={`${pctOf(ctx.last, ctx.limit)}%`}
-                        extra={`${fmtTok(ctx.last)} of ${fmtTok(ctx.limit)}`}
-                        accent="magenta"
+            {/* The drawers, horizontal: the active tab on the accent
+                underline over one hairline — Config, the agent's own work
+                (its name wears the spinner while the run moves), the Result. */}
+            <nav aria-label="Run sections" data-testid="wf-rail" className="sticky top-0 z-20 bg-[var(--surface-canvas)] pt-6">
+                <div className="flex gap-x-7 overflow-x-auto border-b border-[var(--hairline)]">
+                    <RailTab
+                        testid="wf-tab-config"
+                        active={activeTab === "config"}
+                        icon={Settings2}
+                        label="Config"
+                        onClick={() => setTabPick("config")}
                     />
-                )}
-                <Counter label="in" value={fmtTok(totals.tIn)} accent="green" />
-                <Counter label="out" value={fmtTok(totals.tOut)} accent="yellow" />
-                {totals.stepsCap > 0 && (
-                    <Counter
-                        label="steps"
-                        value={`${pctOf(totals.stepsUsed, totals.stepsCap)}%`}
-                        extra={`${totals.stepsUsed} of ${totals.stepsCap}`}
-                        accent="magenta"
-                        bar={pctOf(totals.stepsUsed, totals.stepsCap)}
+                    <RailTab
+                        testid="wf-tab-agent"
+                        active={activeTab === "agent"}
+                        busy={ongoing}
+                        icon={Bot}
+                        label="Agent"
+                        onClick={() => setTabPick("agent")}
                     />
-                )}
-                {totals.msCap > 0 && (
-                    <Counter
-                        label="time"
-                        value={`${pctOf(totals.ms, totals.msCap)}%`}
-                        extra={`${fmtElapsed(totals.ms)} of ${fmtElapsed(totals.msCap)}`}
-                        accent="magenta"
-                        bar={pctOf(totals.ms, totals.msCap)}
+                    <RailTab
+                        testid="wf-tab-result"
+                        active={activeTab === "result"}
+                        icon={Sparkles}
+                        label="Result"
+                        count={subEntries.length}
+                        onClick={() => setTabPick("result")}
                     />
-                )}
-                {!connected && ongoing && <span className="ml-auto font-app-body text-caption text-[var(--ink-tertiary)]">reconnecting…</span>}
-            </CollapsibleCard>
+                </div>
+            </nav>
 
-            <div className="mt-6 flex flex-col gap-6">
-                {/* Config block — the CLI's top section, the run's own snapshot. */}
-                {snap && (
-                    <CollapsibleCard
-                        testId="wf-config"
-                        header={<span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Config</span>}
-                        headerClass="px-5 pt-4 pb-1"
-                        bodyClass="px-5 pb-4"
-                    >
+            <section className="mt-6 min-w-0">
+                {/* Config — the CLI's top section, the run's own snapshot. */}
+                {activeTab === "config" && !snap && (
+                    <DeskPanel testId="wf-config">
+                        <p className="px-5 py-6 font-app-body text-body-sm text-[var(--ink-tertiary)]">
+                            No config snapshot was kept for this run.
+                        </p>
+                    </DeskPanel>
+                )}
+                {activeTab === "config" && snap &&
+                    <DeskPanel testId="wf-config" className="px-5 py-4">
                         <div className="grid gap-x-8 lg:grid-cols-2">
                             <div>
                                 <CfgRow label="entity">
@@ -574,57 +674,46 @@ export default function WorkflowConsole() {
                                 })}
                             </div>
                         </div>
-                    </CollapsibleCard>
-                )}
+                    </DeskPanel>
+                }
 
-                {/* The graph — big-icon cards, click one to jump to its line. */}
-                {flowNodes.length > 0 && (
-                    <CollapsibleCard
-                        header={<span className="font-[family-name:var(--font-body)] text-[21px] leading-snug font-normal tracking-[-0.01em] text-[var(--ink-primary)]">Flow</span>}
-                        headerClass="px-4 pt-6 pb-3 sm:px-8"
-                        bodyClass="px-4 pb-8 sm:px-8"
-                    >
-                        <FlowGraph nodes={flowNodes} selectedId={selected} onSelect={select} />
-                    </CollapsibleCard>
-                )}
-
-                {/* Activity — the CLI's trace lines, live. */}
-                <CollapsibleCard
-                    testId="wf-log"
-                    header={
-                        <span className="flex w-full items-center justify-between gap-3">
-                            <span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Working</span>
-                            <span className="font-app-body text-caption tabular-nums text-[var(--ink-tertiary)]">{log.length} events</span>
-                        </span>
-                    }
-                    headerClass="px-5 pt-4 pb-1"
-                    bodyClass="px-5 pb-4"
-                >
-                    <div ref={logRef} onScroll={onLogScroll} className="max-h-[340px] min-h-[64px] overflow-y-auto pr-1">
-                        {log.length === 0 ? (
-                            <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">
-                                {ongoing ? "The working history appears here as soon as the first step calls a tool." : "No working history was kept for this run."}
-                            </p>
-                        ) : (
-                            log.map((l) => <LogRow key={l.key} line={l} />)
+                {/* Agent — the flow, the reasoning and the run summary: the
+                    work itself, on one panel, no cards inside cards. */}
+                {activeTab === "agent" &&
+                    <DeskPanel testId="wf-agent">
+                        {flowNodes.length > 0 && (
+                            <div data-testid="wf-flow" className="px-4 pt-5 pb-6 sm:px-8">
+                                <SectionLabel>Flow</SectionLabel>
+                                <div className="mt-1">
+                                    <FlowGraph nodes={flowNodes} selectedId={selected} onSelect={select} />
+                                </div>
+                            </div>
                         )}
-                    </div>
-                </CollapsibleCard>
 
-                {/* The run — every node's line, output rendered once at it. */}
-                <CollapsibleCard
-                    testId="wf-nodes"
-                    header={<span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Run</span>}
-                    headerClass="px-5 pt-4 pb-1"
-                    bodyClass="px-5 pb-4"
-                >
-                    <div className="flex flex-col gap-5">
+                        {/* Reasoning — the CLI's trace lines, live. */}
+                        <div data-testid="wf-log" className="border-t border-[var(--hairline)] px-5 py-4">
+                            <SectionLabel right={`${log.length} events`}>Reasoning</SectionLabel>
+                            <div ref={logRef} onScroll={onLogScroll} className="max-h-[340px] min-h-[64px] overflow-y-auto pr-1">
+                                {log.length === 0 ? (
+                                    <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">
+                                        {ongoing ? "The working history appears here as soon as the first step calls a tool." : "No working history was kept for this run."}
+                                    </p>
+                                ) : (
+                                    log.map((l) => <LogRow key={l.key} line={l} />)
+                                )}
+                            </div>
+                        </div>
+
+                        {/* Run summary — every node's line, then the end-of-run
+                            status and the tokens table once it lands. */}
+                        <div data-testid="wf-nodes" className="border-t border-[var(--hairline)] px-5 py-4">
+                            <SectionLabel>Run summary</SectionLabel>
+                            <div className="flex flex-col gap-5">
                         {nodeOrder.map((n) => {
                             const nodeId = n.id;
                             const s = stepFor(nodeId);
                             const u: NodeUsage | undefined = usage[nodeId];
                             const st = stateOf(nodeId);
-                            const art = artifacts[nodeId];
                             const workspace = typeof (s?.output as Record<string, unknown> | null)?.workspace === "string" ? String((s?.output as Record<string, unknown>).workspace) : "";
                             const stepRow = s && String(s.status).toUpperCase() === "ERROR" ? s : null;
                             const ms = nodeMs(s);
@@ -684,27 +773,15 @@ export default function WorkflowConsole() {
                                             {workspace}
                                         </p>
                                     )}
-                                    {st === "done" && art && (
-                                        <div className="mt-3 ml-[25px] min-w-0 rounded-[8px] border border-[var(--hairline)] bg-[var(--surface-canvas)] p-4">
-                                            <NodeOutput artifact={art} />
-                                        </div>
-                                    )}
                                 </div>
                             );
                         })}
-                        {nodeOrder.length === 0 && <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">This run has no steps.</p>}
-                    </div>
-                </CollapsibleCard>
+                            {nodeOrder.length === 0 && <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">This run has no steps.</p>}
+                        </div>
 
-                {/* Summary — the CLI's result line + the Tokens table, last. */}
-                {TERMINAL.has(status.toUpperCase()) && (
-                    <CollapsibleCard
-                        testId="wf-summary"
-                        header={<span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">Summary</span>}
-                        headerClass="px-5 pt-4 pb-1"
-                        bodyClass="px-5 pb-4"
-                    >
-                        <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-body">
+                        {TERMINAL.has(status.toUpperCase()) && (
+                            <div className="mt-4 border-t border-[var(--hairline)] pt-4" data-testid="wf-summary">
+                                <div className="flex flex-wrap items-baseline gap-x-2 font-app-body text-body">
                             <span
                                 className={cn(
                                     "inline-flex items-center gap-1.5",
@@ -798,17 +875,90 @@ export default function WorkflowConsole() {
                             </div>
                         )}
 
-                        <div className="mt-4 flex flex-wrap gap-x-6 font-app-body text-caption text-[var(--ink-tertiary)]">
-                            <span>
-                                run id: <span className="tabular-nums">{run.id}</span>
-                            </span>
-                            <span>
-                                dir: <span className="tabular-nums">data/runs/{run.id}</span>
-                            </span>
+                                <div className="mt-4 flex flex-wrap gap-x-6 font-app-body text-caption text-[var(--ink-tertiary)]">
+                                    <span>
+                                        run id: <span className="tabular-nums">{run.id}</span>
+                                    </span>
+                                    <span>
+                                        dir: <span className="tabular-nums">data/runs/{run.id}</span>
+                                    </span>
+                                </div>
+                            </div>
+                        )}
                         </div>
-                    </CollapsibleCard>
-                )}
-            </div>
+                    </DeskPanel>
+                }
+
+                {/* Result — every artifact this run produced as its own
+                    sub-tab, the rating over the top when there is one. */}
+                {activeTab === "result" &&
+                    <DeskPanel testId="wf-result">
+                        {ratingEntries.length > 0 && (
+                            <div
+                                data-testid="wf-rating"
+                                className="flex flex-wrap items-baseline gap-x-5 gap-y-1.5 border-b border-[var(--hairline)] bg-[var(--surface-recessed)] px-5 py-3"
+                            >
+                                {ratingEntries.map((e) => {
+                                    const { score, verdict } = parseRating(e.art.content);
+                                    if (score == null && !verdict) return null;
+                                    return (
+                                        <span key={e.id} className="flex items-center gap-2.5">
+                                            <span className="font-[family-name:var(--font-body)] text-[21px] leading-none font-normal tracking-[-0.01em] tabular-nums text-[var(--ink-primary)]">
+                                                {score != null ? `${score}/10` : verdict}
+                                            </span>
+                                            <VerdictStars score={score} label={score == null ? verdict : null} size={16} />
+                                        </span>
+                                    );
+                                })}
+                                {ratingRationale && (
+                                    <p className="w-full font-app-body text-body-sm leading-[1.6] text-[var(--ink-secondary)]">{ratingRationale}</p>
+                                )}
+                            </div>
+                        )}
+
+                        {subEntries.length > 0 && (
+                            <>
+                                <div className="flex flex-wrap gap-1.5 px-5 pt-4" role="tablist" aria-label="Artifacts">
+                                    {subEntries.map((e, i) => {
+                                        const hue = HUES[i % HUES.length];
+                                        const on = i === activeSub;
+                                        const Glyph = e.art.kind === "table" ? Table2 : FileText;
+                                        return (
+                                            <button
+                                                key={e.id}
+                                                type="button"
+                                                role="tab"
+                                                aria-selected={on}
+                                                data-testid={`wf-art-${i}`}
+                                                onClick={() => setSubPick(i)}
+                                                className={cn(
+                                                    "flex cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 font-app-body text-body-sm transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]",
+                                                    on ? "" : "border-transparent text-[var(--ink-tertiary)] hover:bg-[var(--surface-recessed)] hover:text-[var(--ink-primary)]",
+                                                )}
+                                                style={on ? { background: hue.bg, color: hue.ink, borderColor: hue.line } : undefined}
+                                            >
+                                                <Glyph size={13} aria-hidden />
+                                                <span className="max-w-[26ch] truncate">{e.label}</span>
+                                            </button>
+                                        );
+                                    })}
+                                </div>
+                                <div className="min-w-0 px-5 py-4" data-testid="wf-artifact">
+                                    <NodeOutput artifact={subEntries[activeSub].art} />
+                                </div>
+                            </>
+                        )}
+
+                        {subEntries.length === 0 && ratingEntries.length === 0 && (
+                            <p className="px-5 py-6 font-app-body text-body-sm text-[var(--ink-tertiary)]">
+                                {ongoing
+                                    ? "Reports, tables and ratings land here as soon as a step produces one."
+                                    : "This run produced no artifacts."}
+                            </p>
+                        )}
+                    </DeskPanel>
+                }
+            </section>
         </div>
     );
 }
@@ -824,34 +974,44 @@ function Quiet({ children }: { children: ReactNode }) {
     return <span className="tabular-nums text-[var(--ink-tertiary)]">{children}</span>;
 }
 
-/** One live counter — the spinner's bits as a labelled chip. */
-function Counter({
+/** One section label inside a panel — a quiet caption with an optional
+ *  right-hand note (the event count). */
+function SectionLabel({ children, right }: { children: ReactNode; right?: ReactNode }) {
+    return (
+        <div className="mb-3 flex items-center justify-between gap-3">
+            <h2 className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">{children}</h2>
+            {right && <span className="font-app-body text-caption tabular-nums text-[var(--ink-tertiary)]">{right}</span>}
+        </div>
+    );
+}
+
+/** One live counter, compact — a recessed chip of label + value, the value
+ *  in its signal colour. Beside the controls the number is the point, so
+ *  the bars are gone. */
+function Chip({
     label,
     value,
     extra,
     accent,
-    bar,
 }: {
     label: string;
     value: string;
     extra?: string;
     accent?: "green" | "yellow" | "magenta";
-    bar?: number;
 }) {
     const accentCls =
-        accent === "green" ? "text-[var(--signal-positive-text)]" : accent === "yellow" ? "text-[var(--signal-caution-text)]" : "text-[var(--accent-primary)]";
+        accent === "green"
+            ? "text-[var(--signal-positive-text)]"
+            : accent === "yellow"
+              ? "text-[var(--signal-caution-text)]"
+              : accent === "magenta"
+                ? "text-[var(--accent-primary)]"
+                : "text-[var(--ink-primary)]";
     return (
-        <span className="flex flex-col gap-1">
-            <span className="flex items-baseline gap-1.5">
-                <span className="font-app-body text-caption font-normal text-[var(--ink-tertiary)]">{label}</span>
-                <span className={cn("font-app-body text-body-sm tabular-nums", accentCls)}>{value}</span>
-                {extra && <span className="font-app-body text-caption tabular-nums text-[var(--ink-tertiary)]">{extra}</span>}
-            </span>
-            {bar !== undefined && (
-                <span className="h-1 w-20 overflow-hidden rounded-full bg-[var(--surface-recessed)]" aria-hidden>
-                    <span className="block h-full rounded-full bg-[var(--accent-primary)] transition-[width] duration-500" style={{ width: `${bar}%` }} />
-                </span>
-            )}
+        <span className="inline-flex max-w-full items-baseline gap-1 rounded-[5px] bg-[var(--surface-recessed)] px-1.5 py-0.5 font-app-body text-caption leading-[1.4]">
+            <span className="shrink-0 font-normal text-[var(--ink-tertiary)]">{label}</span>
+            <span className={cn("tabular-nums", accentCls)}>{value}</span>
+            {extra && <span className="truncate tabular-nums text-[var(--ink-tertiary)]">{extra}</span>}
         </span>
     );
 }

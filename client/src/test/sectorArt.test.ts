@@ -4,7 +4,7 @@
  * that can silently rot is coverage: a new taxonomy group shipping with no
  * art, or an alias pointing at a file that was deleted.
  *
- * Scope: every name the daily funnel can publish as a card — India's sectors
+ * Scope: every name the weekly funnel can publish as a card — India's sectors
  * and industry groups, plus the US's broad sectors. US *industry groups*
  * (157 fine-grained GICS names) are deliberately out: they render the tint
  * until someone draws art for them, which is the honest outcome, not a bug.
