@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.3](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.2...relativity-markets-v0.31.3) (2026-12-29)
+
+
+### Bug Fixes
+
+* **feed:** stock column detection for 'Stock' headers, long tickers, and company-name rows ([5a034eb](https://github.com/relativityAI/relativity-markets/commit/5a034eb8f41d8f33ba41e5e8545e321bde3e8803))
+
 ## [0.31.2](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.1...relativity-markets-v0.31.2) (2026-12-29)
 
 
