@@ -4,6 +4,10 @@ on:
   push:
     branches: [main]
     tags: ["v*"]
+  # Verify a branch's image builds before merging — the build is what has
+  # historically broken silently (postbuild, deps), and push is what it
+  # normally does only on main.
+  workflow_dispatch:
 
 permissions:
   contents: read
