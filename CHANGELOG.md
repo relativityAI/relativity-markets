@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.30.0...relativity-markets-v0.31.0) (2026-12-29)
+
+
+### Features
+
+* **workflows:** run console, cloud feed runner, and opportunities display ([#304](https://github.com/relativityAI/relativity-markets/issues/304)) ([7021b25](https://github.com/relativityAI/relativity-markets/commit/7021b254f200685f4b73529c8e37d4a5765ab807))
+
 ## [0.30.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.29.1...relativity-markets-v0.30.0) (2026-12-27)
 
 
