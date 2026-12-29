@@ -17,6 +17,7 @@
 import "../workflows/quiet-warnings.js";
 import "dotenv/config";
 import { randomUUID } from "node:crypto";
+import { pathToFileURL } from "node:url";
 import { runWorkflow } from "../workflows/engine.js";
 import { readArtifact } from "../workflows/artifacts.js";
 import type { Artifact } from "../workflows/types.js";
@@ -32,7 +33,7 @@ const MARKETS = {
   india: { code: "IN", source: "NSE", tz: "Asia/Kolkata", name: "India" },
   us: { code: "US", source: "SEC", tz: "America/New_York", name: "United States" },
 } as const;
-type MarketSlug = keyof typeof MARKETS;
+export type MarketSlug = keyof typeof MARKETS;
 
 /** The def's node order — feed_steps seq follows it, not completion order. */
 const STEP_ORDER = ["awesome_industries", "industries_table", "awesome_stocks", "report", "stock_table", "rating"];
@@ -60,13 +61,17 @@ function findCol(columns: string[], patterns: RegExp[], skip = -1): number {
   return -1;
 }
 
+/** A ticker as tables spell it: 1–10 letters/digits (HDFCBANK), an
+ *  occasional & (M&M), optional exchange suffix (.NS). */
+const TICKER_RE = /^[A-Z][A-Z0-9&]{0,9}(\.[A-Z]{1,3})?$/;
+
 /** The symbol column when no header admits it: the column whose cells are
- *  mostly ticker-shaped (ALLCAPS, ≤6 letters, optional .XX suffix). */
+ *  mostly ticker-shaped. */
 function detectSymCol(columns: string[], rows: string[][]): number {
   let best = -1;
   let bestHits = 0;
   columns.forEach((_, i) => {
-    const hits = rows.filter((r) => /^[A-Z]{1,6}(\.[A-Z]{1,3})?$/.test((r[i] ?? "").trim())).length;
+    const hits = rows.filter((r) => TICKER_RE.test((r[i] ?? "").trim())).length;
     if (rows.length && hits / rows.length >= 0.7 && hits > bestHits) {
       best = i;
       bestHits = hits;
@@ -209,12 +214,13 @@ function industryCards(t: TableJson, runId: string, market: MarketSlug, date: st
   return cards;
 }
 
-/** stock_table rows → stock cards. The symbol column is found by header,
- *  else by shape; rows without a plausible ticker are skipped. */
-function stockCards(t: TableJson, runId: string, market: MarketSlug, date: string): Card[] {
+/** stock_table rows → stock cards. The symbol column is found by header
+ *  (ticker/symbol/stock), else by shape; rows without a plausible ticker
+ *  are skipped. */
+export function stockCards(t: TableJson, runId: string, market: MarketSlug, date: string): Card[] {
   const cols = t.columns ?? [];
   const rows = t.rows ?? [];
-  let symIdx = findCol(cols, [/^\s*ticker\b/i, /^\s*symbol\b/i, /\bticker\b/i, /\bsymbol\b/i, /\bcode\b/i]);
+  let symIdx = findCol(cols, [/^\s*ticker\b/i, /^\s*symbol\b/i, /\bticker\b/i, /\bsymbol\b/i, /^\s*stocks?\b/i, /\bcode\b/i]);
   if (symIdx < 0) symIdx = detectSymCol(cols, rows);
   if (symIdx < 0) {
     log(`  ! no symbol column in "${t.title ?? "stock table"}" — skipping stock cards`);
@@ -225,13 +231,31 @@ function stockCards(t: TableJson, runId: string, market: MarketSlug, date: strin
   let whyIdx = findCol(cols, [/thesis/i, /rationale/i, /why/i, /reason/i, /summary/i, /case/i], Math.max(symIdx, nameIdx, scoreIdx));
   if (whyIdx === nameIdx) whyIdx = -1;
   const source = MARKETS[market].source;
+  const want = source === "NSE" ? "NSE" : "SEC";
   const cards: Card[] = [];
   const seen = new Set<string>();
   rows.forEach((row, i) => {
-    const raw = String(row[symIdx] ?? "").trim().toUpperCase().replace(/\.(NS|BO)$/, "");
-    if (!/^[A-Z]{1,6}(\.[A-Z]{1,3})?$/.test(raw) || seen.has(raw)) return;
+    const cell = String(row[symIdx] ?? "").trim();
+    let raw = cell.toUpperCase().replace(/\.(NS|BO)$/, "");
+    let named = "";
+    if (!TICKER_RE.test(raw)) {
+      // The cell is a company name ("Bank of Baroda") — resolve it to its
+      // listing through the same search the app's search bar uses. Among
+      // prefix matches the shortest name wins: "Sun Pharma" must land on
+      // Sun Pharmaceutical, not its long-named R&D subsidiary.
+      const cands = searchEntities(cell, want).filter((h) => h.type === "stock" && h.symbol);
+      const q = cell.toLowerCase();
+      const prefix = cands.filter((h) => h.name.toLowerCase().startsWith(q));
+      const pool = prefix.length ? prefix : cands;
+      if (!pool.length) return;
+      const hit = pool.reduce((best, h) => (h.name.length < best.name.length ? h : best), pool[0]);
+      raw = String(hit.symbol).toUpperCase();
+      named = truncate(cell, 120);
+      if (!TICKER_RE.test(raw)) return;
+    }
+    if (seen.has(raw)) return;
     seen.add(raw);
-    const name = nameIdx >= 0 ? truncate(String(row[nameIdx] ?? ""), 120) : "";
+    const name = named || (nameIdx >= 0 ? truncate(String(row[nameIdx] ?? ""), 120) : "");
     const why = whyIdx >= 0 ? truncate(String(row[whyIdx] ?? "")) : "";
     const scoreRaw = scoreIdx >= 0 ? String(row[scoreIdx] ?? "").replace(/[%,]/g, "") : "";
     const score = scoreRaw && !Number.isNaN(parseFloat(scoreRaw)) ? parseFloat(scoreRaw) : null;
@@ -395,4 +419,5 @@ async function main(): Promise<void> {
   process.exit(failed ? 1 : 0);
 }
 
-void main();
+// Only when executed directly — card mappers are importable (republish).
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) void main();
