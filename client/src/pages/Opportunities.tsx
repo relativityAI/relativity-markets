@@ -7,7 +7,7 @@
  * disabled drawer until its workflow exists. Every card points at the run
  * that produced it — the report behind the headline is one click away.
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Clock, Layers, Play, TrendingUp, Wallet } from "lucide-react";
 import {
@@ -22,6 +22,7 @@ import {
     type WatchlistRow,
 } from "@/db";
 import OpportunityCard from "@/components/opportunities/OpportunityCard";
+import OpportunityDetailDialog from "@/components/opportunities/OpportunityDetailDialog";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import { missingStepIds } from "@/components/workflows/ready";
 import { RailTab } from "@/components/shared/PageDesk";
@@ -39,7 +40,7 @@ const KIND: Record<Exclude<TabKey, "portfolios">, "sector" | "stock"> = {
 /** The workflow each drawer runs — only stocks has one since the group-
  *  screening rewrite; sectors lands its cards when a workflow files them. */
 const SLUG: Partial<Record<TabKey, string>> = {
-    stocks: "find-awesome-stocks",
+    stocks: "find-awesome-stocks-market",
 };
 
 const EMPTY_COPY: Record<TabKey, { title: string; body: string }> = {
@@ -65,6 +66,9 @@ export default function Opportunities() {
     const feedMarket = region === "in" ? "india" : "us";
 
     const [cards, setCards] = useState<CardRow[]>([]);
+    /** Every row the feed returned, before the region filter — a deep-linked
+     *  card opens even when its own market isn't the selected one. */
+    const allRows = useRef<CardRow[]>([]);
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [watchlists, setWatchlists] = useState<WatchlistRow[]>([]);
     const [loading, setLoading] = useState(true);
@@ -82,10 +86,41 @@ export default function Opportunities() {
         setSearchParams(next, { replace: true });
     };
 
+    /** `?focus=<card id>` opens that card's popup — the deep link the
+     *  research result page uses to land on one pick. The URL is the whole
+     *  state: open the popup by writing it, close it by clearing it. */
+    const focus = searchParams.get("focus");
+    const openCard = (c: CardRow) => {
+        const next = new URLSearchParams(searchParams);
+        next.set("focus", c.id);
+        setSearchParams(next, { replace: true });
+    };
+    const closeCard = () => {
+        const next = new URLSearchParams(searchParams);
+        next.delete("focus");
+        setSearchParams(next, { replace: true });
+    };
+    /** The card the popup shows — the URL's id, from the visible drawer first
+     *  and from every published row second. */
+    const selected = focus
+        ? (cards.find((c) => c.id === focus) ?? allRows.current.find((c) => c.id === focus) ?? null)
+        : null;
+
+    // A deep link lands on the drawer that holds the card — a stock's
+    // popup never opens behind the industries tab.
+    const selectedId = selected?.id ?? null;
+    useEffect(() => {
+        if (!selected) return;
+        const want: TabKey = selected.kind === "stock" ? "stocks" : "sectors";
+        if (want !== tab) setTab(want);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [selectedId]);
+
     const refresh = useCallback(() => {
         const kind = tab === "portfolios" ? undefined : KIND[tab];
         Promise.allSettled([OpportunityService.list(kind), OpportunityService.status()]).then(([rows, status]) => {
             if (rows.status === "fulfilled" && Array.isArray(rows.value)) {
+                allRows.current = rows.value;
                 // Cloud rows carry their market; a row without one (an older
                 // publish) shows in every region rather than nowhere.
                 setCards(rows.value.filter((c) => {
@@ -212,7 +247,7 @@ export default function Opportunities() {
                         <ComingSoonBadge className="px-2.5 py-1 text-caption" />
                     </div>
                     <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
-                        Market opportunities, surfaced daily by your agents.
+                        Market opportunities, surfaced weekly by your agents.
                     </p>
                     {/* Cloud feed line — last-updated stamp; caution tint when
                         runs are overdue or the kill switch paused the feed. */}
@@ -229,7 +264,7 @@ export default function Opportunities() {
                         >
                             Cloud feed · updated{" "}
                             {new Date(feed.last_published_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                            {feed.kill_switch ? " · paused" : feed.stale ? " · daily runs are overdue" : ""}
+                            {feed.kill_switch ? " · paused" : feed.stale ? " · weekly runs are overdue" : ""}
                         </p>
                     )}
                 </div>
@@ -311,15 +346,23 @@ export default function Opportunities() {
                                 key={card.id}
                                 card={card}
                                 agent={agentFor(card)}
-                                agents={agents}
-                                watchlists={watchlists}
-                                onAddToWatchlist={addToWatchlist}
-                                onStartRun={startRun}
+                                onOpen={openCard}
                             />
                         ))}
                     </div>
                 )}
             </section>
+
+            {/* The card's popup — the rating, the reasoning and the actions,
+                one click from any card (or ?focus=<card id> from anywhere). */}
+            <OpportunityDetailDialog
+                card={selected}
+                agents={agents}
+                watchlists={watchlists}
+                onClose={closeCard}
+                onAddToWatchlist={addToWatchlist}
+                onStartRun={startRun}
+            />
         </div>
     );
 }

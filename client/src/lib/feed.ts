@@ -10,9 +10,10 @@
 import { supabase, supabaseConfigured } from "./supabase";
 import type { OpportunityCard, OpportunityFeedStatus } from "@/db";
 
-/** >72h since the newest card reads stale — the "daily runs are overdue"
- *  badge. ponytail: flat 72h, weekends/holidays don't exempt it. */
-const STALE_MS = 72 * 3600_000;
+/** >8 days since the newest card reads stale — the "weekly runs are overdue"
+ *  badge. Friday's run plus the weekend plus a grace day; ponytail: flat 8d,
+ *  holidays don't exempt it. */
+const STALE_MS = 8 * 86_400_000;
 /** Rows per pull — both markets, ~140 days of cards. */
 const LIMIT = 5000;
 

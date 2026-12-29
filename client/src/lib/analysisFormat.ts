@@ -256,6 +256,21 @@ export function verdictInk(label: string | null | undefined): string | undefined
   }
 }
 
+/** Signal ink for a 0–10 rating — the same three tints the word verdicts
+ *  use, cut at 5 and 7. No score = no signal (neutral). */
+export function scoreInk(score: number | null | undefined): string | undefined {
+  if (score == null || !Number.isFinite(score)) return undefined;
+  if (score >= 7) return "var(--signal-positive-text)";
+  if (score >= 5) return "var(--signal-caution-text)";
+  return "var(--signal-negative-text)";
+}
+
+/** How many of the five stars a 0–10 rating fills — score ÷ 2, rounded. */
+export function scoreStars(score: number | null | undefined): number | null {
+  if (score == null || !Number.isFinite(score)) return null;
+  return Math.max(0, Math.min(5, Math.round(score / 2)));
+}
+
 /** Run lifecycle words — a STATUS, never a grade. A failed, stopped or
  *  still-running run has no verdict, so it must not earn stars, a band, or
  *  a slot in an average: "failed" reads as not rated, not as the worst

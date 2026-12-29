@@ -142,7 +142,7 @@ function StateGlyph({ state, size = 18 }: { state: FlowState; size?: number }) {
 }
 
 const kindGlyph = (kind: string) =>
-    kind === "input" ? <Settings2 className="size-6" aria-hidden /> : kind === "agent" ? <Bot className="size-6" aria-hidden /> : kind === "rating" ? (
+    kind === "input" ? <Settings2 className="size-6" aria-hidden /> : kind === "agent" ? <Bot className="size-6" aria-hidden /> : kind === "rating" || kind === "ratings" ? (
         <Star className="size-6" aria-hidden />
     ) : kind === "table" || kind === "output" ? (
         <Table2 className="size-6" aria-hidden />

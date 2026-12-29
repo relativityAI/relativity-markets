@@ -30,6 +30,7 @@ import {
 import StatusTag from "@/components/shared/StatusTag";
 import CollapsibleCard from "@/components/shared/CollapsibleCard";
 import AgentIcon from "@/components/shared/AgentIcon";
+import ScoreDonut from "@/components/ScoreDonut";
 import AgentActivity from "@/components/shared/AgentActivity";
 import { GroupMark, TickerLogo } from "@/lib/sourceLogos";
 import { ModelLogo } from "@/lib/modelLogos";
@@ -162,23 +163,27 @@ export function OutputTable({ output }: { output: Record<string, any> }) {
 }
 
 /** The rating card — the fixed structured output of flow 1's rating node. */
+/** A single rating: the donut with the 0–10 score, then the reasoning. */
 function RatingCard({ output }: { output: Record<string, any> }) {
     const score = Number(output?.score);
     if (!Number.isFinite(score)) return <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">No rating was produced.</p>;
     return (
         <div className="rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-recessed)] p-5">
-            <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
-                <span className="font-[family-name:var(--font-body)] text-[56px] leading-none font-normal tracking-[-0.02em] text-[var(--ink-primary)] tabular-nums">
-                    {score}
-                </span>
-                <span className="font-[family-name:var(--font-body)] text-[22px] font-normal text-[var(--ink-tertiary)]">/10</span>
-                <span className="ml-auto rounded-full bg-[var(--surface-floating)] px-3 py-1.5 font-app-body text-caption font-medium text-[var(--ink-secondary)]">
-                    {String(output?.confidence ?? "")} confidence
-                </span>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-start">
+                <ScoreDonut score={score} />
+                <div className="min-w-0 flex-1">
+                    {output?.confidence && (
+                        <span className="rounded-full bg-[var(--surface-floating)] px-3 py-1.5 font-app-body text-caption font-medium text-[var(--ink-secondary)]">
+                            {String(output.confidence)} confidence
+                        </span>
+                    )}
+                    {output?.rationale && (
+                        <p className="mt-3 font-app-body text-body leading-[1.65] whitespace-pre-line text-[var(--ink-secondary)]">
+                            {String(output.rationale)}
+                        </p>
+                    )}
+                </div>
             </div>
-            {output?.rationale && (
-                <p className="mt-3.5 font-app-body text-body leading-[1.6] text-[var(--ink-secondary)]">{String(output.rationale)}</p>
-            )}
         </div>
     );
 }

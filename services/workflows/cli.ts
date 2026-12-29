@@ -225,8 +225,19 @@ function printArtifactContent(kind: string, content: string): void {
     for (const l of renderTable(content)) console.log(l);
   } else if (kind === "rating") {
     try {
-      const r = JSON.parse(content) as { verdict: string };
-      console.log(`  ${pc.bold(pc.green(r.verdict))}`);
+      const r = JSON.parse(content) as { score: number; rationale?: string };
+      console.log(`  ${pc.bold(pc.green(`${r.score}/10`))}`);
+      if (r.rationale) console.log(`  ${r.rationale}`);
+    } catch {
+      console.log(`  ${content}`);
+    }
+  } else if (kind === "ratings") {
+    try {
+      const list = (JSON.parse(content) as { ratings: { subject: string; score: number; rationale?: string }[] }).ratings ?? [];
+      for (const r of list) {
+        console.log(`  ${pc.bold(pc.green(`${r.score}/10`.padEnd(8)))} ${r.subject}`);
+        if (r.rationale) console.log(`      ${pc.dim(r.rationale)}`);
+      }
     } catch {
       console.log(`  ${content}`);
     }

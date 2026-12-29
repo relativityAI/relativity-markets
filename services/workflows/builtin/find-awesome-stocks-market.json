@@ -2,7 +2,7 @@
   "version": "1.0",
   "slug": "find-awesome-stocks-market",
   "name": "Find awesome stocks in the market",
-  "description": "Two-stage: discover the best industries, then screen the best stocks within them. Final table of stocks.",
+  "description": "Two-stage: discover the best industries, then screen the best stocks within them. A ratings list of every pick.",
   "schedule": null,
   "builtin": true,
   "input": {
@@ -31,11 +31,11 @@
       }
     },
     {
-      "name": "industries_table",
-      "function": "table",
-      "description": "Industries table",
+      "name": "industry_ratings",
+      "function": "ratings",
+      "description": "Rate every industry",
       "document": "$nodes.awesome_industries.outputs.report",
-      "instruction": "Extract the list of attractive industries from this research. One row per industry with its key thesis. You decide the columns."
+      "instruction": "Every attractive industry this research puts forward as a pick — the list it actually recommends, not every sector it mentions in passing."
     },
     {
       "name": "awesome_stocks",
@@ -69,11 +69,11 @@
       "workspace": "$nodes.awesome_stocks.outputs.workspace"
     },
     {
-      "name": "stock_table",
-      "function": "table",
-      "description": "Final table of stocks",
+      "name": "stock_ratings",
+      "function": "ratings",
+      "description": "Rate every stock",
       "document": "$nodes.awesome_stocks.outputs.report",
-      "instruction": "Extract the final table of stocks endorsed by this report. One row per stock with key metrics. You decide the columns."
+      "instruction": "Every stock this screen endorses in its final list — the ones it actually puts forward as buys, not every company it examined or rejected."
     },
     {
       "name": "rating",
@@ -93,10 +93,10 @@
     },
     {
       "source": "awesome_industries",
-      "target": "industries_table"
+      "target": "industry_ratings"
     },
     {
-      "source": "industries_table",
+      "source": "industry_ratings",
       "target": "END"
     },
     {
@@ -105,7 +105,7 @@
     },
     {
       "source": "awesome_stocks",
-      "target": "stock_table"
+      "target": "stock_ratings"
     },
     {
       "source": "awesome_stocks",
@@ -116,7 +116,7 @@
       "target": "END"
     },
     {
-      "source": "stock_table",
+      "source": "stock_ratings",
       "target": "END"
     },
     {

@@ -40,7 +40,7 @@ export function resolveRefString(state: RefState, ref: string): string {
 
 /** Resolve a reference to an artifact (for `context` fields). */
 export function resolveRefArtifact(state: RefState, ref: string): Artifact | null {
-  const m = ref.match(/^\$nodes\.([A-Za-z0-9_]+)\.outputs\.(report|table|rating)$/);
+  const m = ref.match(/^\$nodes\.([A-Za-z0-9_]+)\.outputs\.(report|table|rating|ratings)$/);
   if (!m) return null;
   const [, node] = m;
   return state.artifacts.find((a) => a.nodeId === node) ?? null;
