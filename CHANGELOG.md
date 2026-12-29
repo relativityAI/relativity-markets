@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.31.1](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.0...relativity-markets-v0.31.1) (2026-12-29)
+
+
+### Bug Fixes
+
+* **feed:** art matching for free-text funnel labels, region-filtered opportunity cards ([5f7a67b](https://github.com/relativityAI/relativity-markets/commit/5f7a67b759c7b5ba44717667446de8a10318bbe8))
+
 ## [0.31.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.30.0...relativity-markets-v0.31.0) (2026-12-29)
 
 
