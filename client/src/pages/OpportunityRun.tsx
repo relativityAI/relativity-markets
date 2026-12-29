@@ -19,7 +19,7 @@ import { ReportMarkdown } from "@/components/report/ReportMarkdown";
 import { OutputTable } from "@/pages/RunView";
 
 /** Heading + body for one step, or null when the step isn't there. */
-function Step({ step, title, children }: { step?: FeedStep; title: string; children?: ReactNode }) {
+function Step({ step, title, children }: { step?: FeedStep | null; title: string; children?: ReactNode }) {
     if (!step) return null;
     return (
         <section className="card-shadow rounded-[10px] bg-[var(--surface-floating)] p-5">
@@ -132,7 +132,7 @@ export default function OpportunityRun() {
                     ) : (
                         /* The daily funnel: every intermediate, in order. */
                         (steps ?? []).map((s) => (
-                            <Step key={s.id} step={s} title={STEP_TITLES[s.node_id] ?? s.label ?? s.node_id}>
+                            <Step key={`${s.seq}-${s.node_id}`} step={s} title={STEP_TITLES[s.node_id] ?? s.label ?? s.node_id}>
                                 {s.output && Array.isArray(s.output.rows) ? (
                                     <OutputTable output={s.output} />
                                 ) : s.output ? (

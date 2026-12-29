@@ -213,7 +213,7 @@ export function useWorkflowRun(runId: string | undefined) {
                             at: s.ts,
                             node: s.node,
                             kind: "log",
-                            text: s.error,
+                            text: s.error ?? "This step failed.",
                             error: true,
                         }),
                     );

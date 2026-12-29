@@ -569,7 +569,7 @@ export default function EntitySearch({
     };
 
     const PILLS: { id: typeof pill; label: string }[] = [
-        { id: "all", label: "All" },
+        { id: "all" as const, label: "All" },
         ...(stocksOnly ? [] : [{ id: "indices" as const, label: "Indices" }]),
         // A universe picker never offers stocks; a company picker never
         // offers the group levels.
@@ -577,9 +577,9 @@ export default function EntitySearch({
         ...(stocksOnly
             ? []
             : [
-                  { id: "sectors", label: "Sectors" },
-                  { id: "industries", label: "Industries" },
-                  { id: "subs", label: "Sub-industries" },
+                  { id: "sectors" as const, label: "Sectors" },
+                  { id: "industries" as const, label: "Industries" },
+                  { id: "subs" as const, label: "Sub-industries" },
               ]),
     ];
 

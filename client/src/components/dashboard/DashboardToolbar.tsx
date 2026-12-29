@@ -7,7 +7,7 @@ import {
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ChevronDown, LayoutGrid, Plus } from "lucide-react";
-import { ALL_CARDS, CARD_ICONS, CARD_TITLES, DashboardCard, TitleChip, type CardId } from "@/components/dashboard/DashboardCard";
+import { ALL_CARDS, CARD_ICONS, CARD_TITLES, TitleChip, type CardId } from "@/components/dashboard/DashboardCard";
 import { FlagLogo } from "@/lib/sourceLogos";
 
 /** The quiet button the dashboard's two menus share — the hairline chip

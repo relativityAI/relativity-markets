@@ -39,7 +39,10 @@ import { toaster } from "@/components/ui/toaster";
 import { cn } from "@/lib/utils";
 import { isOngoingStatus } from "@/lib/runStatus";
 
-type FlowRun = WorkflowRun & { steps: WorkflowStep[]; tokens?: { tokens_in: number; tokens_out: number; runs: number } };
+/** One run's live shape: the detail payload's steps are full rows, not the
+ *  list endpoint's { done, total } counter — Omit keeps the intersection
+ *  from demanding both at once. */
+type FlowRun = Omit<WorkflowRun, "steps"> & { steps: WorkflowStep[]; tokens?: { tokens_in: number; tokens_out: number; runs: number } };
 
 const stamp = (iso: string | null | undefined) => {
     if (!iso) return "—";
