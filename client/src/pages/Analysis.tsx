@@ -15,7 +15,7 @@ import EntitySearch, { GroupMark, type EntityPick } from "@/components/search/En
 import { FlagLogo } from "@/lib/sourceLogos";
 import { ModelLogo, providerDisplayName } from "@/lib/modelLogos";
 import { MCP_LOGOS } from "@/lib/mcp";
-import { Play, Asterisk, Info, RefreshCw, SquareArrowOutUpRight, Check, Search, ChevronLeft, ChevronRight, FileText, Star, Table2 } from "lucide-react";
+import { Play, Asterisk, Info, RefreshCw, SquareArrowOutUpRight, Check, Search, FileText, Star, Table2 } from "lucide-react";
 import FlowDiagram, { type DiagramNode } from "@/components/workflows/FlowDiagram";
 import {
     MenuDropdown,
