@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.32.0](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.3...relativity-markets-v0.32.0) (2026-12-29)
+
+
+### Features
+
+* **feed:** numeric ratings, card popup, weekly feed ([#309](https://github.com/relativityAI/relativity-markets/issues/309)) ([98b9197](https://github.com/relativityAI/relativity-markets/commit/98b9197e5f9520118b31d2a3c751f10192feb7ad))
+
 ## [0.31.3](https://github.com/relativityAI/relativity-markets/compare/relativity-markets-v0.31.2...relativity-markets-v0.31.3) (2026-12-29)
 
 
