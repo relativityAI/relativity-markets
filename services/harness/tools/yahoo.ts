@@ -181,11 +181,11 @@ export function yahooFinanceTools(): StructuredTool[] {
     yfTool(yf, "quoteSummary", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.quoteSummary(a.symbol, stripChartOpts(a.queryOptions))),
     yfTool(yf, "chart", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Chart options; include period1 as a yyyy-mm-dd date (e.g. \"2025-04-25\"), period2 optional (default: today), interval, events. period1 must be before period2.") }), (a, yf) => {
       assertRange(a.queryOptions);
-      return yf.chart(a.symbol, normalizeRange(a.queryOptions));
+      return yf.chart(a.symbol, normalizeRange(a.queryOptions) as any);
     }),
     yfTool(yf, "historical", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Historical options; include period1 as a yyyy-mm-dd date (e.g. \"2025-04-25\"), period2 optional. period1 must be before period2.") }), (a, yf) => {
       assertRange(a.queryOptions);
-      return yf.historical(a.symbol, normalizeRange(a.queryOptions));
+      return yf.historical(a.symbol, normalizeRange(a.queryOptions) as any);
     }),
     yfTool(yf, "options", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.options(a.symbol, stripChartOpts(a.queryOptions))),
     yfTool(yf, "trendingSymbols", z.object({ region: z.string().describe("Region code, e.g. \"US\", \"GB\", \"IN\"."), queryOptions: Opts }), (a, yf) => yf.trendingSymbols(a.region, stripChartOpts(a.queryOptions))),
@@ -210,8 +210,8 @@ export function yahooFinanceTools(): StructuredTool[] {
       if (a.lang) opts.lang = a.lang;
       return typeof a.scrId === "string" ? yf.screener(a.scrId, opts) : yf.screener(opts);
     }),
-    yfTool(yf, "recommendationsBySymbol", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.recommendationsBySymbol(a.query, stripChartOpts(a.queryOptions))),
+    yfTool(yf, "recommendationsBySymbol", z.object({ query: SymOrList, queryOptions: Opts }), (a, yf) => yf.recommendationsBySymbol(a.query, stripChartOpts(a.queryOptions) as any)),
     yfTool(yf, "insights", z.object({ symbol: Sym, queryOptions: Opts }), (a, yf) => yf.insights(a.symbol, stripChartOpts(a.queryOptions))),
-    yfTool(yf, "fundamentalsTimeSeries", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Fundamentals options; must include period1 as a yyyy-mm-dd date (e.g. \"2024-01-01\") and module.") }), (a, yf) => yf.fundamentalsTimeSeries(a.symbol, normalizeRange(a.queryOptions))),
+    yfTool(yf, "fundamentalsTimeSeries", z.object({ symbol: Sym, queryOptions: z.record(z.string(), z.unknown()).describe("Fundamentals options; must include period1 as a yyyy-mm-dd date (e.g. \"2024-01-01\") and module.") }), (a, yf) => yf.fundamentalsTimeSeries(a.symbol, normalizeRange(a.queryOptions) as any)),
   ];
 }

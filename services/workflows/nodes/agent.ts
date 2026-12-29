@@ -93,7 +93,7 @@ export const agentNode: NodeType<AgentConfigType> = {
     const { renderWorkflowPrompt } = await import("../prompts.js");
     const upstream = config.context
       .map((ref) => resolve(ref))
-      .filter((v): v is string => typeof v === "string" && v.trim());
+      .filter((v): v is string => typeof v === "string" && !!v.trim());
     let prompt = renderWorkflowPrompt("research-task", {
       name: state.input.name,
       symbol: state.input.symbol,

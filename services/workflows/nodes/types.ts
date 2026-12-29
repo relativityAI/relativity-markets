@@ -1,7 +1,7 @@
 /** Node type contract — every node type implements this. */
 import type { BaseChatModel } from "@langchain/core/language_models/chat_models";
-import type { Artifact, WorkflowInput, TraceEvent } from "./types.js";
-import type { RefState } from "./refs.js";
+import type { Artifact, WorkflowInput, TraceEvent } from "../types.js";
+import type { RefState } from "../refs.js";
 import type { z } from "zod";
 
 /** What every node executor receives. */

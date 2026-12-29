@@ -5,7 +5,10 @@ import { tableNode } from "./table.js";
 import { ratingNode } from "./rating.js";
 import { reportNode } from "./report.js";
 
-export const NODE_TYPES: Record<string, NodeType> = {
+// `any` at the boundary: each node type carries its own config schema, and
+// the executor's ctx is contravariant in it — the registry is the one place
+// the concrete schemas meet.
+export const NODE_TYPES: Record<string, NodeType<any>> = {
   agent: agentNode,
   table: tableNode,
   rating: ratingNode,

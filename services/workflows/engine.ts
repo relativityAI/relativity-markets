@@ -277,7 +277,7 @@ export async function runWorkflow(o: {
           outputs: state.outputs,
         } as RefState,
         resolve: (ref: string) => {
-          if (ref.startsWith("$inputs.")) return (state.input as Record<string, unknown>)[ref.slice(8)];
+          if (ref.startsWith("$inputs.")) return (state.input as unknown as Record<string, unknown>)[ref.slice(8)];
           const m = ref.match(/^\$nodes\.([A-Za-z0-9_]+)\.outputs\.([A-Za-z0-9_]+)$/);
           if (m) return state.outputs[m[1]]?.[m[2]];
           return undefined;
@@ -291,7 +291,9 @@ export async function runWorkflow(o: {
           return JSON.stringify(v ?? "");
         },
         model: getModel,
-        llmKeys,
+        // The run's key record may carry undefined gaps; nodes only read
+        // present keys, so the narrower ctx type stands.
+        llmKeys: llmKeys as Record<string, string> | undefined,
         signal: runtime.abortSignal,
         trace: (e: TraceEvent) => {
           runtime.traceEvents.push(e);
@@ -345,11 +347,12 @@ export async function runWorkflow(o: {
     });
   }
 
-  // Edges
+  // Edges — def ids are plain strings; LangGraph wants its own endpoint
+  // union (START/END/nodes), which a compiled definition can't prove.
   for (const edge of def.edges) {
-    if (edge.source === "START") g.addEdge(START, edge.target);
-    else if (edge.target === "END") g.addEdge(edge.source, END);
-    else g.addEdge(edge.source, edge.target);
+    if (edge.source === "START") g.addEdge(START, edge.target as never);
+    else if (edge.target === "END") g.addEdge(edge.source as never, END);
+    else g.addEdge(edge.source as never, edge.target as never);
   }
 
   // 6. Run the graph

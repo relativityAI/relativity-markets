@@ -90,9 +90,9 @@ export function searchGroupsTool(): StructuredTool {
         count: hits.length,
         results: hits.slice(0, 20).map((h) => ({
           key: h.key ?? h.symbol ?? "",
-          name: h.name ?? h.label ?? "",
-          kind: h.kind ?? h.type ?? "",
-          market: h.market ?? "",
+          name: h.name ?? "",
+          kind: h.type ?? "",
+          market: h.source ?? "",
         })),
       };
     },

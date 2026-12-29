@@ -13,7 +13,7 @@ export interface RefState {
 export function resolveRef(state: RefState, ref: string): unknown {
   if (ref.startsWith("$inputs.")) {
     const key = ref.slice("$inputs.".length);
-    const v = (state.input as Record<string, unknown>)[key];
+    const v = (state.input as unknown as Record<string, unknown>)[key];
     if (v === undefined) throw new Error(`input "${key}" not found`);
     return v;
   }

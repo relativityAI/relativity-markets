@@ -34,7 +34,8 @@ function marketTask(key: MarketKey, id: string) {
       ? { cron: { pattern: s.cron, timezone: s.timezone } }
       : {}),
     maxDuration: 3600,
-    retries: { maxAttempts: 2 },
+    // No retries key: the SDK's schedule options don't take one — a failed
+    // ping stays failed until the next cron tick.
     run: async () => {
       const today = new Date().toLocaleDateString("sv-SE", { timeZone: s.timezone });
       const ping = async () => {
