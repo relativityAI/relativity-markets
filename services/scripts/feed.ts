@@ -150,13 +150,16 @@ interface Card {
  *  null: the card publishes without a constituent link rather than a
  *  wrong one. */
 function resolveGroup(label: string, want: "NSE" | "SEC"): string | null {
-  const hits = searchEntities(label, want).filter((h) => h.type === "group" && h.key);
+  // Funnel labels carry a parenthetical ("Utilities (data-centre power
+  // demand)") — the group names the head phrase, not the gloss.
+  const probe = label.replace(/[(:[].*$/, "").trim() || label;
+  const hits = searchEntities(probe, want).filter((h) => h.type === "group" && h.key);
   if (!hits.length) return null;
-  const esc = label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const esc = probe.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const whole = new RegExp(`\\b${esc}\\b`, "i");
   const exact = hits.find((h) => whole.test(h.name));
   if (exact?.key) return exact.key;
-  const words = label.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
+  const words = probe.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 2);
   const all =
     words.length > 0
       ? hits.find((h) => {

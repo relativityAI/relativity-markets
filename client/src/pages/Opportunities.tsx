@@ -25,6 +25,7 @@ import OpportunityCard from "@/components/opportunities/OpportunityCard";
 import ComingSoonBadge from "@/components/ComingSoonBadge";
 import { missingStepIds } from "@/components/workflows/ready";
 import { RailTab } from "@/components/shared/PageDesk";
+import { useMarketRegion } from "@/lib/marketRegion";
 import { toaster } from "@/components/ui/toaster";
 import { Button } from "@/components/ui/button";
 
@@ -58,6 +59,11 @@ export default function Opportunities() {
     const rawTab = searchParams.get("tab");
     const tab: TabKey = rawTab === "stocks" || rawTab === "portfolios" ? rawTab : "sectors";
 
+    /** The navbar's market switch — the feed carries both markets' cards;
+     *  only the selected one shows. */
+    const [region] = useMarketRegion();
+    const feedMarket = region === "in" ? "india" : "us";
+
     const [cards, setCards] = useState<CardRow[]>([]);
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [watchlists, setWatchlists] = useState<WatchlistRow[]>([]);
@@ -79,11 +85,18 @@ export default function Opportunities() {
     const refresh = useCallback(() => {
         const kind = tab === "portfolios" ? undefined : KIND[tab];
         Promise.allSettled([OpportunityService.list(kind), OpportunityService.status()]).then(([rows, status]) => {
-            if (rows.status === "fulfilled" && Array.isArray(rows.value)) setCards(rows.value);
+            if (rows.status === "fulfilled" && Array.isArray(rows.value)) {
+                // Cloud rows carry their market; a row without one (an older
+                // publish) shows in every region rather than nowhere.
+                setCards(rows.value.filter((c) => {
+                    const m = String(c.payload?.market || "");
+                    return !m || m === feedMarket;
+                }));
+            }
             if (status.status === "fulfilled") setFeed(status.value.cloud);
             setLoading(false);
         });
-    }, [tab]);
+    }, [tab, feedMarket]);
 
     // Cards land as workflows finish — re-read on tab change and every 15s
     // while the page is open (the research list's own poll interval).

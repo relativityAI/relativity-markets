@@ -99,6 +99,7 @@ const ALIASES: Record<string, string> = {
     "aerospace & defence": "defense",
     "metals & mining": "materials",
     "metals and mining": "materials",
+    metals: "materials",
     steel: "materials",
     mining: "materials",
     cement: "materials",
@@ -148,19 +149,38 @@ const ALIASES: Record<string, string> = {
 const slugify = (s: string) =>
     s.toLowerCase().trim().replace(/&/g, " and ").replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
+/** One explicit lookup: exact slug, then the alias table. */
+function hit(s: string): string | null {
+    const slug = slugify(s);
+    if (!slug) return null;
+    if (IMAGES.has(slug)) return `/sectors/${slug}${EXT}`;
+    const alias = ALIASES[slug] ?? ALIASES[s.toLowerCase().trim()];
+    return alias && IMAGES.has(alias) ? `/sectors/${alias}${EXT}` : null;
+}
+
 /** Explicit match only — null when nothing in the set or aliases maps
  *  (no fallback). The inheritance walk in lib/sectorArt.ts uses this to
- *  test each ancestor; sectorImage() wraps it with the default tile. */
+ *  test each ancestor; sectorImage() wraps it with the default tile.
+ *
+ *  Free-text labels (the funnel names its own industries — "Utilities
+ *  (data-centre power demand)", "Quality cash-yield financials") resolve
+ *  in two extra passes: drop the parenthetical, then try each word — the
+ *  first word that names a known bucket wins. Still explicit: a word that
+ *  isn't in the tables maps nothing, so a wrong picture stays impossible. */
 export function sectorArtMatch(nameOrKey?: string | null): string | null {
     if (!nameOrKey) return null;
     // Taxonomy keys: "IN:SECTOR:IN01" — the display name rides beside them,
     // but a bare key still resolves through its last segment.
     const raw = String(nameOrKey).includes(":") ? String(nameOrKey).split(":").pop()! : String(nameOrKey);
-    const slug = slugify(raw);
-    if (!slug) return null;
-    if (IMAGES.has(slug)) return `/sectors/${slug}${EXT}`;
-    const alias = ALIASES[slug] ?? ALIASES[raw.toLowerCase().trim()];
-    if (alias && IMAGES.has(alias)) return `/sectors/${alias}${EXT}`;
+    const direct = hit(raw);
+    if (direct) return direct;
+    const base = raw.split(/[(:[]/)[0];
+    const baseHit = hit(base);
+    if (baseHit) return baseHit;
+    for (const token of slugify(base).split("-")) {
+        const tokenHit = hit(token);
+        if (tokenHit) return tokenHit;
+    }
     return null;
 }
 

@@ -130,9 +130,13 @@ export default function OpportunityCard({
     const age = badgeAge(card.created_at);
     // Sector art lives in client/public/sectors/ (see lib/sectorImages.ts).
     // No match → NO image: a flat tint beats a confidently wrong picture,
-    // and the card never shows a broken one either.
+    // and the card never shows a broken one either. Free-text funnel labels
+    // try their own words first, then the resolved taxonomy key.
     const [artFailed, setArtFailed] = useState(false);
-    const art = isSector && !artFailed ? sectorArtMatch(card.payload?.name || name) : null;
+    const art =
+        isSector && !artFailed
+            ? sectorArtMatch(card.payload?.name || name) ?? (isGroupKey ? sectorArtMatch(groupKey) : null)
+            : null;
     const onArt = !!art;
 
     // The footer's menus: stocks offer watchlist + the analyst clones, sectors

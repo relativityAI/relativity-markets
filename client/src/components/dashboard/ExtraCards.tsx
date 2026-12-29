@@ -7,6 +7,7 @@ import VerdictStars from "@/components/VerdictStars";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { badgeAge } from "@/lib/analysisFormat";
 import { sectorImage } from "@/lib/sectorImages";
+import { useMarketRegion } from "@/lib/marketRegion";
 import RunsInsights from "@/components/RunsInsights";
 
 /** The heading every dashboard-owned card wears — the same line the
@@ -54,11 +55,19 @@ function verdictOf(v: CardRow["verdict"]): string | null {
 export function OpportunitiesCard() {
     const [cards, setCards] = useState<CardRow[] | null>(null);
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
+    /** The navbar's market switch — this card shows the selected market. */
+    const [region] = useMarketRegion();
+    const feedMarket = region === "in" ? "india" : "us";
     useEffect(() => {
         let alive = true;
         OpportunityService.list()
             .then((rows) => {
-                if (alive) setCards(Array.isArray(rows) ? rows : []);
+                if (!alive) return;
+                const list = Array.isArray(rows) ? rows : [];
+                setCards(list.filter((c) => {
+                    const m = String(c.payload?.market || "");
+                    return !m || m === feedMarket;
+                }));
             })
             .catch(() => {
                 if (alive) setCards([]);
@@ -71,7 +80,7 @@ export function OpportunitiesCard() {
         return () => {
             alive = false;
         };
-    }, []);
+    }, [feedMarket]);
 
     const agentOf = (c: CardRow): AgentCardSummary | undefined =>
         (c.agent_id && agents.find((a) => a.id === c.agent_id)) ||
