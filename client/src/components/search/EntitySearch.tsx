@@ -652,6 +652,10 @@ export default function EntitySearch({
                     id={listId}
                     role="listbox"
                     aria-label="Search results"
+                    // The panel lingers a beat to animate out — but it leaves
+                    // the accessibility tree the moment it closes, so screen
+                    // readers never announce a listbox that's on its way out.
+                    aria-hidden={!listShown}
                     data-open={listShown}
                     className={cn(
                         "search-list absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-3",
