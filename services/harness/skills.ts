@@ -102,11 +102,6 @@ export function customSkillDir(userId: string, skillId: string): string {
   return join(customSkillsDir(userId), skillId);
 }
 
-/** A Relativity plugin's skills dir — the derived mirror (see header). */
-export function relativityPluginSkillsDir(pluginId: string): string {
-  return pluginMirrorSkillsDir(pluginId);
-}
-
 // ── Parsing (agentskills.io) ────────────────────────────────────────────────
 
 function readFrontmatter(src: string): { frontmatter: Record<string, unknown>; body: string } {
@@ -398,25 +393,6 @@ export function buildPluginMirror(pluginId: string, src?: string): number {
   return seen.size;
 }
 
-/** Rebuild mirrors for every vendored plugin (pull script; boot is lazy). */
-export function buildAllPluginMirrors(): void {
-  let ids: string[] = [];
-  try {
-    ids = readdirSync(RELATIVITY_PLUGINS_DIR);
-  } catch {
-    return;
-  }
-  for (const id of ids) {
-    if (id.startsWith(".") || id.endsWith(".json")) continue;
-    try {
-      if (!statSync(join(RELATIVITY_PLUGINS_DIR, id)).isDirectory()) continue;
-    } catch {
-      continue;
-    }
-    buildPluginMirror(id);
-  }
-}
-
 // ── Built-ins ───────────────────────────────────────────────────────────────
 
 let builtinCache: HarnessSkill[] | null = null;
@@ -621,19 +597,6 @@ export function listAllSkillsForUser(userId: string): HarnessSkill[] {
   const known = new Set([...builtins.map((b) => b.id), ...customs.map((c) => c.id)]);
   const locals = discoverLocalSkills().filter((l) => !known.has(l.id));
   return [...builtins, ...customs, ...locals];
-}
-
-/** Import a downloaded skill directory into the user's custom library. */
-export function importSkillDir(userId: string, srcDir: string, skillId?: string): HarnessSkill | null {
-  const file = join(srcDir, "SKILL.md");
-  if (!existsSync(file)) return null;
-  const markdown = readFileSync(file, "utf8");
-  const { skill } = parseSkillMarkdown(markdown, "custom");
-  if (!skill) return null;
-  const id = skillId || skill.id;
-  const dest = customSkillDir(userId, id);
-  cpSync(srcDir, dest, { recursive: true });
-  return getCustomSkill(userId, id);
 }
 
 export { slugifySkillName } from "./skill-meta.js";

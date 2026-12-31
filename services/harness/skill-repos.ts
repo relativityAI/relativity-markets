@@ -12,7 +12,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import pLimit from "p-limit";
-import { log } from "../api/logger.js";
+import { log } from "../shared/log.js";
 import { humanizeName, peekSkillMeta, slugifySkillName } from "./skill-meta.js";
 
 export interface SkillRepo {

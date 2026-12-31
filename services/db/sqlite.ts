@@ -5,7 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { mkdirSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { config } from "../api/config.js";
-import { log } from "../api/logger.js";
+import { log } from "../shared/log.js";
 
 let db: DatabaseSync | null = null;
 

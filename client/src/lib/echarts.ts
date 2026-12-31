@@ -66,22 +66,6 @@ echarts.use([
 type InitReturn = ReturnType<typeof echarts.init>;
 export type ECOption = Parameters<InitReturn["setOption"]>[0];
 
-/** Mix two hex colors; t=0 → a, t=1 → b. Used for value-driven color ramps. */
-export function mixHex(a: string, b: string, t: number): string {
-    const pa = parseHex(a);
-    const pb = parseHex(b);
-    const k = Math.max(0, Math.min(1, t));
-    const c = pa.map((v, i) => Math.round(v + (pb[i] - v) * k));
-    return `#${c.map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-}
-
-function parseHex(hex: string): [number, number, number] {
-    const h = hex.trim().replace("#", "");
-    const full = h.length === 3 ? h.split("").map((c) => c + c).join("") : h.padEnd(6, "0").slice(0, 6);
-    const n = parseInt(full, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
-}
-
 let colorCtx: CanvasRenderingContext2D | null | undefined;
 
 /** Any color the browser understands (oklch, color-mix, …) → hex / rgba().
@@ -184,17 +168,4 @@ export function tooltipStyle(t: ResolvedTheme) {
         extraCssText:
             "border-radius:4px;white-space:nowrap;",
     };
-}
-
-/**
- * React key for chart elements that must survive theme switches.
- *
- * Why: ECharts bakes colors into the rendered SVG/canvas at setOption time.
- * echarts-for-react memoizes `option` by reference, so a `resolvedTheme()`
- * built inline produces a new option object but the same rendered colors.
- * Keying the chart element on colorMode forces a clean re-mount, which
- * re-resolves every token.
- */
-export function themeKey(colorMode: string): string {
-    return colorMode;
 }

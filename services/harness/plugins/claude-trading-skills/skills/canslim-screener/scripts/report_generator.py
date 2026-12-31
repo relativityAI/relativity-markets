@@ -11,9 +11,35 @@ Outputs:
 
 import json
 from datetime import datetime
+from typing import Optional
+
+from _report_provenance import documented
 
 
-def generate_json_report(results: list[dict], metadata: dict, output_file: str):
+def coverage_lines(coverage: Optional[dict]) -> list[str]:
+    """Evaluated / total beside the headline count, with reasons when incomplete."""
+    if coverage is None:
+        return []
+    lines = [
+        f"**Evaluation coverage:** {coverage['evaluated']}/{coverage['universe_size']} "
+        f"evaluated ({coverage['verdict']})"
+    ]
+    if coverage["not_evaluated_reasons"]:
+        reasons = ", ".join(f"{k}: {v}" for k, v in coverage["not_evaluated_reasons"].items())
+        lines.append(f"**Not evaluated:** {reasons}. Missing evidence may change the ranking.")
+    if coverage["verdict"] != "complete":
+        lines.append(
+            "**Result undetermined** for the full universe; ranked rows may retain fallback scores for unavailable components (see evaluation_unavailable in JSON)."
+        )
+    return lines
+
+
+def generate_json_report(
+    results: list[dict],
+    metadata: dict,
+    output_file: str,
+    evaluation_coverage: Optional[dict] = None,
+):
     """
     Generate JSON report with screening results
 
@@ -23,14 +49,21 @@ def generate_json_report(results: list[dict], metadata: dict, output_file: str):
         output_file: Output file path
     """
     report = {"metadata": metadata, "results": results, "summary": generate_summary_stats(results)}
+    if evaluation_coverage is not None:
+        report["evaluation_coverage"] = evaluation_coverage
 
     with open(output_file, "w", encoding="utf-8") as f:
-        json.dump(report, f, indent=2)
+        json.dump(documented(report), f, indent=2)
 
     print(f"✓ JSON report saved to: {output_file}")
 
 
-def generate_markdown_report(results: list[dict], metadata: dict, output_file: str):
+def generate_markdown_report(
+    results: list[dict],
+    metadata: dict,
+    output_file: str,
+    evaluation_coverage: Optional[dict] = None,
+):
     """
     Generate Markdown report with screening results
 
@@ -50,6 +83,12 @@ def generate_markdown_report(results: list[dict], metadata: dict, output_file: s
     components_str = ", ".join(components)
     lines.append(f"**Phase:** {metadata['phase']} (Components: {components_str})")
     lines.append(f"**Stocks Analyzed:** {metadata['candidates_analyzed']}")
+    lines.extend(coverage_lines(evaluation_coverage))
+    if usage := metadata.get("fmp_requests"):
+        lines.append(
+            f"**FMP requests:** {usage['attempted']} attempted "
+            f"({usage['estimated']} estimated before screening)"
+        )
 
     schema_version = metadata.get("schema_version")
     if schema_version:
@@ -268,7 +307,10 @@ def format_stock_entry(rank: int, stock: dict) -> list[str]:
     a_cagr = a_details.get("eps_cagr_3yr", "N/A")
     a_stability = a_details.get("stability", "unknown")
     a_cagr_str = f"{a_cagr:.1f}%" if isinstance(a_cagr, (int, float)) else str(a_cagr)
-    lines.append(f"| 🅰 Annual Growth | {a_score}/100 | 3yr CAGR: {a_cagr_str}, {a_stability} |")
+    a_warning = f"; {a_details['quality_warning']}" if a_details.get("quality_warning") else ""
+    lines.append(
+        f"| 🅰 Annual Growth | {a_score}/100 | 3yr CAGR: {a_cagr_str}, {a_stability}{a_warning} |"
+    )
 
     # N component
     n_details = stock.get("n_component", {})
@@ -278,7 +320,12 @@ def format_stock_entry(rank: int, stock: dict) -> list[str]:
     n_distance_str = (
         f"{n_distance:+.1f}%" if isinstance(n_distance, (int, float)) else str(n_distance)
     )
-    lines.append(f"| 🅽 Newness | {n_score}/100 | {n_distance_str} from 52wk high {n_breakout} |")
+    n_detail = (
+        f"Unavailable: {n_details['error']}; breakout unknown"
+        if n_details.get("error")
+        else f"{n_distance_str} from 52wk high {n_breakout}"
+    )
+    lines.append(f"| 🅽 Newness | {n_score}/100 | {n_detail} |")
 
     # S component
     s_details = stock.get("s_component", {})
@@ -349,7 +396,9 @@ def format_stock_entry(rank: int, stock: dict) -> list[str]:
     # I component
     i_details = stock.get("i_component", {})
     i_score = i_details.get("score", 0)
-    i_holders = i_details.get("num_holders", "N/A")
+    i_holders = i_details.get("num_holders")
+    if i_holders is None:
+        i_holders = "N/A"
     i_ownership = i_details.get("ownership_pct", "N/A")
     i_ownership_str = (
         f"{i_ownership:.1f}%" if isinstance(i_ownership, (int, float)) else str(i_ownership)

@@ -86,7 +86,7 @@ export interface ArtifactInput {
 
 /** One artifact as stored in `skill_outputs` and listed in the PDF report. */
 export interface SkillArtifact {
-  /** `${skill_id}:workbook` — matches `/analysis/:id/artifact/:artifactId`. */
+  /** `${skill_id}:workbook` — the artifact's id inside `skill_outputs`. */
   id: string;
   skill_id: string;
   kind: "workbook";

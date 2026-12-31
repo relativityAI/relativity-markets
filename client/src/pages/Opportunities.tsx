@@ -18,16 +18,14 @@ import {
     WorkflowService,
     type AgentCardSummary,
     type OpportunityCard as CardRow,
-    type OpportunityFeedStatus,
     type WatchlistRow,
 } from "@/db";
 import OpportunityCard from "@/components/opportunities/OpportunityCard";
 import OpportunityDetailDialog from "@/components/opportunities/OpportunityDetailDialog";
-import ComingSoonBadge from "@/components/ComingSoonBadge";
 import { missingStepIds } from "@/components/workflows/ready";
 import { RailTab } from "@/components/shared/PageDesk";
 import { useMarketRegion } from "@/lib/marketRegion";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { Button } from "@/components/ui/button";
 
 type TabKey = "sectors" | "stocks" | "portfolios";
@@ -72,8 +70,6 @@ export default function Opportunities() {
     const [agents, setAgents] = useState<AgentCardSummary[]>([]);
     const [watchlists, setWatchlists] = useState<WatchlistRow[]>([]);
     const [loading, setLoading] = useState(true);
-    /** The cloud feed's status — last-updated stamp, stale notice, kill switch. */
-    const [feed, setFeed] = useState<OpportunityFeedStatus | null>(null);
     /** The workflow's readiness — blocked until its nodes hold every value
      *  (the group, the agents). Starts blocked; a missing def stays blocked. */
     const [runBlocked, setRunBlocked] = useState(true);
@@ -118,17 +114,16 @@ export default function Opportunities() {
 
     const refresh = useCallback(() => {
         const kind = tab === "portfolios" ? undefined : KIND[tab];
-        Promise.allSettled([OpportunityService.list(kind), OpportunityService.status()]).then(([rows, status]) => {
-            if (rows.status === "fulfilled" && Array.isArray(rows.value)) {
-                allRows.current = rows.value;
+        OpportunityService.list(kind).then((rows) => {
+            if (Array.isArray(rows)) {
+                allRows.current = rows;
                 // Cloud rows carry their market; a row without one (an older
                 // publish) shows in every region rather than nowhere.
-                setCards(rows.value.filter((c) => {
+                setCards(rows.filter((c) => {
                     const m = String(c.payload?.market || "");
                     return !m || m === feedMarket;
                 }));
             }
-            if (status.status === "fulfilled") setFeed(status.value.cloud);
             setLoading(false);
         });
     }, [tab, feedMarket]);
@@ -244,29 +239,10 @@ export default function Opportunities() {
                         <h1 className="font-[family-name:var(--font-body)] text-[32px] leading-tight font-normal tracking-[-0.01em] text-[var(--ink-primary)]">
                             Opportunities
                         </h1>
-                        <ComingSoonBadge className="px-2.5 py-1 text-caption" />
                     </div>
                     <p className="mt-2.5 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">
                         Market opportunities, surfaced weekly by your agents.
                     </p>
-                    {/* Cloud feed line — last-updated stamp; caution tint when
-                        runs are overdue or the kill switch paused the feed. */}
-                    {feed?.configured && feed.last_published_at && (
-                        <p
-                            data-testid="opportunities-feed-status"
-                            className="mt-1.5 font-app-body text-caption font-normal"
-                            style={{
-                                color:
-                                    feed.kill_switch || feed.stale
-                                        ? "var(--signal-caution-text)"
-                                        : "var(--ink-tertiary)",
-                            }}
-                        >
-                            Cloud feed · updated{" "}
-                            {new Date(feed.last_published_at).toLocaleDateString(undefined, { month: "short", day: "numeric" })}
-                            {feed.kill_switch ? " · paused" : feed.stale ? " · weekly runs are overdue" : ""}
-                        </p>
-                    )}
                 </div>
                 {SLUG[tab] && (
                     <Button

@@ -1,26 +1,18 @@
-中文 | [English](README_EN.md) | [日本語](README_JA.md)
+中文 | [English](README_EN.md) | [日本語](README_JA.md) | [Italiano](README_IT.md)
 
 [![GitHub Trending](https://trendshift.io/api/badge/repositories/63696)](https://trendshift.io/repositories/63696)
 
 # AI Berkshire - AI 时代的价值投资研究框架
 
-<!-- BUFFETT-MEMORIAL:START 展示期：2026-12-02 至 2026-12-08；12 月 9 日删除本段 -->
-> **悼念沃伦·巴菲特**
->
-> 感谢你用一生证明，理性、正直与长期主义能够穿越周期；感谢你留下的思想、文字与榜样。
->
-> AI Berkshire 因你的理念而受益，谨致哀思与谢意。
->
-> <sub>悼念周：2026年12月2日至12月8日</sub>
-<!-- BUFFETT-MEMORIAL:END -->
-
 > "Price is what you pay, value is what you get." — Warren Buffett
 >
 > 用 AI 重新定义投资研究的深度与效率。
 
-**AI Berkshire** 是一套同时兼容 Claude Code 与 Codex 的投资研究 Skill 合集，将巴菲特、芒格、段永平、李录四位价值投资大师的方法论系统化、结构化，通过 AI Agent 实现专业级投资研究。
+**AI Berkshire** 是一套可在 Claude Code、Codex 和 WorkBuddy 中使用的投资研究 Skill 合集，将巴菲特、芒格、段永平、李录四位价值投资大师的方法论系统化、结构化，通过 AI Agent 实现专业级投资研究。
 
-一个人 + Claude Code / Codex = 一个投研团队。
+**一个人 + AI Agent = 一个投研团队。**
+
+*由 [@xbtlin](https://github.com/xbtlin) 个人发起并维护。*
 
 > 📮 **仓库是全量框架，公众号是精选。** 真正值得深研的公司，加上报告之外我自己的判断与取舍，都在微信公众号「**复利炼丹炉**」——[扫码关注 ↓](#精选研究首发于公众号)
 
@@ -30,7 +22,7 @@
 
 > 📖 **想读报告，用 [阅读站](https://xbtlin.github.io/ai-berkshire/)**：成品报告按公司、专题、时间整理，电脑和手机都好读，可搜索、记住阅读进度。
 >
-> 📊 全部 2315 份报告（含底稿）· 114 家公司 · 29 个专题，GitHub 上的完整目录见 [研究报告索引](reports/README.md)，更新至 2026-12-04。
+> 📊 全部 2340 份报告（含底稿）· 115 家公司 · 29 个专题，GitHub 上的完整目录见 [研究报告索引](reports/README.md)，更新至 2026-12-24。
 
 <!-- REPORTS-BANNER:END -->
 
@@ -253,9 +245,39 @@ AI Berkshire 确保：**同样的输入 → 结构一致、深度一致的输出
 
 适合在运行本仓库的个股/行业 skill 之前，先对一个关键事实判断做独立核查。实战示例：[存储涨价周期研究](reports/存储行业/存储涨价周期研究-还能维持几年高价-20260727.md)（106 个检索/验证 Agent，23 条论断三票制交叉验证）、[diffusion LLM 技术路线综述](reports/大模型技术/diffusion-LLM技术路线综述-与AR对比-20260706.md)（25 条论断验证，22 条确认、3 条被证伪）。
 
+### 🧭 按场景串联 Skill
+
+不确定先用哪个 skill 时，按下表从左到右依次运行。前一步结论不值得继续时就停下，不必跑完全程。
+
+| 你的场景 | 推荐顺序 |
+|------|------|
+| 从零了解一个行业 | `/industry-research` → `/industry-funnel` → 对入围公司跑 `/investment-checklist` |
+| 找超级趋势里的产业链瓶颈 | `/bottleneck-hunter` → `/investment-checklist` → `/investment-research` |
+| 从一组公司里快速排除 | `/quality-screen` → `/investment-checklist` |
+| 已有一只股票，想深入研究 | `/investment-checklist`（10 分钟初筛）→ `/investment-research` 或 `/investment-team` → 需要时加 `/management-deep-dive` |
+| 未上市公司 | `/private-company-research` |
+| 决定买入前 | `/thesis-tracker {公司名} 建立论文`，写下核心假设和红线 |
+| 持有期间出财报 | `/earnings-review` → `/thesis-tracker {公司名} 季度检查` |
+| 持仓股价大涨大跌 | `/news-pulse` → 若判断为价值事件，再跑 `/thesis-tracker` |
+| 对比两份投资论文的变化 | `/thesis-drift` |
+| 每季度审视整个组合 | `/portfolio-review`（没有买入论文的持仓会被列为「待建论文」） |
+
 ---
 
 ## 快速开始
+
+> [!IMPORTANT]
+> **请先 `cd` 到本仓库根目录，再启动 Claude Code / Codex。** skill 会调用 `tools/` 下的验算脚本并写入 `reports/`，这些都是相对仓库根目录的路径。在其他目录运行会出现“脚本找不到”。安装时请用下方的安装脚本，不要让 AI 自行猜测安装目录。
+
+### 让 Agent 安装 Skills
+
+打开 WorkBuddy，把本仓库的 GitHub 网址发给 Agent，请它安装这个项目的 Skills。可以直接复制这句话。
+
+```text
+请帮我安装 https://github.com/xbtlin/ai-berkshire 这个项目的 Skills。
+```
+
+其他支持 Skills 的 Agent Harness 也可以尝试同样的方式，维护者尚未实测。
 
 ### 成本与模型选择
 
@@ -407,6 +429,11 @@ REM 可选：安装 Codex slash prompts
 ```text
 /prompts:investment-research 腾讯
 ```
+
+> [!NOTE]
+> **联网权限**：投研 skill 需要联网获取最新行情和财报。Claude Code 用户请把 `WebSearch` 加入 `permissions.allow`（或运行 `/permissions` 勾选）；Codex 用户如果看到“外部网络受限”，请在 Codex 的沙箱/审批设置中开启网络访问与网页搜索。未联网时模型只能按训练知识作答，数据会停留在训练截止日。
+>
+> **其他客户端**：除 Claude Code、Codex 和 WorkBuddy 外，维护者没有实测其他客户端。`codex-skills/*/SKILL.md` 采用通用 SKILL.md 格式，OpenCode、GitHub Copilot CLI 等客户端可以直接导入。不支持团队编排 API 的客户端，会把各角色改为独立并行子任务执行。主仓库不单独维护第三方客户端的安装脚本。
 
 ---
 
@@ -678,18 +705,15 @@ REM 可选：安装 Codex slash prompts
 
 <!-- REPORTS-INDEX:START 由 tools/reports_index.py 自动更新，勿手改 -->
 
-**📊 [全部研究索引 →](reports/README.md)** ｜ 2315 份报告 · 114 家公司 · 29 个专题 · 更新至 2026-12-04
+**📊 [全部研究索引 →](reports/README.md)** ｜ 2340 份报告 · 115 家公司 · 29 个专题 · 更新至 2026-12-24
 
 最近更新：
 
 | 日期 | 报告 | 归属 |
 |------|------|------|
-| 2026-12-04 | [腾讯十年后：注意力只多两成，算力开支决定自由现金流](reports/腾讯/腾讯十年后-注意力算力与入口-20261204.md) | 腾讯 |
-| 2026-12-04 | [MiniMax M4 之后：投资论文更新与内在价值重估](reports/MINIMAX/MiniMax-M4投资论文更新与内在价值重估-20261204.md) | MiniMax |
-| 2026-12-04 | [M4 的 27 个开源第一，和它不是第一的六个基准](reports/AI产业研究/公众号-MiniMax-M4技术报告解读-20261204.md) | AI产业研究 |
-| 2026-12-04 | [看懂 MiniMax M4：2.74 万亿参数、跑在国产芯片上的开源旗舰](reports/大模型技术/MiniMax-M4技术报告深度解读-20261204.md) | 大模型技术 |
-| 2026-12-03 | [智谱（Z.AI，02513.HK）投资研究报告](reports/智谱/智谱-research-20261203.md) | 智谱 |
-| 2026-12-03 | [MiniMax（稀宇科技，00100.HK）费雪寻找普通股15条原则深度分析](reports/MINIMAX/MiniMax-费雪15条原则深度分析-20261203.md) | MiniMax |
+| 2026-12-24 | [读 Anthropic｜AI 批量造出强化学习环境，谁来挑那 2%？](reports/AI产业研究/Anthropic-AI如何改变AI研究-20261224.md) | AI产业研究 |
+| 2026-12-22 | [五粮液值不值 75 元？从每吨酒赚多少钱，算到每年能不能分 200 亿](reports/五粮液/五粮液-research-20261222.md) | 五粮液 |
+| 2026-12-22 | [当智能越来越廉价，普通打工人的未来在哪里？](reports/AI产业研究/公众号-当智能越来越廉价普通打工人的未来在哪里-20261222.md) | AI产业研究 |
 
 <!-- REPORTS-INDEX:END -->
 
@@ -737,10 +761,25 @@ REM 可选：安装 Codex slash prompts
 
 ### 自动化评测体系（`evals/`）
 
-用 [`/eval-bench`](skills/eval-bench.md) 或 `python3 evals/run_eval.py` 对任意研报与任意「模型 + Harness」组合打分：
+[十年归母利润预测评测](evals/long_horizon/panel/README.md) 覆盖 [50 家公司](evals/long_horizon/panel/companies.md)、11 个行业。调整提示词、单位或局部推演后，用 `forecast daily` 排错，2 家固定、4 家轮换。更换模型、修改评分或准备发布前，用 `forecast full` 检查开发组与公开验证组各 25 家。两档默认只复算既有数值答卷，不调用模型。实际测试新方法时加 `--live` 并配置预测模型、独立裁判和输出路径。
 
-- **去劣优先 + 深度拉分**：L1 确定性红线 + L2 3 组并行大模型裁判（带原文引用核验防幻觉与跨家族多裁判面板），10 条 P0 红线一票封顶、10 条 P1 基础分（45 分）+ 6 条 S 级 0–5 锚定深度分（55 分），详情见 [评测体系说明](evals/README.md) 与 [评测体系深度报告](evals/EVAL_REPORT-20261206.md)
-- **双轨基准与榜单**：6 道去剧透防记忆污染闭卷陷阱题 + 4 道真实联网端到端实战题，超时与研报硬伤严格分列，支持位置互换双盲对比，实测记录见 [评测榜单](evals/LEADERBOARD.md)
+```bash
+# 日常快测和全面测试的调用预算
+python3 -S evals/run_eval.py forecast daily --round 1 --plan
+python3 -S evals/run_eval.py forecast full --plan
+```
+
+修改投研技能后，可以用 [评测指南](evals/README.md) 中的配对实验验证收益。16 道闭卷题分为开发和公开验证两组，另有 48 项独立数值核算、26 条评分规则和 4 道联网观察题。改题库或裁判时，用[评测团队流程](evals/TEAM.md)复核覆盖范围和误判，CI 自动检查 228 条算式与引文样例。
+
+```bash
+# 运行与 PR 一致的离线检查
+python3 -S evals/offline.py
+
+# 预览完整研究版与精简版的题目和调用预算
+python3 evals/run_eval.py rsi --skill investment-research --candidate-file skills/investment-research-lite.md --plan
+```
+
+离线检查不调用模型。正式实验先校准裁判，再交替运行基线与候选，输出逐题增益、回归和待复核项。最终由维护者确认是否合并。单篇质检和模型横评仍可用 [`/eval-bench`](skills/eval-bench.md)。
 
 ---
 

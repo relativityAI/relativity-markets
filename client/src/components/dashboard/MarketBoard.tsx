@@ -10,7 +10,7 @@
  * row opens its own page and can screen stocks inside it, a mover row starts
  * an agent on that exact stock.
  */
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Activity, ArrowRight, ChevronsDown, ChevronsUp, ChevronsUpDown, Play, Search, X } from "lucide-react";
 import {
@@ -48,6 +48,8 @@ const TAPE: Record<"us" | "in", { symbol: string; name: string }[]> = {
  *  back to home redraws the squiggle instead of refetching the same chart. */
 function Spark({ symbol }: { symbol: string }) {
     const [pts, setPts] = useState<number[] | null>(null);
+    // One gradient per row — several sparks share the page.
+    const uid = `spark${useId().replace(/:/g, "")}`;
     useEffect(() => {
         let alive = true;
         const url = `${API_BASE}/market/chart/${encodeURIComponent(symbol)}?range=1d&interval=5m`;
@@ -73,16 +75,26 @@ function Spark({ symbol }: { symbol: string }) {
     const span = (Math.max(...pts) - min) || 1;
     const W = 120;
     const H = 36;
-    const path = pts
-        .map((p, i) => `${((i / (pts.length - 1)) * W).toFixed(1)},${(H - 3 - ((p - min) / span) * (H - 6)).toFixed(1)}`)
+    const line = pts
+        .map((p, i) => `${i ? "L" : "M"}${((i / (pts.length - 1)) * W).toFixed(1)},${(H - 3 - ((p - min) / span) * (H - 6)).toFixed(1)}`)
         .join(" ");
-    const rising = pts[pts.length - 1] >= pts[0];
+    const area = `${line} L${W},${H} L0,${H} Z`;
+    const color = pts[pts.length - 1] >= pts[0] ? UP : DOWN;
     return (
         <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" aria-hidden className="block h-9 w-full">
-            <polyline
-                points={path}
+            <defs>
+                {/* The wash under the line — its own hue fading to nothing at
+                    the floor, so the squiggle reads as a chart, not a wire. */}
+                <linearGradient id={uid} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor={color} stopOpacity="0.32" />
+                    <stop offset="1" stopColor={color} stopOpacity="0" />
+                </linearGradient>
+            </defs>
+            <path d={area} fill={`url(#${uid})`} />
+            <path
+                d={line}
                 fill="none"
-                stroke={rising ? UP : DOWN}
+                stroke={color}
                 strokeWidth="1.5"
                 strokeLinejoin="round"
                 strokeLinecap="round"

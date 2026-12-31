@@ -28,6 +28,7 @@ import json
 import math  # noqa: F401
 import os  # noqa: F401
 import re  # noqa: F401
+import sys
 import uuid
 from collections import defaultdict  # noqa: F401
 from collections.abc import Mapping, Sequence  # noqa: F401
@@ -50,6 +51,7 @@ from pipeline_common import (
     NON_COMMON_NAME,
     NON_COMMON_SYMBOL,
     SEC_FILING_TZ,
+    EmptyUniverseError,
     PipelineResult,
     _artifact_record,
     _canonical_jsonl,
@@ -67,8 +69,10 @@ from pipeline_common import (
     _text,
     _write_json,
     _write_jsonl,
+    explain_empty_universe,
     is_common_stock,
     load_config,
+    quality_probe_income_statement_enabled,
 )
 from pipeline_discover import (
     execute_pipeline,
@@ -95,6 +99,7 @@ from pipeline_enrichment import (
 )
 from pipeline_snapshot import (
     _attach_snapshot_attempts,
+    _require_every_listing_request,
     _snapshot_lane_rows,
     execute_collect_estimates,
     execute_screen_full_snapshot,
@@ -109,7 +114,9 @@ from pipeline_universe import (
     INDUSTRY_PROFILE_MAP,
     _apportion_quota,
     _cell_key,
+    _count_listing_field_usage,
     _coverage_count,
+    _incomplete_listings,
     _metric_from_bulk,
     _normalize_taxonomy_text,
     _stable_tie_break,
@@ -120,12 +127,15 @@ from pipeline_universe import (
     diversified_seed,
     economic_scope_complete,
     enrich_listing_from_bulk,
+    failed_listing_bands,
     infer_sector_profile_type,
     market_cap_bucket,
     merge_bulk_rows,
     normalize_estimate_frame,
     normalize_listing,
     pre_enrichment_score,
+    quality_probe_reserve_calls,
+    reserved_call_budget,
 )
 from screen_universe import DEFAULTS as SCREEN_DEFAULTS  # noqa: F401
 from screen_universe import (  # noqa: F401
@@ -144,6 +154,10 @@ __all__ = [
     "NON_COMMON_SYMBOL",
     "CYCLICAL_RULES",
     "PipelineResult",
+    "EmptyUniverseError",
+    "explain_empty_universe",
+    "_count_listing_field_usage",
+    "_incomplete_listings",
     "_ordered_unique_symbols",
     "_empty_universe_message",
     "_OperationTrackingClient",
@@ -161,6 +175,7 @@ __all__ = [
     "_require_fresh_screen_output_dir",
     "_path_is_within",
     "load_config",
+    "quality_probe_income_statement_enabled",
     "is_common_stock",
     "INDUSTRY_PROFILE_MAP",
     "_INDUSTRY_PREFIX_RULES",
@@ -185,7 +200,10 @@ __all__ = [
     "_ECONOMIC_SEED_FIELDS",
     "diversified_seed",
     "compute_effective_seed_limit",
+    "quality_probe_reserve_calls",
+    "reserved_call_budget",
     "economic_scope_complete",
+    "failed_listing_bands",
     "_SECTOR_METRIC_FIELDS",
     "_BLOCKED_SECTOR_PROFILES",
     "mark_sector_profile_exhaustion",
@@ -209,11 +227,61 @@ __all__ = [
     "validate_current_snapshot_collection",
     "_snapshot_lane_rows",
     "_attach_snapshot_attempts",
+    "_require_every_listing_request",
     "execute_screen_full_snapshot",
     "execute_collect_estimates",
     "parse_args",
     "main",
 ]
+
+# ZERO_RESULT_REASON -> exit code (Issue #969). One `ZERO_RESULT_REASON=<code>` line goes to
+# stderr when a run selects no candidate. The no-candidate and incomplete codes reuse the
+# existing summary `status` and keep its exit code (0 quiet; 2 = continue the same
+# execution); the universe codes are the existing "failed" exit 1. An unknown reason falls
+# back to exit 1. Same convention as vcp-screener (docs/dev/provider-contracts.md).
+_ZERO_RESULT_REASONS = {
+    "universe_fetch_failed": 1,
+    "universe_empty": 1,
+    "universe_missing_required_field:price": 1,
+    "universe_missing_required_field:marketCap": 1,
+    "incomplete_evaluation": 2,
+    "no_candidates_in_scoped_pool": 0,
+    "no_candidates_in_marketwide_snapshot": 0,
+}
+_QUIET_STATUSES = {"no_candidates_in_scoped_pool", "no_candidates_in_marketwide_snapshot"}
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
+
+def zero_result_reason(summary: Mapping[str, Any]) -> str | None:
+    """Reason code for a finished run that selected no candidate, else None.
+
+    Reuses the run's own fail-closed verdict: a no-candidates status is only set when the
+    pool was exhausted and every row resolved (scoped) or the full listing universe was
+    covered (market-wide), so anything else with no selection is an incomplete evaluation.
+    """
+    if summary.get("selected_symbols"):
+        return None
+    status = summary.get("status")
+    if status in _QUIET_STATUSES:
+        return str(status)
+    return "incomplete_evaluation" if status == "needs_enrichment" else None
+
+
+def _zero_result_exit(summary: Mapping[str, Any], exit_code: int) -> int:
+    """Exit code of a finished run; labels an empty selection on stderr."""
+    reason = zero_result_reason(summary)
+    return exit_code if reason is None else _emit_zero_result(reason)
+
+
+def _failure_exit(exc: Exception) -> int:
+    """Exit code of a failed run; labels an empty listing universe on stderr."""
+    reason = getattr(exc, "zero_result_reason", None)
+    return 1 if reason is None else _emit_zero_result(reason)
 
 
 def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
@@ -314,7 +382,9 @@ def main(argv: Sequence[str] | None = None) -> int:
             raw_store_dir = output_dir / "provider-raw"
         if args.stage == "screen-full-snapshot" and _path_is_within(raw_store_dir, output_dir):
             raise ValueError("screen-full-snapshot raw store must be outside the new run directory")
-        max_calls = args.max_api_calls or int(config["max_api_calls"])
+        max_calls = (
+            args.max_api_calls if args.max_api_calls is not None else int(config["max_api_calls"])
+        )
         with FMPClient(
             api_key=args.api_key,
             max_api_calls=max_calls,
@@ -361,7 +431,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             compact["selected_candidate_details_path"] = str(output_dir / "run-summary.json")
             encoded = json.dumps(compact, ensure_ascii=False, sort_keys=True)
         print(encoded)
-        return result.exit_code
+        return _zero_result_exit(result.summary, result.exit_code)
     except ApiCallBudgetExceeded as exc:
         print(
             json.dumps(
@@ -381,7 +451,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 sort_keys=True,
             )
         )
-        return 1
+        return _failure_exit(exc)
 
 
 if __name__ == "__main__":

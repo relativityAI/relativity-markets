@@ -20,7 +20,7 @@ import argparse
 import math
 import os
 import sys
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -36,6 +36,7 @@ from _market_calendar import (
     CalendarUnavailableError,
     previous_full_session_index,
 )
+from _report_provenance import capture, documented  # noqa: E402
 from data_loader import (
     FMPPlanRestrictedError,
     build_fmp_client,
@@ -46,15 +47,16 @@ from data_loader import (
 )  # noqa: E402
 from distribution_day_tracker import (  # noqa: E402
     count_active_in_window,
+    d25_percentile,
     detect_distribution_days,
     enrich_records,
 )
 from exposure_policy import generate_portfolio_action  # noqa: E402
-from history_utils import prepare_effective_history  # noqa: E402
+from history_utils import AsOfNotFoundError, prepare_effective_history  # noqa: E402
 from math_utils import calc_ema, calc_sma  # noqa: E402
-from models import DDRecord, DistributionDayRule, IndexResult, RiskThresholds  # noqa: E402
+from models import DDRecord, DistributionDayRule, IndexResult, PortfolioAction, RiskThresholds  # noqa: E402
 from report_generator import write_json, write_markdown  # noqa: E402
-from risk_classifier import classify_risk, combine_index_risks  # noqa: E402
+from risk_classifier import classify_risk, combine_index_risks, highest_individual_risk  # noqa: E402
 from session_sequence import SessionSequenceError, normalize_sessions  # noqa: E402
 
 SKILL_ID = "ibd-distribution-day-monitor"
@@ -74,6 +76,24 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     p.add_argument("--config", default=None)
     p.add_argument("--api-key", default=None)
     p.add_argument("--output-dir", default="reports/")
+    p.add_argument(
+        "--stalling-dd",
+        default=None,
+        help="on/off: count stalling days as distribution days (default off; "
+        "falls back to FTD_STALLING_DD)",
+    )
+    p.add_argument(
+        "--stalling-max-gain-pct",
+        default=None,
+        help="max gain of a stalling day in percent, 0..1.0 (default 0.4; "
+        "falls back to FTD_STALLING_MAX_GAIN_PCT)",
+    )
+    p.add_argument(
+        "--stalling-require-lower-half",
+        default=None,
+        help="on/off: a stalling day must close in the lower half of its range "
+        "(default on; falls back to FTD_STALLING_REQUIRE_LOWER_HALF)",
+    )
     return p.parse_args(argv)
 
 
@@ -129,6 +149,64 @@ def resolve_api_key(cli_key: str | None, config: dict) -> str:
     if env_key:
         return env_key
     raise ValueError("FMP API key required. Pass --api-key or set FMP_API_KEY env var.")
+
+
+STALLING_MAX_GAIN_RANGE = (0.0, 1.0)
+
+
+def _stalling_warn(message: str) -> None:
+    print(f"ibd-distribution-day-monitor: {message}", file=sys.stderr)
+
+
+def resolve_stalling_options(args: argparse.Namespace | None = None, environ=None) -> dict:
+    """Stalling-day options: a CLI flag wins, then the FTD_STALLING_* environment variable.
+
+    An invalid value warns on stderr and uses the default (off / 0.4 / on).
+    """
+    environ = os.environ if environ is None else environ
+
+    def pick(flag_name: str, env_name: str):
+        value = getattr(args, flag_name, None) if args is not None else None
+        if value is not None:
+            return value, f"--{flag_name.replace('_', '-')}"
+        value = environ.get(env_name)
+        return (value if value not in (None, "") else None), env_name
+
+    options = {
+        "stalling_dd": False,
+        "stalling_max_gain_pct": 0.4,
+        "stalling_require_lower_half": True,
+    }
+    for key, flag, env, default in (
+        ("stalling_dd", "stalling_dd", "FTD_STALLING_DD", False),
+        (
+            "stalling_require_lower_half",
+            "stalling_require_lower_half",
+            "FTD_STALLING_REQUIRE_LOWER_HALF",
+            True,
+        ),
+    ):
+        raw, source = pick(flag, env)
+        if raw is None:
+            continue
+        text = str(raw).strip().lower()
+        if text in ("on", "off"):
+            options[key] = text == "on"
+        else:
+            _stalling_warn(
+                f"invalid {source}={raw!r} (use on or off); using {'on' if default else 'off'}"
+            )
+    raw, source = pick("stalling_max_gain_pct", "FTD_STALLING_MAX_GAIN_PCT")
+    if raw is not None:
+        try:
+            gain = float(raw)
+        except ValueError:
+            gain = None
+        if gain is not None and STALLING_MAX_GAIN_RANGE[0] <= gain <= STALLING_MAX_GAIN_RANGE[1]:
+            options["stalling_max_gain_pct"] = gain
+        else:
+            _stalling_warn(f"invalid {source}={raw!r} (use a number 0..1.0); using 0.4")
+    return options
 
 
 def _build_rule(config: dict) -> DistributionDayRule:
@@ -218,8 +296,12 @@ def _compute_ma_filters(effective_history: list[dict], ma_cfg: dict) -> tuple[di
     }, audit_flags
 
 
-def _record_to_dict(r: DDRecord) -> dict:
-    return asdict(r)
+def _record_to_dict(r: DDRecord, with_kind: bool = False) -> dict:
+    """Output dict; ``kind`` is only emitted when stalling days are enabled."""
+    out = asdict(r)
+    if not with_kind:
+        out.pop("kind", None)
+    return out
 
 
 def _today_dict(effective_history: list[dict], records: list[DDRecord]) -> dict:
@@ -377,15 +459,50 @@ def analyze_index(
         d5_count=d5,
         d15_count=d15,
         d25_count=d25,
-        active_distribution_days=[_record_to_dict(r) for r in active],
-        removed_distribution_days=[_record_to_dict(r) for r in removed],
+        active_distribution_days=[_record_to_dict(r, rule.stalling_dd) for r in active],
+        removed_distribution_days=[_record_to_dict(r, rule.stalling_dd) for r in removed],
         risk_level=risk,
         cluster_state=_build_cluster_state(d5, d15, d25),
         trend_filters=trend_filters,
         explanation=explanation,
         skipped_sessions=skipped,
+        d25_percentile=d25_percentile(d25, effective_history, records, rule),
     )
     return result, audit_flags
+
+
+def _resolve_risk(results: list[IndexResult]) -> tuple[str, str, dict]:
+    """Return aggregate risk, risk for exposure limits and effective session evidence."""
+    # Session validation accepts time suffixes. Compare the same ISO day
+    # after --as-of slicing and duplicate removal, regardless of symbol order.
+    dates = {r.symbol: str(r.today["date"])[:10] for r in results}
+    latest = max(dates.values())
+    lagging = sorted(symbol for symbol, day in dates.items() if day < latest)
+    audit = {
+        "as_of_resolved": None if lagging else latest,
+        "session_dates": dates,
+        "lagging_symbols": lagging,
+    }
+    if lagging:
+        # Do not combine signals across sessions. Keep protective reductions
+        # and tighter stops justified by any one of the observed readings.
+        return "UNAVAILABLE", highest_individual_risk(results), audit
+    risk = combine_index_risks(results)
+    return risk, risk, audit
+
+
+def _block_adds(
+    action: PortfolioAction, audit_flags: list[str], *, mismatched: bool, incomplete: bool
+) -> None:
+    """Cap increases without overriding an existing exposure cut or stop."""
+    if not mismatched and not incomplete:
+        return
+    audit_flags.append("incomplete_price_evidence_no_adds")
+    if action.exposure_delta_pct > 0 or (mismatched and action.exposure_delta_pct == 0):
+        action.target_exposure_pct = action.current_exposure_pct
+        action.exposure_delta_pct = 0
+        if action.recommended_action == "HOLD_OR_FOLLOW_BASE_STRATEGY":
+            action.recommended_action = "AVOID_NEW_ADDS"
 
 
 def build_payload(
@@ -407,7 +524,7 @@ def build_payload(
             "as_of": aggregate_audit.get("as_of_resolved"),
             "generated_at": aggregate_audit.get("generated_at"),
             "overall_risk_level": overall_risk,
-            "primary_signal_symbol": primary,
+            "primary_signal_symbol": None if overall_risk == "UNAVAILABLE" else primary,
             "index_results": [_index_result_to_dict(r) for r in index_results],
         },
         "portfolio_action": portfolio_action,
@@ -418,6 +535,15 @@ def build_payload(
                 "expiration_sessions": rule.expiration_sessions,
                 "invalidation_gain_pct": rule.invalidation_gain_pct,
                 "invalidation_price_source": rule.invalidation_price_source,
+                **(
+                    {
+                        "stalling_dd": True,
+                        "stalling_max_gain_pct": rule.stalling_max_gain_pct,
+                        "stalling_require_lower_half": rule.stalling_require_lower_half,
+                    }
+                    if rule.stalling_dd
+                    else {}
+                ),
             },
             "thresholds_used": {
                 "caution_d25": thresholds.caution_d25,
@@ -437,6 +563,7 @@ def _index_result_to_dict(r: IndexResult) -> dict:
     return asdict(r)
 
 
+@capture
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     config_path = Path(args.config) if args.config else DEFAULT_CONFIG_PATH
@@ -511,7 +638,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     client = build_fmp_client(api_key=api_key)
 
-    rule = _build_rule(config)
+    rule = replace(_build_rule(config), **resolve_stalling_options(args))
     thresholds = _build_thresholds(config)
     lookback = int(config.get("lookback_days", 80))
 
@@ -519,7 +646,6 @@ def main(argv: list[str] | None = None) -> int:
     symbols_loaded: list[str] = []
     skipped_sessions_all: list[dict] = []
     index_results: list[IndexResult] = []
-    as_of_resolved: str | None = args.as_of
     incomplete_price_evidence = False
     symbols_unavailable: list[dict] = []
 
@@ -539,7 +665,7 @@ def main(argv: list[str] | None = None) -> int:
             )
             continue
         # Effective-history quality is audited by analyze_index after as-of slicing.
-        if not history:
+        if not history and args.as_of is None:
             aggregate_audit_flags.extend(fetch_audit.get("audit_flags", []))
             continue
 
@@ -553,6 +679,9 @@ def main(argv: list[str] | None = None) -> int:
                 thresholds=thresholds,
                 as_of=args.as_of,
             )
+        except AsOfNotFoundError as exc:
+            print(f"ERROR: {symbol}: {exc}", file=sys.stderr)
+            return 1
         except SessionSequenceError as exc:
             # One bar per trading day (#921): an unresolvable history is unavailable.
             _mark_unavailable(
@@ -592,44 +721,49 @@ def main(argv: list[str] | None = None) -> int:
             }.intersection(idx_flags)
         )
         skipped_sessions_all.extend(result.skipped_sessions)
-        # Preserve as_of from the first successful index.
-        if as_of_resolved is None and result.today.get("date"):
-            as_of_resolved = result.today["date"]
         index_results.append(result)
 
     if not index_results:
         print("ERROR: no symbols loaded", file=sys.stderr)
         return 1
 
-    overall_risk = combine_index_risks(index_results)
+    overall_risk, policy_risk, session_audit = _resolve_risk(index_results)
+    lagging = session_audit["lagging_symbols"]
 
     strategy_ctx = config.get("strategy_context") or {}
     instrument = strategy_ctx.get("instrument", "TQQQ")
     current_exposure = int(strategy_ctx.get("current_exposure_pct", 100))
     base_trail = int(strategy_ctx.get("base_trailing_stop_pct", 10))
     portfolio_action_obj = generate_portfolio_action(
-        risk_level=overall_risk,
+        risk_level=policy_risk,
         instrument=instrument,
         current_exposure_pct=current_exposure,
         base_trailing_stop_pct=base_trail,
     )
 
+    if lagging:
+        aggregate_audit_flags.append("session_date_mismatch")
+        portfolio_action_obj.rationale += (
+            f" Session dates differ. Only individual risk readings (highest: {policy_risk})"
+            " inform reductions and stop limits. Do not increase exposure until dates align."
+        )
     if incomplete_price_evidence:
-        aggregate_audit_flags.append("incomplete_price_evidence_no_adds")
         portfolio_action_obj.rationale += (
             " Price evidence is incomplete; observed DD counts and risk may understate risk."
             " Do not increase exposure until valid close evidence is available."
         )
-        if portfolio_action_obj.exposure_delta_pct > 0:
-            portfolio_action_obj.target_exposure_pct = current_exposure
-            portfolio_action_obj.exposure_delta_pct = 0
-            portfolio_action_obj.recommended_action = "AVOID_NEW_ADDS"
+    _block_adds(
+        portfolio_action_obj,
+        aggregate_audit_flags,
+        mismatched=bool(lagging),
+        incomplete=incomplete_price_evidence,
+    )
 
     generated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     aggregate_audit = {
         "data_source": "fmp",
         "rule_version": RULE_VERSION,
-        "as_of_resolved": as_of_resolved,
+        **session_audit,
         "lookback_days": lookback,
         "symbols_requested": [i["symbol"] for i in indexes_cfg],
         "symbols_loaded": symbols_loaded,
@@ -661,7 +795,7 @@ def main(argv: list[str] | None = None) -> int:
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     json_path = output_dir / f"{REPORT_PREFIX}_{timestamp}.json"
     md_path = output_dir / f"{REPORT_PREFIX}_{timestamp}.md"
-    write_json(payload, json_path)
+    write_json(documented(payload), json_path)
     write_markdown(payload, md_path)
     print(f"Wrote {json_path}")
     print(f"Wrote {md_path}")

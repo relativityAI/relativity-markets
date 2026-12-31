@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import type { PortfolioSummary } from "@/lib/portfolio/types";
-import { fmtINRCompact, fmtPct, fmtSignedINR } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
+import { fmtINRCompact, fmtSignedINR } from "@/lib/portfolio/format";
 import { InfoTip } from "./ui";
 
 const tone = (v: number) => (v > 0 ? "pos" : v < 0 ? "neg" : "");

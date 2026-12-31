@@ -53,6 +53,7 @@ export async function resolveRunSnapshot(o: {
     const { resolveSearchProviders, resolvePin } = await import("../harness/tools/web/runtime.js");
     const { runMcpEntries, disabledMcpNames } = await import("../api/mcp.js");
     const { resolveAgentCardForRun, cardToRunInputs } = await import("../harness/agents/store.js");
+    const { harnessStore } = await import("../db/harness-store.js");
 
     const { keys, sources, prefs } = await loadCliKeys({ userId: o.userId });
     const resolved = resolveRunConfig(process.env, loadRunFileConfig().config);
@@ -88,7 +89,7 @@ export async function resolveRunSnapshot(o: {
       let cardIcon = "";
       let cardSkills: string[] = [];
       try {
-        const c = await resolveAgentCardForRun(o.userId, cardRef);
+        const c = await resolveAgentCardForRun(o.userId, cardRef, harnessStore);
         const ci = cardToRunInputs(c);
         card = c.name;
         cardId = c.id;

@@ -8,7 +8,8 @@ import type { ColumnDef } from "@tanstack/react-table";
 import DataTable, { RowHead, SortTh } from "../DataTable";
 import { Chips, EmptyState, InfoTip, Loading, TermBadge } from "../ui";
 import type { Holding, PortfolioSummary } from "@/lib/portfolio/types";
-import { fmtDate, fmtINR, fmtPct, fmtQty, fmtWeight } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
+import { fmtDate, fmtINR, fmtQty, fmtWeight } from "@/lib/portfolio/format";
 import { contractLabel, useContractGreeks } from "@/lib/portfolio/options";
 
 const KIND_FILTERS: Record<string, (h: Holding) => boolean> = {

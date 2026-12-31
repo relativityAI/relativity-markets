@@ -27,7 +27,7 @@ export function managerSymbol(name: string): string {
   return `PORTFOLIO-MANAGER:${slug}`;
 }
 
-export const TAB_IDS = TABS.map((t) => t.id);
+const TAB_IDS = TABS.map((t) => t.id);
 
 export function normalizeTab(raw: string | null): string {
   return raw && TAB_IDS.includes(raw) ? raw : "overview";
@@ -49,7 +49,7 @@ export function assetMatches(kind: string, filter: string): boolean {
 }
 
 /** Timeframe pills shared by the Overview and Analytics charts. */
-export const TIMEFRAMES = ["3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"];
+const TIMEFRAMES = ["3M", "6M", "YTD", "1Y", "3Y", "5Y", "Max", "Custom"];
 
 /** Look-back, in days, of each fixed timeframe. */
 const TF_DAYS: Record<string, number> = {

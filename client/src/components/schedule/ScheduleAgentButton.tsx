@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
  * the button reads as live without shouting. Shared by the watchlist header
  * and the workspace's Schedule tab.
  */
-export function ScheduleAgentButton({
+function ScheduleAgentButton({
     onClick,
     label = "Schedule agent",
     className,

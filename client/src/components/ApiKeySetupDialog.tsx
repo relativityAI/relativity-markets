@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { SettingsService } from "@/db";
-import { hasRequiredKeys } from "@/utils";
+import { hasRequiredKeys } from "@/lib/utils";
 import { KeyRound } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 

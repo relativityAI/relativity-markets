@@ -13,10 +13,14 @@
  * The id is resolved as a workflow-run id first; an analysis-run id
  * redirects to its flow, and a legacy run with no flow renders as a
  * one-node flow so old reports stay reachable.
+ *
+ * The head carries the run's own controls: Stop (live only), Rerun (once it
+ * settles), Resume (a run that died midway — same checkpoint) and Export
+ * PDF (the report's server-rendered PDF, Bearer-authed through db.ts).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { ArrowLeft, Bot, FileText, RotateCw, Settings2, Square, Star, Table2 } from "lucide-react";
+import { ArrowLeft, Bot, FileDown, FileText, Loader2, Play, RotateCw, Settings2, Square, Star, Table2 } from "lucide-react";
 import {
     AgentService,
     AnalysisService,
@@ -36,9 +40,10 @@ import { GroupMark, TickerLogo } from "@/lib/sourceLogos";
 import { ModelLogo } from "@/lib/modelLogos";
 import { ReportMarkdown } from "@/components/report/ReportMarkdown";
 import FlowDiagram, { type DiagramNode, type NodeState } from "@/components/workflows/FlowDiagram";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
 import { isOngoingStatus } from "@/lib/runStatus";
+import { fmtTokens } from "@/lib/analysisFormat";
 
 /** One run's live shape: the detail payload's steps are full rows, not the
  *  list endpoint's { done, total } counter — Omit keeps the intersection
@@ -58,10 +63,6 @@ const dur = (from: string | null | undefined, to: string | null | undefined) => 
     const s = Math.round(ms / 1000);
     return s < 60 ? `${s}s` : `${Math.floor(s / 60)}m ${s % 60}s`;
 };
-
-/** 999 · 12.4k · 3.1M · 2.0B — token counts past the thousands too. */
-const fmtTokens = (n: number) =>
-    n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
 
 /** One node's rows, in process order. */
 const rowsOf = (steps: WorkflowStep[], nodeId: string) => steps.filter((s) => s.node_id === nodeId);
@@ -88,6 +89,21 @@ const STATE_PILL: Record<NodeState, { label: string; cls: string }> = {
 
 const kindGlyph = (kind: WorkflowNode["kind"]) =>
     kind === "input" ? <Settings2 className="size-4" aria-hidden /> : kind === "agent" ? <Bot className="size-4" aria-hidden /> : <FileText className="size-4" aria-hidden />;
+
+/**
+ * Run states `POST /analysis/:id/resume` accepts from the UI — the run ended
+ * without finishing, so its checkpoint still holds the evidence and the
+ * sections already written. Anything still RUNNING answers 409 (a run parked
+ * on an interrupt stays RUNNING and resumes through the decisions flow), and
+ * a COMPLETED run has nothing left to write. Same words as analysisFormat's
+ * dead/cancelled vocabulary, plus "paused".
+ */
+const RESUMABLE_STATUS = new Set([
+    "error", "failed", "failure", "errored", "crashed",
+    "budget_exhausted", "budget exhausted", "timeout", "timed_out", "timed out",
+    "aborted", "interrupted", "stopped", "killed", "incomplete", "partial",
+    "canceled", "cancelled", "paused",
+]);
 
 /** Column labels arrive data-shaped ("TICKER", "SETUP QUALITY (30%)") — the
  *  UI reads them sentence case (DESIGN.md: never full caps). Only labels
@@ -203,6 +219,11 @@ export default function RunView() {
     const followRef = useRef(true);
     const [aborting, setAborting] = useState(false);
     const [reruning, setReruning] = useState(false);
+    /** Resume (checkpoint continue) in flight. */
+    const [resuming, setResuming] = useState(false);
+    /** PDF export in flight + the last failure, shown under the buttons. */
+    const [exportingPdf, setExportingPdf] = useState(false);
+    const [pdfError, setPdfError] = useState<string | null>(null);
     /** analysisRunId → its full row (trace + report) for settled agent panels. */
     const [runRows, setRunRows] = useState<Record<string, any>>({});
     /** Agent cards — their logos ride the node headers and chips. */
@@ -439,6 +460,19 @@ export default function RunView() {
     }, [primaryRunId, primaryActive, runRows]);
     const primaryRun = primaryRunId ? runRows[primaryRunId] : null;
 
+    /** The analysis run whose report is on screen — the orphan itself, or
+     *  the selected agent step's run — and only once that row has landed
+     *  with a report on it: that is the row `GET /analysis/:id/pdf` renders.
+     *  The orphan's own payload counts too, so the head does not wait on the
+     *  node panel's second fetch of the same row. */
+    const reportRunId = primaryRunId && (primaryRun?.report || orphan?.report) ? primaryRunId : null;
+
+    /** A run that ended without finishing can be continued from its
+     *  checkpoint (`POST /analysis/:id/resume`). Analysis runs only — a flow
+     *  row has no resume endpoint; its agent runs resume individually. */
+    const canResume =
+        !!orphan && RESUMABLE_STATUS.has(String(orphan.status ?? "").trim().toLowerCase());
+
     // An output node's INPUT = its parent agent's final message — fetched the
     // same way, so "what went in" sits beside "what came out".
     const parentId = selectedNode?.after?.[0] ?? null;
@@ -537,6 +571,51 @@ export default function RunView() {
         }
     };
 
+    /** Continue a run that died or was stopped: same checkpoint, one bounded
+     *  "write the report now" round — evidence already gathered is kept. The
+     *  row flips to RUNNING, so `load()` hands the page back to its polling
+     *  loop and the status chip follows it to the finish. */
+    const resume = async () => {
+        if (!orphan || resuming) return;
+        setResuming(true);
+        try {
+            await AnalysisService.resumeAnalysis(String(orphan.id));
+            toaster.create({
+                title: "Resuming the run",
+                description: "It picks up from its checkpoint — everything written so far is kept.",
+                type: "info",
+            });
+            load();
+        } catch (e: any) {
+            toaster.create({
+                title: "Couldn’t resume the run",
+                description: e?.response?.data?.error || e?.message || "Try again.",
+                type: "error",
+            });
+        } finally {
+            setResuming(false);
+        }
+    };
+
+    /** Server-rendered PDF of the report above — GET /analysis/:id/pdf, which
+     *  is Bearer-authed, so the blob has to come back through AnalysisService
+     *  (the request interceptor attaches the token) instead of an <a href>. */
+    const exportPdf = async () => {
+        if (!reportRunId || exportingPdf) return;
+        setExportingPdf(true);
+        setPdfError(null);
+        try {
+            await AnalysisService.exportPdf(
+                reportRunId,
+                primaryRun?.share_name || primaryRun?.symbol || rr.name || undefined,
+            );
+        } catch (e: any) {
+            setPdfError(e?.message || "The PDF could not be exported — try again.");
+        } finally {
+            setExportingPdf(false);
+        }
+    };
+
     const doneCount = steps.filter((s) => s.status === "DONE").length;
     const errorCount = steps.filter((s) => s.status === "ERROR" && !(s.error ?? "").startsWith("Skipped")).length;
     const tokens = rr.tokens;
@@ -569,34 +648,89 @@ export default function RunView() {
                         {rr.error ? ` · ${rr.error}` : ""}
                     </p>
                 </div>
-                <div className="mt-1 flex shrink-0 items-center gap-2">
-                    {/* DESIGN.md button anatomy — 28px canvas height, 0 13px,
-                        radius 6px, 6px gap, 0.8rem sentence-case label, a 14px
-                        leading icon, no border. Stop = light, Rerun = med. */}
-                    <button
-                        type="button"
-                        onClick={() => void abort()}
-                        disabled={!ongoing || aborting}
-                        data-testid="run-stop"
-                        title={ongoing ? "Stop this run" : "This run has already finished"}
-                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                        style={{ background: "var(--btn-light-bg)", color: ongoing ? "var(--signal-negative-text)" : "var(--btn-light-ink)" }}
-                    >
-                        <Square size={14} fill="currentColor" aria-hidden />
-                        {aborting ? "Stopping…" : "Stop"}
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => void rerun()}
-                        disabled={ongoing || reruning}
-                        data-testid="run-rerun"
-                        title={ongoing ? "Available once the run finishes" : "Start this run again with the same settings"}
-                        className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
-                        style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
-                    >
-                        <RotateCw size={14} aria-hidden />
-                        {reruning ? "Starting…" : "Rerun"}
-                    </button>
+                <div className="mt-1 flex shrink-0 flex-col items-end gap-1.5">
+                    <div className="flex items-center gap-2">
+                        {/* DESIGN.md button anatomy — 28px canvas height, 0 13px,
+                            radius 6px, 6px gap, 0.8rem sentence-case label, a 14px
+                            leading icon, no border. Stop = light, Rerun = med. */}
+                        <button
+                            type="button"
+                            onClick={() => void abort()}
+                            disabled={!ongoing || aborting}
+                            data-testid="run-stop"
+                            title={ongoing ? "Stop this run" : "This run has already finished"}
+                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                            style={{ background: "var(--btn-light-bg)", color: ongoing ? "var(--signal-negative-text)" : "var(--btn-light-ink)" }}
+                        >
+                            <Square size={14} fill="currentColor" aria-hidden />
+                            {aborting ? "Stopping…" : "Stop"}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => void rerun()}
+                            disabled={ongoing || reruning}
+                            data-testid="run-rerun"
+                            title={ongoing ? "Available once the run finishes" : "Start this run again with the same settings"}
+                            className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                            style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
+                        >
+                            <RotateCw size={14} aria-hidden />
+                            {reruning ? "Starting…" : "Rerun"}
+                        </button>
+                        {/* Resume — only where the checkpoint still holds an
+                            unfinished run (see RESUMABLE_STATUS): it continues
+                            the SAME run, while Rerun starts a fresh one. */}
+                        {canResume && (
+                            <button
+                                type="button"
+                                onClick={() => void resume()}
+                                disabled={resuming}
+                                aria-busy={resuming}
+                                data-testid="run-resume"
+                                title="Continue this run from its checkpoint — everything written so far is kept"
+                                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                style={{ background: "var(--btn-light-bg)", color: "var(--btn-light-ink)" }}
+                            >
+                                {resuming ? (
+                                    <Loader2 size={14} className="animate-spin" aria-hidden />
+                                ) : (
+                                    <Play size={14} aria-hidden />
+                                )}
+                                {resuming ? "Resuming…" : "Resume"}
+                            </button>
+                        )}
+                        {/* Export PDF — only once a report has actually landed
+                            for this view's run; the route 409s without one. */}
+                        {reportRunId && (
+                            <button
+                                type="button"
+                                onClick={() => void exportPdf()}
+                                disabled={exportingPdf}
+                                aria-busy={exportingPdf}
+                                data-testid="run-export-pdf"
+                                title="Download this run's report as a PDF"
+                                className="inline-flex h-7 shrink-0 cursor-pointer items-center gap-1.5 rounded-[6px] px-[13px] font-app-body text-[0.8rem] leading-none font-normal whitespace-nowrap transition-colors disabled:cursor-default disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--accent-primary)]"
+                                style={{ background: "var(--btn-med-bg)", color: "var(--btn-med-ink)" }}
+                            >
+                                {exportingPdf ? (
+                                    <Loader2 size={14} className="animate-spin" aria-hidden />
+                                ) : (
+                                    <FileDown size={14} aria-hidden />
+                                )}
+                                {exportingPdf ? "Exporting…" : "Export PDF"}
+                            </button>
+                        )}
+                    </div>
+                    {/* A failed export stays on screen (role=alert announces
+                        it) instead of vanishing with the toast. */}
+                    {pdfError && (
+                        <p
+                            role="alert"
+                            className="max-w-[26rem] text-right font-app-body text-caption leading-snug text-[var(--signal-negative-text)]"
+                        >
+                            {pdfError}
+                        </p>
+                    )}
                 </div>
             </div>
 

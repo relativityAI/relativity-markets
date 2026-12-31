@@ -29,7 +29,7 @@ export default function MarketRegionToggle({ className }: { className?: string }
                     type="button"
                     aria-label={`Market region — ${current.hint}`}
                     title="Market region"
-                    className={`flex h-8 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-3 font-app-body text-label font-normal text-[var(--ink-primary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${className ?? ""}`}
+                    className={`flex h-9 shrink-0 cursor-pointer items-center gap-1.5 rounded-[8px] border border-[var(--hairline)] bg-transparent px-3 font-app-body text-label text-[var(--ink-primary)] transition-colors hover:border-[color-mix(in_srgb,var(--accent-primary)_45%,var(--hairline))] hover:bg-[var(--surface-recessed)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)] ${className ?? ""}`}
                 >
                     <FlagLogo source={current.flag} size={16} title={current.hint} />
                     {current.label}

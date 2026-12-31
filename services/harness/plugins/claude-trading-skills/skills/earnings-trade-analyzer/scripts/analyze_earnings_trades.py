@@ -41,13 +41,15 @@ from _market_calendar import (
     CalendarUnavailableError,
     count_sessions,
 )
+from _report_provenance import capture  # noqa: E402
 from calculators.gap_size_calculator import calculate_gap
 from calculators.ma50_calculator import calculate_ma50_position
 from calculators.ma200_calculator import calculate_ma200_position
 from calculators.pre_earnings_trend_calculator import calculate_pre_earnings_trend
 from calculators.volume_trend_calculator import calculate_volume_trend
+from evaluation_coverage import build_evaluation_coverage
 from fmp_client import ApiCallBudgetExceeded, FMPClient
-from report_generator import generate_json_report, generate_markdown_report
+from report_generator import coverage_summary, generate_json_report, generate_markdown_report
 from scorer import calculate_composite_score
 
 
@@ -83,8 +85,8 @@ def _resolve_as_of(as_of: Optional[str], *, now: Optional[datetime] = None) -> d
 
 # ZERO_RESULT_REASON -> (exit_code, one-line explanation). `no_earnings_rows`
 # and `calendar_fetch_failed` are evaluated in `classify_empty_calendar`
-# (falsy calendar responses, before candidate selection); the rest in
-# `explain_empty_selection` in fixed order; see docs/dev/provider-contracts.md.
+# (falsy calendar responses, before candidate selection). Selection failures
+# come from `explain_empty_selection` and budget stops from `main`.
 _ZERO_RESULT_MESSAGES = {
     "no_earnings_rows": (
         0,
@@ -109,6 +111,11 @@ _ZERO_RESULT_MESSAGES = {
         1,
         "API budget was exhausted before company profile fetching completed. "
         "Increase --max-api-calls or reduce --lookback-days and retry.",
+    ),
+    "history_budget_exhausted": (
+        1,
+        "The local API call budget ran out before any candidate could be evaluated "
+        "with historical prices. Increase --max-api-calls or reduce --lookback-days.",
     ),
     "no_profiles_returned": (
         1,
@@ -235,35 +242,50 @@ def explain_empty_selection(earnings, profiles, min_market_cap, api_stats):
     return "unknown"
 
 
-def select_candidates(earnings, profiles, min_market_cap):
-    """Select unique US-listed earnings candidates from stable profile payloads."""
+def select_candidates(earnings, profiles, min_market_cap, *, outcomes=None):
+    """Select unique US-listed candidates and record the profile decisions.
+
+    A measured rejection (None) is terminal. Eligible symbols stay not_requested
+    until history is fetched, including those later trimmed for the API budget.
+    """
     candidates = []
-    seen = set()
+    if outcomes is None:
+        outcomes = {}
 
     for earning in earnings:
         if not isinstance(earning, dict):
             continue
 
         symbol = earning.get("symbol")
-        if not isinstance(symbol, str) or not symbol or symbol in seen:
+        if not isinstance(symbol, str) or not symbol.strip() or symbol in outcomes:
             continue
 
         profile = profiles.get(symbol)
         if not isinstance(profile, dict):
+            # The batch client cannot attribute its last error to individual profiles.
+            outcomes[symbol] = "missing_data" if profile is None else "invalid_data"
             continue
 
         market_cap = profile.get("marketCap")
         if isinstance(market_cap, bool) or not isinstance(market_cap, (int, float)):
+            outcomes[symbol] = "missing_data" if market_cap is None else "invalid_data"
             continue
         if isinstance(market_cap, float) and not math.isfinite(market_cap):
+            outcomes[symbol] = "invalid_data"
             continue
         if market_cap < min_market_cap:
+            outcomes[symbol] = None
             continue
 
         exchange = profile.get("exchange")
-        if not isinstance(exchange, str) or exchange not in FMPClient.US_EXCHANGES:
+        if not isinstance(exchange, str) or not exchange.strip():
+            outcomes[symbol] = "missing_data" if exchange is None else "invalid_data"
+            continue
+        if exchange not in FMPClient.US_EXCHANGES:
+            outcomes[symbol] = None
             continue
 
+        outcomes[symbol] = "not_requested"
         candidates.append(
             {
                 "symbol": symbol,
@@ -276,9 +298,25 @@ def select_candidates(earnings, profiles, min_market_cap):
                 "price": profile.get("price", 0),
             }
         )
-        seen.add(symbol)
 
     return candidates
+
+
+def _history_failure_reason(client, daily_prices):
+    """Classify the last failed history request without copying provider text."""
+    if daily_prices is not None:
+        return "insufficient_history" if daily_prices else "missing_data"
+    kind = getattr(client, "_last_failure_kind", None)
+    error = getattr(client, "_last_error", None) or ""
+    if getattr(client, "rate_limit_reached", False) or kind == "http_429":
+        return "rate_limited"
+    if kind in {"invalid_json", "response_contract"}:
+        return "invalid_data"
+    if error.startswith("HTTP 402"):
+        return "plan_gated"
+    if kind or error:
+        return "provider_error"
+    return "missing_data"
 
 
 def analyze_stock(daily_prices, earnings_date, timing):
@@ -290,10 +328,42 @@ def analyze_stock(daily_prices, earnings_date, timing):
         timing: 'bmo', 'amc', or 'unknown'
 
     Returns:
-        dict with component results and composite score
+        dict with component results and composite score, or no score if inputs are invalid
     """
+    if not earnings_date:
+        return {
+            "gap": {
+                "gap_pct": 0,
+                "warning": "Missing earnings date",
+                "reason": "invalid_data",
+            },
+            "composite": None,
+        }
+    # Preserve bar positions. An unusable bar matters only if a factor uses it.
+    daily_prices = [bar if isinstance(bar, dict) else {} for bar in daily_prices]
     gap_result = calculate_gap(daily_prices, earnings_date, timing)
+    if gap_result.get("warning"):
+        return {"gap": gap_result, "composite": None}
+    # Keep a measured gap available to the minimum-gap filter even if a
+    # different factor cannot be scored. Never rank NaN or fabricated numbers.
+    ma_window = 200 if len(daily_prices) >= 200 else 50
+    for field, bars in (("close", daily_prices[:ma_window]), ("volume", daily_prices[:60])):
+        for bar in bars:
+            value = bar.get(field)
+            if (
+                type(value) not in (int, float)
+                or not math.isfinite(value)
+                or value < 0
+                or (field == "close" and value == 0)
+            ):
+                return {
+                    "gap": gap_result,
+                    "composite": None,
+                    "reason": "missing_data" if value is None else "invalid_data",
+                }
     trend_result = calculate_pre_earnings_trend(daily_prices, earnings_date, timing)
+    if trend_result.get("reason"):
+        return {"gap": gap_result, "composite": None, "reason": trend_result["reason"]}
     volume_result = calculate_volume_trend(daily_prices, earnings_date)
     ma200_result = calculate_ma200_position(daily_prices)
     ma50_result = calculate_ma50_position(daily_prices)
@@ -342,12 +412,7 @@ def apply_entry_filter(results):
 
 
 def _exit_zero_result(reason: str):
-    """Print the ZERO_RESULT_REASON line + table message and exit accordingly.
-
-    Shared by the ``if not candidates:`` empty-selection block and the
-    ``except ApiCallBudgetExceeded`` around ``get_company_profiles``; both
-    paths produce no report (reports are only generated after Phase 3).
-    """
+    """Print the ZERO_RESULT_REASON line and explanation, then exit without reports."""
     exit_code, message = _ZERO_RESULT_MESSAGES.get(
         reason, (1, f"No candidates found (reason: {reason}).")
     )
@@ -356,7 +421,7 @@ def _exit_zero_result(reason: str):
     sys.exit(exit_code)
 
 
-def main():
+def _parse_args():
     parser = argparse.ArgumentParser(
         description="Earnings Trade Analyzer - 5-Factor Post-Earnings Scoring"
     )
@@ -393,7 +458,7 @@ def main():
         "--max-api-calls",
         type=int,
         default=200,
-        help="API call budget (default: 200)",
+        help="Local request limit for this run, independent of FMP quotas (default: 200)",
     )
     parser.add_argument(
         "--apply-entry-filter",
@@ -418,7 +483,12 @@ def main():
             date.fromisoformat(args.as_of)
         except ValueError:
             parser.error("--as-of must be a valid YYYY-MM-DD date")
+    return args
 
+
+@capture
+def main():
+    args = _parse_args()
     # Initialize FMP client
     try:
         client = FMPClient(api_key=args.api_key, max_api_calls=args.max_api_calls)
@@ -477,8 +547,12 @@ def main():
     )
 
     # Get unique symbols (non-dict rows are ignored, never dereferenced).
-    symbols = list(
-        set(e.get("symbol") for e in earnings if isinstance(e, dict) and e.get("symbol"))
+    symbols = sorted(
+        {
+            e["symbol"]
+            for e in earnings
+            if isinstance(e, dict) and isinstance(e.get("symbol"), str) and e["symbol"].strip()
+        }
     )
     print(f"Unique symbols: {len(symbols)}", file=sys.stderr)
 
@@ -500,7 +574,8 @@ def main():
     print(f"Profiles retrieved: {len(profiles)}", file=sys.stderr)
 
     # Filter stable profile payloads by market cap and US exchange.
-    candidates = select_candidates(earnings, profiles, args.min_market_cap)
+    outcomes = {}
+    candidates = select_candidates(earnings, profiles, args.min_market_cap, outcomes=outcomes)
 
     print(f"Candidates after filtering: {len(candidates)}", file=sys.stderr)
 
@@ -513,6 +588,9 @@ def main():
     print("\n--- Phase 1.5: Budget Check ---", file=sys.stderr)
     remaining_calls = args.max_api_calls - client.api_calls_made
     estimated_calls = len(candidates)  # 1 historical price call per candidate
+
+    if remaining_calls <= 0:
+        _exit_zero_result("history_budget_exhausted")
 
     if estimated_calls > remaining_calls:
         print(
@@ -539,6 +617,8 @@ def main():
     print("\n--- Phase 2: Fetch Historical Prices ---", file=sys.stderr)
 
     results = []
+    # The history budget guard (#1109) only requires one measured gap.
+    any_gap_measured = False
     for i, candidate in enumerate(candidates):
         symbol = candidate["symbol"]
         print(
@@ -550,6 +630,7 @@ def main():
         try:
             daily_prices = client.get_historical_prices(symbol, days=250)
         except ApiCallBudgetExceeded:
+            candidates = candidates[:i]
             print(
                 f"\nWARNING: API budget exceeded at {symbol}. "
                 f"Proceeding with {len(results)} results.",
@@ -557,7 +638,12 @@ def main():
             )
             break
 
+        if daily_prices is not None and not isinstance(daily_prices, list):
+            outcomes[symbol] = "invalid_data"
+            print(" SKIP (invalid history)", file=sys.stderr)
+            continue
         if not daily_prices or len(daily_prices) < 50:
+            outcomes[symbol] = _history_failure_reason(client, daily_prices)
             print(
                 f" SKIP (insufficient data: {len(daily_prices) if daily_prices else 0} days)",
                 file=sys.stderr,
@@ -573,13 +659,24 @@ def main():
 
         composite = analysis["composite"]
         gap_pct = analysis["gap"]["gap_pct"]
+        # The gap calculator returns a warning and a placeholder 0 for missing sessions.
+        if analysis["gap"].get("warning"):
+            outcomes[symbol] = analysis["gap"].get("reason", "missing_data")
+            print(f" SKIP ({analysis['gap']['warning']})", file=sys.stderr)
+            continue
+        any_gap_measured = True
 
         # Apply min gap filter
         if abs(gap_pct) < args.min_gap:
+            outcomes[symbol] = None
             print(f" SKIP (gap {gap_pct:.1f}% < min {args.min_gap}%)", file=sys.stderr)
             continue
 
-        current_price = daily_prices[0]["close"] if daily_prices else candidate["price"]
+        if composite is None:
+            outcomes[symbol] = analysis["reason"]
+            print(" SKIP (invalid scoring inputs)", file=sys.stderr)
+            continue
+        current_price = daily_prices[0]["close"]
 
         result = {
             "symbol": symbol,
@@ -606,20 +703,38 @@ def main():
                 "ma50_position": analysis["ma50_position"],
             },
         }
+        # Non-gap warnings keep the historical fallback scores. A low-price
+        # rejection is conclusive even if another component used a fallback.
+        unavailable = {
+            name: "invalid_data" if name == "volume_trend" else "insufficient_history"
+            for name, component in result["components"].items()
+            if component.get("warning")
+        }
+        outcomes[symbol] = None
+        if unavailable and not (args.apply_entry_filter and result["current_price"] < 30):
+            outcomes[symbol] = next(iter(unavailable.values()))
+            result["evaluation_unavailable"] = unavailable
         results.append(result)
         print(
             f" Grade {composite['grade']} (score: {composite['composite_score']:.1f})",
             file=sys.stderr,
         )
 
-    print(f"\nScored {len(results)} stocks.", file=sys.stderr)
+    if not any_gap_measured and estimated_calls > len(candidates):
+        _exit_zero_result("history_budget_exhausted")
 
     # Apply entry quality filter if requested
     all_results = results[:]
     if args.apply_entry_filter:
         results = apply_entry_filter(results)
-        print(f"After entry filter: {len(results)} stocks.", file=sys.stderr)
         all_results = results[:]
+
+    coverage = build_evaluation_coverage(outcomes)
+    label = "After entry filter" if args.apply_entry_filter else "Scored"
+    print(
+        f"\n{label}: {len(results)} stocks. {coverage_summary(coverage, len(results))}",
+        file=sys.stderr,
+    )
 
     # Sort by composite score descending
     results.sort(key=lambda x: x.get("composite_score", 0), reverse=True)
@@ -634,6 +749,7 @@ def main():
     api_stats = client.get_api_stats()
     metadata = {
         "generated_at": datetime.now().isoformat(),
+        "as_of": today.isoformat(),
         "generator": "earnings-trade-analyzer",
         "generator_version": "1.0.0",
         "lookback_days": args.lookback_days,
@@ -655,8 +771,12 @@ def main():
     json_path = os.path.join(args.output_dir, f"earnings_trade_analyzer_{timestamp}.json")
     md_path = os.path.join(args.output_dir, f"earnings_trade_analyzer_{timestamp}.md")
 
-    generate_json_report(top_results, metadata, json_path, all_results=all_results)
-    generate_markdown_report(top_results, metadata, md_path, all_results=all_results)
+    generate_json_report(
+        top_results, metadata, json_path, all_results=all_results, evaluation_coverage=coverage
+    )
+    generate_markdown_report(
+        top_results, metadata, md_path, all_results=all_results, evaluation_coverage=coverage
+    )
 
     print(f"JSON report: {json_path}", file=sys.stderr)
     print(f"Markdown report: {md_path}", file=sys.stderr)

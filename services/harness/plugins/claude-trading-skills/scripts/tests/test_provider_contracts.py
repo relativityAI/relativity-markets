@@ -58,6 +58,8 @@ SKILL_IDS = _skill_ids()
 def test_expected_contracts_are_present():
     assert set(FMP_CONTRACTS) == {
         "company-screener",
+        "aftermarket-quote",
+        "commitment-of-traders-report",
         "sp500-constituent",
         "profile",
         "quote",
@@ -79,6 +81,13 @@ def test_expected_contracts_are_present():
         "coins-markets",
         "global",
         "market-chart",
+        "premium-index",
+        "alpaca-assets",
+        "alpaca-account",
+        "alpaca-positions",
+        "download-single",
+        "download-grouped",
+        "calendar-usd",
     }
 
 
@@ -643,6 +652,10 @@ def test_module_imports_with_requests_blocked():
 
 
 def _stub_fetch_ok(path, query):
+    if path == "/stable/aftermarket-quote":
+        return 200, copy.deepcopy(CONTRACTS["aftermarket-quote"].fixture)
+    if path == "/stable/commitment-of-traders-report":
+        return 200, copy.deepcopy(CONTRACTS["commitment-of-traders-report"].fixture)
     if path == "/stable/historical-price-eod/light":
         return 200, copy.deepcopy(CONTRACTS["historical-price-eod-light"].fixture)
     if path == "/stable/sp500-constituent":
@@ -681,6 +694,8 @@ def test_canary_success_writes_report_and_never_leaks_the_key(tmp_path, monkeypa
     assert report_path.exists()
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert set(report["contracts"]) == {
+        "aftermarket-quote",
+        "commitment-of-traders-report",
         "company-screener",
         "sp500-constituent",
         "profile",
@@ -1636,6 +1651,17 @@ def test_canary_provider_all_runs_both(tmp_path, monkeypatch):
         "_build_coingecko_fetch",
         lambda: lambda c: check_provider_contracts.FetchResult(200, c.fixture),
     )
+    monkeypatch.setattr(check_provider_contracts, "_yfinance_importable", lambda: True)
+    monkeypatch.setattr(
+        check_provider_contracts,
+        "_build_yfinance_fetch",
+        lambda: lambda c: check_provider_contracts.FetchResult(200, c.fixture),
+    )
+    monkeypatch.setattr(
+        check_provider_contracts,
+        "_build_fxmacrodata_fetch",
+        lambda: lambda c: check_provider_contracts.FetchResult(200, c.fixture),
+    )
     monkeypatch.setenv("FMP_API_KEY", "FAKEKEY123")
     monkeypatch.setattr(
         check_provider_contracts, "_build_requests_fetch", lambda api_key: _stub_fetch_ok
@@ -1646,8 +1672,9 @@ def test_canary_provider_all_runs_both(tmp_path, monkeypatch):
     assert check_provider_contracts.main(args) == 0
     report = json.loads(report_path.read_text(encoding="utf-8"))
     assert report["provider"] == "all"
-    assert set(report["contracts"]) == set(CONTRACTS)
-    assert report["budget"]["max"] == len(CONTRACTS)
+    live = {n for n, c in CONTRACTS.items() if not c.offline_only}  # offline-only: never probed
+    assert set(report["contracts"]) == live
+    assert report["budget"]["max"] == len(live)
 
 
 def test_canary_trader_monty_budget_refuses(tmp_path, capsys):

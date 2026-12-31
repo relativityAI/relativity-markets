@@ -16,7 +16,7 @@ const STROKE = 11;
 const R = (SIZE - STROKE) / 2;
 const CIRC = 2 * Math.PI * R;
 
-export function ScoreDonut({
+function ScoreDonut({
     score,
     size = SIZE,
     className,

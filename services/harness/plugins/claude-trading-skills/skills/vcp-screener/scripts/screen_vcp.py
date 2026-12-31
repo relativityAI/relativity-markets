@@ -22,6 +22,7 @@ Output:
 
 import argparse
 import os
+import re
 import sys
 from datetime import datetime
 from typing import Optional
@@ -30,6 +31,7 @@ from typing import Optional
 sys.path.insert(0, os.path.dirname(__file__))
 
 from _price_bars import find_bar_gaps, read_price
+from _report_provenance import capture  # noqa: E402
 from calculators.breakout_today_calculator import calculate_breakout_today, calculate_early_entry
 from calculators.execution_state import compute_execution_state
 from calculators.pattern_classifier import classify_pattern
@@ -51,12 +53,147 @@ from calculators.vcp_pattern_calculator import (
     find_vcp_price_gaps,
 )
 from calculators.volume_pattern_calculator import calculate_volume_pattern
-from coverage_client import MIN_SCREEN_HISTORY, failure_reason, history_problem, quote_problem
+from coverage_client import (
+    MAX_SESSION_GAP_DAYS,
+    MIN_SCREEN_HISTORY,
+    align_with_benchmark,
+    failure_reason,
+    history_problem,
+    quote_problem,
+    session_lag_days,
+    unidentified_row,
+    usable_market_cap,
+)
 from coverage_client import CoverageFMPClient as FMPClient
 from evaluation_coverage import build_evaluation_coverage
 from report_generator import generate_json_report, generate_markdown_report
 from scorer import calculate_composite_score
-from us_universe import fetch_us_universe, select_us_universe
+from us_universe import (
+    explain_empty_universe,
+    fetch_us_universe,
+    select_us_universe,
+    unusable_us_rows,
+)
+
+# Symbols become URL parts and report text, so nothing else is requested or displayed.
+_SYMBOL_RE = re.compile(r"[A-Z0-9^][A-Z0-9.^=-]{0,19}")
+_MAX_PROVIDER_TEXT = 120
+
+
+def _provider_text(value, default: str) -> str:
+    """One line of printable provider text, or ``default`` when there is none."""
+    if not isinstance(value, str):
+        return default
+    text = "".join(char if char.isprintable() else " " for char in value)
+    return " ".join(text.split())[:_MAX_PROVIDER_TEXT].strip() or default
+
+
+def _initial_outcomes(symbols, unusable_rows):
+    """Starting coverage decision per symbol, plus the symbols safe to request."""
+    outcomes = {
+        sym: "missing_data" if _SYMBOL_RE.fullmatch(sym) else "invalid_data" for sym in symbols
+    }
+    outcomes.update(dict.fromkeys(unusable_rows, "invalid_data"))
+    requested = [sym for sym in symbols if outcomes[sym] != "invalid_data"]
+    if len(requested) < len(symbols):
+        print(
+            f"  {len(symbols) - len(requested)} unusable universe row(s) or symbol(s) not requested"
+        )
+    return outcomes, requested
+
+
+def _history_outcome(client, sym, hist, benchmark_problem, sp500_history):
+    """(history problem, coverage reason) for one fetched candidate history.
+
+    The reason is None when the history can be scored.
+    """
+    problem = history_problem(hist, check_values=False, min_rows=YOUNG_STOCK_MIN_BARS)
+    if problem:
+        return problem, failure_reason(client, "historical", sym, problem)
+    if benchmark_problem:
+        return None, "benchmark_unavailable"
+    return None, _session_gap_reason(hist, sp500_history)
+
+
+def _listing_age_ruled_out(sym, hist, young_only):
+    """True when a pre-filter young listing is ruled out by its history length."""
+    return (
+        sym in young_only
+        and isinstance(hist, list)
+        and bool(hist)
+        and not (YOUNG_STOCK_MIN_BARS <= len(hist) < YOUNG_STOCK_MAX_BARS)
+    )
+
+
+def _session_gap_reason(hist, sp500_history):
+    """Coverage reason when the newest candidate and benchmark sessions are too far apart."""
+    lag = session_lag_days(hist, sp500_history)
+    if lag > MAX_SESSION_GAP_DAYS:
+        return "stale_price_data"
+    if lag < -MAX_SESSION_GAP_DAYS:
+        return "benchmark_unavailable"
+    return None
+
+
+def _split_constituents(rows) -> tuple:
+    """(rows with a text symbol, coverage names of the other rows)."""
+    if not isinstance(rows, list):
+        return [], []
+    usable, unidentified = [], []
+    for number, row in enumerate(rows, 1):
+        symbol = row.get("symbol") if isinstance(row, dict) else None
+        if isinstance(symbol, str) and symbol.strip():
+            usable.append(row)
+        else:
+            unidentified.append(unidentified_row(number))
+    return usable, unidentified
+
+
+# --universe-us ZERO_RESULT_REASON -> exit code. One `ZERO_RESULT_REASON=<code>` line goes to
+# stderr; an unknown reason falls back to exit 1. Same convention as pead-screener and
+# earnings-trade-analyzer (docs/dev/provider-contracts.md). Only --universe-us emits codes.
+_ZERO_RESULT_REASONS = {
+    "universe_fetch_failed": 1,
+    "universe_empty": 1,
+    "universe_missing_required_field:symbol": 1,
+    "universe_missing_required_field:exchange": 1,
+    "universe_missing_required_field:price": 1,
+    "universe_missing_required_field:volume": 1,
+    "universe_all_filtered": 1,
+    "no_quotes_returned": 1,
+    "incomplete_evaluation": 1,
+    "all_rejected_by_prefilter": 0,
+    "no_vcp_candidates": 0,
+}
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
+
+def explain_empty_us_result(all_quotes, pre_filtered, coverage) -> str:
+    """Reason code for a --universe-us run that ends with no VCP results (universe was OK).
+
+    Decided from the run's evaluation coverage, not from intermediate lists: only a run in
+    which every selected symbol reached a decision can be called a quiet day.
+    """
+    if not all_quotes:
+        return "no_quotes_returned"
+    if coverage["verdict"] != "complete":
+        return "incomplete_evaluation"
+    return "no_vcp_candidates" if pre_filtered else "all_rejected_by_prefilter"
+
+
+def _finish_empty_us_run(args, results, *explain_args) -> None:
+    """Emit the reason line for an empty --universe-us result and exit with its code."""
+    if not args.universe_us or results:
+        return
+    code = _emit_zero_result(explain_empty_us_result(*explain_args))
+    if code:
+        sys.exit(code)
+
 
 # Historical scan window default (~5 years in trading days). Used by
 # argparse `const=` so bare `--history` keeps the prior default behavior.
@@ -234,7 +371,12 @@ def parse_arguments():
         help="Forward window for outcome evaluation (default 60)",
     )
 
+    parser.add_argument(
+        "--observations-dir", help="Write a separate local all-member JSON for this screen"
+    )
     args = parser.parse_args()
+    if args.observations_dir and args.history is not None:
+        parser.error("--observations-dir requires a current screen, not --history")
 
     if args.universe and args.universe_us:
         parser.error("--universe and --universe-us cannot be combined")
@@ -415,7 +557,7 @@ def analyze_stock(
         return None
 
     price = quote.get("price", 0)
-    market_cap = quote.get("marketCap", 0)
+    market_cap = usable_market_cap(quote.get("marketCap", 0))
 
     # 1. Relative Strength (needed for Trend Template criterion 7)
     rs_result = calculate_relative_strength(historical, sp500_history)
@@ -564,7 +706,7 @@ def analyze_stock(
 
 def _quote_volume(quote):
     volume_field = "avgVolume" if quote.get("avgVolume") else "volume"
-    label = f"quote ({quote['date']})" if quote.get("date") else "quote (date unavailable)"
+    label = f"quote ({_provider_text(quote.get('date'), 'date unavailable')})"
     gaps = find_bar_gaps(
         [{**quote, "label": label}],
         [volume_field],
@@ -707,6 +849,27 @@ def run_historical(args, client) -> None:
             f"{len(historical)}; oldest part of the scan window will be truncated."
         )
 
+    # The analyser pairs both series by index, so equal positions must be equal dates.
+    min_rows = max(args.lookback_days + 30, 63)  # scanner minimum; RS needs 63 closes
+    for name, rows in ((ticker, historical), ("SPY", sp500_history)):
+        problem = history_problem(rows, check_values=False, min_rows=min_rows)
+        if problem:
+            print(f"ERROR: Unusable price history for {name}: {problem}", file=sys.stderr)
+            sys.exit(1)
+    fetched = len(historical)
+    try:
+        historical, sp500_history = align_with_benchmark(
+            historical, sp500_history, min_rows=min_rows
+        )
+    except ValueError as exc:
+        print(f"ERROR: Cannot compare {ticker} with SPY: {exc}", file=sys.stderr)
+        sys.exit(1)
+    if len(historical) < fetched:
+        print(
+            f"  WARN: dropped {fetched - len(historical)} {ticker} bars outside the SPY history",
+            file=sys.stderr,
+        )
+
     print(
         f"  Sweeping history (stride={args.stride_days}d, "
         f"lookback={args.lookback_days}d, outcome={args.outcome_days}d)..."
@@ -754,7 +917,8 @@ def run_historical(args, client) -> None:
         "stride_days": args.stride_days,
         "lookback_days": args.lookback_days,
         "outcome_days": args.outcome_days,
-        "bars_fetched": len(historical),
+        "bars_fetched": fetched,
+        "bars_scanned": len(historical),
         "history_range": history_range,
         "tuning_params": analyzer_kwargs,
         "api_stats": client.get_api_stats(),
@@ -772,6 +936,44 @@ def run_historical(args, client) -> None:
     print()
 
 
+def _filter_report_candidates(results, args):
+    # Apply prebreakout filter if requested
+    if args.mode == "prebreakout":
+        total_before = len(results)
+        results = [r for r in results if r.get("entry_ready", False)]
+        print(f"  Pre-breakout filter: {total_before} -> {len(results)} candidates")
+        print()
+
+    # Apply strict mode filter if requested
+    if args.strict:
+        total_before = len(results)
+        results = [
+            r
+            for r in results
+            if r.get("valid_vcp", False)
+            and r.get("execution_state") in ("Pre-breakout", "Breakout")
+        ]
+        print(f"  Strict mode filter: {total_before} -> {len(results)} candidates")
+        print()
+
+    return results
+
+
+def _write_optional_observations(args, outcomes, rejected, analyses, results, sessions, metadata):
+    directory = getattr(args, "observations_dir", None)
+    if not directory:
+        return
+    from vcp_observations import export_observations
+
+    try:
+        export_observations(
+            directory, outcomes, rejected, analyses, results, sessions, metadata, args
+        )
+    except OSError as exc:
+        print(f"Warning: could not write observations to {directory!r}: {exc}", file=sys.stderr)
+
+
+@capture
 def main():
     args = parse_arguments()
 
@@ -808,6 +1010,7 @@ def main():
     print("-" * 70)
 
     # Determine universe
+    unusable_rows = []  # universe rows that cannot be requested; counted in coverage
     if args.universe:
         symbols = args.universe
         universe_desc = f"Custom ({len(symbols)} stocks)"
@@ -823,12 +1026,13 @@ def main():
                 "endpoint. Your FMP plan may not include it; use --full-sp500 or --universe.",
                 file=sys.stderr,
             )
-            sys.exit(1)
+            sys.exit(_emit_zero_result(explain_empty_universe(rows)))
+        unusable_rows = unusable_us_rows(rows)
         symbols = [c["symbol"] for c in constituents]
         print(f"OK ({len(symbols)} stocks)")
     else:
         print("  Fetching S&P 500 constituents...", end=" ", flush=True)
-        constituents = client.get_sp500_constituents()
+        constituents, unusable_rows = _split_constituents(client.get_sp500_constituents())
         if not constituents:
             print("FAILED")
             print("ERROR: Unable to fetch S&P 500 constituents", file=sys.stderr)
@@ -838,10 +1042,12 @@ def main():
         print(f"OK ({len(symbols)} stocks)")
 
     # Coverage counts unique requested symbols, not repeated input rows.
-    symbols = list(dict.fromkeys(sym.strip().upper() for sym in symbols))
+    symbols = [sym.strip().upper() for sym in symbols]
+    symbols = list(dict.fromkeys(symbols + unusable_rows))
     universe_label = "Custom" if args.universe else "US listed" if args.universe_us else "S&P 500"
     universe_desc = f"{universe_label} ({len(symbols)} stocks)"
-    outcomes = {sym: "missing_data" for sym in symbols}
+    rejected = {}
+    outcomes, requested = _initial_outcomes(symbols, unusable_rows)
     price_bar_gap_exclusions = []
 
     # Build sector/name lookup
@@ -849,19 +1055,20 @@ def main():
     name_map = {}
     if not args.universe and constituents:
         for c in constituents:
-            sector_map[c["symbol"]] = c.get("sector", "Unknown")
-            name_map[c["symbol"]] = c.get("name", c["symbol"])
+            sym = c["symbol"].strip().upper()
+            sector_map[sym] = _provider_text(c.get("sector"), "Unknown")
+            name_map[sym] = _provider_text(c.get("name"), sym)
 
     # Batch fetch quotes
     print("  Fetching quotes...", end=" ", flush=True)
-    all_quotes = client.get_batch_quotes(symbols)
+    all_quotes = client.get_batch_quotes(requested)
     print(f"OK ({len(all_quotes)} quotes)")
 
     # Apply pre-filter
     print("  Applying pre-filter...", end=" ", flush=True)
     pre_filtered = []
     young_only = set()  # passed the pre-filter only by skipping the 52-week-low rule
-    for sym in symbols:
+    for sym in requested:
         quote = all_quotes.get(sym)
         if not isinstance(quote, dict) or not quote:
             outcomes[sym] = failure_reason(client, "quote", sym)
@@ -888,6 +1095,7 @@ def main():
             pre_filtered.append((sym, likelihood, quote))
             outcomes[sym] = "candidate_limit"
         else:
+            rejected[sym] = "prefilter"
             outcomes[sym] = None
 
     # Sort by Stage 2 likelihood, take top candidates
@@ -923,26 +1131,24 @@ def main():
     print(f"  Fetching 260-day histories for {len(candidate_symbols)} candidates...")
 
     candidate_histories = {}
+    sessions = {}
     for i, sym in enumerate(candidate_symbols):
         if (i + 1) % 20 == 0 or i == len(candidate_symbols) - 1:
             print(f"    Progress: {i + 1}/{len(candidate_symbols)}", flush=True)
         data = client.get_historical_prices(sym, days=260)
         hist = data.get("historical", []) if isinstance(data, dict) else []
-        if (
-            sym in young_only
-            and isinstance(hist, list)
-            and hist
-            and not (YOUNG_STOCK_MIN_BARS <= len(hist) < YOUNG_STOCK_MAX_BARS)
-        ):
+        problem, reason = _history_outcome(client, sym, hist, benchmark_problem, sp500_history)
+        # A validated symbol session is known even when SPY cannot support scoring.
+        if not problem:
+            sessions[sym] = hist[0]["date"]
+        if _listing_age_ruled_out(sym, hist, young_only):
             # held back for the recent-listing check, but its history length rules it out:
             # the same completed pre-filter rejection as before, whatever the benchmark state
+            rejected[sym] = "listing_age"
             outcomes[sym] = None
             continue
-        problem = history_problem(hist, check_values=False, min_rows=YOUNG_STOCK_MIN_BARS)
-        if problem:
-            outcomes[sym] = failure_reason(client, "historical", sym, problem)
-        elif benchmark_problem:
-            outcomes[sym] = "benchmark_unavailable"
+        if reason is not None:
+            outcomes[sym] = reason
         else:
             candidate_histories[sym] = hist
 
@@ -981,6 +1187,7 @@ def main():
                 outcomes[sym] = "price_bar_gap"
                 continue
             outcomes[sym] = None  # a completed filter decision either way
+            rejected[sym] = "young_trend"
             if young_stock_trend_ok(hist):
                 trend_passed.append((sym, quote))
             continue
@@ -1004,6 +1211,7 @@ def main():
             outcomes[sym] = "analysis_failed"
             continue
         outcomes[sym] = None
+        rejected[sym] = "trend_template"
         if passes_trend_filter(tt_result, args.trend_min_score):
             trend_passed.append((sym, quote))
 
@@ -1024,9 +1232,9 @@ def main():
 
         # For custom universe, try to get name from quote
         if not name or name == sym:
-            name = quote.get("name", sym)
+            name = _provider_text(quote.get("name"), sym)
         if not sector or sector == "Unknown":
-            sector = quote.get("sector", "Unknown")
+            sector = _provider_text(quote.get("sector"), "Unknown")
 
         # Skip stale/acquired stocks
         try:
@@ -1036,6 +1244,7 @@ def main():
             outcomes[sym] = "price_bar_gap"
             continue
         if stale:
+            rejected[sym] = "stale_price"
             print(f"  Skipping {sym} (stale price - likely acquired/pinned)")
             continue
 
@@ -1130,24 +1339,8 @@ def main():
     # Sort by composite score
     results.sort(key=lambda x: x["composite_score"], reverse=True)
 
-    # Apply prebreakout filter if requested
-    if args.mode == "prebreakout":
-        total_before = len(results)
-        results = [r for r in results if r.get("entry_ready", False)]
-        print(f"  Pre-breakout filter: {total_before} -> {len(results)} candidates")
-        print()
-
-    # Apply strict mode filter if requested
-    if args.strict:
-        total_before = len(results)
-        results = [
-            r
-            for r in results
-            if r.get("valid_vcp", False)
-            and r.get("execution_state") in ("Pre-breakout", "Breakout")
-        ]
-        print(f"  Strict mode filter: {total_before} -> {len(results)} candidates")
-        print()
+    analyses = results  # mode/strict rebind results; keep every scored member
+    results = _filter_report_candidates(results, args)
 
     # ========================================================================
     # Generate Reports
@@ -1193,13 +1386,13 @@ def main():
     if price_bar_gap_exclusions:
         metadata["price_bar_gap_exclusions"] = price_bar_gap_exclusions
     coverage = build_evaluation_coverage(outcomes)
-
     generate_json_report(
         top_results, metadata, json_file, all_results=results, evaluation_coverage=coverage
     )
     generate_markdown_report(
         top_results, metadata, md_file, all_results=results, evaluation_coverage=coverage
     )
+    _write_optional_observations(args, outcomes, rejected, analyses, results, sessions, metadata)
 
     # ========================================================================
     # Summary
@@ -1258,6 +1451,9 @@ def main():
     print(f"  API calls made: {api_stats['api_calls_made']}")
     print(f"  Cache entries:  {api_stats['cache_entries']}")
     print()
+
+    # --universe-us only: a run with no results states why, after the reports are written.
+    _finish_empty_us_run(args, results, all_quotes, pre_filtered, coverage)
 
 
 if __name__ == "__main__":

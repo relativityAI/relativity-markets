@@ -141,7 +141,10 @@ def test_screen_cli_persists_filtered_ranked_json_and_markdown(monkeypatch, tmp_
     )
     flow.main()
 
-    results = json.loads((reports / "results.json").read_text())
+    output = json.loads((reports / "results.json").read_text())
+    # The mock bypasses the generated HTTP transport.
+    assert output["data_provenance"]["provider"] == "local"
+    results = output["results"]
     assert [row["symbol"] for row in results] == ["BETA"]
     assert results[0]["percent_change"] == 20.0
     assert results[0]["institution_count_change"] == 50
@@ -183,11 +186,15 @@ def test_empty_screen_cli_writes_empty_json_without_markdown(monkeypatch, tmp_pa
             str(tmp_path),
         ],
     )
-    flow.main()
+    with pytest.raises(SystemExit) as exc:  # #969: an empty universe is a data failure
+        flow.main()
+    assert exc.value.code == 1
+    captured = capsys.readouterr()
+    assert "ZERO_RESULT_REASON=universe_empty" in captured.err
     assert calls == ["company-screener"]
-    assert json.loads((tmp_path / "empty.json").read_text()) == []
+    assert json.loads((tmp_path / "empty.json").read_text())["results"] == []
     assert list(tmp_path.glob("*.md")) == []
-    output = capsys.readouterr().out
+    output = captured.out
     assert "No results to report" in output
     assert "TOP 10 INSTITUTIONAL FLOW CHANGES" not in output
 

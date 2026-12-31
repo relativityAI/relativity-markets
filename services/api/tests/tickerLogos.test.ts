@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { isNseSymbol } from "../discovery.js";
+import { isNseSymbol } from "../../shared/discovery.js";
 import { tickerLogoUrl, tickerLogoDataUri } from "../tickerLogos.js";
 
 // dharun's exact "not found" payload: blue square + <text>NO</text>.

@@ -5,7 +5,8 @@ Pipeline:
 
 1. Resolve the universe (S&P 500 by default; CSV override via
    ``--universe finviz-csv --universe-csv path/to/list.csv``).
-2. Pull batch quotes + EOD history for each symbol.
+2. Fetch the earnings calendar, then EOD history and company profiles
+   for individual symbols.
 3. Apply hard invalidation rules (mode-aware) before any scoring.
 4. Score the survivors (5 factors → weighted composite → grade).
 5. Evaluate state caps / warnings.
@@ -20,8 +21,10 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import math
 import os
 import sys
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -33,12 +36,18 @@ for _p in (str(CALCULATORS_DIR), str(SCRIPTS_DIR)):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-from _market_calendar import count_sessions  # noqa: E402
-from bar_normalizer import normalize_bars  # noqa: E402
+from _market_calendar import count_sessions, previous_session_before  # noqa: E402
+from _report_provenance import capture, documented  # noqa: E402
+from bar_normalizer import normalize_bars, row_date, validated_history  # noqa: E402
+from evaluation_coverage import (  # noqa: E402
+    build_evaluation_coverage,
+    validate_evaluation_coverage,
+)
 from invalidation_rules import check_invalidation  # noqa: E402
 from parabolic_report_generator import (  # noqa: E402
     build_json_report,
     build_markdown_report,
+    coverage_summary_lines,
     render_candidate,
 )
 from parabolic_score_calculator import calculate_component_scores  # noqa: E402
@@ -51,6 +60,119 @@ DEFAULT_TOP = 25
 DEFAULT_LOOKBACK_DAYS = 60
 DEFAULT_MIN_ROC_5D = {"safe_largecap": 30.0, "classic_qm": 100.0}
 ET = ZoneInfo("America/New_York")
+# FMP returns at most this many calendar rows and drops the oldest days (gh-672).
+EARNINGS_CALENDAR_ROW_CAP = 4000
+
+# Machine-readable zero-result reasons (Issue #969). One ZERO_RESULT_REASON=<code> line on
+# stderr; an unknown code falls back to exit 1 (docs/dev/provider-contracts.md). The
+# fail-closed codes are printed just before the existing SystemExit(message), which keeps
+# exit status 1; the rest are decided from per-symbol outcomes after the report is written.
+_ZERO_RESULT_REASONS = {
+    "universe_unavailable": 1,
+    "earnings_calendar_fetch_failed": 1,
+    "earnings_calendar_malformed_rows": 1,
+    "earnings_calendar_incomplete": 1,
+    "max_api_calls_exhausted": 1,
+    "price_fetch_failed_all": 1,
+    "price_fetch_incomplete": 1,
+    "universe_truncated_by_budget": 1,
+    "insufficient_history": 1,
+    "no_symbols_evaluated": 1,
+    "all_rejected_by_thresholds": 0,
+    "all_filtered_by_watch_grade": 0,
+    "all_truncated_by_top": 0,
+}
+
+
+_COVERAGE_DEFAULT = object()
+_EVALUATED_OUTCOMES = frozenset({"candidate", "rejected"})
+_PRICE_FAILURE_REASONS = frozenset(
+    {
+        "provider_error",
+        "plan_gated",
+        "rate_limited",
+        "missing_data",
+        "invalid_data",
+        "stale_price_data",
+    }
+)
+
+
+def _is_evaluated_outcome(value: object) -> bool:
+    return value is None or value in _EVALUATED_OUTCOMES
+
+
+def _record_outcome(ledger: dict, symbol: str, value: object) -> None:
+    """Record one symbol decision; evaluated results and first reasons win."""
+    if not symbol:
+        return
+    if symbol not in ledger:
+        ledger[symbol] = value
+        return
+    existing = ledger[symbol]
+    if _is_evaluated_outcome(existing):
+        return
+    if _is_evaluated_outcome(value):
+        ledger[symbol] = value
+
+
+def _record_attempt(
+    outcomes: dict[str, str],
+    coverage_outcomes: dict | None,
+    symbol: str,
+    outcome: str,
+    coverage_value: object = _COVERAGE_DEFAULT,
+) -> None:
+    _record_outcome(outcomes, symbol, outcome)
+    if coverage_outcomes is None:
+        return
+    if coverage_value is _COVERAGE_DEFAULT:
+        if outcome in _EVALUATED_OUTCOMES:
+            coverage_value = None
+        elif outcome == "not_attempted":
+            coverage_value = "not_requested"
+        else:
+            coverage_value = outcome
+    _record_outcome(coverage_outcomes, symbol, coverage_value)
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
+
+def _fail_closed(reason: str, message: str) -> SystemExit:
+    """Print the reason line and return the SystemExit(message) the caller should raise."""
+    _emit_zero_result(reason)
+    return SystemExit(message)
+
+
+def explain_empty_result(
+    outcomes: dict[str, str], scored_before_watch: int, passed_grade: int = 0
+) -> str:
+    """Reason code for a run whose final candidate list is empty.
+
+    Decided from per-symbol outcomes, not from intermediate lists: a symbol counts as
+    evaluated only if a named criterion rejected it on usable data (outcome ``rejected``)
+    or it reached scoring. Any symbol that was not evaluated (price fetch failed, never
+    attempted because of --max-api-calls, too little history) makes the run a data
+    failure, never a quiet day.
+    """
+    counts = Counter(outcomes.values())
+    if counts["price_fetch_failed"] or any(counts[reason] for reason in _PRICE_FAILURE_REASONS):
+        return "price_fetch_incomplete"
+    if counts["not_attempted"]:
+        return "universe_truncated_by_budget"
+    if counts["insufficient_history"]:
+        return "insufficient_history"
+    if passed_grade:
+        return "all_truncated_by_top"
+    if scored_before_watch:
+        return "all_filtered_by_watch_grade"
+    if counts["rejected"]:
+        return "all_rejected_by_thresholds"
+    return "no_symbols_evaluated"
 
 
 # ---------- CLI ----------
@@ -64,6 +186,16 @@ def _iso_date_arg(value: str) -> str:
     if parsed.isoformat() != value:
         raise argparse.ArgumentTypeError("must be zero-padded YYYY-MM-DD")
     return value
+
+
+def _non_negative_int(value: str) -> int:
+    try:
+        parsed = int(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError("must be an integer") from exc
+    if parsed < 0:
+        raise argparse.ArgumentTypeError("must be zero or greater")
+    return parsed
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -81,7 +213,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-market-cap", type=float, default=None)
     p.add_argument(
         "--exclude-earnings-within-days",
-        type=int,
+        type=_non_negative_int,
         default=2,
         help="Calendar days; hard-invalidates a candidate when next earnings is within this window (forward-looking).",
     )
@@ -89,7 +221,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
         "--earnings-catalyst-window-days",
         type=int,
         default=10,
-        help="Trading days; emits recent_earnings_catalyst warning when last earnings is within this window (backward-looking).",
+        help="Trading days; emits recent_earnings_catalyst warning when last earnings is within this window (backward-looking; negative disables).",
     )
     p.add_argument("--top", type=int, default=DEFAULT_TOP)
     p.add_argument("--watch-min-grade", choices=["A", "B", "C", "D"], default="C")
@@ -124,10 +256,36 @@ def _count_trading_days(start: date, end: date) -> int:
     )
 
 
+def _is_number(value: object) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _is_positive_number(value: object) -> bool:
+    return _is_number(value) and value > 0
+
+
+def _has_usable_inputs(bars: list[dict]) -> bool:
+    """Check the chronological bars that scoring reads.
+
+    High, low and close feed the moving averages, ATR and 52-week high. Open and
+    volume are only read for the latest 21 sessions, so older gaps do not matter.
+    """
+    return all(
+        _is_positive_number(bar.get(k)) for bar in bars for k in ("high", "low", "close")
+    ) and all(
+        _is_positive_number(bar.get("open"))
+        and _is_number(bar.get("volume"))
+        and bar["volume"] >= 0
+        for bar in bars[-21:]
+    )
+
+
 def _bars_on_or_before(bars_recent_first: list[dict], as_of_date: date) -> list[dict]:
     """Filter provider or fixture bars at the consumer boundary."""
     filtered: list[dict] = []
     for bar in bars_recent_first:
+        if not isinstance(bar, dict):
+            continue
         try:
             bar_date = date.fromisoformat(str(bar.get("date", ""))[:10])
         except (TypeError, ValueError):
@@ -138,18 +296,9 @@ def _bars_on_or_before(bars_recent_first: list[dict], as_of_date: date) -> list[
 
 
 def _resolve_market_data_as_of(bars_recent_first: list[dict]) -> str | None:
-    """Return YYYY-MM-DD of the latest bar, or None if unavailable.
-
-    FMP historical responses are recent-first, so the first element holds
-    the latest session. ``date`` is a string we truncate to YYYY-MM-DD to
-    drop any time component.
-    """
-    if not bars_recent_first:
-        return None
-    raw = bars_recent_first[0].get("date")
-    if not raw:
-        return None
-    return str(raw)[:10]
+    """Return YYYY-MM-DD of the latest bar, or None if no bar has a usable date."""
+    days = (row_date(bar.get("date")) for bar in bars_recent_first)
+    return max((day for day in days if day), default=None)
 
 
 def _index_earnings_events(events: list[dict]) -> dict[str, list[dict]]:
@@ -259,6 +408,9 @@ def screen_one_candidate(
     market_data_as_of: str | None = None,
     mode: str,
     args: argparse.Namespace,
+    outcomes: dict[str, str] | None = None,
+    coverage_outcomes: dict | None = None,
+    profile_failure_reason: str | None = None,
 ) -> dict | None:
     """Run the full pipeline on one symbol. Returns the rendered candidate
     dict (schema v1.0), or ``None`` if the symbol fails invalidation or
@@ -275,10 +427,21 @@ def screen_one_candidate(
 
     ``market_data_as_of`` is YYYY-MM-DD of the latest bar; surfaced in the
     rendered candidate for downstream callers.
+
+    ``outcomes`` (optional) records why a symbol returned ``None``: ``insufficient_history``
+    when it could not be evaluated, ``rejected`` when a named criterion rejected it on
+    usable data. Used only for zero-result accounting.
     """
+    outcomes = outcomes if outcomes is not None else {}
     bars = normalize_bars(bars_recent_first, output_order="chronological")
     if len(bars) < 21:  # need at least 20 bars for MA / ATR / range expansion
         logger.debug("Rejected %s: insufficient_history (%d bars; need >=21)", ticker, len(bars))
+        _record_attempt(outcomes, coverage_outcomes, ticker, "insufficient_history")
+        return None
+
+    if not _has_usable_inputs(bars):
+        logger.debug("Rejected %s: missing or unusable price or volume in history", ticker)
+        _record_attempt(outcomes, coverage_outcomes, ticker, "invalid_data")
         return None
 
     closes = [b["close"] for b in bars]
@@ -290,6 +453,10 @@ def screen_one_candidate(
     # Hard invalidation first — a single FMP profile fetch tells us most of
     # what we need; cheap to evaluate before any scoring math.
     market_cap = profile.get("mktCap") if profile else None
+    if not _is_positive_number(market_cap):
+        # The market-cap floor cannot be checked without it.
+        market_cap = None
+        profile_failure_reason = profile_failure_reason or "missing_data"
     days_listed = profile.get("days_listed_actual") if profile else None
     earnings_within_days = earnings_meta.get("earnings_within_days") if earnings_meta else None
     candidate_for_invalidation = {
@@ -318,6 +485,7 @@ def screen_one_candidate(
     )
     if invalidation["is_invalid"]:
         logger.debug("Rejected %s: invalidation (%s)", ticker, ", ".join(invalidation["reasons"]))
+        _record_attempt(outcomes, coverage_outcomes, ticker, "rejected")
         return None
 
     # Threshold gates from CLI (these are softer than invalidation — they
@@ -333,6 +501,7 @@ def screen_one_candidate(
             return_5d,
             min_roc_5d,
         )
+        _record_attempt(outcomes, coverage_outcomes, ticker, "rejected")
         return None
     ext_pct = raw_metrics.get("ext_20dma_pct") or 0
     if ext_pct < args.min_ma20_extension_pct:
@@ -342,9 +511,17 @@ def screen_one_candidate(
             ext_pct,
             args.min_ma20_extension_pct,
         )
+        _record_attempt(outcomes, coverage_outcomes, ticker, "rejected")
         return None
     ext_atr = raw_metrics.get("ext_20dma_atr")
     if ext_atr is None or ext_atr < args.min_atr_extension:
+        # ATR undefined = the symbol could not be evaluated; below the floor = rejected.
+        _record_attempt(
+            outcomes,
+            coverage_outcomes,
+            ticker,
+            "insufficient_history" if ext_atr is None else "rejected",
+        )
         logger.debug(
             "Rejected %s: min_atr_extension threshold not met (got %s, need >=%.2f)",
             ticker,
@@ -353,6 +530,13 @@ def screen_one_candidate(
         )
         return None
 
+    _record_attempt(
+        outcomes,
+        coverage_outcomes,
+        ticker,
+        "candidate",
+        coverage_value=profile_failure_reason if profile_failure_reason else None,
+    )
     composite = calculate_composite_score(component_payload["components"])
 
     state = evaluate_state_caps(
@@ -385,7 +569,7 @@ def screen_one_candidate(
         "session_low": lows[-1],
     }
 
-    return render_candidate(
+    candidate = render_candidate(
         ticker=ticker,
         composite_result=composite,
         component_scores_raw=component_payload["components"],
@@ -399,12 +583,17 @@ def screen_one_candidate(
         market_data_as_of=market_data_as_of,
         market_cap_usd=market_cap,
     )
+    if profile_failure_reason:
+        candidate["evaluation_unavailable"] = {"profile": profile_failure_reason}
+    return candidate
 
 
 def run_dry_run(
     fixture_path: str,
     args: argparse.Namespace,
     run_date: str | None = None,
+    outcomes: dict[str, str] | None = None,
+    coverage_outcomes: dict | None = None,
 ) -> list[dict]:
     """Run the pipeline against an in-memory fixture JSON.
 
@@ -431,12 +620,20 @@ def run_dry_run(
     with open(fixture_path, encoding="utf-8") as fh:
         fixture = json.load(fh)
     out: list[dict] = []
+    outcomes = outcomes if outcomes is not None else {}
     ceiling = date.fromisoformat(run_date) if run_date is not None else None
     for sym in fixture["symbols"]:
-        bars = sym["bars"]
+        ticker = sym.get("ticker")
+        if not ticker:
+            continue
+        bars = validated_history(sym["bars"])
+        if bars is None:
+            _record_attempt(outcomes, coverage_outcomes, ticker, "invalid_data")
+            continue
         if ceiling is not None:
             bars = _bars_on_or_before(bars, ceiling)
             if not bars:
+                _record_attempt(outcomes, coverage_outcomes, ticker, "insufficient_history")
                 continue
         market_data_as_of = sym.get("market_data_as_of") or _resolve_market_data_as_of(bars)
         if ceiling is not None and market_data_as_of:
@@ -475,23 +672,79 @@ def run_dry_run(
             "trading_days_since_earnings": tdse,
             "earnings_within_days": within,
         }
+        profile_raw = sym.get("profile")
+        profile_failure_reason = _profile_failure_reason(profile_raw, missing_none="missing_data")
         c = screen_one_candidate(
-            ticker=sym["ticker"],
+            ticker=ticker,
             bars_recent_first=bars,
             quote=sym.get("quote", {}),
-            profile=sym.get("profile", {}),
+            profile=profile_raw if isinstance(profile_raw, dict) else {},
             earnings_meta=earnings_meta,
             market_data_as_of=market_data_as_of,
             mode=args.mode,
             args=args,
+            outcomes=outcomes,
+            coverage_outcomes=coverage_outcomes,
+            profile_failure_reason=profile_failure_reason,
         )
         if c is not None:
             out.append(c)
     return out
 
 
+def _fetch_earnings_calendar(client, start: date, end: date, max_api_calls: int) -> list:
+    """Fetch the whole calendar window, or raise ``SystemExit``.
+
+    A response at the provider's row cap has lost its oldest days, so its range
+    is split and fetched again. No market-wide window of two weeks or more is
+    empty, so an empty result means missing data, not a quiet calendar.
+    """
+    suffix = "; the earnings-blackout exclusion cannot be applied, so no report was written"
+    events: list = []
+    pending = [(start, end)]
+    while pending:
+        first, last = pending.pop()
+        if client.api_calls_made >= max_api_calls:
+            raise _fail_closed(
+                "max_api_calls_exhausted",
+                "ERROR: --max-api-calls budget was exhausted before the earnings "
+                "calendar was complete" + suffix,
+            )
+        rows = client.get_earnings_calendar(first.isoformat(), last.isoformat())
+        # None is a failed request; a non-list 200 body (e.g. an FMP error dict)
+        # is equally unusable.
+        if not isinstance(rows, list):
+            raise _fail_closed(
+                "earnings_calendar_fetch_failed",
+                "ERROR: earnings calendar fetch failed" + suffix,
+            )
+        if len(rows) < EARNINGS_CALENDAR_ROW_CAP:
+            events.extend(rows)
+            continue
+        if first == last:
+            raise _fail_closed(
+                "earnings_calendar_incomplete",
+                f"ERROR: earnings calendar for {first} is truncated at the provider row cap"
+                + suffix,
+            )
+        # Retain rows already returned so a later empty half cannot drop them.
+        events.extend(rows)
+        middle = first + (last - first) // 2
+        pending += [(middle + timedelta(days=1), last), (first, middle)]
+    if not events:
+        raise _fail_closed(
+            "earnings_calendar_incomplete",
+            f"ERROR: earnings calendar is empty for {start} to {end}" + suffix,
+        )
+    return events
+
+
 def run_live(
-    args: argparse.Namespace, run_date: str, data_quality: dict | None = None
+    args: argparse.Namespace,
+    run_date: str,
+    data_quality: dict | None = None,
+    outcomes: dict[str, str] | None = None,
+    coverage_outcomes: dict | None = None,
 ) -> list[dict]:
     """Pull universe + per-symbol data from FMP and run the pipeline.
 
@@ -500,8 +753,9 @@ def run_live(
     ``market_data_as_of`` is then derived from each symbol's latest bar.
 
     Provider failures fail closed: an empty or failed universe fetch, a
-    failed earnings calendar (which would silently disable the
-    earnings-blackout exclusion) or a run in which every price fetch failed
+    failed, empty or truncated earnings calendar (which would silently
+    disable the earnings-blackout exclusion) or a run in which every price
+    fetch failed or returned a malformed or stale history
     raises ``SystemExit`` before any report is written. Partial per-symbol
     price failures are recorded in ``data_quality`` when a dict is passed.
     """
@@ -511,16 +765,18 @@ def run_live(
     if not api_key:
         raise SystemExit("FMP_API_KEY is required (env or --api-key) unless --dry-run is used")
     client = FMPClient(api_key=api_key)
+    outcomes = outcomes if outcomes is not None else {}
 
     symbols = _resolve_universe(args, client)
     if not symbols:
-        raise SystemExit(
+        raise _fail_closed(
+            "universe_unavailable",
             "ERROR: universe fetch returned no symbols (provider failure or empty "
-            "universe); refusing to write an empty screen" + _plan_restriction_hint(client)
+            "universe); refusing to write an empty screen" + _plan_restriction_hint(client),
         )
     logger.info("Universe size: %d", len(symbols))
 
-    # One bulk earnings-calendar fetch covers the catalyst window backward
+    # The bulk earnings calendar covers the catalyst window backward
     # and the blackout window forward. The +7 calendar-day buffer absorbs
     # weekends/holidays at the window edges so per-symbol
     # market_data_as_of values that drift slightly from run_date still
@@ -528,57 +784,53 @@ def run_live(
     catalyst_window = args.earnings_catalyst_window_days
     exclude_window = args.exclude_earnings_within_days
     center = date.fromisoformat(run_date)
-    from_date = (center - timedelta(days=catalyst_window + 7)).isoformat()
-    to_date = (center + timedelta(days=exclude_window + 7)).isoformat()
-    raw_events = client.get_earnings_calendar(from_date, to_date)
-    # None is a failed request; a non-list 200 body (e.g. an FMP error dict)
-    # is equally unusable. Only a list, possibly empty, is a calendar.
-    if not isinstance(raw_events, list):
-        raise SystemExit(
-            "ERROR: earnings calendar fetch failed; the earnings-blackout "
-            "exclusion cannot be applied, so no report was written"
-        )
+    from_date = center - timedelta(days=max(catalyst_window, 0) + 7)
+    to_date = center + timedelta(days=exclude_window + 7)
+    raw_events = _fetch_earnings_calendar(client, from_date, to_date, args.max_api_calls)
     malformed = _count_malformed_earnings_rows(raw_events)
     if malformed:
         # A dropped row would leave that symbol with no known earnings date and
         # silently bypass the blackout exclusion.
-        raise SystemExit(
+        raise _fail_closed(
+            "earnings_calendar_malformed_rows",
             f"ERROR: earnings calendar has {malformed} unparsable row(s); the "
-            "earnings-blackout exclusion cannot be applied, so no report was written"
+            "earnings-blackout exclusion cannot be applied, so no report was written",
         )
     earnings_by_symbol = _index_earnings_events(raw_events)
 
     out: list[dict] = []
     attempted = 0
     price_fetch_failures: list[str] = []
+    stale_symbols: list[dict[str, str]] = []
+    oldest_fresh_bar = previous_session_before("XNYS", center).session_date
     for sym in symbols:
         if client.api_calls_made >= args.max_api_calls:
             logger.warning("Hit max-api-calls budget at %d", client.api_calls_made)
             break
         attempted += 1
         bars_payload = client.get_historical_prices(sym, days=args.lookback_days)
-        historical = bars_payload.get("historical") if isinstance(bars_payload, dict) else None
-        # An empty or unusable history is a fetch failure, not an evaluated symbol.
-        bars_recent_first = (
-            _bars_on_or_before(historical, center) if isinstance(historical, list) else []
+        rate_limited = bool(getattr(client, "rate_limit_reached", False))
+        last_error = getattr(client, "_last_error", None)
+        bars_recent_first, reason = _usable_history(
+            bars_payload, center, rate_limited=rate_limited, last_error=last_error
         )
-        if not bars_recent_first:
-            logger.warning("No usable %s bars on or before --as-of %s", sym, run_date)
-            price_fetch_failures.append(sym)
-            continue
-        profile = client.get_company_profile(sym) or {}
         market_data_as_of = _resolve_market_data_as_of(bars_recent_first)
-        earnings_meta: dict | None = None
-        if market_data_as_of:
-            try:
-                ref_date = datetime.fromisoformat(market_data_as_of).date()
-            except ValueError:
-                ref_date = None
-            if ref_date is not None:
-                earnings_meta = _compute_earnings_metadata(
-                    earnings_by_symbol.get(sym.upper(), []),
-                    ref_date,
-                )
+        if market_data_as_of and market_data_as_of < oldest_fresh_bar.isoformat():
+            reason = "stale_price_data"
+            stale_symbols.append({"symbol": sym, "latest_bar": market_data_as_of})
+        # An empty, malformed or stale history is a fetch failure, not an evaluated symbol.
+        if reason:
+            logger.warning("No usable %s bars for --as-of %s: %s", sym, run_date, reason)
+            price_fetch_failures.append(sym)
+            _record_attempt(outcomes, coverage_outcomes, sym, reason)
+            continue
+        profile_raw = client.get_company_profile(sym)
+        profile_failure_reason = _profile_failure_reason(profile_raw, client=client)
+        profile = profile_raw if isinstance(profile_raw, dict) else {}
+        earnings_meta = _compute_earnings_metadata(
+            earnings_by_symbol.get(sym.upper(), []),
+            date.fromisoformat(market_data_as_of),
+        )
         c = screen_one_candidate(
             ticker=sym,
             bars_recent_first=bars_recent_first,
@@ -588,20 +840,28 @@ def run_live(
             market_data_as_of=market_data_as_of,
             mode=args.mode,
             args=args,
+            outcomes=outcomes,
+            coverage_outcomes=coverage_outcomes,
+            profile_failure_reason=profile_failure_reason,
         )
         if c is not None:
             out.append(c)
 
     if attempted == 0:
-        raise SystemExit(
+        raise _fail_closed(
+            "max_api_calls_exhausted",
             "ERROR: --max-api-calls budget was exhausted before any price fetch; "
-            "refusing to write an empty screen"
+            "refusing to write an empty screen",
         )
     if len(price_fetch_failures) == attempted:
-        raise SystemExit(
+        raise _fail_closed(
+            "price_fetch_failed_all",
             f"ERROR: price history fetch failed for all {attempted} attempted "
-            "symbols; refusing to write an empty screen" + _plan_restriction_hint(client)
+            f"symbols ({len(stale_symbols)} stale); refusing to write an empty screen"
+            + _plan_restriction_hint(client),
         )
+    for sym in symbols:  # never reached because of the --max-api-calls break
+        _record_attempt(outcomes, coverage_outcomes, sym, "not_attempted")
     if price_fetch_failures:
         logger.warning(
             "Price history unavailable for %d of %d attempted symbols",
@@ -615,6 +875,7 @@ def run_live(
                 "symbols_attempted": attempted,
                 "symbols_evaluated": attempted - len(price_fetch_failures),
                 "price_fetch_failures": price_fetch_failures,
+                "stale_symbols": stale_symbols,
             }
         )
     return out
@@ -650,6 +911,72 @@ def _plan_restriction_hint(client) -> str:
     return ""
 
 
+def _classify_price_failure(
+    payload: object,
+    historical: object,
+    *,
+    rate_limited: bool,
+    last_error: object,
+) -> str:
+    """Classify an unusable live price-history fetch for coverage reasons."""
+    if rate_limited:
+        return "rate_limited"
+    if _is_plan_restriction(str(last_error or "")):
+        return "plan_gated"
+    if payload is None:
+        return "provider_error"
+    if payload == [] or payload == {}:
+        return "missing_data"
+    if not isinstance(payload, dict):
+        return "invalid_data"
+    if "historical" not in payload or not isinstance(historical, list):
+        return "invalid_data"
+    return "missing_data"  # empty, or every bar is after the as-of date
+
+
+def _usable_history(
+    payload: object,
+    center: date,
+    *,
+    rate_limited: bool,
+    last_error: object,
+) -> tuple[list[dict], str | None]:
+    """Return the bars on or before ``center``, or ``([], reason)``."""
+    historical = payload.get("historical") if isinstance(payload, dict) else None
+    if isinstance(historical, list):
+        rows = validated_history(historical)
+        if rows is None:
+            return [], "invalid_data"
+        bars = _bars_on_or_before(rows, center)
+        if bars:
+            return bars, None
+    reason = _classify_price_failure(
+        payload, historical, rate_limited=rate_limited, last_error=last_error
+    )
+    return [], reason
+
+
+def _profile_failure_reason(
+    profile_raw: object,
+    client=None,
+    *,
+    missing_none: str = "provider_error",
+) -> str | None:
+    """Return the coverage reason when profile evidence is unusable, else None."""
+    if isinstance(profile_raw, dict) and profile_raw:
+        return None
+    if client is not None:
+        if getattr(client, "rate_limit_reached", False):
+            return "rate_limited"
+        if _is_plan_restriction(str(getattr(client, "_last_error", None) or "")):
+            return "plan_gated"
+    if profile_raw is None:
+        return missing_none
+    if profile_raw == {} or profile_raw == []:
+        return "missing_data"
+    return "invalid_data"
+
+
 def _resolve_universe(args: argparse.Namespace, client) -> list[str]:
     if args.universe == "sp500":
         rows = client.get_sp500_constituents() or []
@@ -658,7 +985,9 @@ def _resolve_universe(args: argparse.Namespace, client) -> list[str]:
         if not args.universe_csv:
             raise SystemExit("--universe finviz-csv requires --universe-csv")
         with open(args.universe_csv, encoding="utf-8") as fh:
-            return [line.strip().split(",")[0] for line in fh if line.strip()]
+            return [
+                name for line in fh if line.strip() for name in [line.strip().split(",")[0]] if name
+            ]
     raise SystemExit(f"--universe {args.universe!r} not implemented in MVP")
 
 
@@ -671,7 +1000,7 @@ def write_outputs(report: dict, output_dir: str, prefix: str, as_of: str) -> tup
     json_path = odir / f"{prefix}_{as_of}.json"
     md_path = odir / f"{prefix}_{as_of}.md"
     with json_path.open("w", encoding="utf-8") as fh:
-        json.dump(report, fh, indent=2, ensure_ascii=False)
+        json.dump(documented(report), fh, indent=2, ensure_ascii=False)
     md_path.write_text(build_markdown_report(report), encoding="utf-8")
     return json_path, md_path
 
@@ -679,6 +1008,7 @@ def write_outputs(report: dict, output_dir: str, prefix: str, as_of: str) -> tup
 # ---------- Main ----------
 
 
+@capture
 def main(argv: list[str] | None = None) -> int:
     args = build_arg_parser().parse_args(argv)
     logging.basicConfig(
@@ -703,24 +1033,44 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     data_quality: dict | None = None
+    outcomes: dict[str, str] = {}
+    coverage_outcomes: dict = {}
     if args.dry_run:
         if not args.fixture:
             raise SystemExit("--dry-run requires --fixture <path>")
         try:
-            candidates = run_dry_run(args.fixture, args, run_date=as_of)
+            candidates = run_dry_run(
+                args.fixture,
+                args,
+                run_date=as_of,
+                outcomes=outcomes,
+                coverage_outcomes=coverage_outcomes,
+            )
         except (TypeError, ValueError) as exc:
             raise SystemExit(f"Invalid dry-run data: {exc}") from exc
         data_source = "fixture"
     else:
         data_quality = {}
-        candidates = run_live(args, run_date=as_of, data_quality=data_quality)
+        candidates = run_live(
+            args,
+            run_date=as_of,
+            data_quality=data_quality,
+            outcomes=outcomes,
+            coverage_outcomes=coverage_outcomes,
+        )
         data_source = "FMP"
 
     # Apply --watch-min-grade and --top after scoring/grading.
+    scored_before_watch = len(candidates)
     candidates = [c for c in candidates if grade_at_or_above(c["rank"], args.watch_min_grade)]
+    passed_grade = len(candidates)
     candidates.sort(key=lambda c: -c["score"])
     candidates = candidates[: args.top]
 
+    evaluation_coverage = build_evaluation_coverage(coverage_outcomes)
+    coverage_errors = validate_evaluation_coverage(evaluation_coverage)
+    if coverage_errors:
+        raise SystemExit("ERROR: invalid evaluation coverage: " + "; ".join(coverage_errors))
     report = build_json_report(
         candidates=candidates,
         mode=args.mode,
@@ -728,6 +1078,7 @@ def main(argv: list[str] | None = None) -> int:
         as_of=as_of,
         run_date=as_of,
         data_source=data_source,
+        evaluation_coverage=evaluation_coverage,
     )
     if data_quality is not None:
         # Additive, live-only key: lets readers tell "no setups" from a
@@ -736,6 +1087,12 @@ def main(argv: list[str] | None = None) -> int:
     json_path, md_path = write_outputs(report, args.output_dir, args.output_prefix, as_of)
     print(f"Wrote {json_path}")
     print(f"Wrote {md_path}")
+    for line in coverage_summary_lines(evaluation_coverage):
+        print(f"  {line}")
+    if not candidates and evaluation_coverage["verdict"] != "complete":
+        print("Result undetermined: incomplete evaluation coverage.")
+    if not candidates:
+        return _emit_zero_result(explain_empty_result(outcomes, scored_before_watch, passed_grade))
     return 0
 
 

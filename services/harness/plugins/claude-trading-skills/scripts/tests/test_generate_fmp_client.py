@@ -222,11 +222,11 @@ def test_special_templates_preserve_public_surface(gen):
         "def get_institutional_holders(self, symbol: str)",
         "def calculate_ema(self, prices: list[float], period: int = 50)",
         "def clear_cache(self)",
+        '"api_calls_made": self.api_calls_made',
         '"retry_count": self.retry_count',
         'p["mktCap"] = p["marketCap"]',
     ):
         assert needle in canslim
-    assert '"api_calls_made"' not in canslim
 
     macro = gen.render_fmp_client(skills["macro-regime-detector"])
     for needle in (
@@ -380,3 +380,18 @@ def test_pair_history_guard_is_scoped_to_new_target(gen):
         assert config.pair_history_validation is (skill == "pair-trade-screener")
         assert ("def _pair_history_issue" in output) is (skill == "pair-trade-screener")
         assert ("issue = self._pair_history_issue" in output) is (skill == "pair-trade-screener")
+
+
+def test_redirect_refusal_is_scoped(gen):
+    scoped = {"vcp-screener", "parabolic-short-trade-planner"}
+    for skill, config in _skills(gen).items():
+        output = gen.render_fmp_client(config)
+        assert config.refuse_redirects is (skill in scoped)
+        assert ("allow_redirects=False" in output) is (skill in scoped)
+
+
+def test_strict_history_rows_is_scoped_to_parabolic(gen):
+    for skill, config in _skills(gen).items():
+        output = gen.render_fmp_client(config)
+        assert config.strict_history_rows is (skill == "parabolic-short-trade-planner")
+        assert ("_history_row_date" in output) is (skill == "parabolic-short-trade-planner")

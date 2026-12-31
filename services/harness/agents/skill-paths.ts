@@ -112,8 +112,3 @@ export function discoverLocalSkills(): HarnessSkill[] {
   scanCache = { at: now, skills: [...out.values()] };
   return scanCache.skills;
 }
-
-/** True when this skill id exists in the standard local locations. */
-export function isLocalSkill(skillId: string): boolean {
-  return discoverLocalSkills().some((s) => s.id === skillId);
-}

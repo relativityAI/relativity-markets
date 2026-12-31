@@ -10,7 +10,6 @@
 import { Avatar, Style } from "@dicebear/core";
 import voxelBotDefinition from "@dicebear/styles/voxel-bot.json" with { type: "json" };
 import { Resvg } from "@resvg/resvg-js";
-import { resvgFontOptions } from "../api/pdfFonts.js";
 
 // Wrap once — Avatar warns when a raw definition is passed per call.
 const voxelBot = new Style(voxelBotDefinition);
@@ -100,20 +99,6 @@ export function agentChipPng(seed: string, px = 128): Buffer {
 
 /* ─── Model provider chip ──────────────────────────────────────────────── */
 
-import { PROVIDER_ICON_PATHS } from "./provider-icons.js";
-
-const PROVIDER_COLORS: Record<string, string> = {
-    openai: "#10A37F",
-    anthropic: "#D97757",
-    google: "#4285F4",
-    gemini: "#4285F4",
-    meta: "#0668E1",
-    "meta-llama": "#0668E1",
-    mistral: "#FA500F",
-    mistralai: "#FA500F",
-    nvidia: "#76B900",
-    perplexity: "#20808D",
-};
 export function modelProvider(model?: string | null): string {
     const id = (model || "").trim().toLowerCase();
     return id ? id.split("/")[0] : "unknown";
@@ -122,43 +107,4 @@ export function modelProvider(model?: string | null): string {
 function providerInitial(model?: string | null): string {
     const p = modelProvider(model);
     return p === "unknown" ? "M" : p.charAt(0).toUpperCase();
-}
-
-const providerCache = new Map<string, Buffer>();
-
-/**
- * The provider's true brand mark (Simple Icons path data, same source as
- * the UI's react-icons) rasterized at 4x for print sharpness. Falls back
- * to a monogram chip only for providers with no mark available.
- */
-export function providerChipPng(model: string | undefined | null, px = 96): Buffer {
-    const raw = modelProvider(model);
-    // Normalize id-prefix variants to the icon/color keys.
-    const key = raw === "gemini" ? "google" : raw === "mistralai" ? "mistral" : raw === "meta-llama" ? "meta" : raw;
-    const cached = providerCache.get(key);
-    if (cached) return cached;
-
-    const color = PROVIDER_COLORS[key] || "#6B7280";
-    const iconPath = PROVIDER_ICON_PATHS[key];
-    let svg: string;
-    if (iconPath) {
-        // Brand mark on a white tile, matching the UI's rendering context.
-        svg =
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 ${px} ${px}">` +
-            `<rect width="${px}" height="${px}" rx="${Math.round(px * 0.14)}" fill="#FFFFFF" stroke="#D9D9D5"/>` +
-            `<g transform="scale(${px / 24})"><path d="${iconPath.d}" fill="${color}"/></g>` +
-            `</svg>`;
-    } else {
-        const initial = key === "unknown" ? "M" : key.charAt(0).toUpperCase();
-        svg =
-            `<svg xmlns="http://www.w3.org/2000/svg" width="${px}" height="${px}" viewBox="0 0 ${px} ${px}">` +
-            `<rect width="${px}" height="${px}" rx="${Math.round(px * 0.14)}" fill="#FFFFFF" stroke="#D9D9D5"/>` +
-            `<text x="${px / 2}" y="${Math.round(px * 0.72)}" font-family="Inter, sans-serif" font-size="${Math.round(px * 0.6)}" font-weight="600" fill="${color}" text-anchor="middle">${initial}</text>` +
-            `</svg>`;
-    }
-
-    const resvg = new Resvg(svg, { fitTo: { mode: "width", value: px * 4 }, font: resvgFontOptions() });
-    const png = Buffer.from(resvg.render().asPng());
-    if (providerCache.size < 64) providerCache.set(key, png);
-    return png;
 }

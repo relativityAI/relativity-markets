@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import YAML from "yaml";
 import { config } from "./config.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 import { CUSTOM_KEY, customProviders, type CustomProvider } from "../harness/model.js";
 
 export interface ModelEntry {

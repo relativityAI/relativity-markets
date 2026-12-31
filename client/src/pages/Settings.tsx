@@ -10,7 +10,7 @@ import {
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { Input as UIInput } from "@/components/ui/input";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { SettingsService } from "@/db";
 import { McpPanel } from "./McpPanel";
 import { WebSearchSettings } from "./sections/WebSearchSettings";

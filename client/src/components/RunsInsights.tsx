@@ -15,6 +15,7 @@ import { SwarmPlot } from "@nivo/swarmplot";
 import { TreeMap } from "@nivo/treemap";
 import { TickerLogo } from "@/lib/sourceLogos";
 import AgentIcon from "@/components/shared/AgentIcon";
+import { fmtTokInsights } from "@/lib/analysisFormat";
 
 /**
  * Runs insights — GitHub Insights' information layout (title → number →
@@ -48,14 +49,6 @@ const addDays = (d: Date, n: number) => new Date(d.getFullYear(), d.getMonth(), 
  *  column of the overview calendar holds one whole week. */
 const startOfWeek = (d: Date) => addDays(d, -d.getDay());
 const fmtDur = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}m ${Math.round(s % 60)}s` : `${Math.round(s)}s`);
-/** Token counts read as money does: 940, 12.4k, 3.2M — never a wall of digits. */
-const fmtTok = (n: number) => {
-    const v = Math.max(0, Math.round(n));
-    if (v >= 1e6) return `${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M`;
-    if (v >= 1e4) return `${Math.round(v / 1e3)}k`;
-    if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
-    return String(v);
-};
 const isFailed = (s: string) => s === "failed" || s === "error";
 /** Same 70/40 bands the runs table uses. */
 const tone = (score: number) => (score >= 70 ? "var(--gh-green)" : score >= 40 ? "var(--gh-amber)" : "var(--gh-red)");
@@ -372,7 +365,7 @@ export default function RunsInsights({
                 {yearStats.total === 0 ? (
                     <InsightEmpty />
                 ) : (
-                    <DayCalendar days={calendarDays} byDay={calendarByDay} reduced={reduced}>
+                    <DayCalendar days={calendarDays} byDay={calendarByDay}>
                         <p
                             data-testid="insights-summary"
                             className="flex flex-wrap items-baseline gap-x-8 gap-y-2 text-body text-[var(--gh-muted)]"
@@ -425,13 +418,13 @@ export default function RunsInsights({
                         <p className="flex flex-wrap items-baseline gap-x-8 gap-y-1 text-body text-[var(--gh-muted)]">
                             <span>
                                 <span className="text-[24px] font-normal text-[var(--gh-fg)]">
-                                    {fmtTok(periodTokens.input)}
+                                    {fmtTokInsights(periodTokens.input)}
                                 </span>{" "}
                                 input
                             </span>
                             <span>
                                 <span className="text-[24px] font-normal text-[var(--gh-fg)]">
-                                    {fmtTok(periodTokens.output)}
+                                    {fmtTokInsights(periodTokens.output)}
                                 </span>{" "}
                                 output
                             </span>
@@ -445,11 +438,11 @@ export default function RunsInsights({
                                     <span className="text-body-sm text-[var(--gh-muted)]">{b.label}</span>
                                     <span className="flex flex-wrap items-baseline gap-x-3 text-body text-[var(--gh-muted)]">
                                         <span className="text-[22px] font-normal text-[var(--gh-fg)]">
-                                            {fmtTok(b.input)}
+                                            {fmtTokInsights(b.input)}
                                         </span>{" "}
                                         in
                                         <span className="text-[22px] font-normal text-[var(--gh-fg)]">
-                                            {fmtTok(b.output)}
+                                            {fmtTokInsights(b.output)}
                                         </span>{" "}
                                         out
                                     </span>
@@ -677,12 +670,10 @@ function Swatch({ color, label }: { color: string; label: string }) {
 function DayCalendar({
     days,
     byDay,
-    reduced,
     children,
 }: {
     days: Date[];
     byDay: Map<string, { runs: number; stocks: Set<string> }>;
-    reduced: boolean;
     children?: ReactNode;
 }) {
     const [ref, width] = useBoxWidth<HTMLDivElement>();
@@ -705,10 +696,12 @@ function DayCalendar({
     // hover; days outside it stay unmarked.
     const data = days.map((d) => ({ day: dayKey(d), value: byDay.get(dayKey(d))?.runs ?? 0 }));
     const colorScale = Object.assign(
-        (v: number) =>
-            v <= 0
+        (v: number | { valueOf(): number }) => {
+            const n = Number(v);
+            return n <= 0
                 ? DAY_EMPTY
-                : DAY_RAMP[Math.min(DAY_RAMP.length - 1, Math.floor(((v - 1) / maxRuns) * DAY_RAMP.length))],
+                : DAY_RAMP[Math.min(DAY_RAMP.length - 1, Math.floor(((n - 1) / maxRuns) * DAY_RAMP.length))];
+        },
         { ticks: () => [] as number[] }
     );
     const runDays = data.filter((d) => d.value > 0).length;
@@ -740,7 +733,6 @@ function DayCalendar({
                         emptyColor={DAY_EMPTY}
                         margin={{ top: TOP, right: RIGHT, bottom: BOTTOM, left: 0 }}
                         theme={NIVO_THEME}
-                        animate={!reduced}
                         tooltip={({
                             day,
                             value,
@@ -837,7 +829,7 @@ function RunsLine({ days, counts, reduced }: { days: Date[]; counts: Map<string,
                     animate={!reduced}
                     role="img"
                     ariaLabel={`${runTotal} runs across ${days.length} days`}
-                    sliceTooltip={({ slice }: { slice: { points: { data: { x: string; y: number } }[] } }) => {
+                    sliceTooltip={({ slice }: { slice: { points: readonly { data: { x: string; y: number } }[] } }) => {
                         const p = slice.points[0];
                         return (
                             <Tip
@@ -928,7 +920,7 @@ function TokensBars({
                         tickValues: yTicks,
                         tickSize: 0,
                         tickPadding: 6,
-                        format: (v) => fmtTok(Number(v)),
+                        format: (v) => fmtTokInsights(Number(v)),
                     }}
                     useMesh
                     enableSlices="x"
@@ -938,12 +930,12 @@ function TokensBars({
                     animate={!reduced}
                     role="img"
                     ariaLabel={`Token usage across ${days.length} days: ${totalIn} input, ${totalOut} output tokens`}
-                    sliceTooltip={({ slice }: { slice: { points: any[] } }) => (
+                    sliceTooltip={({ slice }: { slice: { points: readonly any[] } }) => (
                         <Tip
                             title={dayFmt(parseDay(String(slice.points[0]?.data?.x)))}
                             rows={slice.points.map((p) => ({
                                 label: String(p.seriesId ?? p.id),
-                                value: fmtTok(Number(p.data?.y) || 0),
+                                value: fmtTokInsights(Number(p.data?.y) || 0),
                                 color: String(p.seriesId) === "output" ? "var(--gh-green)" : "var(--gh-blue)",
                             }))}
                         />

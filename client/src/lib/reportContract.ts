@@ -7,10 +7,10 @@
  * flat block list). The renderer branches on `schema`.
  */
 
-export const REPORT_SCHEMA = "relativity/report.v2";
-export const REPORT_SCHEMA_V1 = "relativity/report.v1";
+const REPORT_SCHEMA = "relativity/report.v2";
+const REPORT_SCHEMA_V1 = "relativity/report.v1";
 
-export interface SeriesPoint {
+interface SeriesPoint {
   t: number;
   v: number;
   o?: number;
@@ -18,7 +18,7 @@ export interface SeriesPoint {
   l?: number;
 }
 
-export interface Series {
+interface Series {
   label: string;
   points: SeriesPoint[];
 }
@@ -45,18 +45,18 @@ export interface ChartSpec {
 }
 
 /** Mermaid diagram — rendered to SVG client-side, never raw HTML. */
-export interface DiagramSpec {
+interface DiagramSpec {
   syntax: "mermaid";
   code: string;
 }
 
-export interface Highlight {
+interface Highlight {
   text: string;
   kind: "number" | "positive" | "negative" | "citation" | "neutral";
   sourceId?: string;
 }
 
-export interface Source {
+interface Source {
   id: string;
   label: string;
   tool: string;
@@ -64,7 +64,7 @@ export interface Source {
   value: string;
 }
 
-export interface ArtifactRef {
+interface ArtifactRef {
   id: string;
   kind: "xlsx" | "pdf" | "csv";
   label: string;
@@ -73,7 +73,7 @@ export interface ArtifactRef {
 
 /** Inner block of a v2 section. Figure `sourceId` + `type:"table"` are legacy
  *  (stored docs) — current writes cite sources in the citations block. */
-export type ReportBlock =
+type ReportBlock =
   | { type: "text"; level: 1 | 2; text: string; highlights?: Highlight[] }
   | { type: "callout"; variant: "info" | "warn" | "key"; title?: string; text: string; highlights?: Highlight[] }
   | { type: "chart"; title?: string; tagline?: string; spec: ChartSpec; panels?: ChartSpec[]; caption?: string; measure?: string; sourceId?: string; color?: string; svgs?: string[] }
@@ -85,13 +85,13 @@ export type ReportBlock =
   | { type: "citations"; refs: (string | { source: string; url?: string })[] };
 
 /** v2 full section: exactly one heading + its inner blocks. */
-export interface ReportSection {
+interface ReportSection {
   heading: { level: 1 | 2 | 3; text: string; tagline?: string };
   blocks: ReportBlock[];
 }
 
 /** v1 flat section (stored runs — read path only). */
-export type Section =
+type Section =
   | { type: "heading"; level: 1 | 2 | 3; text: string; tagline?: string }
   | { type: "paragraph"; text: string; highlights?: Highlight[]; level?: 1 | 2 }
   | { type: "callout"; variant: "info" | "warn" | "key"; title?: string; text: string; highlights?: Highlight[] }
@@ -116,17 +116,14 @@ interface ReportDocumentBase {
   artifacts?: ArtifactRef[];
 }
 
-export interface ReportDocumentV2 extends ReportDocumentBase {
+interface ReportDocumentV2 extends ReportDocumentBase {
   schema: typeof REPORT_SCHEMA;
   sections: ReportSection[];
 }
 
-export interface ReportDocumentV1 extends ReportDocumentBase {
+interface ReportDocumentV1 extends ReportDocumentBase {
   schema: typeof REPORT_SCHEMA_V1;
   sections: Section[];
 }
 
 export type ReportDocument = ReportDocumentV2 | ReportDocumentV1;
-
-/** True when the document is the current nested-section shape. */
-export const isV2 = (doc: ReportDocument): doc is ReportDocumentV2 => doc.schema === REPORT_SCHEMA;

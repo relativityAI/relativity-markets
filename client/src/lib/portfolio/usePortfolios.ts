@@ -14,7 +14,7 @@ import type { PortfolioData } from "./types";
 const ACTIVE_KEY = "relativity.portfolio.active";
 
 /** A fresh portfolio's payload — benchmark defaults to the Nifty 50. */
-export function emptyPortfolioData(): PortfolioData {
+function emptyPortfolioData(): PortfolioData {
   return {
     trades: [],
     dividends: [],

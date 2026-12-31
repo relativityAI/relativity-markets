@@ -7,7 +7,7 @@ import { scoreInk, scoreStars, verdictInk, verdictStars } from "@/lib/analysisFo
  *  the local runs still use). The ink is the signal colour, so a row reads
  *  green through amber to red before a single number is read, and the count
  *  alone carries the rating for anyone who doesn't read colour. */
-export function VerdictStars({
+function VerdictStars({
     score,
     label,
     size = 12,

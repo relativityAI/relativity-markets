@@ -41,7 +41,10 @@ export const reportNode: NodeType<ReportConfigType> = {
       .map((ref) => resolveString(ref))
       .filter((s) => s.trim())
       .join("\n\n---\n\n")
-      .slice(0, 60_000);
+      // 120k, not 60k: a full 8-section final report (tables + 10-item
+      // checklist + catalysts) routinely clears 60k, and a silent slice here
+      // hands the writer a truncated document.
+      .slice(0, 120_000);
     trace({ type: "log", text: `writer: ${config.evidence.length} evidence ref(s) · ${(evidence.length / 1000).toFixed(1)}k chars` });
 
     // ── 2. The writer agent: existing report prompt, simple instruction ─

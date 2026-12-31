@@ -61,6 +61,15 @@ def test_replay_runs_real_clis_on_the_fictional_fixture_and_binds_every_handoff(
     decision = _load_json(output / "07_pre_trade_discipline_decision.json")
 
     # The analyzer drops the sub-floor market cap name; PEAD Mode B drops the D grade.
+    for payload, expected in ((analysis, 5), (pead, 3)):
+        assert payload["evaluation_coverage"] == {
+            "schema_version": "1.0",
+            "universe_size": expected,
+            "evaluated": expected,
+            "not_evaluated": 0,
+            "not_evaluated_reasons": {},
+            "verdict": "complete",
+        }
     analysis_symbols = {row["symbol"] for row in analysis["results"]}
     assert analysis_symbols == {"EXMA", "EXMB", "EXMC", "EXMD"}
     # EXMC announces BMO on Nov 3: use Nov 2's 80.00 close, not the
@@ -80,6 +89,10 @@ def test_replay_runs_real_clis_on_the_fictional_fixture_and_binds_every_handoff(
     golden_dir = "replay-run" if variant == "required-only" else "replay-run-full-path"
     assert analysis == _load_json(SPEC.parent / golden_dir / "02_earnings_trade_analysis.json")
     assert pead["metadata"]["mode"] == "B"
+    assert pead["metadata"]["budget_status"] == "complete"
+    assert pead["metadata"]["candidates_eligible"] == 3
+    assert pead["metadata"]["candidates_retained"] == 3
+    assert pead["metadata"]["candidates_omitted_by_budget"] == 0
     stages = {row["symbol"]: row["stage"] for row in pead["results"]}
     assert stages == {"EXMA": "BREAKOUT", "EXMB": "SIGNAL_READY", "EXMC": "MONITORING"}
 

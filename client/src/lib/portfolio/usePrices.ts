@@ -33,7 +33,7 @@ const EMPTY: PriceSeriesState = { series: {}, loading: false, missing: [] };
 const failed = new Set<string>();
 
 /** Weekday series compounding at a fixed annual rate — PPF-style accrual. */
-export function accrualSeries(from: string, anchor: number, ratePct: number, to: string): NavPoint[] {
+function accrualSeries(from: string, anchor: number, ratePct: number, to: string): NavPoint[] {
   const start = new Date(`${from}T00:00:00Z`).getTime();
   const end = new Date(`${to}T00:00:00Z`).getTime();
   if (!Number.isFinite(start) || !Number.isFinite(end) || anchor <= 0) return [];
@@ -55,7 +55,7 @@ const accrualKey = (symbol: string, src: Extract<PriceSource, { kind: "accrual" 
 /** The fetch URL for a symbol under its price source (nse suffixing server-side).
  *  An empty `source` means a bare Yahoo symbol — US listings must not get
  *  the `.NS` suffix an Indian portfolio's symbols need. */
-export function candlesUrlFor(
+function candlesUrlFor(
   symbol: string,
   sources: Record<string, PriceSource> | undefined,
   range: string,
@@ -208,10 +208,4 @@ export function usePriceSeries(
   }, [uniq, srcs, range, source, convVal, version]);
 
   return uniq.length ? collected : EMPTY;
-}
-
-/** Last two closes per symbol (for daily-change math) from a series map. */
-export function prevCloseOf(points: NavPoint[] | undefined): number | null {
-  if (!points || points.length < 2) return null;
-  return points[points.length - 2].price;
 }

@@ -42,7 +42,6 @@ vi.mock("@/db", () => ({
   PluginService: { list: vi.fn(async () => []),
   },
   AgentService: { list: vi.fn(async () => []) },
-  SkillService: { listSkills: vi.fn(async () => []) },
   WorkflowService: { runs: vi.fn(async () => []) },
   TaxonomyService: {
     search: vi.fn(async () => []),
@@ -57,9 +56,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/lib/systemPrompts", () => ({ listSystemPrompts: vi.fn(async () => []) }));
 vi.mock("@/components/ui/toaster", () => ({ toaster: { create: vi.fn() } }));
-vi.mock("@/components/ui/color-mode", () => ({
-  useColorMode: () => ({ colorMode: "light", toggleColorMode: vi.fn() }),
-}));
 
 import NavBar from "@/components/NavBar";
 import AnalysisList from "@/pages/AnalysisList";

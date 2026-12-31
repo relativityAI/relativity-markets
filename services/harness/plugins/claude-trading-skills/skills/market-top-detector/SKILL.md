@@ -48,7 +48,7 @@ before making calibration claims. No measured calibration results are supplied.
 ## Prerequisites
 
 **Required:**
-- **FMP API Key:** Set `$FMP_API_KEY` environment variable or pass `--api-key`. Free tier sufficient (~33 API calls per execution).
+- **FMP API Key:** Set `FMP_API_KEY` or pass `--api-key`. Index and ETF access varies by plan (see `docs/en/getting-started.md#fmp-plans`). The client can try yfinance for missing quotes or history after key setup.
 - **WebSearch Access:** Required to collect S&P 500 breadth (50DMA %) and CBOE Put/Call ratio data.
 
 **Optional:**
@@ -130,8 +130,8 @@ python3 skills/market-top-detector/scripts/market_top_detector.py \
 ```
 
 The script will:
-1. Fetch S&P 500, QQQ, VIX quotes and history from FMP API
-2. Fetch Leading ETF (ARKK, WCLD, IGV, XBI, SOXX, SMH, KWEB, TAN) data
+1. Fetch quotes and history for the S&P 500 and QQQ, plus VIX and (unless `--vix-term` is set) VIX3M quotes
+2. Check 20 ETF quotes and fetch history for up to 10 leaders, or use 8 fixed ETFs with `--static-basket`
 3. Fetch Sector ETF (XLU, XLP, XLV, VNQ, XLK, XLC, XLY) data
 4. Calculate all 6 components
 5. Generate composite score and reports
@@ -161,6 +161,11 @@ Present the generated Markdown report to the user, highlighting:
 | 5 | Index Technical Condition | **15%** | FMP API | MA structure, failed rallies, lower highs |
 | 6 | Sentiment & Speculation | **10%** | FMP + WebSearch | VIX, Put/Call, term structure |
 
+In dynamic basket mode the Leading Stock Health component also adds a pool
+breadth penalty: the share of the 20-ETF candidate pool at least 25% below its
+52-week high adds up to 40 points (`pool_breadth` in the component result), so
+former leaders that drop out of the selected basket still raise the score.
+
 ## Risk Zone Mapping
 
 | Score | Zone | Risk Budget | Action |
@@ -182,7 +187,7 @@ quote endpoints are not point-in-time sources.
 
 ## API Requirements
 
-**Required:** FMP API key (free tier sufficient: ~33 calls per execution)
+**Required:** FMP API key. Expect about 43 requests with the default basket or 29 with `--static-basket`, before retries and fallbacks.
 **Optional:** WebSearch data for breadth and sentiment (improves accuracy)
 
 ## Output Files

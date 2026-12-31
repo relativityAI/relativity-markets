@@ -83,7 +83,7 @@ def check_fmp_historical(api_key: str) -> bool:
         "apikey": api_key,
     }
     try:
-        r = requests.get(FMP_STABLE_HIST, params=params, timeout=15)
+        r = requests.get(FMP_STABLE_HIST, params=params, timeout=15, allow_redirects=False)
     except requests.RequestException as e:
         _print_fail(name, f"network error: {type(e).__name__}")
         return False
@@ -130,7 +130,7 @@ def check_fmp_profile(api_key: str) -> bool:
     last_detail = "no response"
     for url, params in attempts:
         try:
-            r = requests.get(url, params=params, timeout=15)
+            r = requests.get(url, params=params, timeout=15, allow_redirects=False)
         except requests.RequestException as e:
             last_detail = f"network error: {type(e).__name__}"
             continue
@@ -167,7 +167,7 @@ def check_fmp_sp500(api_key: str) -> bool:
     last_detail = "no response"
     for url, params in attempts:
         try:
-            r = requests.get(url, params=params, timeout=15)
+            r = requests.get(url, params=params, timeout=15, allow_redirects=False)
         except requests.RequestException as e:
             last_detail = f"network error (optional gate): {type(e).__name__}"
             continue
@@ -191,13 +191,17 @@ def check_fmp_sp500(api_key: str) -> bool:
 
 
 def check_alpaca_assets_aapl(api_key: str, secret: str, paper: bool) -> bool:
-    """Gate 3 — verify shortable + easy_to_borrow keys are present."""
+    """Gate 3 — verify ``shortable`` and at least one borrow key are present.
+
+    Matches the inventory adapter, which reads ``borrow_status`` and/or the
+    legacy ``easy_to_borrow`` boolean, whichever is present.
+    """
     name = "alpaca.assets_aapl"
     base = ALPACA_PAPER if paper else ALPACA_LIVE
     url = f"{base}/v2/assets/AAPL"
     headers = {"APCA-API-KEY-ID": api_key, "APCA-API-SECRET-KEY": secret}
     try:
-        r = requests.get(url, headers=headers, timeout=15)
+        r = requests.get(url, headers=headers, timeout=15, allow_redirects=False)
     except requests.RequestException as e:
         _print_fail(name, f"network error: {type(e).__name__}")
         return False
@@ -212,15 +216,19 @@ def check_alpaca_assets_aapl(api_key: str, secret: str, paper: bool) -> bool:
         _print_fail(name, "non-JSON response body omitted")
         return False
 
-    missing = {"shortable", "easy_to_borrow"} - set(data.keys())
-    if missing:
-        _print_fail(name, f"missing keys {sorted(missing)} (got {sorted(data.keys())})")
+    if "shortable" not in data:
+        _print_fail(name, f"missing keys ['shortable'] (got {sorted(data.keys())})")
+        return False
+    borrow_keys = [k for k in ("borrow_status", "easy_to_borrow") if k in data]
+    if not borrow_keys:
+        _print_fail(
+            name,
+            f"missing both 'borrow_status' and 'easy_to_borrow' (got {sorted(data.keys())})",
+        )
         return False
 
-    _print_pass(
-        name,
-        f"shortable={data['shortable']} easy_to_borrow={data['easy_to_borrow']} (paper={paper})",
-    )
+    borrow = " ".join(f"{k}={data[k]}" for k in borrow_keys)
+    _print_pass(name, f"shortable={data['shortable']} {borrow} (paper={paper})")
     return True
 
 
@@ -235,7 +243,7 @@ def check_alpaca_404_graceful(api_key: str, secret: str, paper: bool) -> bool:
     headers = {"APCA-API-KEY-ID": api_key, "APCA-API-SECRET-KEY": secret}
 
     try:
-        r = requests.get(url, headers=headers, timeout=15)
+        r = requests.get(url, headers=headers, timeout=15, allow_redirects=False)
     except requests.RequestException as e:
         _print_fail(name, f"network error on raw 404 probe: {type(e).__name__}")
         return False

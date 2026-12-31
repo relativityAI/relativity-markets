@@ -10,6 +10,9 @@ const AgentConfig = z.object({
   defaultAgent: z.string().optional(),
   /** Refs to upstream reports riding as extraContext. */
   context: z.array(RefSchema).default([]),
+  /** Cap on the upstream context's total size, in chars. Defaults to 16k;
+   *  a node that ingests several full reports (a team lead) raises it. */
+  contextChars: z.number().int().min(1_000).max(400_000).optional(),
   bounds: z
     .object({
       maxSteps: z.number().int().min(1).max(5000).optional(),
@@ -24,11 +27,12 @@ export const agentNode: NodeType<AgentConfigType> = {
   configSchema: AgentConfig,
   outputs: { report: ArtifactSchema },
   run: async (ctx: NodeCtx & { config: AgentConfigType }) => {
-    const { userId, config, state, resolve, resolveString, model, signal, trace, put } = ctx;
+    const { userId, config, state, resolveString, model, signal, trace, put } = ctx;
 
     // ── 1. Resolve the agent card ──────────────────────────────────────
     const { resolveAgentCardForRun, cardToRunInputs } = await import("../../harness/agents/store.js");
-    const card = await resolveAgentCardForRun(userId, config.defaultAgent);
+    const { harnessStore } = await import("../../db/harness-store.js");
+    const card = await resolveAgentCardForRun(userId, config.defaultAgent, harnessStore);
     const cardInputs = cardToRunInputs(card);
 
     // ── 2. Compile: skills, tool allowlist, system prompt ─────────────
@@ -78,6 +82,7 @@ export const agentNode: NodeType<AgentConfigType> = {
       symbol: state.input.symbol,
       source: state.input.source,
       userId,
+      store: harnessStore,
       webKeys,
       ...(webPin ? { webProvider: webPin } : {}),
       ...(runCfg.yahoo === false ? { yahooEnabled: false } : {}),
@@ -91,9 +96,12 @@ export const agentNode: NodeType<AgentConfigType> = {
 
     // ── 5. Compose prompt: entity + upstream context ───────────────────
     const { renderWorkflowPrompt } = await import("../prompts.js");
+    // resolveString, not resolve: a report ref resolves to an Artifact
+    // OBJECT, and resolveString is what reads its content off disk — with
+    // plain resolve the filter below silently dropped every upstream report.
     const upstream = config.context
-      .map((ref) => resolve(ref))
-      .filter((v): v is string => typeof v === "string" && !!v.trim());
+      .map((ref) => resolveString(ref))
+      .filter((v) => !!v.trim());
     let prompt = renderWorkflowPrompt("research-task", {
       name: state.input.name,
       symbol: state.input.symbol,
@@ -103,7 +111,7 @@ export const agentNode: NodeType<AgentConfigType> = {
     });
     if (upstream.length) {
       const wrapper = renderWorkflowPrompt("prior-research", { once: "1", count: upstream.length });
-      prompt = wrapper + "\n\n" + upstream.join("\n\n---\n\n").slice(0, 16_000) + "\n\n" + prompt;
+      prompt = wrapper + "\n\n" + upstream.join("\n\n---\n\n").slice(0, config.contextChars ?? 16_000) + "\n\n" + prompt;
     }
 
     // ── 6. Run the agent ───────────────────────────────────────────────

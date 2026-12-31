@@ -163,8 +163,8 @@ class TestSandboxAndSchemas(unittest.TestCase):
         self.assertEqual(len(ids), len(set(ids)))
 
         tasks = runner.load_benchmark_tasks("all")
-        self.assertEqual(len(tasks), 10)
-        self.assertEqual(len([t for t in tasks if t["track"] == "pack"]), 6)
+        self.assertEqual(len(tasks), 20)
+        self.assertEqual(len([t for t in tasks if t["track"] == "pack"]), 16)
         self.assertEqual(len([t for t in tasks if t["track"] == "live"]), 4)
         for t in tasks:
             self.assertTrue(t.get("deep_checkpoints"), f"{t['id']} 缺少隐藏 deep_checkpoints")
@@ -184,9 +184,16 @@ class TestSandboxAndSchemas(unittest.TestCase):
         tasks = runner.load_benchmark_tasks("pack")
         sb = runner.create_clean_sandbox(REPO_ROOT, tasks[0])
         try:
+            claude = (sb / "CLAUDE.md").read_text(encoding="utf-8")
+            shared = (sb / "AGENTS.md").read_text(encoding="utf-8")
+            self.assertEqual(claude.splitlines()[0], "@AGENTS.md")
+            self.assertNotIn("ai_CLAUDE.md", claude)
+            self.assertIn("投研分析核心原则", shared)
+            self.assertNotIn("投研分析核心原则", claude)
             self.assertTrue((sb / "skills" / "earnings-review.md").is_file())
             self.assertTrue((sb / "tools" / "financial_rigor.py").is_file())
-            self.assertTrue((sb / "packet" / "pack_01_earnings_trap.md").is_file())
+            self.assertTrue((sb / "packet" / "material.md").is_file())
+            self.assertFalse((sb / "skills" / "eval-bench.md").exists())
             self.assertFalse((sb / "reports").exists())
             self.assertFalse((sb / "evals").exists())
             self.assertFalse((sb / "投资炼丹").exists())

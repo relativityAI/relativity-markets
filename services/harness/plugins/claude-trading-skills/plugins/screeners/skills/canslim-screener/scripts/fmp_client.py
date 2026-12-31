@@ -208,12 +208,17 @@ class FMPClient:
         self.session = requests.Session()
         self.session.headers.update({"apikey": self.api_key})
         self.cache = {}  # Simple in-memory cache for session
+        self.api_calls_made = 0
         self.last_call_time = 0
         self.rate_limit_reached = False
+        # Why the last request returned nothing, as an evaluation_coverage
+        # reason: rate_limited, plan_gated, provider_error or missing_data.
+        self._last_error: Optional[str] = None
         self.retry_count = 0
         self.max_retries = 1
         # Circuit breaker: track consecutive failures per endpoint URL prefix
         self._endpoint_failures: dict[str, int] = {}
+        self._endpoint_errors: dict[str, str] = {}
         self._disabled_endpoints: set[str] = set()
         self._ENDPOINT_FAILURE_THRESHOLD = 3
 
@@ -232,6 +237,7 @@ class FMPClient:
             JSON response dict, or None on error
         """
         if self.rate_limit_reached:
+            self._last_error = "rate_limited"
             return None
 
         if params is None:
@@ -243,12 +249,18 @@ class FMPClient:
             time.sleep(self.RATE_LIMIT_DELAY - elapsed)
 
         try:
+            # Count each transport attempt, including retries, fallbacks and exceptions.
+            self.api_calls_made += 1
             response = self.session.get(url, params=params, timeout=30)
             self.last_call_time = time.time()
 
             if response.status_code == 200:
                 self.retry_count = 0  # Reset on success
-                return response.json()
+                payload = response.json()
+                if "_report_provenance" in sys.modules:
+                    sys.modules["_report_provenance"].observe(url)
+                self._last_error = None if payload else "missing_data"
+                return payload
 
             elif response.status_code == 429:
                 # Rate limit exceeded
@@ -262,9 +274,11 @@ class FMPClient:
                         "ERROR: Daily API rate limit reached. Stopping analysis.", file=sys.stderr
                     )
                     self.rate_limit_reached = True
+                    self._last_error = "rate_limited"
                     return None
 
             else:
+                self._last_error = "plan_gated" if response.status_code == 402 else "provider_error"
                 if not quiet:
                     print(
                         self._redact_secret(
@@ -275,6 +289,7 @@ class FMPClient:
                 return None
 
         except requests.exceptions.RequestException as e:
+            self._last_error = "provider_error"
             print(self._redact_secret(f"ERROR: Request exception: {e}"), file=sys.stderr)
             return None
 
@@ -286,6 +301,11 @@ class FMPClient:
 
         for i, (base_url, url_builder) in enumerate(endpoints):
             if base_url in self._disabled_endpoints:
+                self._last_error = (
+                    "rate_limited"
+                    if self.rate_limit_reached
+                    else self._endpoint_errors.get(base_url, "provider_error")
+                )
                 continue
 
             url, final_params = url_builder(base_url, symbols_str, dict(params))
@@ -304,6 +324,7 @@ class FMPClient:
                 limit = params.get("timeseries") if isinstance(params, dict) else None
                 data = _normalize_eod_flat_list(data, symbols_str, limit=limit)
                 if not data:
+                    self._last_error = "invalid_data"
                     self._record_endpoint_failure(base_url)
                     continue
 
@@ -343,10 +364,12 @@ class FMPClient:
             if valid:
                 self._endpoint_failures[base_url] = 0
                 return data
+            self._last_error = "invalid_data"
             self._record_endpoint_failure(base_url)
         return None
 
     def _record_endpoint_failure(self, base_url: str) -> None:
+        self._endpoint_errors[base_url] = self._last_error or "provider_error"
         failures = self._endpoint_failures.get(base_url, 0) + 1
         self._endpoint_failures[base_url] = failures
         if failures >= self._ENDPOINT_FAILURE_THRESHOLD:
@@ -510,7 +533,8 @@ class FMPClient:
         institutional-ownership/symbol-positions-summary for the holder count
         (investorsHolding) and ownership % (ownershipPercent) — more accurate
         than summing a list — plus extract-analytics/holder (page 0) for the
-        top names used in superinvestor detection. Falls back to the v3
+        top names used in superinvestor detection. Missing or unusable names
+        preserve the summary and add top_holders_error. Falls back to the v3
         institutional-holder list for legacy keys. Returns None on failure.
         """
         cache_key = f"institutional_{symbol}"
@@ -532,20 +556,32 @@ class FMPClient:
                     {**qp, "page": 0},
                     quiet=True,
                 )
+                holder_count = summary[0].get("investorsHolding")
                 top_holders = [
                     {
-                        "holder": h.get("investorName"),
+                        "holder": h["investorName"].strip(),
                         "shares": h.get("sharesNumber"),
                         "change": h.get("changeInSharesNumber"),
                     }
-                    for h in (top or [])
+                    for h in (top if isinstance(top, list) else [])
                     if isinstance(h, dict)
+                    and isinstance(h.get("investorName"), str)
+                    and h["investorName"].strip()
                 ]
                 result = {
-                    "num_holders": summary[0].get("investorsHolding"),
+                    "num_holders": holder_count,
                     "ownership_pct": summary[0].get("ownershipPercent"),
                     "top_holders": top_holders,
                 }
+                if top is None:
+                    # Keep the reason with the cached summary across later requests.
+                    result["top_holders_error"] = self._last_error or "missing_data"
+                elif not isinstance(top, list) or len(top_holders) != len(top):
+                    # Retain confirmed names, but a dropped row precludes a negative finding.
+                    result["top_holders_error"] = "invalid_data"
+                elif not top and (holder_count != 0 or isinstance(holder_count, bool)):
+                    # An empty first page is conclusive only for a measured zero count.
+                    result["top_holders_error"] = "missing_data"
                 break
 
         # --- v3 fallback (legacy keys): full holder list ---
@@ -612,9 +648,10 @@ class FMPClient:
         Get API usage statistics for current session
 
         Returns:
-            Dict with cache size and estimated API calls made
+            Cache size, outbound request attempts and rate-limit state.
         """
         return {
+            "api_calls_made": self.api_calls_made,
             "cache_entries": len(self.cache),
             "rate_limit_reached": self.rate_limit_reached,
             "retry_count": self.retry_count,

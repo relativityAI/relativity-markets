@@ -83,6 +83,7 @@ REVIEW_TOOLS = "Read,Grep,Glob"  # read-only: no Bash, Edit or Write
 # still fires daily and the in-script gate skips the days in between.
 MIN_INTERVAL_ENV = "SKILL_LOOP_MIN_INTERVAL_HOURS"
 DEFAULT_MIN_INTERVAL_HOURS = 72
+CADENCE_GRACE = timedelta(minutes=5)
 MIN_INTERVAL_HOURS_MIN = 1
 MIN_INTERVAL_HOURS_MAX = 720
 CLAUDE_BUDGET_IMPROVE = 2.00
@@ -151,7 +152,7 @@ def git_safe_check(project_root: Path) -> bool:
     pipeline when only output files are dirty.
     """
     try:
-        status = subprocess.run(
+        status = subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "status", "--porcelain"],
             cwd=project_root,
             capture_output=True,
@@ -167,7 +168,7 @@ def git_safe_check(project_root: Path) -> bool:
                 [line[3:].strip() for line in status.stdout.strip().splitlines()],
             )
 
-        branch = subprocess.run(
+        branch = subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "rev-parse", "--abbrev-ref", "HEAD"],
             cwd=project_root,
             capture_output=True,
@@ -178,7 +179,7 @@ def git_safe_check(project_root: Path) -> bool:
             logger.error("Not on main branch (on '%s'). Aborting.", branch.stdout.strip())
             return False
 
-        pull = subprocess.run(
+        pull = subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "pull", "--ff-only"],
             cwd=project_root,
             capture_output=True,
@@ -221,14 +222,40 @@ def save_state(project_root: Path, state: dict) -> None:
 # ── Skill selection ──
 
 
+EDITION_MANIFEST = Path("directory") / "edition.json"
+
+
+def load_edition_skills(project_root: Path) -> set[str]:
+    """Skills listed in directory/edition.json; empty (with a warning) if unusable.
+
+    An automated PR that touches these skills always fails CI until a human bumps the
+    edition version and re-checks the overrides, so the loop leaves them alone.
+    """
+    path = project_root / EDITION_MANIFEST
+    try:
+        skills = json.loads(path.read_text(encoding="utf-8"))["skills"]
+        if not isinstance(skills, list) or not all(isinstance(s, str) for s in skills):
+            raise ValueError("'skills' must be a list of strings")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        logger.warning("Cannot read %s (%s); not skipping any edition skill.", path.name, exc)
+        return set()
+    return set(skills)
+
+
 def discover_skills(project_root: Path) -> list[str]:
-    """Return sorted skill names, excluding the reviewer itself."""
+    """Return sorted skill names, excluding the reviewer and the directory-edition skills."""
     skills_dir = project_root / "skills"
     if not skills_dir.is_dir():
         return []
+    edition_skills = load_edition_skills(project_root)
     names = []
     for child in sorted(skills_dir.iterdir()):
-        if child.is_dir() and (child / "SKILL.md").exists() and child.name != SELF_SKILL_NAME:
+        if (
+            child.is_dir()
+            and (child / "SKILL.md").exists()
+            and child.name != SELF_SKILL_NAME
+            and child.name not in edition_skills
+        ):
             names.append(child.name)
     return names
 
@@ -236,8 +263,14 @@ def discover_skills(project_root: Path) -> list[str]:
 def pick_next_skill(skills: list[str], state: dict) -> str | None:
     if not skills:
         return None
-    idx = (state.get("last_skill_index", -1) + 1) % len(skills)
+    previous = state.get("last_skill_name")
+    if previous in skills:
+        idx = (skills.index(previous) + 1) % len(skills)
+    else:
+        # Old states have no catalog snapshot; history can lag an interrupted attempt.
+        idx = (state.get("last_skill_index", -1) + 1) % len(skills)
     state["last_skill_index"] = idx
+    state["last_skill_name"] = skills[idx]
     return skills[idx]
 
 
@@ -277,17 +310,21 @@ def run_auto_score(
 
     cmd = [*_build_reviewer_cmd(project_root), *extra_args]
 
-    result = subprocess.run(
-        cmd, cwd=project_root, capture_output=True, text=True, check=False, timeout=120
-    )
-
-    # Fallback: if uv failed, retry with sys.executable
-    if result.returncode != 0 and cmd[0] == "uv":
-        logger.warning("uv run failed for %s; falling back to %s.", skill_name, sys.executable)
-        cmd = [sys.executable, script, *extra_args]
+    try:
         result = subprocess.run(
             cmd, cwd=project_root, capture_output=True, text=True, check=False, timeout=120
         )
+
+        # Fallback: if uv failed, retry with sys.executable
+        if result.returncode != 0 and cmd[0] == "uv":
+            logger.warning("uv run failed for %s; falling back to %s.", skill_name, sys.executable)
+            cmd = [sys.executable, script, *extra_args]
+            result = subprocess.run(
+                cmd, cwd=project_root, capture_output=True, text=True, check=False, timeout=120
+            )
+    except subprocess.TimeoutExpired as exc:
+        logger.error("Auto score timed out for %s after %s seconds.", skill_name, exc.timeout)
+        return None
 
     if result.returncode != 0:
         logger.error("Auto score failed for %s: %s", skill_name, result.stderr.strip())
@@ -339,7 +376,7 @@ def min_interval_hours() -> int:
 
 
 def next_due_after_attempt(state: dict, interval_hours: int) -> datetime | None:
-    """When the next paid run is due, or None if the last attempt is unusable."""
+    """Eligible time, with daily-scale startup grace; None for an unusable stamp."""
     stamp = state.get("last_attempt_at")
     if not isinstance(stamp, str):
         return None
@@ -349,7 +386,8 @@ def next_due_after_attempt(state: dict, interval_hours: int) -> datetime | None:
         return None
     if attempt.tzinfo is None or attempt > datetime.now(timezone.utc):
         return None  # naive or future stamps must not block runs
-    return attempt + timedelta(hours=interval_hours)
+    grace = CADENCE_GRACE if interval_hours >= 24 else timedelta(0)
+    return attempt + timedelta(hours=interval_hours) - grace
 
 
 def review_max_turns() -> int:
@@ -618,7 +656,7 @@ def check_existing_pr(project_root: Path, branch_name: str) -> bool:
     """Check if an open PR already exists for this branch."""
     if not shutil.which("gh"):
         return False
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B607  # use the installed GitHub CLI from PATH
         ["gh", "pr", "list", "--head", branch_name, "--state", "open", "--json", "number"],
         cwd=project_root,
         capture_output=True,
@@ -848,7 +886,7 @@ def apply_improvement(
     pre_score = report["auto_review"]["score"]
 
     # Delete existing branch if present (from a previous failed run)
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "branch", "-D", branch_name],
         cwd=project_root,
         capture_output=True,
@@ -856,7 +894,7 @@ def apply_improvement(
     )
 
     # Create branch
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "checkout", "-b", branch_name],
         cwd=project_root,
         capture_output=True,
@@ -956,13 +994,13 @@ def apply_improvement(
 
         # Auto-fix lint issues before committing
         if shutil.which("ruff"):
-            subprocess.run(
+            subprocess.run(  # nosec B607  # use Ruff from the active environment
                 ["ruff", "check", "--fix", f"skills/{skill_name}/"],
                 cwd=project_root,
                 capture_output=True,
                 check=False,
             )
-            subprocess.run(
+            subprocess.run(  # nosec B607  # use Ruff from the active environment
                 ["ruff", "format", f"skills/{skill_name}/"],
                 cwd=project_root,
                 capture_output=True,
@@ -970,7 +1008,7 @@ def apply_improvement(
             )
 
         # Stage files for commit
-        subprocess.run(
+        subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "add", f"skills/{skill_name}/"],
             cwd=project_root,
             check=True,
@@ -990,7 +1028,7 @@ def apply_improvement(
                 )
                 if pc_result.returncode != 0:
                     logger.info("pre-commit auto-fixed files; re-staging.")
-                    subprocess.run(
+                    subprocess.run(  # nosec B607  # use Git from the developer PATH
                         ["git", "add", f"skills/{skill_name}/"],
                         cwd=project_root,
                         check=True,
@@ -1007,17 +1045,12 @@ def apply_improvement(
                             check=False,
                         )
                         if pc2.returncode != 0:
-                            logger.error(
-                                "pre-commit still failing after auto-fix; rolling back.\n"
-                                "stdout: %s\nstderr: %s",
-                                pc2.stdout.strip()[:500],
-                                pc2.stderr.strip()[:500] if pc2.stderr else "(empty)",
-                            )
+                            _log_precommit_failure(pc2.stdout, pc2.stderr)
                             _rollback(project_root, skill_name, branch_name)
                             return None
 
         commit_msg = f"Improve {skill_name} skill (score {pre_score} -> {re_score})"
-        commit = subprocess.run(
+        commit = subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "commit", "-m", commit_msg],
             cwd=project_root,
             capture_output=True,
@@ -1039,7 +1072,7 @@ def apply_improvement(
             _rollback(project_root, skill_name, branch_name)
             return None
 
-        push = subprocess.run(
+        push = subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "push", "-u", "origin", branch_name],
             cwd=project_root,
             capture_output=True,
@@ -1058,7 +1091,7 @@ def apply_improvement(
             + "\n".join(f"- {item}" for item in improvements[:10])
             + "\n\nGenerated by skill self-improvement loop."
         )
-        pr = subprocess.run(
+        pr = subprocess.run(  # nosec B607  # use the installed GitHub CLI from PATH
             [
                 "gh",
                 "pr",
@@ -1098,7 +1131,7 @@ def apply_improvement(
 
     finally:
         # Return to main
-        subprocess.run(
+        subprocess.run(  # nosec B607  # use Git from the developer PATH
             ["git", "checkout", "main"],
             cwd=project_root,
             capture_output=True,
@@ -1108,31 +1141,31 @@ def apply_improvement(
 
 def _rollback(project_root: Path, skill_name: str, branch_name: str) -> None:
     """Roll back changes and return to main."""
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "reset", "HEAD", "--", f"skills/{skill_name}/"],
         cwd=project_root,
         capture_output=True,
         check=False,
     )
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "checkout", "--", f"skills/{skill_name}/"],
         cwd=project_root,
         capture_output=True,
         check=False,
     )
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "clean", "-fd", f"skills/{skill_name}/"],
         cwd=project_root,
         capture_output=True,
         check=False,
     )
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "checkout", "main"],
         cwd=project_root,
         capture_output=True,
         check=False,
     )
-    subprocess.run(
+    subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "branch", "-D", branch_name],
         cwd=project_root,
         capture_output=True,
@@ -1140,9 +1173,24 @@ def _rollback(project_root: Path, skill_name: str, branch_name: str) -> None:
     )
 
 
+def _log_precommit_failure(stdout: str | None = None, stderr: str | None = None) -> None:
+    """Keep failing hook ids even when long successful output precedes them."""
+    output = [re.sub(r"\x1b\[[0-?]*[ -/]*[@-~]", "", text or "") for text in (stdout, stderr)]
+    hook_ids = list(
+        dict.fromkeys(re.findall(r"(?m)^[ \t]*- hook id:[ \t]*(\S+)", "\n".join(output)))
+    )
+    logger.error(
+        "pre-commit still failing after auto-fix; rolling back.\n"
+        "failed hook ids: %s\nstdout (tail): %s\nstderr (tail): %s",
+        ", ".join(hook_ids) or "(unknown)",
+        output[0].strip()[-2000:] or "(empty)",
+        output[1].strip()[-2000:] or "(empty)",
+    )
+
+
 def _get_staged_files(project_root: Path, skill_name: str) -> list[str]:
     """Return list of staged files under the skill directory."""
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "diff", "--cached", "--name-only", "--", f"skills/{skill_name}/"],
         cwd=project_root,
         capture_output=True,
@@ -1186,7 +1234,7 @@ def cleanup_merged_branches(project_root: Path) -> None:
     if not shutil.which("gh"):
         return
 
-    result = subprocess.run(
+    result = subprocess.run(  # nosec B607  # use Git from the developer PATH
         ["git", "branch", "--list", "skill-improvement/*"],
         cwd=project_root,
         capture_output=True,
@@ -1200,7 +1248,7 @@ def cleanup_merged_branches(project_root: Path) -> None:
         branch = line.strip().lstrip("* ")
         if not branch:
             continue
-        pr_state = subprocess.run(
+        pr_state = subprocess.run(  # nosec B607  # use the installed GitHub CLI from PATH
             ["gh", "pr", "view", branch, "--json", "state"],
             cwd=project_root,
             capture_output=True,
@@ -1213,7 +1261,7 @@ def cleanup_merged_branches(project_root: Path) -> None:
             data = json.loads(pr_state.stdout)
             state = data.get("state", "").upper()
             if state in ("MERGED", "CLOSED"):
-                subprocess.run(
+                subprocess.run(  # nosec B607  # use Git from the developer PATH
                     ["git", "branch", "-D", branch],
                     cwd=project_root,
                     capture_output=True,

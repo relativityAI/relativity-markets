@@ -13,8 +13,8 @@ from build_provider_prefilter_pool import ALLOWED_LANES, build_pool
 from coverage_semantics import build_coverage_block, classify_ranking_scope
 from fmp_client import ApiCallBudgetExceeded, FMPClient
 from pipeline_common import (
+    EmptyUniverseError,
     PipelineResult,
-    _empty_universe_message,
     _first_number,
     _invalidate_candidate_decisions,
     _invalidate_final_screen_audit,
@@ -26,6 +26,7 @@ from pipeline_common import (
     _text,
     _write_json,
     _write_jsonl,
+    quality_probe_income_statement_enabled,
 )
 from pipeline_enrichment import (
     _is_foreign_private_issuer,
@@ -38,7 +39,13 @@ from pipeline_enrichment import (
     mark_unit_reconciliation_exhaustion,
     select_liquidity_targets,
 )
-from pipeline_universe import _coverage_count, collect_listing_universe, normalize_estimate_frame
+from pipeline_universe import (
+    _coverage_count,
+    collect_listing_universe,
+    failed_listing_bands,
+    normalize_estimate_frame,
+)
+from screen_coverage import screening_coverage
 from screen_universe import DEFAULTS as SCREEN_DEFAULTS
 from screen_universe import _canonical_line, requires_unit_reconciliation, run_layered
 from skill_version import runtime_metadata
@@ -219,6 +226,7 @@ def execute_screen_full_snapshot(
         raise ValueError("execute_screen_full_snapshot requires a prepared verified snapshot")
 
     _require_fresh_screen_output_dir(output_dir)
+    include_income_statement = quality_probe_income_statement_enabled(config)
     output_dir.mkdir(parents=True, exist_ok=True)
     audit_dir = output_dir / "audit"
     packet_dir = output_dir / "candidate-packets"
@@ -324,6 +332,7 @@ def execute_screen_full_snapshot(
         analysis_as_of=analysis_as_of,
         actual_source_id=f"fmp-income-statement-annual-{analysis_as_of.date().isoformat()}",
         return_partial_on_budget=True,
+        include_income_statement=include_income_statement,
     )
     if quality_probe_audit.get("budget_exhausted"):
         _write_json(audit_dir / "quality-probe-audit.json", quality_probe_audit)
@@ -442,6 +451,18 @@ def execute_screen_full_snapshot(
         universe_rows,
         snapshot_id=snapshot_id,
         verification_digest=verification_digest,
+    )
+
+    audit["evaluation_coverage"] = screening_coverage(
+        universe_decisions,
+        candidate_decisions,
+        [*universe_rows, *probed_rows],
+        screen_config,
+        acquisition_mode="sharded_snapshot",
+        liquidity_targets=set(liquidity_targets),
+        fetch_failures={},
+        # Absent from snapshots frozen before this field existed.
+        incomplete_listings=enumeration.get("symbols_without_price_or_market_cap", ()),
     )
 
     universe_path = audit_dir / "universe-audit-results.jsonl"
@@ -592,6 +613,7 @@ def execute_screen_full_snapshot(
         "stage": "screen-full-snapshot",
         "analysis_as_of": analysis_as_of.isoformat(),
         "conclusion_scope": audit.get("conclusion_scope"),
+        "evaluation_coverage": audit["evaluation_coverage"],
         "economic_screen_scope_complete": bool(verdict.get("ready_for_screening")),
         "estimate_acquisition_mode": "sharded_snapshot",
         "snapshot_id": snapshot_id,
@@ -647,6 +669,16 @@ def execute_screen_full_snapshot(
     )
 
 
+def _require_every_listing_request(enumeration_audit: Mapping[str, Any]) -> None:
+    """Refuse to freeze a universe that misses the stocks of a failed listing request."""
+    failed = sorted({str(band["exchange"]) for band in failed_listing_bands(enumeration_audit)})
+    if failed:
+        raise ValueError(
+            f"FMP company screener request failed for {', '.join(failed)}; the snapshot "
+            "universe was not frozen. Fix the request failure, then run the command again."
+        )
+
+
 def execute_collect_estimates(
     client: FMPClient,
     config: Mapping[str, Any],
@@ -698,7 +730,8 @@ def execute_collect_estimates(
             maximum_depth=int(config["maximum_market_cap_band_depth"]),
         )
         if not universe_rows:
-            raise ValueError(_empty_universe_message(client))
+            raise EmptyUniverseError(client)
+        _require_every_listing_request(enumeration_audit)
         profile_overrides = {
             str(key).upper(): str(value)
             for key, value in (config.get("sector_profile_overrides") or {}).items()

@@ -8,6 +8,8 @@ using William O'Neil's methodology with dual-index tracking.
 Usage:
     python3 ftd_detector.py --api-key YOUR_KEY
     python3 ftd_detector.py  # uses FMP_API_KEY env var
+    python3 ftd_detector.py --input-dir DIR  # no key: data saved to files
+                                             # (see references/offline_snapshot.md)
 
 Output:
     - JSON: ftd_detector_YYYY-MM-DD_HHMMSS.json
@@ -25,10 +27,12 @@ sys.path.insert(0, os.path.dirname(__file__))
 
 from _market_calendar import CalendarDependencyMissingError, CalendarUnavailableError
 from _price_bars import read_price
+from _report_provenance import capture, documented  # noqa: E402
 from fmp_client import FMPClient
 from post_ftd_monitor import assess_post_ftd_health
 from rally_tracker import get_market_state
 from report_generator import generate_json_report, generate_markdown_report
+from snapshot_client import SnapshotClient, SnapshotInputError
 
 # Sessions fetched per symbol. The rally tracker replays the whole history, so a
 # confirmed FTD survives while its uptrend lasts. One request per symbol: the
@@ -40,8 +44,17 @@ def parse_arguments():
     parser = argparse.ArgumentParser(
         description="FTD Detector - Follow-Through Day Bottom Confirmation"
     )
-    parser.add_argument(
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument(
         "--api-key", help="FMP API key (defaults to FMP_API_KEY environment variable)"
+    )
+    source.add_argument(
+        "--input-dir",
+        help=(
+            "Read saved data instead of calling the FMP API (no key needed): "
+            "history/<SYMBOL>.csv|.json and optional quote/<SYMBOL>.json. "
+            "See references/offline_snapshot.md"
+        ),
     )
     parser.add_argument(
         "--output-dir",
@@ -54,9 +67,13 @@ def parse_arguments():
         default="^IXIC",
         help="Nasdaq Composite (default), or explicit Nasdaq-100 ETF proxy",
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.input_dir is not None and not args.input_dir.strip():
+        parser.error("--input-dir is empty; pass the snapshot directory")
+    return args
 
 
+@capture
 def main():
     args = parse_arguments()
 
@@ -66,13 +83,31 @@ def main():
     print("=" * 70)
     print()
 
-    # Initialize FMP client
+    if args.input_dir:
+        try:
+            client = SnapshotClient(args.input_dir)
+        except SnapshotInputError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(1)
+        print(f"Offline snapshot mode: reading {args.input_dir} (no API calls)")
+    else:
+        # Initialize FMP client
+        try:
+            client = FMPClient(api_key=args.api_key)
+            print("FMP API client initialized")
+        except ValueError as e:
+            print(f"ERROR: {e}", file=sys.stderr)
+            sys.exit(1)
+
     try:
-        client = FMPClient(api_key=args.api_key)
-        print("FMP API client initialized")
-    except ValueError as e:
+        _run(args, client)
+    except SnapshotInputError as e:
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
+
+
+def _fetch_market_data(args, client):
+    """Step 1: fetch both indexes' history and quotes (4 API calls or snapshot reads)."""
 
     # ========================================================================
     # Step 1: Fetch Market Data (4 API calls)
@@ -90,6 +125,11 @@ def main():
     else:
         print("FAILED")
         print("ERROR: Cannot proceed without S&P 500 data", file=sys.stderr)
+        if args.input_dir:
+            print(
+                "  Expected history/^GSPC.csv or history/^GSPC.json in the snapshot directory",
+                file=sys.stderr,
+            )
         sys.exit(1)
 
     nasdaq_symbol = args.nasdaq_symbol
@@ -123,8 +163,20 @@ def main():
     else:
         print("WARN - Using historical close as current price")
 
+    if args.input_dir:
+        _warn_short_snapshot(client, sp500_history, qqq_history)
+
     print()
 
+    return sp500_history, qqq_history, sp500_quote, qqq_quote, nasdaq_label
+
+
+def _run(args, client):
+    sp500_history, qqq_history, sp500_quote, qqq_quote, nasdaq_label = _fetch_market_data(
+        args, client
+    )
+
+    nasdaq_symbol = args.nasdaq_symbol
     # ========================================================================
     # Step 2: Run State Machine (Rally Tracker)
     # ========================================================================
@@ -273,13 +325,19 @@ def main():
         "ftd_invalidation": market_state.get("ftd_invalidation", {}),
         "power_trend": market_state.get("power_trend", {}),
     }
+    if market_state.get("session_mismatch"):
+        analysis["market_state"]["session_mismatch"] = market_state["session_mismatch"]
+        for key in ("sp500", "nasdaq"):
+            analysis[key]["last_session_date"] = market_state["session_mismatch"][key]
+    if args.input_dir:
+        analysis["metadata"]["data_source"] = client.describe()
 
     timestamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     os.makedirs(args.output_dir, exist_ok=True)
     json_file = os.path.join(args.output_dir, f"ftd_detector_{timestamp}.json")
     md_file = os.path.join(args.output_dir, f"ftd_detector_{timestamp}.md")
 
-    generate_json_report(analysis, json_file)
+    generate_json_report(documented(analysis), json_file)
     generate_markdown_report(analysis, md_file)
 
     print()
@@ -297,6 +355,22 @@ def main():
     print(f"  API calls made: {stats['api_calls_made']}")
     print(f"  Cache entries: {stats['cache_entries']}")
     print()
+
+
+def _warn_short_snapshot(client, sp500_history, qqq_history):
+    """Say when a snapshot is shorter or older than what the live run would see."""
+    for label, history in (("S&P 500", sp500_history), ("Nasdaq", qqq_history)):
+        if history and len(history) < FETCH_SESSIONS:
+            print(
+                f"  NOTE: {label} snapshot has {len(history)} sessions; the API run "
+                f"replays {FETCH_SESSIONS}. Cycles older than the file are not replayed."
+            )
+    today = datetime.now(ZoneInfo("America/New_York")).date()
+    for symbol, latest in client.describe()["latest_bar_date"].items():
+        age = (today - datetime.fromisoformat(latest).date()).days
+        print(
+            f"  {symbol} latest bar: {latest}" + (f" (WARNING: {age} days old)" if age > 4 else "")
+        )
 
 
 def _combined_label(market_state: dict) -> str:

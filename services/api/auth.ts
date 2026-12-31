@@ -3,7 +3,7 @@ import { createRemoteJWKSet, jwtVerify, type JWTPayload } from "jose";
 import { config } from "./config.js";
 import { ensureUserSettings } from "./provision.js";
 import { recordActivity } from "../db/settings.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 
 export interface AuthUser {
   id: string;

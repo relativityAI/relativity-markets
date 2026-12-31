@@ -42,9 +42,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => ({ user: null, signOut: vi.fn() }) }));
 vi.mock("@/auth/AuthContext", () => ({ LOCAL_AUTH: true }));
-vi.mock("@/components/ui/color-mode", () => ({
-  useColorMode: () => ({ colorMode: "light", toggleColorMode: vi.fn() }),
-}));
 
 import NavBar from "@/components/NavBar";
 

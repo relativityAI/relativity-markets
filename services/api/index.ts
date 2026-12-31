@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { gzipSync } from "node:zlib";
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { config } from "./config.js";
 import { encrypt, decrypt } from "./crypto.js";
 import { getUserSettings, upsertUserSettings } from "../db/settings.js";
@@ -38,35 +39,28 @@ import {
   touchChatSessionRow,
   backfillRunTokens,
 } from "../db/repo.js";
+// The harness's persistence port, wired to SQLite — passed into every harness
+// function that touches a row (see services/harness/ports.ts).
+import { harnessStore } from "../db/harness-store.js";
 import { fetchUserKeys, ensureUserSettings } from "./provision.js";
 import { disabledMcpNames, parseMcpPrefs, runMcpEntries } from "./mcp.js";
 import type { McpSourceConfig } from "../harness/tools/sources.js";
 import { getModels, getModelIds, getAvailableModelsForUser, getLiveModelsForUser } from "./models.js";
 import { getAgentTypes, RUN_INPUT_ERROR } from "./agent-types.js";
-import { getSources, searchStocks } from "./discovery.js";
-import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, GROUP_KEY, type GroupLevel } from "./taxonomy.js";
+import { searchStocks } from "../shared/discovery.js";
+import { searchEntities, listLevel, getGroup, groupsForSymbol, allGroups, type GroupLevel } from "../shared/taxonomy.js";
 import { tickerLogoUrl } from "./tickerLogos.js";
 import { getPriceHistory, toYahooSymbol } from "../harness/marketdata.js";
-import { normalizeQuantRules } from "./metrics.js";
+import { normalizeQuantRules } from "../shared/metrics.js";
 import { keyPool } from "./keypool.js";
 import { customProviders, type LlmKeys } from "../harness/model.js";
-import { classifyModelError } from "./modelcheck.js";
-import type { SkillDraftRequest } from "../harness/drafts.js";
+import { classifyModelError } from "../shared/modelcheck.js";
 import { getToolCatalog, MCP_LABELS } from "../harness/tools/catalog.js";
 import { providerCatalogue } from "../harness/tools/web/providers.js";
 import { credentialFor, resolvePin, resolveSearchProviders, searchConfigured, type WebSearchConfig } from "../harness/tools/web/runtime.js";
-// Artifact files render workbooks per request — lazy so a bad workbook can't
-// take the whole server down.
-import type { WorkbookRecipe } from "../harness/artifacts/types.js";
 import { defaultPortfolioData } from "./portfolioSeed.js";
 import { fetchGoldCandles, fetchMfCandles } from "./altPrices.js";
 import { z } from "zod";
-import {
-  listAllSkillsForUser, saveCustomSkill, deleteCustomSkill, loadBuiltinSkills,
-  normalizeSkillFiles, getBuiltinSkillFiles, getCustomSkillFiles, fixSkillMarkdown,
-  parseSkillMarkdown, slugifySkillName,
-  type SkillFiles,
-} from "../harness/skills.js";
 import { discoverLocalSkills } from "../harness/agents/skill-paths.js";
 
 // Light harness modules imported directly — NOT via the harness barrel, which
@@ -75,10 +69,7 @@ import { discoverLocalSkills } from "../harness/agents/skill-paths.js";
 // trace imports below), so a tsx-watch restart binds the port in ~1s instead
 // of re-importing LangChain on every save.
 import { listAgents as listHarnessAgents } from "../harness/store.js"; // legacy read only: resolves old UUID agent_name in PDF exports
-import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId, resolveAgentCardForRun, cardToRunInputs } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
-import { renderPrompt } from "../harness/agents/promptFiles.js"; // light: reads prompt docs off disk
-import { formatRunInputs } from "../harness/agents/schema.js"; // light: zod spec
-import { selectRunSkills, pluginsForSkills } from "../harness/plugins.js"; // light: fs, no graph
+import { listAgentCards, createAgentCard, updateAgentCard, deleteAgentCard, isBuiltinAgentId } from "../harness/agents/store.js"; // light: zod + fs + sqlite, no graph
 import { verdictForRun, priceChangeSince } from "../harness/agents/insights.js";
 import { HORIZONS, samplesAt, score, type Accuracy, type Horizon, type Sample } from "../harness/agents/accuracy.js";
 import { loadSystemPrompts } from "../harness/prompts.js";
@@ -100,7 +91,7 @@ import {
 import { syncHub, readHubState } from "../harness/hub.js";
 import { renderFigures } from "../harness/report/builder.js"; // re-render stored figures on read — old runs pick up figure-kit style changes
 import type { PluginRecord, ReportDocument, Verdict } from "../harness/index.js";
-import { stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns, occurrencesOfJob } from "../gateway/scheduler.js";
+import { stopCronService, drainActiveCronRuns, createCronJob, listCronJobs, getCronJob, updateCronJob, deleteCronJob, runCronJobNow, listCronRuns } from "../gateway/scheduler.js";
 import { createGateway } from "../gateway/index.js";
 import { laneAcquire, laneRelease } from "../gateway/lanes.js";
 import { publish } from "../gateway/hub.js";
@@ -108,41 +99,16 @@ import { resourceUsage } from "../gateway/health.js";
 import { startWatchlistBatch } from "./batch.js"; // light: repo + lanes, harness loads lazily inside
 import multer from "multer";
 import { requireAuth, resolveUserFromToken, type AuthedRequest } from "./auth.js";
-import { log, paint } from "./logger.js";
+import { log, paint } from "../shared/log.js";
 import type { TraceRowEvent } from "../harness/trace.js";
 import { bootTracing } from "../harness/tracing.js";
 
-// Langfuse tracing (callback handler) — no-op without env keys.
-await bootTracing();
-// Plugins: move legacy custom skills, seed metadata rows, backfill run/rule
-// plugin references. Idempotent; cheap after the first run.
-await initPlugins();
-// Token columns (v14): copy the usage event off every pre-v14 trace once,
-// so the insights tab's history isn't blank. Deferred — it reads traces.
-setTimeout(() => {
-  try {
-    backfillRunTokens();
-  } catch (e: any) {
-    console.warn(`[runs] token backfill failed: ${e?.message || e}`);
-  }
-}, 0).unref();
-// Local-skill scan: ~1s of frontmatter parsing across ~770 SKILL.md files on a
-// loaded machine. Warm it on a later tick — after the port is bound — so the
-// first /api/skills of a fresh process isn't the one that pays for it. The
-// mtime cache keeps every rescan after that at ~30ms.
-setTimeout(() => {
-  try {
-    discoverLocalSkills();
-  } catch (e: any) {
-    console.warn(`[skills] local warm-up failed: ${e?.message || e}`);
-  }
-}, 0).unref();
-// Hub: background refresh of data/hub-cache from relativity-hub — cache-first,
-// so the library serves the previous tree instantly and a GitHub outage never
-// empties it. Gated: no network in unit suites, HUB_SYNC=0 opts out.
-if (!process.env.VITEST && process.env.HUB_SYNC !== "0") {
-  void syncHub().catch((e) => console.warn(`[hub] boot sync failed: ${e?.message || e}`));
-}
+// ── Composition root ────────────────────────────────────────────────────────
+// Everything from here to `main()` is the route table: importing this module
+// builds `app` and NOTHING else. Boot (tracing, plugins, warm-up timers, the
+// hub sync, listen, the gateway and the signal handlers) lives in main() at
+// the bottom of the file and runs only when this file is the process entry
+// point (`tsx watch api/index.ts` / `node dist/api/index.js`).
 
 const METHOD_COLORS: Record<string, string> = {
   GET: "1;32",
@@ -170,7 +136,7 @@ function statusColor(code: number): string {
 // Harness persistence: agents and skills live as markdown on the filesystem
 // (data/agents/**, data/skills/**) — no adapter installation needed.
 
-const app = express();
+export const app = express();
 app.set("trust proxy", 1);
 
 /** A GET the SPA owns: a browser navigation (no /api prefix) must fall
@@ -464,7 +430,7 @@ app.get("/agent-types", (_req, res) => {
 /** The built-in default first, then the user's saved agents. */
 app.get("/agents", requireAuth, async (req, res) => {
   try {
-    res.json(await listAgentCards((req as AuthedRequest).user.id));
+    res.json(await listAgentCards((req as AuthedRequest).user.id, harnessStore));
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -528,49 +494,10 @@ app.get("/agents/:id/insights", requireAuth, async (req, res) => {
   }
 });
 
-/** The prompt an agent step opens with — the editor node card's read-only
- *  "Agent default" preview. Mirrors startAnalysisRun's composition (task
- *  template: screener vs research, resolved group, skill pick, run inputs);
- *  runtime-only blocks (portfolio/history/prior research) aren't previewed. */
-app.get("/agents/:id/default-prompt", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const card = await resolveAgentCardForRun(userId, String(req.params.id));
-    const entity = String(req.query.entity || "");
-    const qSkills = String(req.query.skills || "").split(",").filter(Boolean);
-    let inputs: Record<string, string> = {};
-    try {
-      inputs = JSON.parse(String(req.query.inputs || "{}")) || {};
-    } catch {
-      // unparseable inputs → preview without them, never a 500
-    }
-    const group = GROUP_KEY.test(entity) ? getGroup(entity) : null;
-    const source = entity.startsWith("US:") ? "SEC" : "NSE";
-    // The same skill pick the run makes: request → card → the plugins' skills.
-    const cardInputs = cardToRunInputs(card);
-    const requested = qSkills.length ? qSkills : cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
-    const skillIds = selectRunSkills(pluginsForSkills(requested ?? []), requested);
-    const prompt =
-      renderPrompt(card.type, {
-        symbol: entity,
-        source,
-        skill: skillIds[0] ?? "the assigned skill",
-        group: group ? "1" : "",
-        level: group?.level.replace(/_/g, " "),
-        name: group?.name,
-        count: group?.count,
-        key: group?.key,
-      }) + formatRunInputs(card.type, inputs);
-    res.json({ prompt });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
 /** Create an agent card; the id is slugged from the name. */
 app.post("/agents", requireAuth, async (req, res) => {
   try {
-    const card = await createAgentCard((req as AuthedRequest).user.id, req.body);
+    const card = await createAgentCard((req as AuthedRequest).user.id, req.body, harnessStore);
     if (!card) return res.status(400).json({ error: "Invalid agent card — check the fields and try again." });
     res.status(201).json({ ...card, built_in: false });
   } catch (e: any) {
@@ -585,7 +512,7 @@ app.put("/agents/:id", requireAuth, async (req, res) => {
     if (isBuiltinAgentId(id)) {
       return res.status(403).json({ error: "Built-in agents are read-only." });
     }
-    const card = await updateAgentCard((req as AuthedRequest).user.id, id, req.body);
+    const card = await updateAgentCard((req as AuthedRequest).user.id, id, req.body, harnessStore);
     if (!card) return res.status(404).json({ error: "Agent not found." });
     res.json({ ...card, built_in: false });
   } catch (e: any) {
@@ -600,7 +527,7 @@ app.delete("/agents/:id", requireAuth, async (req, res) => {
     if (isBuiltinAgentId(id)) {
       return res.status(403).json({ error: "Built-in agents are read-only." });
     }
-    const ok = await deleteAgentCard((req as AuthedRequest).user.id, id);
+    const ok = await deleteAgentCard((req as AuthedRequest).user.id, id, harnessStore);
     if (!ok) return res.status(404).json({ error: "Agent not found." });
     res.json({ ok: true });
   } catch (e: any) {
@@ -621,7 +548,7 @@ const pluginView = (p: PluginRecord) => {
 /** List every plugin with its skill count (workspace directory). */
 app.get("/plugins", apiOnly, (_req, res) => {
   try {
-    res.json(listPlugins().map(pluginView));
+    res.json(listPlugins(harnessStore).map(pluginView));
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -631,7 +558,7 @@ app.get("/plugins", apiOnly, (_req, res) => {
  *  skills below always come from data/hub-cache, this only says how old). */
 app.get("/hub", apiOnly, requireAuth, (_req, res) => {
   try {
-    res.json(readHubState());
+    res.json(readHubState(harnessStore));
   } catch (e: any) {
     res.status(503).json({ error: e.message });
   }
@@ -642,7 +569,7 @@ app.post("/plugins/import-url", requireAuth, async (req, res) => {
   try {
     const url = String(req.body?.url || "").trim();
     if (!url) return res.status(400).json({ error: "url is required" });
-    const result = await importPluginFromUrl(url);
+    const result = await importPluginFromUrl(url, harnessStore);
     if (!result.plugin) return res.status(400).json({ error: result.error || "Import failed" });
     res.status(201).json({ ...pluginView(result.plugin), warning: result.error });
   } catch (e: any) {
@@ -655,7 +582,7 @@ app.post("/plugins/import", requireAuth, pluginZipUpload.single("file"), async (
   try {
     const file = req.file;
     if (!file) return res.status(400).json({ error: "a plugin zip file is required" });
-    const result = await importPluginFromZip(file.buffer);
+    const result = await importPluginFromZip(file.buffer, harnessStore);
     if (!result.plugin) return res.status(400).json({ error: result.error || "Import failed" });
     res.status(201).json({ ...pluginView(result.plugin), warning: result.error });
   } catch (e: any) {
@@ -670,13 +597,13 @@ app.post("/plugins/import", requireAuth, pluginZipUpload.single("file"), async (
  */
 app.get("/plugins/skills", apiOnly, requireAuth, (_req, res) => {
   try {
-    const rows = listPlugins().flatMap((p) =>
+    const rows = listPlugins(harnessStore).flatMap((p) =>
       pluginSkills(p.id).map((s) => ({
         id: s.id,
         name: s.name,
         description: s.description,
         category: s.category,
-        source_url: skillSourceUrl(p.id, s.id),
+        source_url: skillSourceUrl(p.id, s.id, harnessStore),
         plugin: {
           id: p.id,
           display_name: p.display_name,
@@ -699,7 +626,7 @@ app.get("/plugins/skills", apiOnly, requireAuth, (_req, res) => {
 
 app.get("/plugins/:id", apiOnly, requireAuth, async (req, res) => {
   try {
-    const plugin = getPlugin(String(req.params.id));
+    const plugin = getPlugin(String(req.params.id), harnessStore);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
     res.json({ ...pluginView(plugin), skills: pluginSkills(plugin.id) });
   } catch (e: any) {
@@ -711,10 +638,10 @@ app.get("/plugins/:id", apiOnly, requireAuth, async (req, res) => {
 app.put("/plugins/:id", requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id);
-    const plugin = getPlugin(id);
+    const plugin = getPlugin(id, harnessStore);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
     if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins are read-only" });
-    const updated = await updatePluginMeta(id, (req.body?.meta ?? req.body) ?? {});
+    const updated = await updatePluginMeta(id, (req.body?.meta ?? req.body) ?? {}, harnessStore);
     if (!updated) return res.status(400).json({ error: "No valid metadata fields to update" });
     res.json(pluginView(updated));
   } catch (e: any) {
@@ -725,10 +652,10 @@ app.put("/plugins/:id", requireAuth, async (req, res) => {
 app.delete("/plugins/:id", requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id);
-    const plugin = getPlugin(id);
+    const plugin = getPlugin(id, harnessStore);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
     if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins cannot be deleted" });
-    deletePlugin(id);
+    deletePlugin(id, harnessStore);
     res.json({ deleted: true });
   } catch (e: any) {
     res.status(503).json({ error: e.message });
@@ -739,7 +666,7 @@ app.delete("/plugins/:id", requireAuth, async (req, res) => {
 app.get("/plugins/:id/files", requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id);
-    if (!getPlugin(id)) return res.status(404).json({ error: "Plugin not found" });
+    if (!getPlugin(id, harnessStore)) return res.status(404).json({ error: "Plugin not found" });
     // ?tree=1 → paths only (the navigator draws its tree from keys);
     // ?path=<p> → one file (the viewer never needs the other 3,500).
     // No param keeps the full map for anything that still wants it.
@@ -763,7 +690,7 @@ app.get("/plugins/:id/files", requireAuth, async (req, res) => {
 app.put("/plugins/:id/files", requireAuth, async (req, res) => {
   try {
     const id = String(req.params.id);
-    const plugin = getPlugin(id);
+    const plugin = getPlugin(id, harnessStore);
     if (!plugin) return res.status(404).json({ error: "Plugin not found" });
     if (plugin.origin !== "custom") return res.status(403).json({ error: plugin.origin === "hub" ? "Hub plugins are read-only" : "Relativity plugins are read-only" });
     const rawFiles = req.body?.files;
@@ -892,167 +819,6 @@ app.post("/mcp-sources/test", requireAuth, async (req, res) => {
     );
   } catch (e: any) {
     res.status(503).json({ error: e.message });
-  }
-});
-
-// ---- skills (built-in library + per-user custom skills) ----
-
-/** List every skill available to the user: built-ins plus their own customs. */
-app.get("/skills", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const skills = await listAllSkillsForUser(userId);
-    // The list is the picker's index — name, description, tags, category.
-    // `body`/`markdown` are the SKILL.md itself and `references` every
-    // reference file's full text (together ~20MB across 1,000 skills);
-    // `dir` is a server-side path. GET /skills/:id serves all of them.
-    res.json(
-      skills.map((s) => {
-        const summary: Record<string, unknown> = { ...s };
-        delete summary.body;
-        delete summary.markdown;
-        delete summary.references;
-        delete summary.dir;
-        return summary;
-      }),
-    );
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-/** Full markdown of one skill (builtin or custom) for the editor. */
-app.get("/skills/:id", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const skills = await listAllSkillsForUser(userId);
-    const skill = skills.find((s) => s.id === req.params.id);
-    if (!skill) return res.status(404).json({ error: "Skill not found" });
-    const record = (skill.source === "custom"
-      ? getCustomSkillFiles(userId, skill.id)
-      : getBuiltinSkillFiles(skill.id)) ?? { skillId: skill.id, markdown: "", files: {} };
-    res.json({ ...skill, markdown: record.markdown, files: record.files });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-/** Validate skill markdown without saving (editor live-check). */
-app.post("/skills/validate", requireAuth, async (req, res) => {
-  try {
-    const md = String(req.body?.markdown || "");
-    if (!md.trim()) {
-      return res.json({ valid: false, issues: [{ line: 1, message: "empty markdown", severity: "error" }] });
-    }
-    const { skill, issues } = parseSkillMarkdown(md, "custom");
-    const hasErrors = issues.some((i) => i.severity === "error");
-    const fixed = hasErrors ? fixSkillMarkdown(md, String(req.body?.fallbackName || "")) : null;
-    res.json({ valid: !!skill, parsed: skill, issues, fixed });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-/** Pull {markdown, files} from a skills write body. A whole-tree `files`
- *  payload wins over a bare `markdown` one; both are rejected when unusable. */
-function skillWriteBody(body: any): { ok: true; markdown: string; files?: SkillFiles } | { ok: false; error: string } {
-  if (body?.files !== undefined) {
-    const files = normalizeSkillFiles(body.files);
-    if (!files) {
-      return { ok: false, error: "Invalid files: SKILL.md is required and non-empty, folder paths end with \"/\" and hold no content, and no path may be absolute or contain \"..\"." };
-    }
-    return { ok: true, markdown: files["SKILL.md"], files };
-  }
-  const markdown = String(body?.markdown || "");
-  if (!markdown.trim()) return { ok: false, error: "markdown is required" };
-  return { ok: true, markdown };
-}
-
-/** Create or update a custom skill from markdown (or a whole file tree). */
-app.post("/skills", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const body = skillWriteBody(req.body);
-    if (!body.ok) return res.status(400).json({ error: body.error });
-    const { skill, issues } = await saveCustomSkill(userId, body.markdown, body.files);
-    if (!skill) {
-      const hard = issues.filter((i) => i.severity === "error");
-      return res.status(400).json({ error: "skill failed validation", issues: hard.length ? hard : issues });
-    }
-    res.status(201).json({ skill, issues });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-// Update a skill's markdown. Works for custom skills (saved in place) and
-// built-ins (fork-on-save: the user's edit is stored as a custom skill with
-// the same id, which shadows the builtin for this user from then on).
-app.put("/skills/:id", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const id = String(req.params.id);
-    const body = skillWriteBody(req.body);
-    if (!body.ok) return res.status(400).json({ error: body.error });
-    const markdown = body.markdown;
-
-    const { skill: parsed, issues } = parseSkillMarkdown(markdown, "custom");
-    if (!parsed) {
-      const hard = issues.filter((i) => i.severity === "error");
-      return res.status(400).json({ error: "skill failed validation", issues: hard.length ? hard : issues });
-    }
-    if (parsed.id !== id) {
-      return res.status(400).json({
-        error: `The document's name ("${parsed.id}") does not match the skill being edited ("${id}"). Fix the name line in the frontmatter.`,
-        issues,
-      });
-    }
-    const { skill } = await saveCustomSkill(userId, markdown, body.files);
-    res.json({ skill, issues });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-app.delete("/skills/:id", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    if (loadBuiltinSkills().some((s) => s.id === req.params.id)) {
-      return res.status(400).json({ error: "Built-in skills cannot be deleted" });
-    }
-    await deleteCustomSkill(userId, String(req.params.id));
-    res.json({ deleted: true });
-  } catch (e: any) {
-    res.status(503).json({ error: e.message });
-  }
-});
-
-// ---- AI skill authoring (conversational, validated drafts) ----
-app.post("/skills/draft", requireAuth, async (req, res) => {
-  try {
-    const { skillDraftTurn } = await import("../harness/drafts.js"); // lazy: LangChain
-    const userId = (req as AuthedRequest).user.id;
-    const body = req.body || {};
-    const { llmKeys, prefs } = await fetchUserKeys(userId);
-    const draftReq: SkillDraftRequest = {
-      user_id: userId,
-      model_id: String(body.model_id || keyPool.getDefaultModel(llmKeys)),
-      llm_keys: llmKeys,
-      web_provider: prefs.web_search_provider || undefined,
-      messages: Array.isArray(body.messages) ? body.messages : [],
-      requirements: typeof body.requirements === "string" ? body.requirements : "",
-      current_draft: typeof body.current_draft === "string" ? body.current_draft : "",
-    };
-    const out = await skillDraftTurn(draftReq);
-    res.json(out);
-  } catch (e: any) {
-    console.error("[skills/draft] FAILED:", e?.name, e?.message);
-    if (e?.stack) console.error("[skills/draft] stack:", e.stack);
-    const friendly =
-      /No API key|api key/i.test(String(e?.message))
-        ? e.message
-        : `Skill drafting failed: ${e?.message || "unknown error"}. Try again or pick a different model.`;
-    res.status(503).json({ error: friendly });
   }
 });
 
@@ -1187,22 +953,6 @@ app.post("/analysis/:id/resume", requireAuth, async (req, res) => {
   }
 });
 
-// A failed run retries in place: same row, fresh execution — the Retry
-// button on the run result page.
-app.post("/analysis/:id/retry", requireAuth, async (req, res) => {
-  try {
-    const { retryFailedRun } = await import("./runs.js"); // lazy: heavy harness graph
-    const userId = (req as AuthedRequest).user.id;
-    const outcome = await retryFailedRun(userId, String(req.params.id));
-    if (outcome === "missing") return res.status(404).json({ error: "Run not found" });
-    if (outcome === "not-failed") return res.status(409).json({ error: "Only a failed run can be retried" });
-    res.json({ ok: true });
-  } catch (e: any) {
-    console.error("POST /analysis/:id/retry ERROR:", e);
-    res.status(503).json({ error: e?.message || "Retry failed" });
-  }
-});
-
 // Rerun an existing run with the same settings: a NEW row and workspace, so
 // the original result stays intact. The result page's Rerun button uses this.
 // Same main-lane admission as POST /analysis, so reruns cannot starve manual runs.
@@ -1273,29 +1023,6 @@ app.get("/cron/jobs", requireAuth, async (req, res) => {
     res.json(await listCronJobs(userId));
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not list jobs" });
-  }
-});
-
-// Occurrences of every enabled job inside a date window, for the calendars.
-app.get("/cron/jobs/occurrences", requireAuth, async (req, res) => {
-  try {
-    const from = String(req.query.from || "");
-    const to = String(req.query.to || "");
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(from) || !/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-      return res.status(400).json({ error: "from and to must be YYYY-MM-DD" });
-    }
-    // One month of grid, padded a day either side — anything wider is a client bug.
-    if (+new Date(`${to}T00:00:00Z`) - +new Date(`${from}T00:00:00Z`) > 400 * 86_400_000) {
-      return res.status(400).json({ error: "window too large" });
-    }
-    const userId = (req as AuthedRequest).user.id;
-    const fromMs = +new Date(`${from}T00:00:00Z`);
-    const toMs = +new Date(`${to}T00:00:00Z`) + 86_400_000 - 1;
-    const jobs = (await listCronJobs(userId)).filter((j) => j.enabled);
-    res.json(jobs.flatMap((j) => occurrencesOfJob(j, fromMs, toMs).map((at) => ({ job_id: j.id, at }))));
-  } catch (e: any) {
-    console.error("GET /cron/jobs/occurrences ERROR:", e);
-    res.status(503).json({ error: e?.message || "Could not list occurrences" });
   }
 });
 
@@ -1419,7 +1146,7 @@ app.get("/watchlists/:id/agents", requireAuth, async (req, res) => {
     const id = String(req.params.id);
     if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
     const linked = new Set(listWatchlistAgentIds(id));
-    res.json((await listAgentCards(userId)).filter((c) => linked.has(c.id)));
+    res.json((await listAgentCards(userId, harnessStore)).filter((c) => linked.has(c.id)));
   } catch (e: any) {
     res.status(503).json({ error: e?.message || "Could not list agents" });
   }
@@ -1433,7 +1160,7 @@ app.post("/watchlists/:id/agents", requireAuth, async (req, res) => {
     if (!agentId) return res.status(400).json({ error: "agent_id is required" });
     if (!(await getWatchlistRow(userId, id))) return res.status(404).json({ error: "Watchlist not found" });
     // The agent must be one this user can ride: a built-in or their own card.
-    const cards = await listAgentCards(userId);
+    const cards = await listAgentCards(userId, harnessStore);
     if (!cards.some((c) => c.id === agentId)) return res.status(404).json({ error: "Agent not found" });
     linkWatchlistAgent(userId, id, agentId);
     res.json({ ok: true });
@@ -2156,38 +1883,6 @@ app.get("/analysis/:id/pdf", requireAuth, async (req, res) => {
   }
 });
 
-// Download a skill artifact. The recipe is already stored with the analysis run;
-// the binary is built here, per request, so no file is ever persisted or cached.
-app.get("/analysis/:id/artifact/:artifactId", requireAuth, async (req, res) => {
-  try {
-    const userId = (req as AuthedRequest).user.id;
-    const data = await getRunRow(userId, String(req.params.id));
-    if (!data) return res.status(404).json({ error: "Analysis not found" });
-
-    const outputs: any[] = Array.isArray(data.skill_outputs) ? data.skill_outputs : [];
-    const skillId = String(req.params.artifactId).split(":")[0];
-    const wanted = String(req.params.artifactId);
-    const artifact = outputs
-      .flatMap((output: any) => (Array.isArray(output?.artifacts) ? output.artifacts : []))
-      .find((a: any) => a?.id === wanted || a?.skill_id === skillId);
-    if (!artifact) return res.status(404).json({ error: "Artifact not found" });
-    if (!artifact.recipe) {
-      return res.status(409).json({ error: artifact.note || "This workbook could not be built" });
-    }
-
-    const { renderXlsx } = await import("../harness/artifacts/xlsx.js");
-    const buffer = await renderXlsx(artifact.recipe as WorkbookRecipe);
-    res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-    res.setHeader("Content-Length", String(buffer.length));
-    const filename = String(artifact.recipe.filename || "workbook.xlsx").replace(/[^\w.\- ]+/g, "_");
-    res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);
-    res.send(buffer);
-  } catch (e: any) {
-    log.error("[artifact]", e.message);
-    res.status(503).json({ error: `Workbook generation failed: ${e.message}` });
-  }
-});
-
 // Live SSE stream of the analysis trace (reasoning thoughts, tool calls,
 // decisions) for a single run. Also replays events already buffered.
 app.get("/analysis/:id/stream", requireAuth, async (req, res) => {
@@ -2229,9 +1924,6 @@ app.get("/analysis/:id/stream", requireAuth, async (req, res) => {
 });
 
 // ---- reference data ----
-app.get("/sources", (_req, res) => {
-  res.json(getSources());
-});
 
 // Curated catalog per provider PLUS live discovery for whatever key the
 // caller holds — the Settings popup's counts must match what the model picker
@@ -2330,7 +2022,7 @@ app.get("/stocks/:symbol/groups", (req, res) => {
   res.json(groupsForSymbol(symbol, market));
 });
 
-// ── Sector/industry groups (services/api/taxonomy.ts) ──────────────────────
+// ── Sector/industry groups (services/shared/taxonomy.ts) ───────────────────
 // Open like /stocks/search: public market data.
 
 app.get("/entities/search", (req, res) => {
@@ -3309,40 +3001,122 @@ function sweepStaleRuns(reason: string, olderThanMs: number): void {
   }
 }
 
-const server = app.listen(config.port, host, () => {
-  log.info("[api]", `listening on ${host}:${config.port}`);
-  log.info(
-    "[api]",
-    `config: mode=${config.authMode} db=${config.sqlitePath} rateLimit=${config.rateLimitPerMin}/min logLevel=${process.env.LOG_LEVEL || "info"}`,
-  );
-  // Clear stale rows now, then keep sweeping hangs (unref: never holds the
-  // process open at shutdown).
-  sweepStaleRuns("Server restarted while this run was in progress.", 0);
-  setInterval(() => sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
-  // Hub freshness: re-probe index.json daily for long-lived containers (boot
-  // already syncs once). Unref — never holds the process open at shutdown.
+// ── Error safety net — last in the chain ────────────────────────────────────
+// Routes carry their own try/catch today; this catches whatever escapes them
+// (and any throw in the middleware stack) so a failure answers a JSON 500
+// instead of the default HTML error page. Registered after every route — and
+// after the static/SPA fallback — on purpose. Exported so the seam itself is
+// testable without manufacturing a throwing route.
+export const apiErrorHandler: express.ErrorRequestHandler = (err, req, res, next) => {
+  const id = (req as unknown as { _reqId?: string })._reqId;
+  log.error("[api]", `${req.method} ${req.originalUrl} → 500${id ? ` (req ${id})` : ""}`, err instanceof Error ? err.stack || err.message : err);
+  if (res.headersSent) return next(err); // stream (SSE/PDF) already open — let the client see the abort
+  res.status(500).json({ error: "Internal server error", ...(id ? { request_id: id } : {}) });
+};
+app.use(apiErrorHandler);
+
+// ── Boot ────────────────────────────────────────────────────────────────────
+/**
+ * Start the process: tracing, plugin seeding, warm-up timers, the hub sync,
+ * the listener, the gateway kernel and the signal handlers.
+ *
+ * Called ONLY when this file is the process entry point (see `isEntryPoint`
+ * at the bottom) — importing the module builds `app` and nothing else, which
+ * is what makes the route table testable. tsx watch re-runs the child process
+ * on every save rather than re-importing this module, so one evaluation = one
+ * boot; there is no idempotency guard to maintain here.
+ */
+export async function main(): Promise<void> {
+  // Langfuse tracing (callback handler) — no-op without env keys.
+  await bootTracing();
+  // Plugins: move legacy custom skills, seed metadata rows, backfill run/rule
+  // plugin references. Idempotent; cheap after the first run.
+  await initPlugins(harnessStore);
+  // Token columns (v14): copy the usage event off every pre-v14 trace once,
+  // so the insights tab's history isn't blank. Deferred — it reads traces.
+  setTimeout(() => {
+    try {
+      backfillRunTokens();
+    } catch (e: any) {
+      console.warn(`[runs] token backfill failed: ${e?.message || e}`);
+    }
+  }, 0).unref();
+  // Local-skill scan: ~1s of frontmatter parsing across ~770 SKILL.md files on a
+  // loaded machine. Warm it on a later tick — after the port is bound — so the
+  // first /api/skills of a fresh process isn't the one that pays for it. The
+  // mtime cache keeps every rescan after that at ~30ms.
+  setTimeout(() => {
+    try {
+      discoverLocalSkills();
+    } catch (e: any) {
+      console.warn(`[skills] local warm-up failed: ${e?.message || e}`);
+    }
+  }, 0).unref();
+  // Hub: background refresh of data/hub-cache from relativity-hub — cache-first,
+  // so the library serves the previous tree instantly and a GitHub outage never
+  // empties it. Gated: no network in unit suites, HUB_SYNC=0 opts out.
   if (!process.env.VITEST && process.env.HUB_SYNC !== "0") {
-    setInterval(() => void syncHub().catch(() => {}), 24 * 60 * 60 * 1000).unref?.();
+    void syncHub(harnessStore).catch((e) => console.warn(`[hub] boot sync failed: ${e?.message || e}`));
   }
-  // The gateway kernel: WS event hub + scheduler wake, on this same server.
-  createGateway(server, resolveUserFromToken);
-});
 
-let shuttingDown = false;
+  const server = app.listen(config.port, host, () => {
+    log.info("[api]", `listening on ${host}:${config.port}`);
+    log.info(
+      "[api]",
+      `config: mode=${config.authMode} db=${config.sqlitePath} rateLimit=${config.rateLimitPerMin}/min logLevel=${process.env.LOG_LEVEL || "info"}`,
+    );
+    // Clear stale rows now, then keep sweeping hangs (unref: never holds the
+    // process open at shutdown).
+    sweepStaleRuns("Server restarted while this run was in progress.", 0);
+    setInterval(() => sweepStaleRuns("Run timed out with no progress.", STALE_RUN_MS), 60_000).unref?.();
+    // Hub freshness: re-probe index.json daily for long-lived containers (boot
+    // already syncs once). Unref — never holds the process open at shutdown.
+    if (!process.env.VITEST && process.env.HUB_SYNC !== "0") {
+      setInterval(() => void syncHub(harnessStore).catch(() => {}), 24 * 60 * 60 * 1000).unref?.();
+    }
+    // The gateway kernel: WS event hub + scheduler wake, on this same server.
+    createGateway(server, resolveUserFromToken);
+  });
 
-async function shutdown() {
-  // Second signal during the drain: force exit (compose stop_grace_period /
-  // docker SIGKILL still backstop a hung drain).
-  if (shuttingDown) process.exit(1);
-  shuttingDown = true;
-  try { stopCronService(); } catch {}
-  try { server.close(); } catch {}
-  // Drain in-flight cron runs before dying — a restart must not cut work
-  // mid-flight; anything still live after the grace is recovered at boot.
-  try { await drainActiveCronRuns(Number(process.env.SHUTDOWN_DRAIN_MS || 30_000)); } catch {}
-  try { await keyPool.flushUsage(); } catch {}
-  process.exit(0);
+  let shuttingDown = false;
+  async function shutdown() {
+    // Second signal during the drain: force exit (compose stop_grace_period /
+    // docker SIGKILL still backstop a hung drain).
+    if (shuttingDown) process.exit(1);
+    shuttingDown = true;
+    try { stopCronService(); } catch {}
+    try { server.close(); } catch {}
+    // Drain in-flight cron runs before dying — a restart must not cut work
+    // mid-flight; anything still live after the grace is recovered at boot.
+    try { await drainActiveCronRuns(Number(process.env.SHUTDOWN_DRAIN_MS || 30_000)); } catch {}
+    try { await keyPool.flushUsage(); } catch {}
+    process.exit(0);
+  }
+
+  process.on("SIGINT", shutdown);
+  process.on("SIGTERM", shutdown);
 }
 
-process.on("SIGINT", shutdown);
-process.on("SIGTERM", shutdown);
+/**
+ * Is this module the process that was started, or one that was imported?
+ * `process.argv[1]` is the script node/tsx was handed; `import.meta.url` is
+ * this file — equal exactly when we're the entry point (both plain `tsx
+ * watch api/index.ts` and `node dist/api/index.js` resolve the same path the
+ * same way, relative to cwd). Tests and scripts import `app` and never boot.
+ */
+function isEntryPoint(): boolean {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return path.resolve(entry) === fileURLToPath(import.meta.url);
+  } catch {
+    return false;
+  }
+}
+
+if (isEntryPoint()) {
+  void main().catch((e) => {
+    console.error("[api] boot failed:", e);
+    process.exit(1);
+  });
+}

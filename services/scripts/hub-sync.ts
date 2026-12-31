@@ -9,12 +9,13 @@
  * exits non-zero. HUB_SYNC=0 / offline just reports the current state.
  */
 import { syncHub, readHubState } from "../harness/hub.js";
+import { harnessStore } from "../db/harness-store.js";
 
 (async () => {
-  const before = readHubState();
+  const before = readHubState(harnessStore);
   console.log(`[hub] state before: generatedAt=${before.generatedAt ?? "none"} skills=${before.skills}`);
-  const changed = await syncHub();
-  const after = readHubState();
+  const changed = await syncHub(harnessStore);
+  const after = readHubState(harnessStore);
   if (after.error) {
     console.error(`[hub] sync failed — serving previous cache: ${after.error}`);
     process.exit(1);

@@ -14,8 +14,9 @@
  */
 import { z } from "zod";
 import { tool, type StructuredTool } from "langchain";
-import { getPortfolioRow, type PortfolioRow } from "../db/repo.js";
 import { getPriceHistory } from "./marketdata.js";
+import type { PortfolioRow } from "../shared/rows.js";
+import type { PortfolioStore } from "./ports.js";
 
 /*
  * Local mirrors of the shapes the client writes into `portfolios.data`.
@@ -167,9 +168,9 @@ export function isFastQuestion(question: string): boolean {
 /* ── the two tools the sheet can't hold ───────────────────────────────────── */
 
 /** Live quotes + the full trade log, for the portfolio this chat is about. */
-export function portfolioTools(userId: string, portfolioId: string, source: string): StructuredTool[] {
+export function portfolioTools(userId: string, portfolioId: string, source: string, store: PortfolioStore): StructuredTool[] {
   const load = async (): Promise<PortfolioRow> => {
-    const row = await getPortfolioRow(userId, portfolioId);
+    const row = await store.getPortfolioRow(userId, portfolioId);
     if (!row) throw new Error(`portfolio ${portfolioId} no longer exists`);
     return row;
   };

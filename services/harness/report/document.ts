@@ -293,25 +293,7 @@ export type ReportDocument = z.infer<typeof ReportDocumentSchema>;
 export type SectionV1 = z.infer<typeof SectionV1Schema>;
 export type ReportDocumentV1 = z.infer<typeof ReportDocumentV1Schema>;
 
-/** Superscript marker for footnote n (¹ ² ³ …), `[n]` past nine. */
-const SUP_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
-/** Footnote marker. Always non-ASCII — never parseable as data. */
-export const supGlyph = (n: number): string => String(n).split("").map((d) => SUP_DIGITS[+d] ?? d).join("");
-
 /** Every block of every section, in document order. */
 export function allBlocks(doc: Pick<ReportDocument, "sections">): Block[] {
   return doc.sections.flatMap((s) => s.blocks);
-}
-
-/**
- * Count the chart blocks a document carries — the single definition every
- * `min_charts` check uses. KPI cards (kpi-card, stat-spark) are not plots.
- */
-export function countCharts(doc: Pick<ReportDocument, "sections">): number {
-  return allBlocks(doc).filter((b) => b.type === "chart" && b.spec.kind !== "kpi-card" && b.spec.kind !== "stat-spark").length;
-}
-
-/** Headings present in a document (lowercased), for `required_sections` checks. */
-export function sectionHeadings(doc: Pick<ReportDocument, "sections">): string[] {
-  return doc.sections.map((s) => s.heading.text.toLowerCase());
 }

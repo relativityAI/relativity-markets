@@ -33,7 +33,7 @@ const FALLBACK_RATE = 0.045;
 /* ── chain ─────────────────────────────────────────────────────────────────── */
 
 /** One contract line from `GET /options/:symbol`. */
-export interface OptionContract {
+interface OptionContract {
   /** YYYY-MM-DD of the chain bucket; null when Yahoo omitted it. */
   expiry: string | null;
   side: "call" | "put";
@@ -52,7 +52,7 @@ export interface OptionContract {
 }
 
 /** `GET /options/:symbol` payload — nearest expiry unless `date` was given. */
-export interface OptionChain {
+interface OptionChain {
   symbol: string;
   /** Unix seconds, ascending. */
   expirationDates: number[];
@@ -83,7 +83,7 @@ const chainInflight = new Map<string, Promise<OptionChain>>();
  * in-module for 10 min; concurrent callers share one request. Rejects on
  * a Yahoo failure — callers treat that as "no data", never as a quote.
  */
-export function fetchChain(symbol: string, dateSecs?: number, signal?: AbortSignal): Promise<OptionChain> {
+function fetchChain(symbol: string, dateSecs?: number, signal?: AbortSignal): Promise<OptionChain> {
   const key = `${symbol}:${dateSecs ?? "nearest"}`;
   const hit = chainCache.get(key);
   if (hit && Date.now() - hit.at < CHAIN_TTL_MS) return Promise.resolve(hit.chain);
@@ -135,7 +135,7 @@ async function resolveChain(terms: OptionTerms): Promise<OptionChain | null> {
  * math.ts (at the expiry date), so a chain's native strike is converted
  * the same way before comparing — a US contract in an INR book matches.
  */
-export function findContract(chain: OptionChain, terms: OptionTerms): OptionContract | null {
+function findContract(chain: OptionChain, terms: OptionTerms): OptionContract | null {
   const { strike, optionSide, expiry } = terms;
   if (strike == null || !optionSide) return null;
   const disp = getDisplayCurrency();
@@ -152,7 +152,7 @@ export function findContract(chain: OptionChain, terms: OptionTerms): OptionCont
 }
 
 /** (bid+ask)/2 when both quote, else `last` — null when neither. */
-export function midOf(c: OptionContract): number | null {
+function midOf(c: OptionContract): number | null {
   if (c.bid != null && c.ask != null && c.bid + c.ask > 0) return (c.bid + c.ask) / 2;
   return c.last;
 }
@@ -175,7 +175,7 @@ export function contractLabel(terms: OptionTerms): string | null {
 }
 
 /** Calendar days from today to `expiry`; negative once past (NaN if unparseable). */
-export function daysToExpiry(expiry: string): number {
+function daysToExpiry(expiry: string): number {
   const end = Date.parse(`${expiry}T00:00:00Z`);
   if (Number.isNaN(end)) return Number.NaN;
   return (end - Date.parse(`${todayISO()}T00:00:00Z`)) / MS_PER_DAY;
@@ -307,12 +307,6 @@ async function riskFreeRateInfo(): Promise<{ rate: number; source: "tnx" | "fall
   return rfInflight;
 }
 
-/** Risk-free rate (decimal) for pricing: the ^TNX 10Y close, else 4.5% —
- *  callers disclose the fallback (see `useContractGreeks`'s note). */
-export function riskFreeRate(): Promise<number> {
-  return riskFreeRateInfo().then((r) => r.rate);
-}
-
 /* ── greeks ────────────────────────────────────────────────────────────────── */
 
 const spotCache = new Map<string, { at: number; spot: number | null }>();
@@ -332,7 +326,7 @@ async function nativeSpot(symbol: string, currency: "INR" | "USD"): Promise<numb
   return spot;
 }
 
-export interface PositionGreeks {
+interface PositionGreeks {
   /** ∂V/∂S — per 1.00 of underlying. */
   delta: number;
   /** ∂²V/∂S² — per 1.00 of underlying, squared. */
@@ -354,7 +348,7 @@ export interface PositionGreeks {
  * `spot` and `strike` must share one currency; `iv` and `rate` are
  * decimals; time to expiry is calendar days / 365 per the package docs.
  */
-export function positionGreeks(opts: {
+function positionGreeks(opts: {
   strike?: number;
   expiry?: string;
   optionSide?: "call" | "put";
@@ -380,7 +374,7 @@ export function positionGreeks(opts: {
  * outside no-arbitrage bounds (impliedVol → NaN) or equals intrinsic
  * (→ 0): a stale quote must not masquerade as a vol.
  */
-export function impliedFromMid(
+function impliedFromMid(
   type: "call" | "put",
   spot: number,
   strike: number,
@@ -397,7 +391,7 @@ export function impliedFromMid(
   }
 }
 
-export interface ContractGreeks {
+interface ContractGreeks {
   /** Underlying last close, display currency — the greeks' spot. */
   spot: number | null;
   /** IV used for pricing: Yahoo's, else one implied from the mid. */

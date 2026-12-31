@@ -46,6 +46,24 @@ python3 skills/stockbee-20pct-study/scripts/run_20pct_study.py scan \
   --output-dir reports/
 ```
 
+A `scan --fmp-universe` run that detects no event prints one `ZERO_RESULT_REASON=<code>`
+line to stderr, after writing the reports and state file. Provider or data failures
+(`universe_fetch_failed`, `universe_empty`, `universe_missing_required_field:symbol` or
+`:price`, `universe_all_filtered`, `incomplete_evaluation`) exit 1. An ordinary quiet day
+(every symbol evaluated, `no_20pct_events`) exits 0. `--prices-json` and `--symbols` runs
+print no code and keep exit 0. See `docs/dev/provider-contracts.md`.
+
+`scan` writes an `evaluation_coverage` block (schema 1.0) at the top level of the JSON
+report and prints evaluated / total with the verdict in Markdown and stdout. The
+universe is every symbol the input names: the offline JSON entries including those
+without usable bars, the explicit `--symbols`, or the filtered `--fmp-universe` rows.
+Symbols are counted once. A symbol that reached a scan decision, including a threshold
+or price rejection and `insufficient_lookback`, is evaluated. Missing or invalid
+offline rows, failed or empty FMP history, and a symbol with no bar on or before
+`--as-of` are not evaluated, with one reason each. A zero-event scan whose verdict is
+`partial` or `not_evaluable` says **undetermined**; it is not a quiet day. `enrich`,
+`update-outcomes`, `summarize` and `backfill` do not emit the block.
+
 Use offline data instead of FMP:
 
 ```bash
@@ -114,7 +132,7 @@ Backfill records are marked `CURRENT_UNIVERSE_BACKFILL_SURVIVORSHIP_BIAS` by def
 
 ## Output Format
 
-- `stockbee_20pct_events_YYYY-MM-DD_HHMMSS.json` — scan metadata and event records
+- `stockbee_20pct_events_YYYY-MM-DD_HHMMSS.json` — scan metadata, event records and the top-level `evaluation_coverage` block
 - `stockbee_20pct_daily_report_YYYY-MM-DD_HHMMSS.md` — human-readable daily 20% study report
 - `stockbee_20pct_enriched_YYYY-MM-DD_HHMMSS.json` — enriched event records
 - `stockbee_20pct_outcome_update_YYYY-MM-DD_HHMMSS.json/md` — matured forward outcome update
@@ -140,3 +158,9 @@ preserved. Requests use stable endpoints only; a denied, empty or failed stable
 request does not fall back to retired v3 URLs. The shared client masks raw and
 URL-encoded key echoes, retries malformed JSON once, and retries a 429 at most once,
 after a 60-second wait, before stopping on a repeated rate limit.
+
+## Winner-loser-pattern-miner (optional)
+
+Use a full checkout with cross-sectional-edge-miner installed, Python 3.11+ and a pinned research_panel v1 checker 1.2.0 report. Run `python skills/stockbee-20pct-study/scripts/winner_loser_pattern_miner.py --manifest manifest.json --report panel-check.json --check-hash HASH`. Save stdout separately. The model book stays unchanged.
+
+Starting after 20 return sessions, step five sessions at a time. Compare a close gain of at least 20% over the next five sessions with negative returns in the same industry on that date. Flag a preceding five-session surge as ambiguous. Match with replacement by minimum summed scaled gap, breaking ties by security ID. Use a factor of two for capitalization, 0.02 for daily sample volatility and 0.10 for 20-session momentum as maximum gaps. Compare start-day volume relative to its trailing mean and distance from the high. Every member-window is retained, including short histories, unresolved terminal events, losses and unmatched winners. This retrospective contrast requires a frozen rule and a new replay on an untouched eligible universe before any predictive claim.

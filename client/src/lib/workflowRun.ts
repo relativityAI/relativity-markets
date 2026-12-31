@@ -7,7 +7,7 @@ import { API_BASE } from "@/db";
 
 /** The resolved config block the engine stores on the run row at start —
  *  exactly what the CLI prints above the graph. */
-export interface WfSnapshotAgent {
+interface WfSnapshotAgent {
     node: string;
     card: string;
     cardId: string;

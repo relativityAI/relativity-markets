@@ -5,13 +5,14 @@
  * list_groups        — list available groups for a market (US or IN)
  * search_groups      — search groups by name
  *
- * Reuses the API's in-memory taxonomy loader (one parse of the CSVs per process).
+ * Reuses the shared in-memory taxonomy loader (one parse of the CSVs per
+ * process) — `services/shared/taxonomy.ts`, not the API's.
  */
 import { tool } from "langchain";
 import { z } from "zod";
 import type { StructuredTool } from "@langchain/core/tools";
-import { getGroup, listLevel, searchEntities, allGroups } from "../../api/taxonomy.js";
-import type { GroupLevel } from "../../api/taxonomy.js";
+import { getGroup, listLevel, searchEntities, allGroups } from "../../shared/taxonomy.js";
+import type { GroupLevel } from "../../shared/taxonomy.js";
 
 export function listConstituentsTool(): StructuredTool {
   return tool(

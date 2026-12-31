@@ -28,7 +28,7 @@ export interface YfAssetOption {
 }
 
 /** Every offered asset class, with its Yahoo symbol convention per market. */
-export const YF_ASSETS: YfAssetOption[] = [
+const YF_ASSETS: YfAssetOption[] = [
   {
     kind: "stock",
     label: "Stock",
@@ -65,7 +65,7 @@ export const YF_KINDS: { value: AssetKind; label: string }[] = YF_ASSETS.map((a)
 }));
 
 /** The offered option for a kind, if the kind is still offered. */
-export const yfAssetOf = (kind: AssetKind): YfAssetOption | undefined =>
+const yfAssetOf = (kind: AssetKind): YfAssetOption | undefined =>
   YF_ASSETS.find((a) => a.kind === kind);
 
 /** The example ticker for the kind under the app's current market. */

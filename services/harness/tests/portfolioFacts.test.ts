@@ -5,7 +5,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { portfolioFactsFor, isFastQuestion } from "../portfolio.js";
-import type { PortfolioRow } from "../../db/repo.js";
+import type { PortfolioRow } from "../../shared/rows.js";
 
 const row = (data: Record<string, unknown>): PortfolioRow => ({
   id: "p1",

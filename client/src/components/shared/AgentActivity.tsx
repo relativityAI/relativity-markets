@@ -11,6 +11,7 @@ import { GenerationLoader } from "@/components/assistant-ui/elements/loading-sta
 import { AgentPlan, type AgentPlanStep } from "@/components/assistant-ui/elements/agent-plan";
 import { WebSearch, type WebSearchResult } from "@/components/assistant-ui/elements/web-search";
 import { ToolError } from "@/components/assistant-ui/elements/tool-error";
+import { fmtTokensActivity } from "@/lib/analysisFormat";
 
 /* ─── Activity rows ────────────────────────────────────────────────────── */
 
@@ -124,14 +125,6 @@ function mmss(totalSec: number): string {
     return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-/** Compact token count for the header tally — 626K / 5.0M / 2.0B. */
-function fmtTokens(n: number): string {
-    if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
-    if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
-    if (n >= 1_000) return `${Math.round(n / 1000)}K`;
-    return String(n);
-}
-
 /** Rough per-model context windows — the meter's denominator when the
  *  catalog carries no number. ponytail: static heuristic; feed real limits
  *  from a model catalog when one exists. */
@@ -201,7 +194,7 @@ function ContextMeter({ stats }: { stats: ContextStats }) {
                     />
                 </svg>
                 <Text fontSize="var(--text-label)" color="var(--ink-tertiary)" whiteSpace="nowrap">
-                    {fmtTokens(current)} · {cost}
+                    {fmtTokensActivity(current)} · {cost}
                 </Text>
                 <Info size={12} aria-hidden="true" style={{ color: "var(--ink-tertiary)" }} />
             </Flex>
@@ -220,13 +213,13 @@ function ContextMeter({ stats }: { stats: ContextStats }) {
             >
                 <Flex direction="column" gap={1}>
                     {row("Context usage", `${pct}%`)}
-                    {row("Tokens in context", fmtTokens(current))}
-                    {row("Context limit", fmtTokens(limit))}
+                    {row("Tokens in context", fmtTokensActivity(current))}
+                    {row("Context limit", fmtTokensActivity(limit))}
                     {stats.lastInput && stats.lastInput < stats.peakInput
-                        ? row("Peak single call", fmtTokens(stats.peakInput))
+                        ? row("Peak single call", fmtTokensActivity(stats.peakInput))
                         : null}
-                    {row("Output tokens", fmtTokens(stats.tokensOut))}
-                    {row("Total tokens", fmtTokens(stats.tokensIn + stats.tokensOut))}
+                    {row("Output tokens", fmtTokensActivity(stats.tokensOut))}
+                    {row("Total tokens", fmtTokensActivity(stats.tokensIn + stats.tokensOut))}
                     {row("User messages", String(stats.userMessages))}
                     {row("Agent messages", String(stats.agentMessages))}
                     {row("Total messages", String(totalMessages))}
@@ -552,8 +545,8 @@ function Row({
  *  cumulative count (milestones stream every 250K tokens; the API appends
  *  the final row). Reads both the stored snake_case value and the raw
  *  camelCase event; a run without usage rows falls back to counting the
- *  tool calls it emitted. Shared with the run-result page's heading meter. */
-export function contextStatsFrom(events: any[], model?: string): ContextStats | null {
+ *  tool calls it emitted. */
+function contextStatsFrom(events: any[], model?: string): ContextStats | null {
     let s: ContextStats | null = null;
     for (const ev of events) {
         if (ev?.type !== "usage") continue;
@@ -579,7 +572,7 @@ export function contextStatsFrom(events: any[], model?: string): ContextStats | 
 /** The run's configured limits — one "budget" event at run start gives the
  *  meter's denominators, including the model's REAL context/output windows
  *  when the catalog describes it. */
-export function contextLimitsFrom(events: any[]): { maxSteps: number; contextLimit: number; maxOutput: number } | null {
+function contextLimitsFrom(events: any[]): { maxSteps: number; contextLimit: number; maxOutput: number } | null {
     for (const ev of events) {
         if (ev?.type !== "budget") continue;
         const v = ev.value ?? ev;
@@ -593,27 +586,9 @@ export function contextLimitsFrom(events: any[]): { maxSteps: number; contextLim
     return null;
 }
 
-/** The meter for a run's trace, ready to park in any heading row. Renders
- *  nothing for runs without usage/budget events. */
-export function ContextMeterFromTrace({ events, model }: { events: any[]; model?: string }) {
-    const stats = contextStatsFrom(events, model);
-    const limits = contextLimitsFrom(events);
-    if (!stats || !limits) return null;
-    return (
-        <ContextMeter
-            stats={{
-                ...stats,
-                maxSteps: limits.maxSteps,
-                contextLimit: limits.contextLimit,
-                maxOutput: limits.maxOutput,
-            }}
-        />
-    );
-}
-
 /* ─── Component ────────────────────────────────────────────────────────── */
 
-export interface AgentStep {
+interface AgentStep {
     key?: string;
     label?: string;
     status?: string;
@@ -624,9 +599,8 @@ export interface AgentStep {
 /** The agent's plan — the latest write_todos call in the trace, rendered as
  *  the assistant-ui agent-plan element. Ticks follow the model's OWN todo
  *  statuses — a finished run shows exactly what the agent claimed, no fake
- *  all-done. Exported so the run-result sidebar can render the plan without
- *  a second feed. */
-export function planFromTrace(
+ *  all-done. */
+function planFromTrace(
     events: TraceEvent[],
     steps: AgentStep[] = [],
 ): { steps: (string | AgentPlanStep)[]; activeIndex: number } | null {

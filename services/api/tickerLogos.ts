@@ -20,7 +20,7 @@
 // the bytes of one image) moves around. Every host serves a .png variant,
 // which is what the PDF path uses (PDFKit cannot embed SVG).
 
-import { isNseSymbol } from "./discovery.js";
+import { isNseSymbol } from "../shared/discovery.js";
 
 const LOGOAPI = "https://logoapi.sh/ticker";
 const FMP = "https://images.financialmodelingprep.com/symbol";

@@ -3,11 +3,60 @@
   "entries": [
     {
       "url": "https://site.financialmodelingprep.com/developer/docs",
-      "statuses": [403],
-      "reason": "Repeated HEAD/GET 403 from automated clients (weekly runs through 2026-11-09 and bounded recheck 2026-11-12); bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
+      "statuses": [
+        403
+      ],
+      "reason": "Repeated HEAD/GET 403 from automated clients (weekly runs through 2026-11-09, bounded recheck 2026-11-12, recheck 2026-12-09); bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
       "owner": "tradermonty",
       "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
-      "expires_on": "2026-12-31"
+      "expires_on": "2027-06-30"
+    },
+    {
+      "url": "https://site.financialmodelingprep.com/developer/docs/stable/historical-price-eod-full",
+      "statuses": [
+        403
+      ],
+      "reason": "Same FMP host as the developer/docs entry; HEAD/GET 403 to automated clients in the 2026-12-14 scheduled run and a recheck on 2026-12-15. Linked from the relative-strength-ranker guides. Bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
+      "owner": "tradermonty",
+      "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "url": "https://site.financialmodelingprep.com/faqs?code=chart",
+      "statuses": [
+        403
+      ],
+      "reason": "Same FMP host as the developer/docs entry; HEAD/GET 403 to automated clients in the 2026-12-14 scheduled run and a recheck on 2026-12-15. Linked from the relative-strength-ranker guides. Bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
+      "owner": "tradermonty",
+      "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "url": "https://uptrend-dashboard.streamlit.app",
+      "reason": "Streamlit Community Cloud redirects automated clients through its auth flow until the redirect limit is hit (scheduled runs 2026-11-30 and 2026-12-07); the app opened in a browser on 2026-12-09. Unverifiable by the checker, not proof of link health. Revisit before expiry.",
+      "owner": "tradermonty",
+      "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "url": "https://claude.ai",
+      "statuses": [
+        403
+      ],
+      "reason": "claude.ai answers automated HEAD/GET with a Cloudflare bot challenge (HTTP 403, cf-mitigated: challenge) in the 2026-12-21 scheduled run 50760028016 and a recheck on 2026-12-22. Linked from the getting-started browser-edition steps. Bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
+      "owner": "tradermonty",
+      "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
+      "expires_on": "2027-06-30"
+    },
+    {
+      "url": "https://claude.ai/customize/plugins/id/e1541e8f-0710-4566-945e-448eb1ae5f72%40anthropic-plugin-directory",
+      "statuses": [
+        403
+      ],
+      "reason": "claude.ai answers automated HEAD/GET with a Cloudflare bot challenge (HTTP 403, cf-mitigated: challenge) in the 2026-12-21 scheduled run 50760028016 and a recheck on 2026-12-22. Linked from the getting-started browser-edition steps. Bot-blocked and unverifiable, not proof of link health. Revisit before expiry.",
+      "owner": "tradermonty",
+      "issue": "https://github.com/tradermonty/claude-trading-skills/issues/660",
+      "expires_on": "2027-06-30"
     }
   ]
 }

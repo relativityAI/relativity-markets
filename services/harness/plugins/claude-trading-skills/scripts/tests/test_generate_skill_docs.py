@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 # Import from parent scripts/ directory
+import shutil
 import sys
 import textwrap
 from pathlib import Path
@@ -10,6 +11,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from check_skill_catalog import validate_catalogs
 from generate_skill_docs import (
     HAND_WRITTEN,
     NAV_ORDER_START,
@@ -1047,6 +1049,59 @@ class TestUpdateCatalogApiMatrix:
         )
         return catalog
 
+    def test_single_skill_keeps_bilingual_catalogs_byte_identical(self, tmp_path):
+        """An unrelated --skill run must leave every API row intact (#1084)."""
+        root = Path(__file__).resolve().parents[2]
+        shutil.copyfile(root / "skills-index.yaml", tmp_path / "skills-index.yaml")
+        docs = tmp_path / "docs"
+        originals = {}
+        for lang in ("en", "ja"):
+            for name in ("skill-catalog.md", "skills/index.md"):
+                path = docs / lang / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                originals[path] = (root / "docs" / lang / name).read_bytes()
+                path.write_bytes(originals[path])
+
+        for _ in range(2):
+            assert main(["--docs-dir", str(docs), "--skill", "event-edge-miner"]) == 0
+            assert {path: path.read_bytes() for path in originals} == originals
+            # Require exactly one API row per canonical skill in both languages.
+            validate_catalogs(tmp_path)
+
+    def test_missing_rows_use_index_identity_and_localized_values(self, tmp_skill, tmp_claude_md):
+        docs = tmp_skill / "docs"
+        en = self._make_en_catalog(docs)
+        ja = self._make_ja_catalog(docs)
+        (tmp_skill / "skills-index.yaml").write_text(
+            "skills:\n"
+            "  - id: test-skill\n"
+            "    display_name: Custom 7% Study\n"
+            "    integrations: [{id: fmp, requirement: recommended}]\n",
+            encoding="utf-8",
+        )
+        for _ in range(2):
+            assert main([*_base_args(tmp_skill, tmp_claude_md), "--skill", "test-skill"]) == 0
+            for path, row in (
+                (en, "| Custom 7% Study | Recommended | -- | -- |"),
+                (ja, "| Custom 7% Study | 推奨 | - | - |"),
+            ):
+                text = path.read_text(encoding="utf-8")
+                assert text.count(row) == 1
+                assert "Test Skill" not in text
+
+    def test_standalone_skills_directory_uses_claude_display_name(self, tmp_path, tmp_claude_md):
+        skill = tmp_path / "skills" / "stockbee-20pct-study"
+        skill.mkdir(parents=True)
+        (skill / "SKILL.md").write_text("---\nname: stockbee-20pct-study\n---\n", encoding="utf-8")
+        en = self._make_en_catalog(tmp_path / "docs")
+        ja = self._make_ja_catalog(tmp_path / "docs")
+        for _ in range(2):
+            assert main(_base_args(tmp_path, tmp_claude_md)) == 0
+            for path in (en, ja):
+                text = path.read_text(encoding="utf-8")
+                assert text.count("| Stockbee 20% Study |") == 1
+                assert "20pct" not in text
+
     def test_adds_missing_skill_to_en_matrix(self, tmp_path):
         docs_dir = tmp_path / "docs"
         catalog = self._make_en_catalog(docs_dir)
@@ -1248,6 +1303,35 @@ class TestSkillFlagNavOrderAssignment:
         assert not (docs_dir / "en" / "skills" / "alpha-skill.md").exists()
         assert not (docs_dir / "en" / "skills" / "beta-skill.md").exists()
 
+    def test_scoped_check_uses_global_order_but_only_checks_target(self, tmp_path, capsys):
+        skills = tmp_path / "skills"
+        docs = tmp_path / "docs"
+        for name in ("alpha-skill", "beta-skill", "gamma-target"):
+            self._make_skill(skills, name)
+        args = [
+            "--skills-dir",
+            str(skills),
+            "--docs-dir",
+            str(docs),
+            "--skill",
+            "gamma-target",
+        ]
+        assert main(args) == 0
+        capsys.readouterr()
+
+        # Other skills affect numbering even though their pages are absent.
+        assert main([*args, "--check"]) == 0
+        assert capsys.readouterr().err.count("gamma-target.md matches") == 2
+
+        page = docs / "ja" / "skills" / "gamma-target.md"
+        wrong = page.read_text().replace(
+            f"nav_order: {NAV_ORDER_START + 2}", f"nav_order: {NAV_ORDER_START}"
+        )
+        page.write_text(wrong)
+        assert main([*args, "--check"]) == 1
+        assert f"DRIFT: {page} differs" in capsys.readouterr().err
+        assert page.read_text() == wrong
+
     def test_skill_flag_matches_full_scan_check_nav_order(self, tmp_path, capsys):
         """The nav_order a `--skill`-scoped run assigns must equal what a
         subsequent full-repo `--check` run would independently compute --
@@ -1309,3 +1393,10 @@ def test_optional_alpaca_is_not_shown_as_only_no_api():
     info = {"fmp": "❌ Not used", "finviz": "❌ Not used", "alpaca": "🟡 Optional"}
     assert "Alpaca Optional" in api_badges(info)
     assert "Alpaca任意" in api_badges_ja(info)
+
+
+@pytest.mark.parametrize("fence", ["```", "~~~~"])
+def test_report_headings_in_fenced_examples_stay_in_workflow(fence):
+    sample = f"{fence}markdown\n## Sample\n---\n{fence}"
+    body = f"## Workflow\n{sample}\n\n## Resources\nReference"
+    assert _split_sections(body) == {"workflow": sample, "resources": "Reference"}

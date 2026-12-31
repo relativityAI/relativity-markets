@@ -14,7 +14,6 @@ import type { DisplayCurrency } from "./format";
 
 /** The "currency conversion source" link shown next to the toggle. */
 export const FX_SOURCE_URL = "https://frankfurter.dev/";
-export const FX_SOURCE_LABEL = "Frankfurter";
 
 const BASE = "https://api.frankfurter.dev/v2/rates";
 
@@ -23,8 +22,6 @@ let rates: Map<string, number> | null = null;
 let firstKey = "";
 let lastKey = "";
 let inflight: Promise<void> | null = null;
-/** Bumped when a fetch lands so hooks can re-collect. */
-let version = 0;
 
 const MS_PER_DAY = 86_400_000;
 const dayISO = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -54,7 +51,6 @@ function fill(rows: { date: string; rate: number }[]): void {
   rates = map;
   firstKey = sorted[0].date;
   lastKey = sorted.at(-1)!.date;
-  version++;
 }
 
 function readCache(): { date: string; rate: number }[] | null {
@@ -111,11 +107,6 @@ export function loadFx(years = 6): Promise<void> {
 /** True once a series is in memory (safe to convert synchronously). */
 export function fxReady(): boolean {
   return rates !== null;
-}
-
-/** Bumped on every successful load — hook dependency for re-collection. */
-export function fxVersion(): number {
-  return version;
 }
 
 /** USD→INR on `date` (forward-filled); anchors at the series edges. */

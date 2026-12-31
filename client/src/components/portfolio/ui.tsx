@@ -1,6 +1,6 @@
 /**
  * Portfolio UI primitives — the small shared pieces every tab composes from:
- * info tooltips, filter chips, term badges, signed P&L text, empty states
+ * info tooltips, filter chips, term badges, empty states
  * and section headers. Styling lives in portfolio.css (Almanac rules:
  * flat surfaces with no borders, colour only on data).
  */
@@ -8,7 +8,7 @@
 import type { ReactNode } from "react";
 import { Info, LoaderCircle } from "lucide-react";
 import { Tooltip } from "radix-ui";
-import { fmtSignedINR, fmtTerm } from "@/lib/portfolio/format";
+import { fmtTerm } from "@/lib/portfolio/format";
 
 /** Fast-spinning loader with a status label (announced to screen readers). */
 export function Loading({ label = "Loading…" }: { label?: string }) {
@@ -36,11 +36,6 @@ export function InfoTip({ children, label }: { children: ReactNode; label?: stri
       </Tooltip.Portal>
     </Tooltip.Root>
   );
-}
-
-/** One borderless panel — separated from the canvas by value and shadow. */
-export function Panel({ children, className = "", pad = true }: { children: ReactNode; className?: string; pad?: boolean }) {
-  return <div className={`pf-panel${pad ? " pf-panel-pad" : ""} ${className}`}>{children}</div>;
 }
 
 export function Section({
@@ -113,20 +108,9 @@ export function TermBadge({ term }: { term: "long" | "short" | "intraday" }) {
   return <span className="pf-badge">{fmtTerm(term)}</span>;
 }
 
-/** Signed rupee amount in signal ink — sign always prints, colour is redundant. */
-export function Pnl({ value, className = "" }: { value: number | null | undefined; className?: string }) {
-  const tone = value == null || value === 0 ? "" : value > 0 ? "pos" : "neg";
-  return <span className={`${tone} ${className}`.trim()}>{fmtSignedINR(value)}</span>;
-}
-
 /** Empty state — one sentence in a recessed well, no illustration. */
 export function EmptyState({ children }: { children: ReactNode }) {
   return <p className="pf-empty">{children}</p>;
-}
-
-/** Number cell right-aligned with tabular figures. */
-export function Num({ children, className = "" }: { children: ReactNode; className?: string }) {
-  return <td className={`num pf-nums ${className}`.trim()}>{children}</td>;
 }
 
 /** Financial-year selector — "All years" plus the recent FY labels. */

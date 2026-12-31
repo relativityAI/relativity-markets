@@ -6,7 +6,7 @@ import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { errorCopy } from "@/lib/utils";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { SettingsService, type WebSearchProviderInfo, type WebSearchProviders } from "@/db";
 

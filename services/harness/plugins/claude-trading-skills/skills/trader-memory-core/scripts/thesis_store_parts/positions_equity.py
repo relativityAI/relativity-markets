@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     _TERMINAL_STATUSES = thesis_store._TERMINAL_STATUSES
     _close_futures = thesis_store._close_futures
     _coerce_dt = thesis_store._coerce_dt
+    _contains_non_finite = thesis_store._contains_non_finite
     _has_unsupported_equity_short = thesis_store._has_unsupported_equity_short
     _is_futures = thesis_store._is_futures
     _load_index = thesis_store._load_index
@@ -85,6 +86,15 @@ def _read_equity_position_report(position_report_path, expected_entry=None, expe
     _validate_equity_expected_price_match("stop", expected_stop, params.get("stop_price"))
     _validate_equity_initial_stop(params.get("entry_price"), params.get("stop_price"))
 
+    # The schema accepts NaN and Infinity as numbers, so stop them here.
+    for field in ("final_position_value", "final_risk_dollars", "final_risk_pct"):
+        value = report.get(field)
+        if value is not None and _valid_finite_number(value) is None:
+            raise ValueError(f"Position report {field} must be a finite number")
+    # The save-time validator owns the error for final_recommended_shares.
+    if _contains_non_finite({k: v for k, v in report.items() if k != "final_recommended_shares"}):
+        raise ValueError("Position report contains NaN or Infinity")
+
     return report
 
 
@@ -102,6 +112,7 @@ def attach_position(
       2. If expected_entry is provided, both prices must be finite numbers
          (non-bool) and match within 0.01; zero/negative prices are allowed.
       3. The same check applies to expected_stop and report's stop_price.
+      4. The report must not contain NaN or Infinity.
 
     Raises:
         ValueError: If validation fails.
@@ -772,6 +783,116 @@ def open_position(
     return thesis
 
 
+def _equity_remaining(position: dict | None):
+    """Open equity quantity left on a position, or None when it has no shares."""
+    if not position or position.get("shares") is None:
+        return None
+    return position.get("shares_remaining", position["shares"])
+
+
+def _realized_partial_outcome(thesis: dict, entry_price, original):
+    """Cumulative realized P&L from the trim ledger, validated finite.
+
+    Returns ``(None, None)`` when no trim has recorded a realized P&L. Used when a
+    PARTIALLY_CLOSED thesis is invalidated without a price: the P&L already realized
+    by trims stays in ``outcome`` while the open remainder is recorded as unpriced.
+    """
+    if not any("realized_pnl" in entry for entry in thesis["status_history"]):
+        return None, None
+    try:
+        pnl_dollars = round(_sum_realized(thesis["status_history"]), 2)
+        pnl_dollars_finite = math.isfinite(pnl_dollars)
+    except OverflowError as exc:
+        raise ValueError(
+            "computed cumulative pnl_dollars overflowed — the position's "
+            "realized P&L ledger contains an operand too large"
+        ) from exc
+    if not pnl_dollars_finite:
+        raise ValueError(f"computed cumulative pnl_dollars is not finite ({pnl_dollars})")
+    pnl_pct = None
+    if entry_price and original:
+        try:
+            pnl_pct = round(pnl_dollars / (entry_price * original) * 100, 2)
+            pnl_pct_finite = math.isfinite(pnl_pct)
+        except OverflowError as exc:
+            raise ValueError(
+                "computed pnl_pct overflowed — the notional denominator (entry * shares) overflowed"
+            ) from exc
+        if not pnl_pct_finite:
+            raise ValueError(f"computed pnl_pct is not finite ({pnl_pct})")
+    return pnl_dollars, pnl_pct
+
+
+def _invalidate_legacy(
+    thesis: dict,
+    *,
+    entry_price,
+    actual_price,
+    actual_date,
+    history_at: str,
+    exit_reason: str,
+    legacy_short: bool,
+) -> None:
+    """INVALIDATED without the cumulative priced path.
+
+    A position-less thesis keeps the pre-PR-80B per-unit outcome formula. A
+    position-backed thesis keeps its realized trim P&L in ``outcome`` and records the
+    open remainder as unpriced on the final ledger entry and in ``outcome``. Legacy
+    shorts keep their stored outcome and position untouched.
+    """
+    position = thesis.get("position")
+    remaining = _equity_remaining(position)
+    original = position.get("shares") if position else None
+    pnl_pct = None
+    pnl_dollars = None
+    holding_days = None
+    # A price of zero is a real price (total loss, or shares received for free).
+    compute_outcome = entry_price is not None and actual_price is not None and remaining is None
+    if compute_outcome:
+        try:
+            pnl_dollars = round(actual_price - entry_price, 2)
+            if entry_price:
+                pnl_pct = round(((actual_price - entry_price) / entry_price) * 100, 2)
+            outcome_finite = math.isfinite(pnl_dollars) and (
+                pnl_pct is None or math.isfinite(pnl_pct)
+            )
+        except OverflowError as exc:
+            raise ValueError(
+                "computed pnl_dollars/pnl_pct overflowed (actual_price="
+                f"{actual_price}, entry_price={entry_price}) — operands too large"
+            ) from exc
+        if not outcome_finite:
+            raise ValueError(
+                f"computed pnl_dollars/pnl_pct is not finite ({pnl_dollars}, {pnl_pct})"
+            )
+        entry_date = thesis["entry"].get("actual_date")
+        if entry_date and actual_date:
+            try:
+                holding_days = (_parse_dt(actual_date) - _parse_dt(entry_date)).days
+            except (ValueError, TypeError):
+                pass
+    elif remaining is not None and not legacy_short:
+        pnl_dollars, pnl_pct = _realized_partial_outcome(thesis, entry_price, original)
+
+    if pnl_dollars is not None or pnl_pct is not None:
+        thesis["outcome"]["pnl_pct"] = pnl_pct
+        thesis["outcome"]["pnl_dollars"] = pnl_dollars
+        if holding_days is not None:
+            thesis["outcome"]["holding_days"] = holding_days
+    if remaining is not None and not legacy_short:
+        thesis["outcome"]["unpriced_shares"] = remaining
+
+    thesis["status"] = "INVALIDATED"
+    entry = {
+        "status": "INVALIDATED",
+        "at": history_at,
+        "reason": f"invalidated: {exit_reason}",
+    }
+    if remaining:
+        entry["unpriced_shares"] = remaining
+    thesis["status_history"].append(entry)
+
+
 def terminate(
     state_dir: Path,
     thesis_id: str,
@@ -784,8 +905,10 @@ def terminate(
     """Move thesis to a terminal state (CLOSED or INVALIDATED).
 
     For CLOSED: delegates to close() which requires actual_price/date.
-    For INVALIDATED: actual_price/date are optional. If ACTIVE with price,
-    computes P&L. Partial outcome (no P&L) is allowed.
+    For INVALIDATED: actual_price/date are optional. A position-backed thesis
+    with a price uses the cumulative ledger path (a missing actual_date defaults
+    to the event date). Without a price, realized trim P&L stays in ``outcome``
+    and the open remainder is recorded as ``unpriced_shares``.
 
     Args:
         event_date: Optional ISO timestamp for status_history.at (for backfilling).
@@ -847,17 +970,16 @@ def terminate(
     history_at = event_date or now
     position = thesis.get("position")
 
-    if (
-        position
-        and position.get("shares")
-        and actual_price is not None
-        and actual_date is not None
-        and entry_price
-    ):
+    if position and position.get("shares") and actual_price is not None and entry_price is not None:
         # Cumulative path: single-owner ledger append + roll-up. For a no-trim
         # ACTIVE thesis (shares_remaining == shares) this yields the same
-        # pnl_dollars/pct as the legacy block below; for a PARTIALLY_CLOSED
-        # thesis it correctly sums prior trims (no double-count).
+        # pnl_dollars/pct as the legacy block; for a PARTIALLY_CLOSED thesis it
+        # correctly sums prior trims (no double-count). A missing --actual-date
+        # defaults to the event date so a priced invalidation always reaches this
+        # path and never overwrites trim P&L on the original share count.
+        if actual_date is None:
+            actual_date = history_at
+            thesis["exit"]["actual_date"] = actual_date
         _finalize_outcome(
             thesis,
             exit_price=actual_price,
@@ -868,62 +990,14 @@ def terminate(
             append_entry=True,
         )
     else:
-        # Pre-PR-80B partial-outcome path — verbatim (covers no-price
-        # terminate INVALIDATED, incl. position-attached but no exit price).
-        #
-        # Output-side finiteness (Issue #254, pre-existing money-critical
-        # gap — same two-layer rationale as _finalize_outcome()'s
-        # docstring): pnl_dollars/pnl_pct are computed into LOCAL
-        # variables and validated (try/except OverflowError for
-        # mid-arithmetic overflow on a disk-corrupted huge `shares`, then
-        # math.isfinite() for a clean-but-inf/nan result) BEFORE any
-        # mutation of thesis["outcome"]. compute_outcome mirrors the
-        # original `if entry_price and actual_price:` gate exactly, so a
-        # thesis with no price data is untouched exactly as before.
-        pnl_pct = None
-        pnl_dollars = None
-        holding_days = None
-        compute_outcome = bool(entry_price and actual_price)
-        if compute_outcome:
-            try:
-                pnl_pct_raw = ((actual_price - entry_price) / entry_price) * 100
-                pnl_dollars_raw = actual_price - entry_price
-                if thesis.get("position") and thesis["position"].get("shares"):
-                    pnl_dollars_raw *= thesis["position"]["shares"]
-                pnl_pct = round(pnl_pct_raw, 2)
-                pnl_dollars = round(pnl_dollars_raw, 2)
-                outcome_finite = math.isfinite(pnl_pct) and math.isfinite(pnl_dollars)
-            except OverflowError as exc:
-                raise ValueError(
-                    "computed pnl_dollars/pnl_pct overflowed (actual_price="
-                    f"{actual_price}, entry_price={entry_price}) — operands too large"
-                ) from exc
-            if not outcome_finite:
-                raise ValueError(
-                    f"computed pnl_dollars/pnl_pct is not finite ({pnl_dollars}, {pnl_pct})"
-                )
-
-            entry_date = thesis["entry"].get("actual_date")
-            if entry_date and actual_date:
-                try:
-                    holding_days = (_parse_dt(actual_date) - _parse_dt(entry_date)).days
-                except (ValueError, TypeError):
-                    pass
-
-        # All computed values validated finite — now, and only now, mutate.
-        if compute_outcome:
-            thesis["outcome"]["pnl_pct"] = pnl_pct
-            thesis["outcome"]["pnl_dollars"] = pnl_dollars
-            if holding_days is not None:
-                thesis["outcome"]["holding_days"] = holding_days
-
-        thesis["status"] = "INVALIDATED"
-        thesis["status_history"].append(
-            {
-                "status": "INVALIDATED",
-                "at": history_at,
-                "reason": f"invalidated: {exit_reason}",
-            }
+        _invalidate_legacy(
+            thesis,
+            entry_price=entry_price,
+            actual_price=actual_price,
+            actual_date=actual_date,
+            history_at=history_at,
+            exit_reason=exit_reason,
+            legacy_short=legacy_short,
         )
 
     thesis["updated_at"] = now

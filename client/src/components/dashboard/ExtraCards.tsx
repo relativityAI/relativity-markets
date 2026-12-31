@@ -4,8 +4,8 @@ import { ArrowUpRight } from "lucide-react";
 import { AgentService, OpportunityService, type AgentCardSummary, type OpportunityCard as CardRow } from "@/db";
 import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
-import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
-import { badgeAge } from "@/lib/analysisFormat";
+import { FlagLogo } from "@/lib/sourceLogos";
+import { badgeAge, feedStamp } from "@/lib/analysisFormat";
 import { sectorImage } from "@/lib/sectorImages";
 import { useMarketRegion } from "@/lib/marketRegion";
 import RunsInsights from "@/components/RunsInsights";
@@ -93,11 +93,13 @@ export function OpportunitiesCard() {
     })();
     return (
         <section aria-label="Opportunities" data-testid="opportunities-card" className="p-3">
-            <CardHeading title="Opportunities" to="/opportunities" label="View all" pill />
+            {/* The strip carries the visible title and the View all pill
+                beside it; this keeps the heading in the outline. */}
+            <h2 className="sr-only">Opportunities</h2>
             {cards === null ? (
                 <p className="px-2 font-app-body text-body-sm font-normal text-[var(--ink-tertiary)]">Loading…</p>
             ) : top.length ? (
-                <ul className="flex flex-col gap-2">
+                <ul className="grid grid-cols-1 gap-2 @lg:grid-cols-2 @2xl:grid-cols-3">
                     {top.map((c) => (
                         <OpportunityTile key={c.id} card={c} agent={agentOf(c)} />
                     ))}
@@ -111,37 +113,32 @@ export function OpportunitiesCard() {
     );
 }
 
-/** One listing: the page's card reduced to its strip — everything the
- *  tile says (age, headline, byline, rating) sits on the art itself. */
+/** One listing as a post — the page's card in miniature: the art stays
+ *  the darkened ground, and on it sit who ran it, the rating and the
+ *  market, then the name, the one line, and when it landed. */
 function OpportunityTile({ card, agent }: { card: CardRow; agent?: AgentCardSummary }) {
     const isStock = card.kind === "stock";
     const name = card.payload?.name || card.share_name || card.symbol || "Opportunity";
-    /** Cloud tiles point at the entity itself — a stock its page, an
-     *  industry its constituent page — like the Opportunities cards. */
-    const isCloud = !!card.payload?.cloud;
-    const groupKey = String(card.payload?.entity || "");
-    const href = card.analysis_run_id
-        ? `/research/${encodeURIComponent(card.analysis_run_id)}`
-        : isCloud && isStock && card.symbol
-            ? `/stock/${encodeURIComponent(card.symbol)}?source=${encodeURIComponent(String(card.payload?.source || card.source || "NSE"))}`
-            : isCloud && /^(IN|US):(SECTOR|INDUSTRY_GROUP|INDUSTRY|BASIC_INDUSTRY|SUB_INDUSTRY|INDEX):/.test(groupKey)
-                ? `/group/${encodeURIComponent(groupKey)}`
-                : "/opportunities";
     /** The run's 0–10 rating — the stars are drawn from it. */
     const score = typeof card.payload?.score === "number" ? card.payload.score : null;
-    const age = badgeAge(card.created_at);
     // Sector art lives in client/public/sectors/; a miss degrades to the
     // stock-style tint so the tile never shows a broken image.
     const [artFailed, setArtFailed] = useState(false);
     const onArt = !isStock && !artFailed;
-    // Cloud cards have no local agent — the run that made them says so.
-    const agentName = isCloud ? "Weekly cloud run" : agent?.name || card.agent_name || "Agent";
+    // Cloud cards carry no agent — the platform itself signs them.
+    const agentName = card.payload?.cloud ? "Relativity" : agent?.name || card.agent_name || "Agent";
+    /** Every tile lands on the card's reasoning — the detail popup, open
+     *  on the Opportunities tab. */
+    const href = `/opportunities?focus=${encodeURIComponent(card.id)}`;
+    const stamp = feedStamp(card.created_at);
+    const ink = onArt ? "text-white" : "text-[var(--ink-primary)]";
+    const shadow = onArt ? { textShadow: "0 1px 3px rgba(0,0,0,0.45)" } : undefined;
 
     return (
         <li>
             <Link
                 to={href}
-                className="relative block h-20 overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                className="relative flex min-h-[140px] flex-col overflow-hidden rounded-[8px] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
             >
                 {/* The art: sector photo under a scrim, or the stock's own
                     tint — one surface for every word the tile carries. */}
@@ -171,45 +168,38 @@ function OpportunityTile({ card, agent }: { card: CardRow; agent?: AgentCardSumm
                     />
                 )}
 
-                {/* Age stamp — floating, top-left. */}
-                {age && (
-                    <span
-                        title={new Date(card.created_at).toLocaleString()}
-                        className="card-shadow absolute top-1.5 left-1.5 z-10 rounded-[5px] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-micro leading-none text-[var(--ink-secondary)]"
-                    >
-                        {age}
-                    </span>
-                )}
-
-                {/* The stock's logo rides the right edge, clear of the text. */}
-                {isStock && card.symbol && (
-                    <span className="absolute right-2 bottom-2 z-10">
-                        <TickerLogo symbol={card.symbol} size={40} shadow />
-                    </span>
-                )}
-
-                {/* Every word, over the art: headline, then byline + rating. */}
-                <span className="absolute inset-x-0 bottom-0 z-10 flex flex-col gap-1 p-2">
-                    <span
-                        className={`min-w-0 truncate font-app-body text-[13px] leading-[1.3] font-medium ${
-                            onArt ? "text-white" : "text-[var(--ink-primary)]"
-                        }`}
-                        style={onArt ? { textShadow: "0 1px 3px rgba(0,0,0,0.45)" } : undefined}
-                    >
-                        {card.title}
-                    </span>
+                {/* The post — who and how it graded on one line, then the
+                    name, the one line, and when it landed. */}
+                <span className="relative z-10 flex min-w-0 flex-1 flex-col gap-1.5 p-2.5">
                     <span className="flex min-w-0 items-center gap-2">
                         <AgentIcon name={agentName} icon={agent?.icon} size={16} />
                         <span
-                            className={`min-w-0 flex-1 truncate font-app-body text-caption font-normal ${
-                                onArt ? "text-white/85" : "text-[var(--ink-secondary)]"
-                            }`}
-                            style={onArt ? { textShadow: "0 1px 3px rgba(0,0,0,0.45)" } : undefined}
+                            className={`min-w-0 flex-1 truncate font-app-body text-caption ${onArt ? "text-white/90" : "text-[var(--ink-primary)]"}`}
+                            style={shadow}
                         >
                             {agentName}
                         </span>
                         <VerdictStars score={score} size={11} />
                         <FlagLogo source={String(card.payload?.source || card.source || "NSE")} size={14} />
+                    </span>
+                    <span
+                        className={`truncate font-app-body text-[20px] leading-[1.2] font-medium ${ink}`}
+                        style={shadow}
+                    >
+                        {card.title}
+                    </span>
+                    <span
+                        className={`line-clamp-1 font-app-body text-caption leading-[1.5] ${onArt ? "text-white/85" : "text-[var(--ink-primary)]"}`}
+                        style={shadow}
+                    >
+                        {card.one_liner}
+                    </span>
+                    <span
+                        className={`mt-auto font-app-body text-micro tabular-nums ${onArt ? "text-white/70" : "text-[var(--ink-primary)]"}`}
+                        style={shadow}
+                        title={new Date(card.created_at).toLocaleString()}
+                    >
+                        {stamp}
                     </span>
                 </span>
             </Link>

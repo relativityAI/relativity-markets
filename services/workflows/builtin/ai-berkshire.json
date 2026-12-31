@@ -1,0 +1,168 @@
+{
+  "version": "1.0",
+  "slug": "ai-berkshire",
+  "name": "AI Berkshire workflow",
+  "description": "The ai-berkshire /investment-team framework, exactly: bias pre-check → four master-perspective analysts in parallel → Team Lead synthesis, save, report_audit exit gate → final report.",
+  "schedule": null,
+  "builtin": true,
+  "input": {
+    "label": "Company",
+    "config": {
+      "entity": "stock",
+      "agentTypes": [
+        "equity-analyst"
+      ]
+    }
+  },
+  "nodes": [
+    {
+      "name": "search_preflight",
+      "function": "agent",
+      "description": "Hard gate: prove web search works before the team starts (upstream step 1-3/4)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-search-preflight",
+      "context": [],
+      "bounds": {
+        "maxSteps": 8,
+        "maxMs": 120000
+      }
+    },
+    {
+      "name": "bias_assessment",
+      "function": "agent",
+      "description": "AI research-bias self-check (A/B/C information richness)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-bias-assessor",
+      "context": [],
+      "bounds": {
+        "maxSteps": 60,
+        "maxMs": 900000
+      }
+    },
+    {
+      "name": "business_analysis",
+      "function": "agent",
+      "description": "Business model & moat (Duan Yongping lens)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-business-analyst",
+      "context": [
+        "$nodes.bias_assessment.outputs.report"
+      ],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2700000
+      }
+    },
+    {
+      "name": "financial_analysis",
+      "function": "agent",
+      "description": "Financials & valuation (Buffett lens, rigor tools)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-financial-analyst",
+      "context": [
+        "$nodes.bias_assessment.outputs.report"
+      ],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2700000
+      }
+    },
+    {
+      "name": "industry_analysis",
+      "function": "agent",
+      "description": "Industry structure & competition (Munger inversion lens)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-industry-researcher",
+      "context": [
+        "$nodes.bias_assessment.outputs.report"
+      ],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2700000
+      }
+    },
+    {
+      "name": "risk_analysis",
+      "function": "agent",
+      "description": "Risk & management (Li Lu lens, 10-year certainty)",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-risk-assessor",
+      "context": [
+        "$nodes.bias_assessment.outputs.report"
+      ],
+      "bounds": {
+        "maxSteps": 200,
+        "maxMs": 2700000
+      }
+    },
+    {
+      "name": "team_lead",
+      "function": "agent",
+      "description": "Team Lead: synthesize, save, report_audit exit gate",
+      "agentTypes": [
+        "equity-analyst"
+      ],
+      "defaultAgent": "berkshire-team-lead",
+      "context": [
+        "$nodes.bias_assessment.outputs.report",
+        "$nodes.risk_analysis.outputs.report",
+        "$nodes.business_analysis.outputs.report",
+        "$nodes.financial_analysis.outputs.report",
+        "$nodes.industry_analysis.outputs.report"
+      ],
+      "contextChars": 400000,
+      "bounds": {
+        "maxSteps": 300,
+        "maxMs": 3600000
+      }
+    },
+    {
+      "name": "report",
+      "function": "report",
+      "description": "Write the final report",
+      "evidence": [
+        "$nodes.team_lead.outputs.report"
+      ],
+      "instruction": "Compile the team lead's final report below into /report.md. Keep the ai-berkshire structure exactly: one-line conclusion, four-dimension score table with the composite /5, key data quick view, dimension summaries, bull vs bear, the 10-item Buffett checklist, tiered advice with price ranges and catalysts, closing paragraph, information-richness rating and AI-limitations statement, and the report_audit verdict. Plain Markdown only — no charts, no HTML, no colored spans; this framework ships plain markdown. Keep every figure verbatim from the team lead's report and never invent or recalculate a number. Do not gather new data or run analysis — the research and audit are complete. Write the full report now.",
+      "bounds": {
+        "maxSteps": 120,
+        "maxMs": 1440000
+      },
+      "workspace": "$nodes.team_lead.outputs.workspace"
+    },
+    {
+      "name": "rating",
+      "function": "rating",
+      "description": "Overall verdict",
+      "document": "$nodes.team_lead.outputs.report"
+    }
+  ],
+  "edges": [
+    { "source": "START", "target": "search_preflight" },
+    { "source": "search_preflight", "target": "bias_assessment" },
+    { "source": "bias_assessment", "target": "business_analysis" },
+    { "source": "bias_assessment", "target": "financial_analysis" },
+    { "source": "bias_assessment", "target": "industry_analysis" },
+    { "source": "bias_assessment", "target": "risk_analysis" },
+    { "source": "business_analysis", "target": "team_lead" },
+    { "source": "financial_analysis", "target": "team_lead" },
+    { "source": "industry_analysis", "target": "team_lead" },
+    { "source": "risk_analysis", "target": "team_lead" },
+    { "source": "team_lead", "target": "report" },
+    { "source": "team_lead", "target": "rating" },
+    { "source": "report", "target": "END" },
+    { "source": "rating", "target": "END" }
+  ]
+}

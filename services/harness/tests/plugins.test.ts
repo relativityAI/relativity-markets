@@ -17,11 +17,12 @@ import {
   updatePluginMeta,
   writePluginFiles,
 } from "../plugins.js";
+import { harnessStore } from "../../db/harness-store.js";
 
 describe("plugins store", () => {
   it("ships the ai-berkshire plugin with every upstream skill", () => {
-    const p = getPlugin("ai-berkshire")!;
-    expect(listPlugins().map((x) => x.id)).toContain("ai-berkshire");
+    const p = getPlugin("ai-berkshire", harnessStore)!;
+    expect(listPlugins(harnessStore).map((x) => x.id)).toContain("ai-berkshire");
     expect(p.origin).toBe("relativity");
     expect(p.verified).toBe(1);
     expect(p.safety).toMatch(/Relativity scans every plugin/);
@@ -70,11 +71,11 @@ describe("plugins store", () => {
 
   it("links each skill to its upstream file", () => {
     // manifest skillSources holds the real path — dyp-ask ships as skills/dyp-ask.md.
-    expect(skillSourceUrl("ai-berkshire", "dyp-ask")).toBe(
+    expect(skillSourceUrl("ai-berkshire", "dyp-ask", harnessStore)).toBe(
       "https://github.com/xbtlin/ai-berkshire/blob/main/skills/dyp-ask.md",
     );
-    expect(skillSourceUrl("ai-berkshire", "no-such-skill")).toMatch(/\/skills\/no-such-skill\.md$/);
-    expect(skillSourceUrl("no-such-plugin", "x")).toBeNull();
+    expect(skillSourceUrl("ai-berkshire", "no-such-skill", harnessStore)).toMatch(/\/skills\/no-such-skill\.md$/);
+    expect(skillSourceUrl("no-such-plugin", "x", harnessStore)).toBeNull();
   });
 
   it("stages a plugin's tools into the run workspace", () => {
@@ -93,9 +94,9 @@ describe("plugins store", () => {
   });
 
   it("rejects metadata edits on Relativity plugins", async () => {
-    const updated = await updatePluginMeta("ai-berkshire", { display_name: "Hacked" });
+    const updated = await updatePluginMeta("ai-berkshire", { display_name: "Hacked" }, harnessStore);
     expect(updated).toBeNull();
-    expect(getPlugin("ai-berkshire")?.display_name).not.toBe("Hacked");
+    expect(getPlugin("ai-berkshire", harnessStore)?.display_name).not.toBe("Hacked");
   });
 
   it("runs an explicit skill subset, else every plugin skill", () => {
@@ -138,7 +139,7 @@ describe("plugins store", () => {
     });
 
     it("reads and writes custom plugin files (merge + delete)", () => {
-      expect(getPlugin("demo")?.skill_count).toBe(1);
+      expect(getPlugin("demo", harnessStore)?.skill_count).toBe(1);
       expect(writePluginFiles("demo", { "notes.md": "hello" }, [])).toBe(true);
 
       const { files } = readPluginFiles("demo");
@@ -163,16 +164,16 @@ describe("plugins store", () => {
 
     it("normalizes country and custom image on a custom plugin", async () => {
       // Not a 2-letter code / not an http(s) URL → both clear to "" (any/generated).
-      const bad = await updatePluginMeta("demo", { country: "India", avatar: "javascript:alert(1)" });
+      const bad = await updatePluginMeta("demo", { country: "India", avatar: "javascript:alert(1)" }, harnessStore);
       expect(bad?.country).toBe("");
       expect(bad?.avatar).toBe("");
 
-      const ok = await updatePluginMeta("demo", { country: "in", avatar: " https://example.com/icon.png " });
+      const ok = await updatePluginMeta("demo", { country: "in", avatar: " https://example.com/icon.png " }, harnessStore);
       expect(ok?.country).toBe("IN");
       expect(ok?.avatar).toBe("https://example.com/icon.png");
 
       // Clearing wins over anything plugin.json declares.
-      const cleared = await updatePluginMeta("demo", { country: null, avatar: null });
+      const cleared = await updatePluginMeta("demo", { country: null, avatar: null }, harnessStore);
       expect(cleared?.country).toBe("");
       expect(cleared?.avatar).toBe("");
     });

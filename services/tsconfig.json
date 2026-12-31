@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["api", "gateway", "harness", "db", "scripts", "workflows", "trigger"],
+  "include": ["api", "gateway", "harness", "db", "shared", "scripts", "workflows", "trigger"],
   "exclude": ["harness/plugins"]
 }

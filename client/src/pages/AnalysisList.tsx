@@ -12,7 +12,7 @@ import { TickerLogo } from "@/lib/sourceLogos";
 import { motion, AnimatePresence } from "motion/react";
 import { dur, ease } from "@/lib/motion";
 import { Button } from "@/components/ui/button";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { Button as ChakraButton } from "@/compat/ui";
 import {
     DropdownMenu,

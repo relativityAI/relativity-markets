@@ -2,7 +2,7 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { createBrowserRouter, RouterProvider } from "react-router"
 import { HelmetProvider } from "react-helmet-async"
-import { Provider } from "@/components/ui/provider"
+import { Provider } from "@/compat/ui"
 
 import './index.css'
 import './console.css'

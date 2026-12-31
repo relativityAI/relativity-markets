@@ -38,7 +38,7 @@ import {
   pruneCronRunRows,
   type CronJobRow,
 } from "../db/repo.js";
-import { log } from "../api/logger.js";
+import { log } from "../shared/log.js";
 import { publish } from "./hub.js";
 import { laneAcquire, laneHasRoom, laneRelease, laneSize, type Lane } from "./lanes.js";
 

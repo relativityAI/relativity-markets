@@ -5,7 +5,7 @@ import { MoonIcon } from "@/components/icons/moon";
 import { SunIcon } from "@/components/icons/sun";
 import { SettingsIcon as SettingsAnimated } from "@/components/icons/settings";
 import { useIconHover } from "@/components/icons/useIconHover";
-import { useColorMode } from "@/components/ui/color-mode";
+import { useColorMode } from "@/compat/ui";
 import EntitySearch, { type EntityPick } from "@/components/search/EntitySearch";
 import MarketRegionToggle, { MARKET_REGIONS } from "@/components/MarketRegionToggle";
 import ScrollEdge from "@/components/ScrollEdge";
@@ -27,6 +27,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { cn } from "@/lib/utils";
+import { revealFrom } from "@/lib/viewTransition";
 
 // "About data" popover — the MCP servers come from GET /health/sources,
 // which the server derives from harness config (one probe per configured MCP
@@ -282,7 +283,7 @@ export default function NavBar() {
     const st = allSources[s.id];
     const status =
       st == null
-        ? { text: "Checking…", color: "var(--ink-tertiary)" }
+        ? { text: "Checking…", color: "var(--ink-primary)" }
         : st.ok === false
           ? { text: "Not connected", color: "var(--signal-negative-text)" }
           : { text: "Connected", color: "var(--signal-positive-text)" };
@@ -296,39 +297,41 @@ export default function NavBar() {
           ) : (
             <span
               aria-hidden="true"
-              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-micro font-medium text-[var(--ink-secondary)]"
+              className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[var(--surface-raised)] font-app-body text-micro text-[var(--ink-primary)]"
             >
               {s.name.slice(0, 1).toUpperCase()}
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate font-app-body text-body-sm font-normal text-[var(--ink-primary)]">
+          <span className="min-w-0 flex-1 truncate font-app-body text-body-sm text-[var(--ink-primary)]">
             {s.name}
           </span>
           <span
-            className="flex min-w-0 flex-wrap items-center gap-1.5 font-app-body text-caption font-normal"
+            className="flex min-w-0 flex-wrap items-center gap-1.5 font-app-body text-caption"
             style={{ color: status.color }}
           >
             <span aria-hidden="true" className="size-[6px] rounded-full" style={{ background: status.color }} />
             {status.text}
           </span>
-          {st?.href && <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 text-[var(--ink-tertiary)]" />}
+          {st?.href && <ArrowUpRight size={12} aria-hidden="true" className="shrink-0 text-[var(--ink-primary)]" />}
         </>
       ),
     };
   };
 
   return (
-    <nav className="p-3" data-navbar-root>
-      {/* The bar itself — full width, floating on the canvas like the
-          reference: its own raised surface, rounded, no divider line under
-          it. A 1fr/auto/1fr grid keeps the search centred on the whole bar.
+    <nav className="nav-light border-b border-[var(--hairline)] bg-[var(--surface-panel)]" data-navbar-root>
+      {/* The bar itself — full width, flush to the top edge: a flat chrome
+          band (the panel surface, one hairline rule under it), never a
+          floating card, never capped — it runs edge to edge. The row keeps
+          the page's 24px side inset so the brand still lands on the same
+          reading edge as page content. A 1fr/auto/1fr grid keeps the search
+          centred in the space it has.
           No `overflow-hidden` here: the search's result list is absolutely
-          positioned INSIDE this card, so clipping it to the rounded corners
-          hid the dropdown entirely — the corners are painted by the card's
-          own background, nothing inside overflows them. */}
+          positioned INSIDE this bar, so clipping it would hide the dropdown
+          entirely — nothing inside overflows the band. */}
       {/* auto | 1fr | auto: the links keep their full width, the search
           absorbs whatever remains (centred in it) — labels never clip. */}
-      <div className="rounded-[10px] card-shadow bg-[var(--surface-floating)]">
+      <div>
         {/* One line at every width, never two. Below lg the five links
             don’t fit beside the brand and the controls (~800px), and below
             sm the global touch rule (index.css) gives every button 44px, so
@@ -337,11 +340,11 @@ export default function NavBar() {
             panel move in too. The brand is the only thing allowed to give
             ground: it truncates instead of overlapping the controls.
             lg is the grid: brand+links | search | controls. */}
-        <div className="flex min-h-14 min-w-0 flex-nowrap items-center gap-x-2 px-2.5 sm:gap-x-4 sm:px-4 lg:h-14 lg:grid lg:grid-cols-[auto_minmax(240px,1fr)_auto] lg:gap-x-0">
+        <div className="flex min-h-14 min-w-0 flex-nowrap items-center gap-x-2 px-6 sm:gap-x-4 lg:h-14 lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(auto,1fr)] lg:gap-x-0 lg:px-10">
           <div className="flex min-w-0 items-center gap-3 sm:gap-4">
             <Link
               to="/"
-              className="min-w-0 truncate select-none cursor-pointer text-[18px] text-[var(--ink-primary)] sm:text-[21px]"
+              className="nav-brand min-w-0 truncate select-none cursor-pointer text-[18px] text-[var(--ink-primary)] sm:text-[21px]"
               style={{ fontFamily: "var(--font-display)", fontWeight: 400 }}
             >
               Relativity.
@@ -362,7 +365,7 @@ export default function NavBar() {
                   {ongoingCount > 0 && (
                     <span
                       aria-hidden="true"
-                      className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-[var(--signal-live-text)] px-1 text-micro leading-4 font-medium text-white tabular-nums sm:hidden"
+                      className="absolute -top-0.5 -right-0.5 flex min-w-4 items-center justify-center rounded-full bg-[var(--signal-live-text)] px-1 text-micro leading-4 text-white tabular-nums sm:hidden"
                     >
                       {ongoingCount}
                     </span>
@@ -372,7 +375,7 @@ export default function NavBar() {
               <DropdownMenuContent
                 align="start"
                 sideOffset={8}
-                className="min-w-[216px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-body [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
+                className="nav-light min-w-[216px] rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5 [&_[data-slot=dropdown-menu-item]]:cursor-pointer [&_[data-slot=dropdown-menu-item]]:rounded-[6px] [&_[data-slot=dropdown-menu-item]]:px-3 [&_[data-slot=dropdown-menu-item]]:py-2.5 [&_[data-slot=dropdown-menu-item]]:text-body [&_[data-slot=dropdown-menu-item]]:focus:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:focus:text-[var(--ink-primary)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:bg-[var(--surface-raised-hover)] [&_[data-slot=dropdown-menu-item]]:data-[highlighted]:text-[var(--ink-primary)]"
               >
                 {NAV_LINKS.map((item) => (
                   <DropdownMenuItem key={item.to} asChild>
@@ -383,8 +386,8 @@ export default function NavBar() {
                         cn(
                           "block w-full font-app-body no-underline transition-colors",
                           isActive
-                            ? "font-medium text-[var(--accent-primary)]"
-                            : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                            ? "text-[var(--accent-primary)]"
+                            : "text-[var(--ink-primary)] hover:text-[var(--accent-primary)]",
                         )
                       }
                     >
@@ -396,7 +399,7 @@ export default function NavBar() {
                 {/* The market switch — out of the bar below lg (the burger
                     owns that row), so it reads as a labelled choice here. */}
                 <DropdownMenuSeparator />
-                <DropdownMenuLabel className="text-caption font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
+                <DropdownMenuLabel className="text-caption tracking-wide text-[var(--ink-primary)]">
                   Market
                 </DropdownMenuLabel>
                 <DropdownMenuRadioGroup
@@ -414,7 +417,7 @@ export default function NavBar() {
                 {/* Below sm only: the controls the bar can’t hold once every
                     button is a 44px touch target. */}
                 <DropdownMenuSeparator className="sm:hidden" />
-                <DropdownMenuLabel className="sm:hidden text-caption font-medium tracking-wide text-[var(--ink-tertiary)] uppercase">
+                <DropdownMenuLabel className="sm:hidden text-caption tracking-wide text-[var(--ink-primary)]">
                   Data sources
                 </DropdownMenuLabel>
                 {dataSources.map((s) => {
@@ -436,7 +439,17 @@ export default function NavBar() {
                 <DropdownMenuItem className="sm:hidden" onSelect={() => navigate("/settings")}>
                   Settings
                 </DropdownMenuItem>
-                <DropdownMenuItem className="sm:hidden" onSelect={toggleColorMode}>
+                <DropdownMenuItem
+                  className="sm:hidden"
+                  onSelect={(e) => {
+                    const r = (e.currentTarget as HTMLElement | null)?.getBoundingClientRect();
+                    revealFrom(
+                      r ? r.left + r.width / 2 : window.innerWidth / 2,
+                      r ? r.top + r.height / 2 : window.innerHeight / 2,
+                      toggleColorMode,
+                    );
+                  }}
+                >
                   {colorMode === "dark" ? "Light mode" : "Dark mode"}
                 </DropdownMenuItem>
               </DropdownMenuContent>
@@ -454,7 +467,9 @@ export default function NavBar() {
                   className={({ isActive }) =>
                     cn(
                       "relative flex h-10 shrink-0 cursor-pointer items-center px-2.5 font-app-body text-body-sm transition-colors sm:h-14",
-                      isActive ? "font-medium text-[var(--ink-primary)]" : "text-[var(--ink-secondary)] hover:text-[var(--ink-primary)]",
+                      isActive
+                        ? "text-[var(--accent-primary)]"
+                        : "text-[var(--ink-primary)] hover:text-[var(--accent-primary)]",
                     )
                   }
                 >
@@ -479,20 +494,13 @@ export default function NavBar() {
               over the page from its icon; between lg and xl the field keeps
               the column to itself so it never shrinks past being usable. */}
           <div className="flex min-w-0 items-center justify-center gap-2.5 lg:px-4" data-search-host>
-            {mobileSearch && (
-              <div
-                aria-hidden="true"
-                className="fixed inset-0 z-40 bg-[color-mix(in_srgb,black_45%,transparent)]"
-                onClick={() => onSearchOpenChange(false)}
-              />
-            )}
             <div
-              className={
-                mobileSearch
-                  ? "fixed inset-x-3 top-3 z-50 mx-auto w-auto max-w-[560px] rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-1.5"
-                  : "hidden w-full max-w-[384px] lg:block"
-              }
-            >
+              aria-hidden="true"
+              data-open={mobileSearch}
+              className="search-scrim"
+              onClick={() => onSearchOpenChange(false)}
+            />
+            <div className="search-shell" data-open={mobileSearch}>
               <EntitySearch
                 open={searchOpen}
                 onOpenChange={onSearchOpenChange}
@@ -556,10 +564,10 @@ export default function NavBar() {
                 sideOffset={8}
                 onPointerEnter={aboutEnter}
                 onPointerLeave={aboutLeave}
-                className="w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4"
+                className="nav-light w-80 rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-floating)] p-4"
               >
-                <p className="font-app-body text-body font-normal text-[var(--ink-primary)]">Data sources</p>
-                <p className="mt-1 font-app-body text-label font-normal text-[var(--ink-tertiary)]">
+                <p className="font-app-body text-body text-[var(--ink-primary)]">Data sources</p>
+                <p className="mt-1 font-app-body text-body-sm text-[var(--ink-primary)]">
                   Where Relativity's agents get their data.
                 </p>
                 <ul className="mt-3 flex flex-col gap-0.5" role="group" aria-label="Data sources">
@@ -593,7 +601,7 @@ export default function NavBar() {
                 onClick={() => navigate("/research?ongoing=1")}
                 title={ongoingLabel(ongoingCount)}
                 aria-label={`${ongoingLabel(ongoingCount)} — open research`}
-                className="hidden h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-label font-medium text-[var(--ink-primary)] transition-opacity hover:opacity-70 sm:inline-flex"
+                className="hidden h-7 shrink-0 cursor-pointer items-center gap-2 rounded-full border-0 bg-[var(--surface-raised-hover)] px-2.5 text-label text-[var(--ink-primary)] transition-opacity hover:opacity-70 sm:inline-flex"
               >
                 <span
                   aria-hidden="true"
@@ -608,7 +616,17 @@ export default function NavBar() {
 
             <button
               aria-label="Toggle color mode"
-              onClick={toggleColorMode}
+              onClick={(e) => {
+                // Pointer: the circle grows from the click. Keyboard: from
+                // the button itself (a Space press reports 0,0).
+                const kb = e.clientX === 0 && e.clientY === 0;
+                const r = e.currentTarget.getBoundingClientRect();
+                revealFrom(
+                  kb ? r.left + r.width / 2 : e.clientX,
+                  kb ? r.top + r.height / 2 : e.clientY,
+                  toggleColorMode,
+                );
+              }}
               onMouseEnter={colorMode === "dark" ? moonHover.onMouseEnter : sunHover.onMouseEnter}
               onMouseLeave={colorMode === "dark" ? moonHover.onMouseLeave : sunHover.onMouseLeave}
               className="hidden size-8 cursor-pointer items-center justify-center rounded-full text-[var(--ink-primary)] transition-colors hover:[background-color:var(--surface-raised-hover)] sm:flex"

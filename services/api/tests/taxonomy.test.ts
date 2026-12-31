@@ -4,7 +4,7 @@
  * typos still find stocks, aliases expand.
  */
 import { describe, it, expect } from "vitest";
-import { searchEntities, listSectors, listLevel, getGroup, groupsForSymbol } from "../taxonomy.js";
+import { searchEntities, listSectors, listLevel, getGroup, groupsForSymbol } from "../../shared/taxonomy.js";
 
 const names = (q: string) => searchEntities(q).map((h) => `${h.type}:${h.symbol ?? h.key}`);
 const topType = (q: string) => searchEntities(q)[0]?.type;

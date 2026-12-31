@@ -11,10 +11,10 @@
 
 import { randomUUID } from "node:crypto";
 import { keyPool } from "./keypool.js";
-import { getGroup, GROUP_KEY } from "./taxonomy.js";
+import { getGroup, GROUP_KEY } from "../shared/taxonomy.js";
 import { fetchUserKeys } from "./provision.js";
 import { runMcpEntries, defaultMcpEnabled, mcpKeyContext } from "./mcp.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 import { getModels } from "./models.js";
 import type { TraceEvent } from "../harness/types.js";
 import type { TraceRowEvent } from "../harness/trace.js";
@@ -70,6 +70,7 @@ import {
   type PortfolioRow,
   type ChatMessageRow,
 } from "../db/repo.js";
+import { harnessStore } from "../db/harness-store.js";
 import {
   getPlugin,
   pluginSkillIds,
@@ -263,7 +264,7 @@ function withMaxRetries<T>(model: T, maxRetries?: number): T {
 
 /** Display label for a plugin selection (raw ids as the fallback). */
 export function pluginLabel(pluginIds: string[]): string {
-  return pluginIds.map((id) => getPlugin(id)?.display_name ?? id).filter(Boolean).join(", ");
+  return pluginIds.map((id) => getPlugin(id, harnessStore)?.display_name ?? id).filter(Boolean).join(", ");
 }
 
 /** The compile profile for a run: name + the run's chosen skills — an exact
@@ -661,7 +662,7 @@ async function resumeRun(
   const profile = compileProfile(pluginIds, label, row.skill_ids);
   // The run's agent card — same resolution as a fresh run (missing/corrupt →
   // default), so resumes keep the card's tools/prompt/knobs.
-  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""));
+  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""), harnessStore);
   const cardInputs = cardToRunInputs(card);
   if (cardInputs.tools.length) profile.allowedTools = cardInputs.tools;
 
@@ -870,7 +871,7 @@ export async function startAnalysisRun(o: StartAnalysisRunOpts): Promise<string>
   // The agent card rides every run: request values beat the card, the card
   // beats built-in defaults (resolution falls back to "default"). Resolved
   // first so a card-shipped repo skill exists before plugin derivation.
-  const card = await resolveAgentCardForRun(o.userId, o.agentId);
+  const card = await resolveAgentCardForRun(o.userId, o.agentId, harnessStore);
   const cardInputs = cardToRunInputs(card);
   // Request inputs are checked against the card's own type (unknown keys
   // dropped, a missing required value throws INVALID_RUN_INPUTS → the API
@@ -971,7 +972,7 @@ export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
   await updateChatMessageRow(o.messageId, { status: "running" }).catch(() => {});
 
   try {
-    const card = await resolveAgentCardForRun(o.userId, o.agentId);
+    const card = await resolveAgentCardForRun(o.userId, o.agentId, harnessStore);
     const cardInputs = cardToRunInputs(card);
     const label = card.name;
     const requested = cardInputs.skillIds.length ? cardInputs.skillIds : undefined;
@@ -1015,6 +1016,7 @@ export async function runChatTurn(o: ChatTurnOpts): Promise<void> {
           symbol,
           source,
           userId: o.userId,
+          store: harnessStore,
           ...mcpKeyContext(mcpEntries, llmKeys),
           webProvider: prefs.web_search_provider || undefined,
           webKeys: llmKeys,
@@ -1150,7 +1152,7 @@ export async function retryFailedRun(
   const pluginIds = row.plugin_ids?.length ? row.plugin_ids : pluginsForSkills(row.skill_ids ?? []);
   // The retry republishes this row, which overwrites `error` — keep the text.
   const priorError = row.error ? String(row.error) : "";
-  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""));
+  const card = await resolveAgentCardForRun(userId, String(row.agent_id ?? ""), harnessStore);
   await updateRunRow(runId, {
     status: "RUNNING",
     error: null,

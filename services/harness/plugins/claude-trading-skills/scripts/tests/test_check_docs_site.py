@@ -596,7 +596,7 @@ def test_docs_workflow_is_pinned_and_covers_issue_contract():
         "actions/checkout": "3d3c42e5aac5ba805825da76410c181273ba90b1",  # pragma: allowlist secret
         "actions/setup-python": "6d4fd22b20465ccc0f7354476588e8df7c9ca0e0",  # pragma: allowlist secret
         "astral-sh/setup-uv": "36300bab3f61b84e19f32b6bd26b7897f3c7e951",  # pragma: allowlist secret
-        "ruby/setup-ruby": "dded702b094698505298fa97dd589e6cd7f0db38",  # pragma: allowlist secret
+        "ruby/setup-ruby": "d04e0ade5751d863a3a446549819cebffb0a6973",  # pragma: allowlist secret
         "actions/upload-artifact": "cf430e030ddbb5b0abf93d22962f4752f3646cd9",  # pragma: allowlist secret
         "actions/download-artifact": "9000827ccba6bdab643e8b6fd33ac0654aef8333",  # pragma: allowlist secret
         "actions/cache": "55cc8345863c7cc4c66a329aec7e433d2d1c52a9",  # pragma: allowlist secret
@@ -838,14 +838,51 @@ def test_legacy_unconditional_entry_remains_offline(tmp_path):
     assert requester.calls == []
 
 
+CLAUDE_AI_URLS = (
+    "https://claude.ai",
+    "https://claude.ai/customize/plugins/id/"
+    "e1541e8f-0710-4566-945e-448eb1ae5f72%40anthropic-plugin-directory",
+)
+
+
+@pytest.mark.parametrize("url", CLAUDE_AI_URLS)
+def test_committed_claude_ai_exception_excuses_only_403(tmp_path, url):
+    entries = json.loads((ROOT / "config/docs-external-link-allowlist.json").read_text())["entries"]
+    entry = {e["url"]: e for e in entries}[url]
+    errors, report, _, requester = scoped_run(
+        tmp_path, [_response(403), _response(403)], urls=[url], entries=[entry]
+    )
+    assert [call[0] for call in requester.calls] == ["HEAD", "GET"]
+    assert errors == []
+    assert report["results"][url]["outcome"] == "unverifiable"
+    assert report["summary"]["unverifiable"] == 1
+    assert report["summary"]["allowlisted"] == 0
+    errors, report, _, requester = scoped_run(
+        tmp_path / "404", [_response(403), _response(404)], urls=[url], entries=[entry]
+    )
+    assert [call[0] for call in requester.calls] == ["HEAD", "GET"]
+    assert any("HTTP 404" in error for error in errors)
+    assert report["results"][url]["outcome"] == "failed"
+
+
 def test_committed_fmp_exception_is_exact_scoped_and_expiring(tmp_path):
     entries = json.loads((ROOT / "config/docs-external-link-allowlist.json").read_text())["entries"]
-    assert len(entries) == 1
-    assert entries[0]["url"] == FMP_DOCS
-    assert entries[0]["statuses"] == [403]
-    assert entries[0]["owner"] == "tradermonty"
-    assert entries[0]["expires_on"] == "2026-12-31"
-    errors, report, _, _ = scoped_run(tmp_path, [_response(403), _response(403)], entries=entries)
+    by_url = {entry["url"]: entry for entry in entries}
+    # Pin the committed set so a new exception needs a deliberate test change.
+    fmp_urls = {
+        FMP_DOCS,
+        FMP_DOCS + "/stable/historical-price-eod-full",
+        "https://site.financialmodelingprep.com/faqs?code=chart",
+    }
+    claude_urls = set(CLAUDE_AI_URLS)
+    assert set(by_url) == fmp_urls | claude_urls | {"https://uptrend-dashboard.streamlit.app"}
+    for url in fmp_urls | claude_urls:
+        entry = by_url[url]
+        assert entry["statuses"] == [403]
+        assert entry["owner"] == "tradermonty"
+        assert entry["expires_on"] == "2027-06-30"
+    fmp = by_url[FMP_DOCS]
+    errors, report, _, _ = scoped_run(tmp_path, [_response(403), _response(403)], entries=[fmp])
     assert errors == []
     assert report["summary"]["unverifiable"] == 1
 
@@ -883,3 +920,22 @@ def test_scoped_cli_exit_and_report(tmp_path, monkeypatch, statuses, exit_code):
         ]
     )
     assert result == exit_code
+
+
+@pytest.mark.parametrize("language", ["en", "ja"])
+def test_skill_pages_close_code_fences(language):
+    pages = sorted((ROOT / "docs" / language / "skills").glob("*.md"))
+    assert pages
+    for page in pages:
+        opening = None
+        for number, line in enumerate(page.read_text(encoding="utf-8").splitlines(), 1):
+            text = line.lstrip(" ")
+            if len(line) - len(text) > 3:
+                continue
+            if opening is None:
+                if text.startswith(("```", "~~~")):
+                    fence = text[: len(text) - len(text.lstrip(text[0]))]
+                    opening = number
+            elif text.startswith(fence) and not text.rstrip().strip(fence[0]):
+                opening = None
+        assert opening is None, f"{page}:{opening}: unclosed code fence"

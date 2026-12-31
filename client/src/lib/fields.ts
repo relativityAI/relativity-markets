@@ -17,12 +17,20 @@
  * caller (`h-8` in toolbars, `h-9` in forms) so adopting the look never
  * moves anything else.
  */
-export const FIELD_BASE =
+const FIELD_BASE =
     "min-w-0 rounded-[8px] bg-transparent px-3 text-base md:text-sm font-normal text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-tertiary)]";
 
 // Light: DESIGN.md's input edge (#e4e7ec = --field-line). Dark: same edge as
 // the agent chips (--hairline), not --field-line.
 export const FIELD = `${FIELD_BASE} border border-[var(--field-line)] dark:border-[var(--hairline)] hover:border-[var(--ink-tertiary)]`;
+
+/** The same edge with DESIGN.md's resting fill (`--field-surface`): a field
+ *  sitting on chrome — the navbar band — needs its own surface to read as a
+ *  control instead of a hole in the bar. The field face matches every other
+ *  search bar in the app (16px, stepping to 14 from md) and carries no
+ *  weight pin: it takes the weight of the surface that holds it. */
+export const FIELD_FILLED =
+    "min-w-0 rounded-[8px] border border-[var(--field-line)] dark:border-[var(--hairline)] bg-[var(--field-surface)] px-3 text-base md:text-sm text-[var(--ink-primary)] transition-colors placeholder:text-[var(--ink-tertiary)] hover:border-[var(--ink-tertiary)]";
 
 /** The same, with room for a leading icon (search fields) — and the
  *  market button's own edge: a hairline at rest, the accent lighting it

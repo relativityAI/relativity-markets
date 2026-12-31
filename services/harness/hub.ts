@@ -31,7 +31,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { HUB_PLUGINS_DIR, PLUGIN_MIRROR_ROOT, buildPluginMirror, invalidateBuiltinCache } from "./skills.js";
 import { pluginOrigin, seedPluginMeta } from "./plugins.js";
-import { getMeta, setMeta } from "../db/repo.js";
+import type { HarnessStore, MetaStore } from "./ports.js";
 
 /** The hub itself — metadata comes from raw, content from codeload (one GET each). */
 const HUB_RAW = "https://raw.githubusercontent.com/relativityAI/relativity-hub/main";
@@ -84,9 +84,9 @@ export interface HubState {
 
 // ── State (app_meta) ────────────────────────────────────────────────────────
 
-function readState(): HubState {
+function readState(store: MetaStore): HubState {
   try {
-    const raw = getMeta(STATE_KEY);
+    const raw = store.getMeta(STATE_KEY);
     if (raw) return JSON.parse(raw) as HubState;
   } catch {
     // corrupt state — fall through to a fresh one
@@ -94,17 +94,17 @@ function readState(): HubState {
   return { generatedAt: null, syncedAt: null, skills: 0, error: null };
 }
 
-function writeState(state: HubState): void {
+function writeState(store: MetaStore, state: HubState): void {
   try {
-    setMeta(STATE_KEY, JSON.stringify(state));
+    store.setMeta(STATE_KEY, JSON.stringify(state));
   } catch (e: any) {
     console.warn(`[hub] state write failed: ${e?.message || e}`);
   }
 }
 
 /** Last sync outcome for the UI's staleness badge (GET /hub). */
-export function readHubState(): HubState {
-  return readState();
+export function readHubState(store: MetaStore): HubState {
+  return readState(store);
 }
 
 // ── Sync ────────────────────────────────────────────────────────────────────
@@ -128,15 +128,16 @@ async function fetchJson<T>(url: string): Promise<T> {
  * previous cache and state survive, the error lands in state for the UI.
  * Returns whether content actually changed this call.
  */
-export async function syncHub(): Promise<boolean> {
-  const prev = readState();
+export async function syncHub(store: HarnessStore): Promise<boolean> {
+  const prev = readState(store);
+  const save = (state: HubState): void => writeState(store, state);
   try {
     const index = await fetchJson<HubIndex>(`${HUB_RAW}/index.json`);
     if (!index?.generatedAt || !Array.isArray(index.skills)) throw new Error("index.json missing generatedAt/skills");
 
     const cacheReady = isDir(HUB_PLUGINS_DIR) && readdirSync(HUB_PLUGINS_DIR).some((e) => isDir(join(HUB_PLUGINS_DIR, e)));
     if (prev.generatedAt === index.generatedAt && cacheReady) {
-      if (prev.error) writeState({ ...prev, error: null }); // probe succeeded, cache fine
+      if (prev.error) save({ ...prev, error: null }); // probe succeeded, cache fine
       return false;
     }
 
@@ -182,12 +183,12 @@ export async function syncHub(): Promise<boolean> {
         writeUpstreamSources(id, index, sources);
       }
       invalidateBuiltinCache();
-      await seedPluginMeta();
+      await seedPluginMeta(store);
       // Authoritative count from the index (covers ids shadowed by vendored).
       const enabledRepos = new Set(sources.filter((s) => s.enabled !== false).map((s) => s.repo));
       const total = index.skills.filter((s) => !s.removed && enabledRepos.has(s.source?.repo)).length;
 
-      writeState({ generatedAt: index.generatedAt, syncedAt: new Date().toISOString(), skills: total, error: null });
+      save({ generatedAt: index.generatedAt, syncedAt: new Date().toISOString(), skills: total, error: null });
       console.log(`[hub] synced ${total} skills across ${pluginIds.length} sources @ ${index.generatedAt}`);
       return true;
     } finally {
@@ -196,7 +197,7 @@ export async function syncHub(): Promise<boolean> {
   } catch (e: any) {
     // Cache-first: keep serving the previous library, surface the failure.
     const msg = `${new Date().toISOString()}: ${e?.message || e}`;
-    writeState({ ...prev, error: msg });
+    save({ ...prev, error: msg });
     console.warn(`[hub] sync failed — serving previous cache: ${e?.message || e}`);
     return false;
   }

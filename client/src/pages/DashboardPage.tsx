@@ -360,15 +360,6 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                 </span>
             </Link>
             <Link
-                to="/research?tab=new-run&card=stocks&fresh=1"
-                onMouseEnter={stocksHover.onMouseEnter}
-                onMouseLeave={stocksHover.onMouseLeave}
-                className={HEAVY}
-            >
-                <StocksIcon ref={stocksHover.ref} size={18} className="shrink-0" aria-hidden="true" />
-                Find awesome stocks
-            </Link>
-            <Link
                 to="/research?tab=new-run&card=screen&fresh=1"
                 onMouseEnter={screenHover.onMouseEnter}
                 onMouseLeave={screenHover.onMouseLeave}
@@ -393,6 +384,15 @@ function FinderActions({ agents, runs }: { agents: AgentCardSummary[]; runs: any
                         />
                     ))}
                 </span>
+            </Link>
+            <Link
+                to="/research?tab=new-run&card=stocks&fresh=1"
+                onMouseEnter={stocksHover.onMouseEnter}
+                onMouseLeave={stocksHover.onMouseLeave}
+                className={HEAVY}
+            >
+                <StocksIcon ref={stocksHover.ref} size={18} className="shrink-0" aria-hidden="true" />
+                Find awesome stocks
             </Link>
             {/* My watchlists — the personal shortcut pill, accent tint, wearing
                 the same overlapping avatar stack: one disco mark per list,
@@ -659,12 +659,13 @@ export default function DashboardPage() {
         <div className="min-h-full flex flex-col bg-[var(--surface-canvas)] text-[var(--ink-primary)]">
             <h1 className="sr-only">Dashboard</h1>
             {/* One gutter: the page's 24px side inset, kept between the
-                navbar and the first row (navbar pad 12 + pt-3 12). */}
+                navbar's rule and the first row — the bar carries no pad
+                of its own now, so pt-6 is the whole gutter. */}
             <div className="pb-12">
                 {/* The run actions and the finders — one wrapping row; a
                     narrow screen pushes the tail onto the next line instead
                     of splitting them into sections. */}
-                <div className="flex flex-wrap items-center gap-2.5 pt-3">
+                <div className="flex flex-wrap items-center gap-2.5 pt-6">
                     <Link
                         to="/workspace/agents?tab=schedule"
                         onMouseEnter={scheduleHover.onMouseEnter}
@@ -756,6 +757,16 @@ export default function DashboardPage() {
                             key={id}
                             id={id}
                             title={titleFor(id, region)}
+                            action={
+                                id === "opportunities" ? (
+                                    <Link
+                                        to="/opportunities"
+                                        className="btn-light inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-[7px] px-2.5 py-1 font-app-body text-caption whitespace-nowrap font-normal transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent-primary)]"
+                                    >
+                                        View all
+                                    </Link>
+                                ) : undefined
+                            }
                             canRemove={layout.order.length > 1}
                             onRemove={() => removeCard(id)}
                             onMoveBy={(delta) => moveBy(id, delta)}

@@ -10,18 +10,41 @@ import { HumanMessage, SystemMessage, AIMessage } from "@langchain/core/messages
 import type { StructuredTool } from "@langchain/core/tools";
 import type { LlmKeys } from "./model.js";
 import { buildModel } from "./model-build.js";
-import type { MetricDef } from "../api/metrics.js";
-import { normalizeQuantRules } from "../api/metrics.js";
+import type { MetricDef } from "../shared/metrics.js";
+import { normalizeQuantRules } from "../shared/metrics.js";
 import { buildAgentBuilderSystemPrompt, buildBuilderRecoveryPrompt, buildDocumentExtractionPrompt, buildDraftParametersPrompt } from "./agentPrompts.js";
 import { renderPrompt } from "./agents/promptFiles.js";
 import { buildRunTools } from "./tools/sources.js";
 import { getToolCatalog } from "./tools/catalog.js";
-import { insertBuilderSessionTurn } from "../db/repo.js";
-import { classifyModelError } from "../api/modelcheck.js";
-import { keyPool } from "../api/keypool.js";
+import type { DraftStore } from "./ports.js";
+import { classifyModelError } from "../shared/modelcheck.js";
 import { listAllSkillsForUser, loadBuiltinSkills, parseSkillMarkdown } from "./skills.js";
 import type { TraceEvent } from "./types.js";
 import { TraceMapper } from "./trace.js";
+
+/**
+ * What a one-shot turn needs from the layers below it: key selection + usage
+ * accounting (the API's key pool) and the builder-session audit trail. Wired
+ * by whoever owns those objects — the API composition root passes
+ * `keyPool` + `harnessStore` — so this module imports neither `api/` nor `db/`.
+ * No caller exists today (the builder/skill-draft routes were removed in the
+ * dead-route sweep); the first one back constructs this and passes it in.
+ */
+export interface DraftDeps {
+  keyPool: {
+    pickKey(modelId: string, userKeys?: Record<string, string | undefined>): { apiKey: string; keyRef: string };
+    recordUsage(rec: {
+      provider: string;
+      keyRef: string;
+      modelId: string;
+      requests?: number;
+      tokensIn?: number;
+      tokensOut?: number;
+      failures?: number;
+    }): void;
+  };
+  store: DraftStore;
+}
 
 /** Web-search toolbox for one-shot turns — same MCP composition as runs. */
 async function webSearchToolset(
@@ -235,10 +258,10 @@ export interface BuilderResponse {
 }
 
 /** Audit trail persistence for builder session turns */
-async function persistBuilderSessionTurn(req: BuilderRequest, res: BuilderResponse): Promise<void> {
+async function persistBuilderSessionTurn(req: BuilderRequest, res: BuilderResponse, deps: DraftDeps): Promise<void> {
   if (!req.session_id || !req.user_id) return;
   try {
-    insertBuilderSessionTurn(
+    deps.store.insertBuilderSessionTurn(
       req.session_id,
       req.user_id,
       req.messages.length,
@@ -255,9 +278,10 @@ async function persistBuilderSessionTurn(req: BuilderRequest, res: BuilderRespon
 /** Process a builder conversation turn: conversation text + agent draft patches. */
 export async function processBuilderTurn(
   req: BuilderRequest,
+  deps: DraftDeps,
   opts: { onTrace?: (ev: TraceEvent) => void } = {},
 ): Promise<BuilderResponse> {
-  const { apiKey, keyRef } = keyPool.pickKey(req.model_id, req.llm_keys as Record<string, string | undefined>);
+  const { apiKey, keyRef } = deps.keyPool.pickKey(req.model_id, req.llm_keys as Record<string, string | undefined>);
   const provider = req.model_id.split("/")[0];
   const model = buildModel(req.model_id, req.llm_keys, apiKey);
   const toolCatalog = getToolCatalog();
@@ -317,7 +341,7 @@ export async function processBuilderTurn(
     const failure = classifyModelError(e);
     throw new Error(failure.message);
   }
-  keyPool.recordUsage({
+  deps.keyPool.recordUsage({
     provider,
     keyRef,
     modelId: req.model_id,
@@ -351,7 +375,7 @@ export async function processBuilderTurn(
       search_results: results.length ? results : undefined,
       trace: trace.length ? trace : undefined,
     };
-    await persistBuilderSessionTurn(req, fallbackRes);
+    await persistBuilderSessionTurn(req, fallbackRes, deps);
     return fallbackRes;
   }
 
@@ -404,7 +428,7 @@ export async function processBuilderTurn(
     trace: trace.length ? trace : undefined,
   };
 
-  await persistBuilderSessionTurn(req, response);
+  await persistBuilderSessionTurn(req, response, deps);
   return response;
 }
 
@@ -413,6 +437,7 @@ export async function extractDocumentSignals(
   modelId: string,
   keys: LlmKeys,
   documents: { filename: string; text: string }[],
+  deps: DraftDeps,
 ): Promise<{
   style: string;
   philosophy: string;
@@ -421,7 +446,7 @@ export async function extractDocumentSignals(
   qualitative_params: { parameter: string; content: string; weightage: number }[];
   quantitative_rules: { metric: string; metric_name: string; metric_type: string; operator: string; value: number; weightage: number }[];
 }> {
-  const { apiKey, keyRef } = keyPool.pickKey(modelId, keys as Record<string, string | undefined>);
+  const { apiKey, keyRef } = deps.keyPool.pickKey(modelId, keys as Record<string, string | undefined>);
   const provider = modelId.split("/")[0];
   const model = buildModel(modelId, keys, apiKey, 0.3, 2_000);
 
@@ -430,7 +455,7 @@ export async function extractDocumentSignals(
     .join("\n\n");
 
   const result = await model.invoke([new HumanMessage(buildDocumentExtractionPrompt(docContent))]);
-  keyPool.recordUsage({ provider, keyRef, modelId, requests: 1 });
+  deps.keyPool.recordUsage({ provider, keyRef, modelId, requests: 1 });
 
   const empty = {
     style: "custom",
@@ -460,8 +485,9 @@ export async function draftParameters(
   persona: string,
   section: "asset_evaluation" | "macro_evaluation",
   count: number,
+  deps: DraftDeps,
 ): Promise<{ parameter: string; content: string; weightage: number }[]> {
-  const { apiKey, keyRef } = keyPool.pickKey(modelId, keys as Record<string, string | undefined>);
+  const { apiKey, keyRef } = deps.keyPool.pickKey(modelId, keys as Record<string, string | undefined>);
   const provider = modelId.split("/")[0];
   const scope =
     section === "macro_evaluation"
@@ -469,7 +495,7 @@ export async function draftParameters(
       : "company-level qualitative parameters for judging individual stocks";
   const model = buildModel(modelId, keys, apiKey, 0.4, 1_500);
   const result = await model.invoke([new HumanMessage(buildDraftParametersPrompt(persona, count, scope, getToolCatalog()))]);
-  keyPool.recordUsage({ provider, keyRef, modelId, requests: 1 });
+  deps.keyPool.recordUsage({ provider, keyRef, modelId, requests: 1 });
 
   const text = (typeof result.content === "string" ? result.content : "").replace(/```(?:json)?|```/g, "").trim();
   const start = text.indexOf("[");
@@ -519,8 +545,8 @@ export interface SkillDraftResponse {
 }
 
 /** AI skill authoring: chat → validated skill markdown. */
-export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraftResponse> {
-  const { apiKey, keyRef } = keyPool.pickKey(req.model_id, req.llm_keys as Record<string, string | undefined>);
+export async function skillDraftTurn(req: SkillDraftRequest, deps: DraftDeps): Promise<SkillDraftResponse> {
+  const { apiKey, keyRef } = deps.keyPool.pickKey(req.model_id, req.llm_keys as Record<string, string | undefined>);
   const model = buildModel(req.model_id, req.llm_keys, apiKey);
   const provider = req.model_id.split("/")[0];
 
@@ -571,7 +597,7 @@ export async function skillDraftTurn(req: SkillDraftRequest): Promise<SkillDraft
     const failure = classifyModelError(e);
     throw new Error(failure.message);
   }
-  keyPool.recordUsage({ provider, keyRef, modelId: req.model_id, requests: 1 });
+  deps.keyPool.recordUsage({ provider, keyRef, modelId: req.model_id, requests: 1 });
 
   const text = lastText(finalMessages);
   if (!text.trim()) throw new Error("No output generated — try a different model.");

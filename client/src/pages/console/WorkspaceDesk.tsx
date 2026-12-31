@@ -19,7 +19,7 @@ const TAB_PATH: Record<string, string> = {
     knowledge: "/workspace/knowledge",
 };
 
-export function workspaceTabs(counts?: { schedule?: number }): DeskTab[] {
+function workspaceTabs(counts?: { schedule?: number }): DeskTab[] {
     return [
         { key: "create", label: "Create", icon: Plus, testid: "workspace-tab-create" },
         { key: "manage", label: "Manage", icon: List, testid: "workspace-tab-manage" },

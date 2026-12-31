@@ -47,8 +47,8 @@ Classification guidance:
 |---|---|
 | `OK` | The record is complete enough, no material process/risk issue appears, and no behavior pattern is detected. |
 | `WARN` | Minor issue, incomplete evidence, or soft process concern. |
-| `REVIEW_REQUIRED` | Meaningful process/risk/execution issue, but not a hard rule violation. |
-| `RULE_VIOLATION` | Explicit rule breach: risk limit, stop discipline, regime gate, or unplanned add/trim. |
+| `REVIEW_REQUIRED` | Meaningful process/risk/execution issue, missing evidence, or a possible behavior pattern, but not a hard rule violation. |
+| `RULE_VIOLATION` | Explicit rule breach: risk limit, stop discipline, regime gate, or unplanned add/trim, or a recorded root cause of `rule_violation`. |
 | `COOL_DOWN` | Repeated violations, revenge pattern, drawdown escalation, or multiple critical findings. |
 
 ## Scoring
@@ -86,7 +86,7 @@ Each review should produce concrete, temporary operating rules. Good rules are:
 
 Examples:
 
-- "For the next two trades, max planned risk is 0.5R."
+- "For the next two trades, max planned risk is 0.5R." Use the trader's own limit when it is lower.
 - "No entry without a pre-entry thesis record and invalidation point."
 - "If two rule violations occur in one week, switch to review-only mode."
 - "A missed entry may be added to the watchlist, but not chased above the planned trigger."

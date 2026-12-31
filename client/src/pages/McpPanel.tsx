@@ -3,7 +3,7 @@ import { Check, X, Trash2, Plus, Pencil, Search, Eye, EyeOff, KeyRound } from "l
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Button as UIButton } from "@/components/ui/button";
 import { errorCopy } from "@/lib/utils";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { PluginService, SettingsService, type McpSource } from "@/db";
 import { mcpServerState, MCP_LOGOS } from "@/lib/mcp";
 import { DeskPanel } from "@/components/shared/PageDesk";

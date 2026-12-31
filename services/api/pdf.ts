@@ -7,7 +7,7 @@
 import { createRequire } from "node:module";
 import type { ReportBlock } from "../harness/report/legacy-blocks.js";
 import type { ChartSpec, ReportDocument } from "../harness/index.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 import { agentChipPng, agentSeed } from "../harness/identity.js";
 import { NSE_LOGO_DATA_URI, SEC_LOGO_DATA_URI } from "./exchangeLogos.js";
 import { tickerLogoDataUri } from "./tickerLogos.js";

@@ -140,6 +140,7 @@ class TestRateLimitedGet:
         assert 60 in sleeps
         assert "Waiting 60 seconds" in capsys.readouterr().err
         assert client.rate_limit_reached is False
+        assert client.get_api_stats()["api_calls_made"] == len(client.session.calls) == 2
 
     def test_repeated_429_sets_rate_limit_flag_and_short_circuits(self, make_client, capsys):
         client = make_client(lambda url, p: fail(429))
@@ -149,6 +150,7 @@ class TestRateLimitedGet:
         n_calls = len(client.session.calls)
         assert client._rate_limited_get("http://x") is None
         assert len(client.session.calls) == n_calls  # no further HTTP once flagged
+        assert client.get_api_stats()["api_calls_made"] == n_calls == 2
 
     def test_http_error_prints_redacted_message(self, make_client, capsys):
         client = make_client(lambda url, p: fail(403, f"bad key {TEST_KEY} apikey=zzz"))
@@ -170,6 +172,7 @@ class TestRateLimitedGet:
         err = capsys.readouterr().err
         assert "Request exception" in err
         assert TEST_KEY not in err
+        assert client.get_api_stats()["api_calls_made"] == 1
 
 
 class TestRedaction:
@@ -464,12 +467,14 @@ class TestInstitutionalHolders:
             "num_holders": 120,
             "ownership_pct": 55.5,
             "top_holders": [{"holder": "Fund A", "shares": 10, "change": 2}],
+            "top_holders_error": "invalid_data",  # the second entry is malformed
         }
         summary_calls = [c for c in client.session.calls if c[0].endswith("positions-summary")]
         assert [(c[1]["year"], c[1]["quarter"]) for c in summary_calls] == [(2024, 4), (2024, 3)]
         top_call = [c for c in client.session.calls if c[0].endswith("holder")][0]
         assert top_call[1]["page"] == 0
         assert client.get_institutional_holders("AAPL") is result  # cached
+        assert client.get_api_stats()["api_calls_made"] == len(client.session.calls) == 3
 
     def test_stable_summary_with_missing_top_holders(self, make_client):
         def handler(url, params):
@@ -478,7 +483,12 @@ class TestInstitutionalHolders:
             return fail(402)
 
         result = make_client(handler).get_institutional_holders("AAPL")
-        assert result == {"num_holders": 5, "ownership_pct": None, "top_holders": []}
+        assert result == {
+            "num_holders": 5,
+            "ownership_pct": None,
+            "top_holders": [],
+            "top_holders_error": "plan_gated",
+        }
 
     def test_v3_fallback_when_stable_unavailable(self, make_client):
         holders = [{"holder": f"H{i}", "shares": i, "change": 0} for i in range(12)]
@@ -508,12 +518,14 @@ class TestFMPClientMisc:
         client = make_client(lambda url, p: ok([{"symbol": "AAPL"}]))
         client.get_quote("AAPL")
         assert client.get_api_stats() == {
+            "api_calls_made": 1,
             "cache_entries": 1,
             "rate_limit_reached": False,
             "retry_count": 0,
         }
         client.clear_cache()
         assert client.cache == {}
+        assert client.get_api_stats()["api_calls_made"] == 1
         assert "Cache cleared" in capsys.readouterr().err
 
     def test_builtin_smoke_function_reports_success(self, monkeypatch, capsys):
@@ -1318,7 +1330,12 @@ class FakeFMP:
         return stock["institutional"] if stock else None
 
     def get_api_stats(self):
-        return {"cache_entries": 7, "rate_limit_reached": False, "retry_count": 0}
+        return {
+            "api_calls_made": 0,
+            "cache_entries": 7,
+            "rate_limit_reached": False,
+            "retry_count": 0,
+        }
 
 
 def default_market(price=103.0, vix=12.0):
@@ -1481,6 +1498,179 @@ def read_reports(out_dir):
     return json.loads(jsons[0].read_text(encoding="utf-8")), mds[0].read_text(encoding="utf-8")
 
 
+@pytest.fixture
+def stable_response():
+    """Complete stable data, including both calls for the first 13F quarter."""
+    stock = strong_stock("TEST")
+    bars = price_history(365, 80, 100, zigzag=1.0)["historical"]
+
+    def handler(url, params):
+        symbol = params["symbol"]
+        if url.endswith("/profile"):
+            return ok([dict(stock["profile"][0], symbol=symbol)])
+        if url.endswith("/quote"):
+            return ok([dict(stock["quote"][0], symbol=symbol)])
+        if url.endswith("/income-statement"):
+            return ok(stock["quarterly" if params["period"] == "quarter" else "annual"])
+        if url.endswith("/historical-price-eod/full"):
+            return ok(bars)
+        if url.endswith("/symbol-positions-summary"):
+            return ok([{"investorsHolding": 75, "ownershipPercent": 45.0}])
+        if url.endswith("/extract-analytics/holder"):
+            return ok([{"investorName": "Fund", "sharesNumber": 100}])
+        pytest.fail(f"Unexpected URL: {url}")
+
+    return handler
+
+
+@pytest.mark.parametrize(
+    "args,expected",
+    [
+        (["--max-candidates", "35"], 283),
+        ([], 323),  # unchanged 40-stock default
+        (["--max-candidates", "35", "--disable-rs"], 248),
+        (["--max-candidates", "35", "--rs-benchmark", "QQQ"], 284),
+    ],
+)
+def test_first_success_estimate_matches_transport(
+    monkeypatch, tmp_path, make_client, stable_response, capsys, args, expected
+):
+    client = make_client(stable_response)
+    run_main(monkeypatch, [*args, "--output-dir", str(tmp_path)], client)
+    report, md = read_reports(tmp_path)
+    assert report["evaluation_coverage"]["verdict"] == "complete"
+    assert len(client.session.calls) == expected
+    assert report["metadata"]["fmp_requests"] == {"estimated": expected, "attempted": expected}
+    assert f"**FMP requests:** {expected} attempted" in md
+    out = capsys.readouterr().out
+    assert out.index(f"Estimated FMP requests: {expected} ") < out.index("Step 1:")
+    assert f"FMP request attempts: {expected} " in out
+
+
+def test_denied_ownership_counts_quarter_probes_and_fallback_and_keeps_partial_coverage(
+    monkeypatch, tmp_path, make_client, stable_response, capsys
+):
+    from calculators import institutional_calculator
+
+    monkeypatch.setattr(institutional_calculator, "FINVIZ_AVAILABLE", False)
+
+    def handler(url, params):
+        if "institutional" in url and (params.get("symbol") == "AAPL" or url.endswith("/AAPL")):
+            return fail(402)
+        return stable_response(url, params)
+
+    client = make_client(handler)
+    run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], client)
+    report, md = read_reports(tmp_path)
+    # Four denied quarters + legacy fallback instead of two successful stable requests.
+    assert len(client.session.calls) == 22
+    assert f"{V3}/institutional-holder/AAPL" in client.session.urls()
+    assert report["metadata"]["fmp_requests"] == {"estimated": 19, "attempted": 22}
+    assert report["evaluation_coverage"]["not_evaluated_reasons"] == {"plan_gated": 1}
+    assert "**Evaluation coverage:** 1/2 evaluated (partial)" in md
+    assert "**FMP requests:** 22 attempted (19 estimated before screening)" in md
+    out = capsys.readouterr().out
+    assert "Evaluation coverage: 1/2 (partial)" in out
+    assert "FMP request attempts: 22 " in out
+
+
+@pytest.mark.parametrize(
+    "response,reason",
+    [
+        (fail(402), "plan_gated"),
+        (ok([]), "missing_data"),
+        (ok([{"investorName": None}]), "invalid_data"),
+        (ok([{"investorName": "Fund A"}, {"investorName": None}]), "invalid_data"),
+        (ok([{"investorName": "  "}, {"investorName": 42}]), "invalid_data"),
+        (ok({"Error Message": "Restricted"}), "invalid_data"),
+        (ok(42), "invalid_data"),
+    ],
+)
+def test_unavailable_holder_names_preserve_summary_and_mark_partial_coverage(
+    monkeypatch, tmp_path, make_client, stable_response, response, reason
+):
+    def handler(url, params):
+        if params["symbol"] == "AAPL":
+            if url.endswith("/symbol-positions-summary"):
+                return ok([{"investorsHolding": 40, "ownershipPercent": 45.0}])
+            if url.endswith("/extract-analytics/holder"):
+                return response
+        return stable_response(url, params)
+
+    client = make_client(handler)
+    run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], client)
+    report, md = read_reports(tmp_path)
+    rows = {row["symbol"]: row for row in report["results"]}
+    summary = rows["AAPL"]["i_component"]
+    assert (summary["num_holders"], summary["ownership_pct"], summary["score"]) == (40, 45, 50)
+    assert summary["superinvestor_present"] is None
+    assert rows["MSFT"]["i_component"]["superinvestor_present"] is False
+    assert rows["AAPL"]["evaluation_unavailable"] == {"I": reason}
+    assert report["evaluation_coverage"]["not_evaluated_reasons"] == {reason: 1}
+    assert "**Evaluation coverage:** 1/2 evaluated (partial)" in md
+    assert "Superinvestor status unknown" in md
+    assert client.get_institutional_holders("AAPL")["top_holders_error"] == reason
+    assert report["metadata"]["fmp_requests"]["attempted"] == len(client.session.calls) == 19
+
+
+def test_partial_names_preserve_a_confirmed_superinvestor(
+    monkeypatch, tmp_path, make_client, stable_response
+):
+    def handler(url, params):
+        if params["symbol"] == "AAPL" and url.endswith("/extract-analytics/holder"):
+            return ok([{"investorName": "Berkshire Hathaway"}, {"investorName": None}])
+        return stable_response(url, params)
+
+    client = make_client(handler)
+    run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], client)
+    report, md = read_reports(tmp_path)
+    row = next(r for r in report["results"] if r["symbol"] == "AAPL")
+    summary = row["i_component"]
+    assert summary["superinvestor_present"] is True
+    assert summary["superinvestors"] == ["Berkshire Hathaway"]
+    assert row["evaluation_unavailable"] == {"I": "invalid_data"}
+    assert report["evaluation_coverage"]["verdict"] == "partial"
+    assert "Top holder names incomplete" in md
+    assert "Superinvestor status unknown" not in md
+
+
+def test_empty_names_with_zero_holders_is_a_measured_negative(
+    monkeypatch, tmp_path, make_client, stable_response
+):
+    def handler(url, params):
+        if params["symbol"] == "AAPL":
+            if url.endswith("/symbol-positions-summary"):
+                return ok([{"investorsHolding": 0, "ownershipPercent": 0.0}])
+            if url.endswith("/extract-analytics/holder"):
+                return ok([])
+        return stable_response(url, params)
+
+    client = make_client(handler)
+    run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], client)
+    report, md = read_reports(tmp_path)
+    row = next(r for r in report["results"] if r["symbol"] == "AAPL")
+    summary = row["i_component"]
+    assert (summary["num_holders"], summary["ownership_pct"]) == (0, 0.0)
+    assert summary["score"] == 20
+    assert row["evaluation_unavailable"] == {}
+    assert "0 holders, 0.0% ownership" in md
+    assert summary["superinvestor_present"] is False
+    assert "top_holders_error" not in client.get_institutional_holders("AAPL")
+    assert report["evaluation_coverage"]["verdict"] == "complete"
+    assert "Superinvestor status unknown" not in md
+    assert report["metadata"]["fmp_requests"]["attempted"] == len(client.session.calls) == 19
+
+
+def test_market_failure_prints_attempts_before_exiting(monkeypatch, tmp_path, make_client, capsys):
+    client = make_client(lambda *_: fail(429))
+    with pytest.raises(SystemExit) as exc:
+        run_main(monkeypatch, ["--output-dir", str(tmp_path)], client)
+    assert exc.value.code == 1
+    assert len(client.session.calls) == 2
+    assert "FMP request attempts: 2 " in capsys.readouterr().out
+    assert not list(tmp_path.iterdir())
+
+
 class TestParseArguments:
     def test_defaults(self, monkeypatch):
         monkeypatch.setattr(sys, "argv", ["screen_canslim.py"])
@@ -1570,7 +1760,7 @@ class TestMain:
         assert "Trend: strong_uptrend" in out
         assert "M Score: 100/100" in out
         assert "Cache entries: 7" in out
-        assert "Estimated calls: ~24 (3 market data calls + 3 stocks × 7 API calls each)" in out
+        assert "Estimated FMP requests: 27 (3 shared + 3 × 8 per stock" in out
 
     def test_top_limits_reports_but_not_count(self, monkeypatch, tmp_path):
         stocks = {s: strong_stock(s) for s in ("AAA", "BBB", "CCC")}
@@ -1606,7 +1796,9 @@ class TestMain:
 
     def test_default_universe_respects_max_candidates(self, monkeypatch, capsys, tmp_path):
         fake = FakeFMP({})
-        run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], fake)
+        with pytest.raises(SystemExit) as exc:
+            run_main(monkeypatch, ["--max-candidates", "2", "--output-dir", str(tmp_path)], fake)
+        assert exc.value.code == 1  # nothing ranked: ZERO_RESULT_REASON=incomplete_evaluation
         profile_calls = [c[1] for c in fake.calls if c[0] == "profile"]
         assert profile_calls == sc.DEFAULT_UNIVERSE[:2]
         report, md = read_reports(tmp_path)
@@ -1628,7 +1820,7 @@ class TestMain:
         assert "**RS Benchmark:** SPY" in md
         out = capsys.readouterr().out
         assert "SPY historical data: 365 days" in out
-        assert "Estimated calls: ~11 (4 market data calls + 1 stocks × 7 API calls each)" in out
+        assert "Estimated FMP requests: 12 (4 shared + 1 × 8 per stock" in out
 
     def test_custom_rs_benchmark_unavailable_falls_back_with_penalty(
         self, monkeypatch, capsys, tmp_path
@@ -1669,10 +1861,7 @@ class TestMain:
         assert "DISABLED via --disable-rs" in md
         out = capsys.readouterr().out
         assert "--disable-rs set: L component will be fixed at neutral 50" in out
-        assert (
-            "Estimated calls: ~9 (3 market data calls + 1 stocks × 6 API calls each, --disable-rs)"
-            in out
-        )
+        assert "Estimated FMP requests: 10 (3 shared + 1 × 7 per stock" in out
 
     def test_bear_market_prints_warning_and_records_it(self, monkeypatch, capsys, tmp_path):
         market = default_market(price=90.0, vix=25.0)
@@ -1710,7 +1899,7 @@ class TestMain:
             "Insufficient S&P 500 history for 50-day EMA"
         ) in md
 
-    def test_missing_vix_quote_is_tolerated(self, monkeypatch, tmp_path):
+    def test_missing_vix_quote_is_tolerated(self, monkeypatch, tmp_path, capsys):
         market = default_market()
         market["quotes"]["^VIX"] = None
         run_main(
@@ -1718,9 +1907,13 @@ class TestMain:
             ["--universe", "AAA", "--output-dir", str(tmp_path)],
             FakeFMP({"AAA": strong_stock("AAA")}, market=market),
         )
-        report, _ = read_reports(tmp_path)
-        # strong uptrend (90) with no VIX bonus
-        assert report["metadata"]["market_condition"]["M_score"] == 90
+        report, md = read_reports(tmp_path)
+        # strong uptrend (90) with no VIX bonus, but the unchecked panic rule is stated
+        market_condition = report["metadata"]["market_condition"]
+        assert market_condition["M_score"] == 90
+        assert "VIX > 30 panic rule (M=0) was not checked" in market_condition["warning"]
+        assert f"- **⚠️ Warning:** {market_condition['warning']}" in md
+        assert "CANSLIM doesn't work in bear markets" not in capsys.readouterr().out
 
     @pytest.mark.parametrize("quote", [{"symbol": "^GSPC", "price": None}, {}])
     def test_sp500_quote_without_price_fails_closed(self, monkeypatch, tmp_path, capsys, quote):
@@ -1749,7 +1942,9 @@ class TestMain:
 
         monkeypatch.setattr(sys, "argv", ["screen_canslim.py", "--api-key", "cli-key", "--max-candidates", "1", "--output-dir", str(tmp_path)])  # fmt: skip  # pragma: allowlist secret
         monkeypatch.setattr(sc, "FMPClient", factory)
-        sc.main()
+        with pytest.raises(SystemExit) as exc:
+            sc.main()
+        assert exc.value.code == 1  # no stock could be evaluated
         assert seen["api_key"] == "cli-key"  # pragma: allowlist secret
 
     def test_script_guard_runs_main(self, monkeypatch, tmp_path):

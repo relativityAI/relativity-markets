@@ -13,7 +13,7 @@ import { cssVar } from "@/lib/portfolio/theme";
 import { MarketChart } from "@/components/builder/MarketChart";
 import { API_BASE } from "@/db";
 import type { PortfolioSummary } from "@/lib/portfolio/types";
-import { fmtPct } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
 
 interface OhlcRow {
   date: string;

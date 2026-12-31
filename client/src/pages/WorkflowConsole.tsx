@@ -31,12 +31,13 @@ import { GroupMark, TickerLogo } from "@/lib/sourceLogos";
 import { MCP_LOGOS } from "@/lib/mcp";
 import { useWorkflowRun, type LogLine, type NodeUsage, type WfArtifact } from "@/lib/useWorkflowRun";
 import { snapshotOf, type WfSnapshot } from "@/lib/workflowRun";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 import { cn } from "@/lib/utils";
+import { fmtTok, VERDICT_BANDS } from "@/lib/analysisFormat";
 
 // ── formatting (the CLI's helpers, verbatim) ────────────────────────────────
-
-const fmtTok = (n: number): string => (n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}K` : String(n));
+// The token counter lives in @/lib/analysisFormat (fmtTok) — one home for
+// the formatters several surfaces used to keep a copy of.
 
 /** Human time: "45s", "6m 20s", "30m", "1h 04m" — a zero tail is dropped
  *  ("30m 0s" reads as a typo, "30m" reads as half an hour). */
@@ -125,7 +126,7 @@ function VerdictCard({ content }: { content: string }) {
             </div>
         );
     }
-    const BANDS = ["Very Poor", "Poor", "Fair", "Good", "Excellent"];
+    const BANDS = VERDICT_BANDS;
     const band = BANDS.findIndex((b) => b.toLowerCase() === verdict.toLowerCase());
     return (
         <div className="rounded-[10px] border border-[var(--hairline)] bg-[var(--surface-recessed)] p-5">

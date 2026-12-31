@@ -13,7 +13,8 @@ import { cssVar } from "@/lib/portfolio/theme";
 import Echart from "@/components/shared/Echart";
 import { displayTrades, xirr } from "@/lib/portfolio/math";
 import type { PortfolioData, PortfolioSummary, RealizedRecord } from "@/lib/portfolio/types";
-import { currentFYLabel, fmtDate, fmtINR, fmtPct, fmtQty, fmtSignedINR, fyBounds, fyLabelsBack } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
+import { currentFYLabel, fmtDate, fmtINR, fmtQty, fmtSignedINR, fyBounds, fyLabelsBack } from "@/lib/portfolio/format";
 
 const TERMS = [
   { value: "all", label: "All" },

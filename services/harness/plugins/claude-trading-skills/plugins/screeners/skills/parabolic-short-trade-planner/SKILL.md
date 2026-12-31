@@ -49,7 +49,7 @@ Do NOT invoke for:
 
 ## Prerequisites
 
-- **FMP API key:** Required. Set `FMP_API_KEY` or pass `--api-key` for the Phase 1 screener. Some symbol quote and history requests are refused on the free FMP plan (HTTP 402/403); the run then stops with a plan-restriction error and a paid plan may be needed (see `docs/en/getting-started.md#fmp-plans`).
+- **FMP API key:** Set `FMP_API_KEY` or pass `--api-key` for live Phase 1. A CSV only replaces the symbol list. Plan restrictions (HTTP 402 or a plan-related 403) can limit coverage. The scan stops if no symbol has usable price history (see `docs/en/getting-started.md#fmp-plans`).
 - **Alpaca API keys:** Optional. Set `ALPACA_API_KEY` and `ALPACA_SECRET_KEY` for live borrow checks in Phase 2 and for live 5-minute bars in Phase 3. Without them Phase 2 falls back to `ManualBrokerAdapter` and marks candidates `watch_only`. Offline runs: Phase 1 `screen_parabolic.py --dry-run --fixture <path>`, Phase 2 `generate_pre_market_plan.py --broker none`, Phase 3 `monitor_intraday_trigger.py --bars-source fixture --bars-fixture <path>`.
 - **Python:** 3.9+ with `pandas-market-calendars==5.2.2` and `requests>=2.31.0` (see `requirements.txt`).
 
@@ -132,7 +132,9 @@ Read three top-level fields per ticker:
 - `plan_status`: `actionable` (manual gates can be cleared) or
   `watch_only` (hard blockers — borrow unavailable or SSR active).
 - `blocking_manual_reasons`: must all be resolved before pulling the
-  trigger.
+  trigger. `ssr_prior_state_unreadable` means the previous session's SSR
+  file exists but cannot be used: the carryover fields are null, so check at
+  the broker whether Rule 201 is active.
 - `advisory_manual_reasons`: heads-up only, e.g.
   `manual_locate_required` (always set), `warning:too_early_to_short`,
   `warning:recent_earnings_catalyst` (last earnings within
@@ -141,8 +143,10 @@ Read three top-level fields per ticker:
 
 ### Earnings-aware screening
 
-Phase 1 fetches the FMP earnings calendar once per run (single call,
-not per-symbol) and emits two earnings-aware checks:
+Phase 1 fetches the market-wide FMP earnings calendar once per run, not
+per symbol. A response at the provider's 4,000-row cap has lost its oldest
+days, so the range is split and fetched again within `--max-api-calls`.
+Two earnings-aware checks use it:
 
 - `--exclude-earnings-within-days` (default 2 calendar days, forward) —
   hard invalidation when next earnings is within the window. Matches
@@ -181,14 +185,44 @@ The contract is pinned by `tests/test_schema_contract.py` plus
 `tests/test_monitor_intraday_smoke.py` for Phase 3.
 
 Live Phase 1 fails closed and writes no report when the universe is empty,
-the earnings calendar fetch fails, returns a non-list body, or contains a row
-without a symbol or a parsable date, every symbol lacks usable price bars on
-or before the run date, or the `--max-api-calls` budget is spent before any
-price fetch. A live report
+the earnings calendar fetch fails, returns a non-list body, is empty or still
+truncated for a single day, or contains a row without a symbol or a parsable
+date, every symbol lacks usable and current price bars, or the
+`--max-api-calls` budget is spent before any price fetch. A live report
 carries an additive `data_quality` block (`universe_size`,
-`symbols_attempted`, `symbols_evaluated`, `price_fetch_failures`). Read a
-zero-candidate report together with that block before treating it as "no
-setups".
+`symbols_attempted`, `symbols_evaluated`, `price_fetch_failures`,
+`stale_symbols`). Read a zero-candidate report together with that block
+before treating it as "no setups".
+
+Live prices must reach the last XNYS session before the run date. An older
+history is `stale_price_data`: the symbol is not screened, and
+`stale_symbols` gives its latest bar. A bar for the run date itself is not
+required, even after the close, because the provider can publish it late;
+check `market_data_as_of`. One halted or delisted symbol therefore makes a run
+without candidates exit 1 with `price_fetch_incomplete`. Remove such symbols
+from a CSV universe. Dry runs replay a fixture and skip this check.
+
+Phase 1 JSON also carries the top-level `evaluation_coverage` block (schema
+1.0): the distinct declared universe symbols, evaluated count, not-evaluated
+count by reason, and verdict (`complete`, `partial` or `not_evaluable`). The
+universe is the resolved live list (S&P 500 or CSV first column) or the dry-run
+fixture tickers, counted once. A symbol is evaluated when usable bars reach a
+candidate score or a measured rejection. `--top` and `--watch-min-grade` do not
+change coverage. Reasons include `insufficient_history`, `not_requested`, and
+the live fetch reasons `rate_limited`, `plan_gated`, `provider_error`,
+`missing_data`, `invalid_data` and `stale_price_data`. A candidate whose live profile fetch failed
+or whose profile has no usable market cap (the size floor cannot be checked)
+stays in `candidates` with `evaluation_unavailable.profile` set to the reason and
+is not evaluated. Phase 2 lists it as the blocking manual reason
+`phase1_profile_unverified:<reason>`. A symbol is `invalid_data` when a high,
+low or close in its history, or an open or volume in the latest 21 sessions, is
+missing or unusable, or when any history row is not an object or has no
+`YYYY-MM-DD` date.
+Markdown and stdout show evaluated / total, the verdict and the reasons. A
+zero-candidate report with `partial` or `not_evaluable` coverage says
+**undetermined**; coverage itself does not change `ZERO_RESULT_REASON` codes or
+exit behavior. `data_quality` keeps its legacy attempted / price-fetch-failure
+meaning; `evaluation_coverage` is authoritative for coverage.
 
 ## Resources
 

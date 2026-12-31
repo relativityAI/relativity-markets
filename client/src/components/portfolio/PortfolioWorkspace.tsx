@@ -64,7 +64,7 @@ export interface PortfolioTemplateConfig {
   add: boolean;
 }
 
-export const defaultPortfolioConfig: PortfolioTemplateConfig = {
+const defaultPortfolioConfig: PortfolioTemplateConfig = {
   kicker: "Portfolio",
   tabs: TABS.map((t) => t.id),
   manager: true,
@@ -509,6 +509,3 @@ import AddTradeDialog from "./AddTradeDialog";
 import AddDividendDialog from "./AddDividendDialog";
 import AddCashflowDialog from "./AddCashflowDialog";
 import ImportDialog, { BrokerHelpDialog, UploadsDialog, downloadTemplate } from "./ImportDialog";
-
-/** The same view under its template name — what an agent-managed fund mounts. */
-export { PortfolioWorkspace as PortfolioTemplate };

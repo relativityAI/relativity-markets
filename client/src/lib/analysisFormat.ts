@@ -58,6 +58,24 @@ export interface BandStyle {
   label: string;
 }
 
+/** The rating palette — every rating surface (stars, verdict words, badges,
+ *  donuts, accuracy) draws its green / yellow / red from here, so a grade
+ *  looks the same colour on the homepage, opportunities, a result page and
+ *  the workflow console. Listed in DESIGN.md. */
+export const RATING = {
+  good: "#22C55E",
+  caution: "#FACC15",
+  bad: "#EF4444",
+} as const;
+
+/** The rating ink for a tone — undefined = no rating, render it neutral. */
+function toneInk(tone: VerdictTone): string | undefined {
+  if (tone === "good") return RATING.good;
+  if (tone === "caution") return RATING.caution;
+  if (tone === "bad") return RATING.bad;
+  return undefined;
+}
+
 /** Shared band → color/label mapping on the 0–100 scale (fixes E3's scale bug). */
 export function bandForScore(score: number | null | undefined): BandStyle {
   if (score == null) {
@@ -65,12 +83,12 @@ export function bandForScore(score: number | null | undefined): BandStyle {
   }
   const bucket = actionBucket(score);
   if (bucket === "shortlist") {
-    return { color: "var(--signal-positive-text)", bg: "transparent", label: "Shortlist" };
+    return { color: RATING.good, bg: "transparent", label: "Shortlist" };
   }
   if (bucket === "watch") {
-    return { color: "var(--signal-caution-text)", bg: "transparent", label: "Watch" };
+    return { color: RATING.caution, bg: "transparent", label: "Watch" };
   }
-  return { color: "var(--signal-negative-text)", bg: "transparent", label: "Pass" };
+  return { color: RATING.bad, bg: "transparent", label: "Pass" };
 }
 
 /**
@@ -91,11 +109,11 @@ export function verdictForScore(score: number | null | undefined): Verdict {
   // Subtle tint: mute the signal toward ink so the word reads as colored
   // text, not a bright badge.
   const muted = (c: string) => `color-mix(in srgb, ${c} 60%, var(--ink-primary))`;
-  if (score >= 90) return { label: "Outstanding", color: muted("var(--signal-positive)") };
-  if (score >= 70) return { label: "Strong", color: muted("var(--signal-positive)") };
-  if (score >= 55) return { label: "Fair", color: muted("var(--signal-caution)") };
-  if (score >= 40) return { label: "Underwhelming", color: muted("var(--signal-caution)") };
-  return { label: "Subpar", color: muted("var(--signal-negative)") };
+  if (score >= 90) return { label: "Outstanding", color: muted(RATING.good) };
+  if (score >= 70) return { label: "Strong", color: muted(RATING.good) };
+  if (score >= 55) return { label: "Fair", color: muted(RATING.caution) };
+  if (score >= 40) return { label: "Underwhelming", color: muted(RATING.caution) };
+  return { label: "Subpar", color: muted(RATING.bad) };
 }
 
 /**
@@ -144,7 +162,7 @@ export function coverageLabel(coverage?: number | null): string {
 }
 
 /** Below the profile's minimum coverage the headline number is suppressed. */
-export const MIN_COVERAGE_DEFAULT = 0.6;
+const MIN_COVERAGE_DEFAULT = 0.6;
 
 export function insufficientCoverage(coverage?: number | null, min: number = MIN_COVERAGE_DEFAULT): boolean {
   return coverage != null && Number.isFinite(coverage) && coverage < min;
@@ -155,14 +173,28 @@ export function insufficientCoverage(coverage?: number | null, min: number = MIN
    harness five-band mapping and the score fallback live here beside the
    other band tables. */
 
-/** Harness stock verdict (report.verdict) → the 3-signal palette. */
-export const QUALITY_SIGNAL: Record<string, "positive" | "caution" | "negative"> = {
-  "Very Poor": "negative",
-  Poor: "negative",
-  Fair: "caution",
-  Good: "positive",
-  Excellent: "positive",
-};
+/**
+ * The five verdict bands, worst first — the client's ONE copy of the words
+ * the harness grades with. The server's owner is
+ * `services/harness/report/verdict.ts` (`VERDICTS`), but that module imports
+ * `@langchain/core` to grade a report, so importing it here would drag the
+ * LLM runtime into the browser bundle; this is the client's mirror of that
+ * single constant. Every client-side band list derives from it — the
+ * workflow console's dots, the agent-detail y-axis (which once spelled the
+ * first band "Very poor", a word the server never emits), the signal map
+ * and the band index.
+ */
+export const VERDICT_BANDS = ["Very Poor", "Poor", "Fair", "Good", "Excellent"] as const;
+
+/** The 3-signal tone each band carries, index-aligned with VERDICT_BANDS —
+ *  tones, never a second list of the words. */
+const BAND_SIGNALS = ["negative", "negative", "caution", "positive", "positive"] as const;
+
+/** Harness stock verdict (report.verdict) → the 3-signal palette, derived
+ *  from VERDICT_BANDS so the words and their tones cannot drift apart. */
+const QUALITY_SIGNAL: Record<string, "positive" | "caution" | "negative"> = Object.fromEntries(
+  VERDICT_BANDS.map((band, i) => [band, BAND_SIGNALS[i]] as const),
+);
 
 export type VerdictTone = "good" | "caution" | "bad" | "neutral";
 
@@ -182,14 +214,18 @@ export function verdictTone(label: string | null | undefined): VerdictTone {
 }
 
 /** 1 (worst) … 5 (best) band for the agent-insights timeline; null
- *  when the word is not a verdict this project knows. */
+ *  when the word is not a verdict this project knows. The five harness
+ *  bands come from VERDICT_BANDS — the score-band vocabulary beside them
+ *  (subpar, strong, outstanding …) is this project's own scale. */
 export function verdictBandIndex(label: string | null | undefined): number | null {
   const v = (label || "").trim().toLowerCase();
-  if (v === "very poor" || v === "subpar") return 1;
-  if (v === "poor" || v === "underwhelming") return 2;
-  if (v === "fair" || v === "hold" || v === "watch" || v === "neutral") return 3;
-  if (v === "good" || v === "strong" || v === "buy" || v === "shortlist") return 4;
-  if (v === "excellent" || v === "outstanding") return 5;
+  const band = VERDICT_BANDS.findIndex((b) => b.toLowerCase() === v);
+  if (band >= 0) return band + 1;
+  if (v === "subpar") return 1;
+  if (v === "underwhelming") return 2;
+  if (v === "hold" || v === "watch" || v === "neutral") return 3;
+  if (v === "strong" || v === "buy" || v === "shortlist") return 4;
+  if (v === "outstanding") return 5;
   return null;
 }
 
@@ -212,18 +248,25 @@ export function badgeIcons(label: string | null | undefined): LucideIcon[] {
  *  dark-mode rule in index.css deepens them for white ink. */
 export function badgeFill(label: string | null | undefined): string {
   const v = (label || "").trim().toLowerCase();
-  if (v === "outstanding" || v === "excellent") return "#22C55E";
-  if (v === "very poor") return "#EF4444";
+  if (v === "outstanding" || v === "excellent") return RATING.good;
+  if (v === "very poor") return RATING.bad;
   const tone = verdictTone(label);
-  if (tone === "good") return "#4ADE80";
-  if (tone === "bad") return "#F87171";
-  if (tone === "caution") return "#FACC15";
+  const ink = toneInk(tone);
+  if (ink) return ink;
   return "#9CA3AF";
 }
 
 /** Compact verdict age shown right on the badge — "now" / "4m" / "5h" /
  *  "3d" / "2w", then a short date past five weeks. Answers "is this verdict
  *  old?" without a hover. */
+/** Listing stamp — "Dec 29, 5:16 PM": the date and the time, no year. */
+export function feedStamp(iso?: string | null): string {
+    const d = new Date(iso || "");
+    return isNaN(+d)
+        ? ""
+        : d.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+}
+
 export function badgeAge(iso?: string | null): string {
   if (!iso) return "";
   const diff = Date.now() - new Date(iso).getTime();
@@ -244,25 +287,16 @@ export function badgeAge(iso?: string | null): string {
  *  the twins that hold 4.5:1 on canvas and on their own 14% tint. undefined
  *  = no signal: render it neutral. */
 export function verdictInk(label: string | null | undefined): string | undefined {
-  switch (verdictTone(label)) {
-    case "good":
-      return "var(--signal-positive-text)";
-    case "caution":
-      return "var(--signal-caution-text)";
-    case "bad":
-      return "var(--signal-negative-text)";
-    default:
-      return undefined;
-  }
+  return toneInk(verdictTone(label));
 }
 
 /** Signal ink for a 0–10 rating — the same three tints the word verdicts
  *  use, cut at 5 and 7. No score = no signal (neutral). */
 export function scoreInk(score: number | null | undefined): string | undefined {
   if (score == null || !Number.isFinite(score)) return undefined;
-  if (score >= 7) return "var(--signal-positive-text)";
-  if (score >= 5) return "var(--signal-caution-text)";
-  return "var(--signal-negative-text)";
+  if (score >= 7) return RATING.good;
+  if (score >= 5) return RATING.caution;
+  return RATING.bad;
 }
 
 /** How many of the five stars a 0–10 rating fills — score ÷ 2, rounded. */
@@ -291,7 +325,7 @@ const STATUS_WORDS = new Set([
 ]);
 
 /** True when the label is run lifecycle text rather than a verdict. */
-export function statusWord(label: string | null | undefined): boolean {
+function statusWord(label: string | null | undefined): boolean {
   return !!label && STATUS_WORDS.has(label.trim().toLowerCase());
 }
 
@@ -426,4 +460,80 @@ export function runIncomplete(
   if (typeof a.total_score === "number" && Number.isFinite(a.total_score)) return false;
   // Settled, terminal, and there is nothing to read: incomplete.
   return true;
+}
+
+/* ── Compact display formatting ─────────────────────────────────────────────
+   The home for small formatters several surfaces used to keep a private
+   copy of: `timeAgo` was two byte-identical copies (stock page + watchlist),
+   `fmtPct` two (watchlist + portfolio), and the token counters four. Every
+   convention below produces exactly the text its surface produced before the
+   move — the four token counters disagree with each other (K vs k, rounding,
+   a billions tier), so they were gathered here, not merged: picking one
+   convention changes numbers people read and is a product decision. */
+
+/** "just now" / "4m ago" / "3h ago" / "2d ago" / a date past 30 days —
+ *  the stamp on a run row in the feed, the stock page and the watchlist. */
+export function timeAgo(dateStr?: string): string {
+  if (!dateStr) return "";
+  const mins = Math.floor((Date.now() - new Date(dateStr).getTime()) / 60000);
+  if (mins < 1) return "just now";
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(dateStr).toLocaleDateString();
+}
+
+/** Signed percent with sign: "+0.31%" / "−0.03%" / "0.00%" — the app-wide
+ *  convention (typographic minus), used by the portfolio tables and the
+ *  watchlist's quote rows alike. */
+export function fmtPct(v: number | null | undefined, digits = 2): string {
+  if (v == null || !Number.isFinite(v)) return "—";
+  if (Math.abs(v) < 0.5 / 10 ** digits) return `${(0).toFixed(digits)}%`;
+  return `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
+}
+
+/** "2 months ago" / "3 weeks ago" — interview timestamps. */
+export function fmtRelTime(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const then = new Date(iso).getTime();
+  if (!Number.isFinite(then)) return "";
+  const days = Math.floor((Date.now() - then) / 86_400_000);
+  if (days < 1) return "today";
+  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
+  if (days < 30) return `${Math.floor(days / 7)} week${Math.floor(days / 7) === 1 ? "" : "s"} ago`;
+  if (days < 365) return `${Math.floor(days / 30)} month${Math.floor(days / 30) === 1 ? "" : "s"} ago`;
+  return `${Math.floor(days / 365)} year${Math.floor(days / 365) === 1 ? "" : "s"} ago`;
+}
+
+/** Workflow console token count — "999 · 12.4K · 1.5M": one decimal,
+ *  uppercase K, millions at the top (the CLI's own convention). */
+export function fmtTok(n: number): string {
+  return n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${(n / 1_000).toFixed(1)}K` : String(n);
+}
+
+/** Runs-insights token count — "940 · 12k · 12.4k · 5.0M · 20M": clamped
+ *  at zero, rounded to whole tokens, adaptive precision (money-style). */
+export function fmtTokInsights(n: number): string {
+  const v = Math.max(0, Math.round(n));
+  if (v >= 1e6) return `${(v / 1e6).toFixed(v >= 1e7 ? 0 : 1)}M`;
+  if (v >= 1e4) return `${Math.round(v / 1e3)}k`;
+  if (v >= 1e3) return `${(v / 1e3).toFixed(1)}k`;
+  return String(v);
+}
+
+/** Run-view token count — "999 · 12.4k · 3.1M · 2.0B": lowercase k, one
+ *  decimal, billions at the top. */
+export function fmtTokens(n: number): string {
+  return n >= 1e9 ? `${(n / 1e9).toFixed(1)}B` : n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}k` : String(n);
+}
+
+/** Agent-activity header tally — "626K · 5.0M · 2.0B": rounded uppercase K,
+ *  billions at the top. */
+export function fmtTokensActivity(n: number): string {
+  if (n >= 1_000_000_000) return `${(n / 1_000_000_000).toFixed(1)}B`;
+  if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
+  if (n >= 1_000) return `${Math.round(n / 1000)}K`;
+  return String(n);
 }

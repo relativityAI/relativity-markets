@@ -4,7 +4,7 @@ import type { ComponentProps } from "react";
 import { cn } from "@/lib/utils";
 import { ShimmerLabel } from "./surfaces";
 
-export type GenerationLoaderVariant = "dots" | "squares" | "rounded";
+type GenerationLoaderVariant = "dots" | "squares" | "rounded";
 
 export interface GenerationLoaderProps extends Omit<
   ComponentProps<"div">,

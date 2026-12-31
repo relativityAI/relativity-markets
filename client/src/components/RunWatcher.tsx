@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { AnalysisService } from "@/db";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 
 // Server writes CANCELED (one L) — statusOf() lowercases it. "cancelled"
 // (two Ls) never matches, so the toast used to be skipped.
