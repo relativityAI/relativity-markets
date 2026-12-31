@@ -31,11 +31,11 @@
     "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
-    "@types/react": "^19.2.14",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.2.3",
     "concurrently": "^10.1.0",
-    "eslint": "^9.39.5",
+    "eslint": "^10.17.0",
     "knip": "^6.59.0",
-    "typescript": "~5.9.3"
+    "typescript": "~6.0.3"
   }
 }
