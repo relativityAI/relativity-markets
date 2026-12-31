@@ -40,7 +40,7 @@ Alternatively, pass the key via command line with `--api-key YOUR_KEY`. Without 
 ### Step 1: Prepare Signal Records
 
 Gather closed or matured signal records. Each record should include:
-- `signal_id`: Unique identifier
+- `signal_id`: Unique identifier (1–200 ASCII letters, digits, underscores, dots or hyphens, starting with a letter or digit). Batch recording skips missing or invalid IDs and all occurrences of duplicate IDs, ignoring case to avoid filename collisions. Reuse the same ID on a later run to update the record.
 - `ticker`: Stock symbol
 - `signal_date`: Date signal was generated
 - `predicted_direction`: LONG or SHORT
@@ -76,6 +76,11 @@ still NEUTRAL. Missing/non-finite secondary returns (such as 20d) are omitted;
 missing/non-finite 5d returns skip the signal. Include `5` in `--holding-periods`
 for batch classification; reordering periods does not change the primary exit.
 
+Batch recording also requires `predicted_direction` to be exactly `LONG` or
+`SHORT`, as manual recording does. A signal without it, or with another value
+such as `short` or `BUY`, is skipped with a warning and gets no outcome. A field
+with another name, such as `direction`, is not read.
+
 The batch summary reports `processed` and `skipped`. A batch with zero processed
 signals exits 1 and writes only a diagnostic batch summary; mixed batches save
 valid records and exit 0. Check skipped counts before using the results. Skipped
@@ -110,6 +115,13 @@ returns do not populate the 5d/20d benchmark fields. The analyzer counts their
 outcomes and months but averages only observed finite 5d values, with
 `return_samples_5d` coverage and null/N/A when none exist. Existing fabricated
 records are not automatically repaired; review historical data separately.
+
+The analyzer reports two 5d averages. `avg_return_5d` ("Avg Return (5d)") is the
+raw price change, so it is negative when SHORT signals are right.
+`avg_signal_return_5d` ("Avg Return in Signal Direction (5d)") reverses the sign
+for SHORT. Records without a LONG or SHORT `predicted_direction` are left out of
+it; `signal_return_samples_5d` counts the rest. Weights and the improvement
+backlog use neither average.
 
 ### Step 3: Classify Outcomes
 

@@ -14,13 +14,7 @@ import { fileURLToPath } from "node:url";
 import { AgentCardSchema, DEFAULT_LLM, type AgentCard } from "./schema.js";
 import { resolveSkill, saveCustomSkill, fixSkillMarkdown, slugifySkillName } from "../skills.js";
 import { fetchSkillMarkdown, resolveSkillPath } from "../skill-repos.js";
-import {
-  deleteAgentCardRow,
-  getAgentCardRow,
-  insertAgentCardRow,
-  listAgentCardRows,
-  updateAgentCardRow,
-} from "../../db/repo.js";
+import type { AgentCardStore } from "../ports.js";
 
 export const DEFAULT_AGENT_ID = "default";
 
@@ -123,7 +117,7 @@ async function ensureAgentSkills(userId: string, card: AgentCard): Promise<void>
 /** The card a run rides: the given id, else the first builtin card. Runs
  *  still pinned to the removed "default" id keep their old card. Async only
  *  because a missing repo skill may need one import on first use. */
-export async function resolveAgentCardForRun(userId: string, id?: string | null): Promise<AgentCard> {
+export async function resolveAgentCardForRun(userId: string, id: string | null | undefined, store: AgentCardStore): Promise<AgentCard> {
   let card: AgentCard | null = null;
   if (id === DEFAULT_AGENT_ID) {
     card = defaultAgentCard(); // legacy runs only — the card is no longer listed
@@ -133,7 +127,7 @@ export async function resolveAgentCardForRun(userId: string, id?: string | null)
       card = builtin;
     } else {
       try {
-        const row = await getAgentCardRow(userId, id);
+        const row = await store.getAgentCardRow(userId, id);
         card = row ? parseCard(row.card) : null;
         if (!card) console.warn(`[agents] card "${id}" missing or unreadable — falling back to the first builtin agent`);
       } catch (e: any) {
@@ -152,12 +146,12 @@ export interface AgentCardView extends AgentCard {
 
 /** The shipped recommended cards (builtin/*.json), then the user's saved
  *  cards. The removed "default" agent is never listed. */
-export async function listAgentCards(userId: string): Promise<AgentCardView[]> {
+export async function listAgentCards(userId: string, store: AgentCardStore): Promise<AgentCardView[]> {
   const out: AgentCardView[] = [];
   for (const b of builtinAgentCards()) {
     if (b.id !== DEFAULT_AGENT_ID) out.push({ ...b, built_in: true });
   }
-  for (const row of await listAgentCardRows(userId)) {
+  for (const row of await store.listAgentCardRows(userId)) {
     const card = parseCard(row.card);
     if (card) out.push({ ...card, built_in: false });
     else console.warn(`[agents] skipping unreadable card "${row.id}"`);
@@ -171,40 +165,40 @@ function slugify(name: string): string {
 
 /** Create a card; the id is slugged from the name with a collision suffix.
  *  Returns null when the input fails schema validation. */
-export async function createAgentCard(userId: string, input: unknown): Promise<AgentCard | null> {
+export async function createAgentCard(userId: string, input: unknown, store: AgentCardStore): Promise<AgentCard | null> {
   const { id: _ignored, ...rest } = (input ?? {}) as Record<string, unknown>;
   const parsed = AgentCardSchema.safeParse({ ...rest, id: "draft" });
   if (!parsed.success) return null;
   const base = slugify(parsed.data.name);
   let id = base;
-  for (let n = 2; isBuiltinAgentId(id) || (await getAgentCardRow(userId, id)); n++) {
+  for (let n = 2; isBuiltinAgentId(id) || (await store.getAgentCardRow(userId, id)); n++) {
     id = `${base}-${n}`;
   }
   const card: AgentCard = { ...parsed.data, id };
-  await insertAgentCardRow({ id, user_id: userId, card: JSON.stringify(card) });
+  await store.insertAgentCardRow({ id, user_id: userId, card: JSON.stringify(card) });
   return card;
 }
 
 /** Merge a partial update over the stored card. Built-in cards are
  *  read-only; unknown ids return null. */
-export async function updateAgentCard(userId: string, id: string, input: unknown): Promise<AgentCard | null> {
+export async function updateAgentCard(userId: string, id: string, input: unknown, store: AgentCardStore): Promise<AgentCard | null> {
   if (isBuiltinAgentId(id)) return null;
-  const row = await getAgentCardRow(userId, id);
+  const row = await store.getAgentCardRow(userId, id);
   if (!row) return null;
   const prev = parseCard(row.card);
   if (!prev) return null;
   const { id: _ignored, ...patch } = (input ?? {}) as Record<string, unknown>;
   const merged = AgentCardSchema.parse({ ...prev, ...patch, id });
-  await updateAgentCardRow(userId, id, { card: JSON.stringify(merged), updated_at: new Date().toISOString() });
+  await store.updateAgentCardRow(userId, id, { card: JSON.stringify(merged), updated_at: new Date().toISOString() });
   return merged;
 }
 
 /** False for built-in cards (read-only) and unknown ids. */
-export async function deleteAgentCard(userId: string, id: string): Promise<boolean> {
+export async function deleteAgentCard(userId: string, id: string, store: AgentCardStore): Promise<boolean> {
   if (isBuiltinAgentId(id)) return false;
-  const row = await getAgentCardRow(userId, id);
+  const row = await store.getAgentCardRow(userId, id);
   if (!row) return false;
-  await deleteAgentCardRow(userId, id);
+  await store.deleteAgentCardRow(userId, id);
   return true;
 }
 

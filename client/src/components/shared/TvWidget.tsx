@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { useColorMode } from "@/components/ui/color-mode";
+import { useColorMode } from "@/compat/ui";
 
 /**
  * One TradingView embed. The script reads its own text as config and React

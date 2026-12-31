@@ -52,14 +52,3 @@ export function cachedJson<T>(key: string, ttlMs: number, load: () => Promise<T>
     inflight.set(key, p);
     return p;
 }
-
-/** Drop one entry — for callers whose event ("a run just finished") outranks
- *  the TTL and need the next read to hit the wire. */
-export function bustCachedJson(key: string) {
-    cache.delete(key);
-    try {
-        const all = JSON.parse(sessionStorage.getItem(SESSION_KEY) || "{}") as Record<string, Entry>;
-        delete all[key];
-        sessionStorage.setItem(SESSION_KEY, JSON.stringify(all));
-    } catch { /* the memory delete already took effect for this tab */ }
-}

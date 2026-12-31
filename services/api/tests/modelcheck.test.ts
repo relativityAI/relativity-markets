@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { classifyModelError } from "../modelcheck.js";
+import { classifyModelError } from "../../shared/modelcheck.js";
 
 describe("unreachable endpoint", () => {
   it("maps connection failures to actionable advice", () => {

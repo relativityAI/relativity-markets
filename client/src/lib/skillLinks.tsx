@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 import PluginAvatar from "@/components/shared/PluginAvatar";
 import * as db from "@/db";
 
@@ -6,7 +6,7 @@ import * as db from "@/db";
  * Skill names everywhere the app used to say "plugin".
  *
  * One cached index of GET /plugins/skills (skill id → name + owning plugin)
- * feeds plain-text labels and <SkillLinks>, which render each skill as an
+ * feeds plain-text labels and <SkillChips>, which render each skill as an
  * anchor straight to that skill's SKILL.md, in a NEW tab.
  */
 export interface SkillIndexEntry {
@@ -67,12 +67,12 @@ export function runSkillIds(run: any): string[] {
 }
 
 /** The link target for one skill: its own page in the workspace knowledge. */
-export function skillHref(pluginId: string, skillId: string): string {
+function skillHref(pluginId: string, skillId: string): string {
     return `/workspace/knowledge/${encodeURIComponent(pluginId)}/${encodeURIComponent(skillId)}`;
 }
 
 /** Joined skill names for ids the index knows; "" when none resolve. */
-export function skillNames(ids: string[], idx: Map<string, SkillIndexEntry>): string {
+function skillNames(ids: string[], idx: Map<string, SkillIndexEntry>): string {
     return ids.map((id) => idx.get(id)?.name).filter(Boolean).join(", ");
 }
 
@@ -117,52 +117,4 @@ export function skillLabel(
     fallback: string,
 ): string {
     return skillNames(ids, idx) || fallback;
-}
-
-/**
- * The skill names as links (new tab). Renders `fallback` — typically the old
- * plugin label — until the index loads or when no id resolves, so a slow or
- * missing index never blanks the label.
- */
-export function SkillLinks({
-    ids,
-    fallback,
-    className,
-    separator = ", ",
-}: {
-    ids: string[];
-    fallback?: ReactNode;
-    className?: string;
-    separator?: string;
-}) {
-    const idx = useSkillIndex();
-    const known = ids.map((id) => ({ id, entry: idx.get(id) })).filter((x) => x.entry);
-    if (!known.length) return <>{fallback ?? ids.join(separator)}</>;
-    return (
-        <>
-            {known.map((x, i) => (
-                <span key={x.id}>
-                    {i > 0 && separator}
-                    <a
-                        href={skillHref(x.entry!.pluginId, x.id)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        title={x.entry!.name}
-                        className={className}
-                        // These often sit INSIDE another link (run cards, rows
-                        // that navigate to the run): cancel the bubbled
-                        // activation and open the skill ourselves so exactly
-                        // one new tab appears.
-                        onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            window.open(e.currentTarget.href, "_blank", "noopener,noreferrer");
-                        }}
-                    >
-                        {x.entry!.name}
-                    </a>
-                </span>
-            ))}
-        </>
-    );
 }

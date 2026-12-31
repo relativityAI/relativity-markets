@@ -682,7 +682,20 @@ def test_close_quality_score_tiers(loc, expected):
 
 @pytest.mark.parametrize(
     "risk,expected",
-    [(-1, 0), (0, 0), (2.5, 15), (3, 12), (4.0, 12), (5, 8), (7, 5), (9, 2), (10.5, 0)],
+    [
+        (-1, 0),
+        (0, 0),
+        (2.5, 15),
+        (3, 12),
+        (4.0, 12),
+        (5, 8),
+        (6.0, 8),
+        (7, 5),
+        (8.0, 5),
+        (9, 2),
+        (10.0, 2),
+        (10.5, 0),
+    ],
 )
 def test_risk_distance_score_tiers(risk, expected):
     assert smb.risk_distance_score(risk) == expected
@@ -928,7 +941,7 @@ def test_generate_markdown_report_counts_top_and_rejected(tmp_path):
     out = tmp_path / "r.md"
     smb.generate_markdown_report(rows, _meta(), str(out), top=1, include_rejected=False)
     text = out.read_text(encoding="utf-8")
-    assert "- Non-rejected candidates: 1" in text
+    assert "- Non-rejected candidates: 2" in text
     assert "- Rejected candidates: 1" in text
     assert "| ACTIONABLE_DAY1 | 1 |" in text
     assert "| MANUAL_REVIEW | 0 |" in text

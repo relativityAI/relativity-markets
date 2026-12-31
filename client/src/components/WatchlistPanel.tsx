@@ -10,9 +10,9 @@ import { AnalysisService, AgentService, API_BASE, WatchlistBatchService, Watchli
 import { skillLabel, useSkillIndex } from "@/lib/skillLinks";
 import { cachedJson } from "@/lib/marketCache";
 import { isOngoingStatus } from "@/lib/runStatus";
-import { formatSeconds } from "@/utils";
+import { formatSeconds } from "@/lib/utils";
 import { FlagLogo, TickerLogo } from "@/lib/sourceLogos";
-import { badgeFill, currencyForSource, runIncomplete, verdictBandIndex, verdictInk, verdictPending, verdictStars, verdictTone } from "@/lib/analysisFormat";
+import { badgeFill, currencyForSource, fmtPct, RATING, runIncomplete, timeAgo, verdictBandIndex, verdictInk, verdictPending, verdictStars, verdictTone } from "@/lib/analysisFormat";
 import AgentIcon from "@/components/shared/AgentIcon";
 import VerdictStars from "@/components/VerdictStars";
 import ScheduleDialog from "@/pages/console/ScheduleDialog";
@@ -91,19 +91,6 @@ function legacyWatchSymbols(): string[] {
         const v = raw ? JSON.parse(raw) : [];
         return Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : [];
     } catch { return []; }
-}
-
-function timeAgo(dateStr: string): string {
-    if (!dateStr) return "";
-    const diff = Date.now() - new Date(dateStr).getTime();
-    const mins = Math.floor(diff / 60000);
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    if (days < 30) return `${days}d ago`;
-    return new Date(dateStr).toLocaleDateString();
 }
 
 /** Verdict word → status band — delegates to the app's canonical
@@ -199,12 +186,23 @@ function useQuotes(pairs: { symbol: string; source?: string }[]): Record<string,
     return map;
 }
 
-/** The whole chart: ~56×24, line only — big enough to read the shape. */
+/** The whole chart: ~56×24 — the line plus a wash of its own hue fading
+ *  to the floor, so the shape reads at a glance. */
 function SparkSvg({ pts, color }: { pts: string; color: string }) {
+    const uid = `wsp${useId().replace(/:/g, "")}`;
+    const line = `M${pts.split(" ").join(" L")}`;
+    const area = `${line} L100,40 L0,40 Z`;
     return (
         <svg viewBox="0 0 100 40" preserveAspectRatio="none" className="h-6 w-14" aria-hidden="true">
-            <polyline
-                points={pts}
+            <defs>
+                <linearGradient id={uid} x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0" stopColor={color} stopOpacity="0.32" />
+                    <stop offset="1" stopColor={color} stopOpacity="0" />
+                </linearGradient>
+            </defs>
+            <path d={area} fill={`url(#${uid})`} />
+            <path
+                d={line}
                 fill="none"
                 stroke={color}
                 strokeWidth="1.5"
@@ -229,11 +227,11 @@ function VerdictBadge({ agent, showAgent = true }: { agent: Agent; showAgent?: b
     const dot = ongoing
         ? "var(--accent-primary)"
         : tone === "good"
-            ? "var(--signal-positive-text)"
+            ? RATING.good
             : tone === "bad"
-                ? "var(--signal-negative-text)"
+                ? RATING.bad
                 : tone === "caution"
-                    ? "var(--signal-caution-text)"
+                    ? RATING.caution
                     : "var(--ink-tertiary)";
     const ink = verdictInk(agent.verdict) ?? "var(--ink-primary)";
     const href = `/research/${agent.doneRunId || agent.runId}`;
@@ -450,7 +448,6 @@ function AgentActions({ row, agent, job, onScheduled }: {
 }
 
 const fmtLast = (n: number) => n.toLocaleString(undefined, { maximumFractionDigits: 3 });
-const fmtPct = (n: number) => `${n > 0 ? "+" : ""}${n.toFixed(2)}%`;
 const changeColor = (n: number | null) =>
     n == null || n === 0 ? "var(--ink-primary)" : n > 0 ? "var(--signal-up-text)" : "var(--signal-down)";
 
@@ -500,7 +497,7 @@ const bandLevel = (a: Agent) => ((verdictBandIndex(a.verdict) ?? 3) - 1) / 4;
  *  in stars (0…5). The plot's colour, the card's average stars and the
  *  watchlist rank all read this one number, so (2,1) → 1.5 and (3,2) →
  *  2.5 can never come out equal: the unrated are left out entirely. */
-export function averageStars(agents: Agent[]): number {
+function averageStars(agents: Agent[]): number {
     const stars = agents.map(starsOf).filter((s): s is number => s != null);
     if (!stars.length) return 0;
     return stars.reduce((s, v) => s + v, 0) / stars.length;

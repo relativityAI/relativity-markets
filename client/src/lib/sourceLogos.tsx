@@ -14,11 +14,11 @@ import redditLogo from "@/assets/reddit_logo.png";
 
 export type SourceKey = "sec" | "nse" | "voyager" | "yahoo" | "youtube" | "reddit" | "news" | "web" | "tradingview";
 /** Tool-level placeholder: resolved to the run's exchange (SEC or NSE) at render time. */
-export type ToolSourceKey = SourceKey | "exchange";
+type ToolSourceKey = SourceKey | "exchange";
 
 type SourceDef = { image?: string; icon?: IconType; label: string; full: string };
 
-export const SOURCE_DEFS: Record<SourceKey, SourceDef> = {
+const SOURCE_DEFS: Record<SourceKey, SourceDef> = {
     sec: { image: secLogo, label: "SEC", full: "U.S. Securities & Exchange Commission" },
     nse: { image: nseLogo, label: "NSE", full: "National Stock Exchange of India" },
     voyager: { image: voyagerLogo, label: "Voyager", full: "Voyager data engine" },
@@ -53,27 +53,6 @@ export function SourceMark({ source, size = 12, muted = false }: { source: Sourc
     }
     const Icon = def.icon!;
     return <Icon size={size} title={def.full} aria-label={def.full} style={{ color: "var(--ink-tertiary)", flexShrink: 0 }} />;
-}
-
-// Site favicon for a cited URL, via Google's favicon proxy.
-// ponytail: third-party request per citation — self-host or drop if that
-// becomes a privacy requirement.
-export function FaviconMark({ url, size = 12 }: { url: string; size?: number }) {
-    let host = "";
-    try {
-        host = new URL(url).hostname;
-    } catch {
-        /* malformed citation url — fall through to the broken-host mark */
-    }
-    if (!host) return <LuGlobe size={size} aria-hidden />;
-    return (
-        <Img
-            src={`https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&sz=${size * 2}`}
-            title={host}
-            size={size}
-            radius={2}
-        />
-    );
 }
 
 // Circular country mark for a run's exchange — replaces the 🇮🇳/🇺🇸 emoji.
@@ -341,17 +320,4 @@ export function sourceForTool(tool: string | undefined): SourceKey {
     const keys = TOOL_SOURCES[name] || [];
     const key = keys.find((k) => k !== "exchange") || keys[0] || "web";
     return key === "exchange" ? "sec" : key;
-}
-
-// Unique, ordered list of sources really used by a parameter's tool calls.
-export function sourcesUsedForParam(calls: { tool_name?: string }[] | undefined): ToolSourceKey[] {
-    const out: ToolSourceKey[] = [];
-    for (const c of calls || []) {
-        const name = String(c?.tool_name || "");
-        const keys = TOOL_SOURCES[name] || [];
-        for (const k of keys) {
-            if (!out.includes(k)) out.push(k);
-        }
-    }
-    return out;
 }

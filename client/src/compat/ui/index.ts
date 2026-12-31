@@ -1,20 +1,18 @@
 /**
- * @/compat/ui — the Chakra-shaped API surface, implemented over plain React
- * + Radix (shadcn's base). Rewriting imports from "@/compat/ui" to this
- * module removes the Chakra runtime entirely while call sites keep their
- * exact component/prop shape. Rendering output is ordinary DOM styled with
- * the app's CSS custom properties (index.css light/dark tokens).
+ * @/compat/ui — the app's single UI seam: layout primitives and the few
+ * form controls still used, over plain React + Radix, plus the toaster and
+ * color mode the app mounts. Every symbol here has exactly one import door:
+ * this module. The toaster's implementation lives in
+ * `@/components/ui/toaster` (App.tsx mounts `<Toaster />` from there).
  */
-export * from "./primitives";
-export * from "./components";
-export { toaster, Toaster } from "./toaster";
 export {
-    useColorMode,
-    useColorModeValue,
-    ColorModeProvider,
-    ColorModeButton,
-    ColorModeIcon,
-    LightMode,
-    DarkMode,
-    type ColorMode,
-} from "./color-mode";
+    Box,
+    Flex,
+    Center,
+    Text,
+    Heading,
+    Spinner,
+} from "./primitives";
+export { Button, Switch } from "./components";
+export { toaster } from "./toaster";
+export { Provider, useColorMode } from "./color-mode";

@@ -50,9 +50,15 @@ PYTHON_SUPPORT = "config/python-support.json"
 
 # Jobs that have no ``actions/setup-python`` step, so no Python version can be
 # extracted; they are OS-checked only. ``dependency-review`` runs a third-party
-# action; ``preflight`` is a shell-only gate job. Keyed ``<workflow file>:<job id>``
+# action; ``preflight`` is a shell-only gate job; CodeQL ``analyze`` runs
+# the CodeQL action with build-mode none and no Python setup. Keyed ``<workflow file>:<job id>``
 # so a same-named job in another workflow is not exempt.
-NO_SETUP_PYTHON_JOBS = {"ci.yml:dependency-review", "fmp-contract-canary.yml:preflight"}
+NO_SETUP_PYTHON_JOBS = {
+    "ci.yml:dependency-review",
+    "ci.yml:required-ci",  # Shell-only aggregation of upstream job results.
+    "fmp-contract-canary.yml:preflight",
+    "codeql.yml:analyze",
+}
 
 
 @dataclass
@@ -74,7 +80,7 @@ class JobResult:
 
 
 def _load_yaml_text(path: Path) -> dict:
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml.BaseLoader)  # nosec B506  # BaseLoader keeps scalars as strings
 
 
 def _load_workflow(path: Path) -> dict:
@@ -248,7 +254,7 @@ def _parse_doc_declared(path: Path | None = None) -> dict:
     text = (path if path.is_absolute() else ROOT / path).read_text(encoding="utf-8")
     blocks = re.findall(r"```yaml\s*\n(.*?)```", text, re.DOTALL)
     for block in blocks:
-        parsed = yaml.load(block, Loader=yaml.BaseLoader)
+        parsed = yaml.load(block, Loader=yaml.BaseLoader)  # nosec B506  # BaseLoader keeps scalars as strings
         if isinstance(parsed, dict) and "compat_matrix" in parsed:
             return parsed["compat_matrix"]
     return {}

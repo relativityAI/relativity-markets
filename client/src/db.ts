@@ -270,7 +270,7 @@ export const PortfolioService = {
  * Plugin service — plugins are directories on disk; these endpoints carry
  * their metadata (editable for custom plugins) and their files.
  */
-export interface PluginSource {
+interface PluginSource {
     label: string;
     url: string;
 }
@@ -578,15 +578,6 @@ export const TaxonomyService = {
     },
 };
 
-/** Batched change-pct for search rows — symbol keyed, absent when no quote. */
-export async function fetchQuoteChanges(symbols: string[]): Promise<Record<string, number>> {
-    if (!symbols.length) return {};
-    const response = await axios.get(`${API_BASE}/market/quotes`, {
-        params: { symbols: symbols.join(",") },
-    });
-    return response.data as Record<string, number>;
-}
-
 /** One index row of /market/movements — % move over each window. */
 export interface MovementRow {
     symbol: string;
@@ -718,7 +709,7 @@ export interface AgentInsightPoint {
 }
 
 /** Price move from the close at the latest verdict to the latest close. */
-export interface AgentInsightPrice {
+interface AgentInsightPrice {
     at: number;
     current: number;
     change_pct: number;
@@ -773,21 +764,6 @@ export const AgentService = {
         return response.data;
     },
 
-    /** The prompt this agent would open with — the editor's read-only
-     *  "Agent default" preview (task template + run inputs). */
-    async defaultPrompt(
-        id: string,
-        o: { entity?: string; skills?: string[]; inputs?: Record<string, string> },
-    ): Promise<{ prompt: string }> {
-        const q = new URLSearchParams();
-        if (o.entity) q.set("entity", o.entity);
-        if (o.skills?.length) q.set("skills", o.skills.join(","));
-        if (o.inputs && Object.keys(o.inputs).length) q.set("inputs", JSON.stringify(o.inputs));
-        const qs = q.toString();
-        const response = await axios.get(`${API_BASE}/agents/${encodeURIComponent(id)}/default-prompt${qs ? `?${qs}` : ""}`);
-        return response.data;
-    },
-
     async create(input: Partial<Omit<AgentCardSummary, "id" | "built_in">>): Promise<AgentCardSummary> {
         const response = await axios.post(`${API_BASE}/agents`, input);
         return response.data;
@@ -816,12 +792,6 @@ export const AnalysisService = {
         return response.data;
     },
 
-    /** Re-launch a failed run in place — the result page's Retry. */
-    async retryAnalysis(id: string): Promise<{ ok: boolean }> {
-        const response = await axios.post(`${API_BASE}/analysis/${encodeURIComponent(id)}/retry`);
-        return response.data;
-    },
-
     /** Continue a failed/canceled run from its checkpoint — one bounded
      *  "write the report now" round; evidence already gathered is kept. */
     async resumeAnalysis(id: string): Promise<{ ok: boolean }> {
@@ -842,13 +812,39 @@ export const AnalysisService = {
         return response.data;
     },
 
-    /** Auth is a Bearer token, so a plain <a href> cannot download — fetch as a blob. */
-    async downloadArtifact(analysisId: string, artifactId: string): Promise<Blob> {
-        const response = await axios.get(
-            `${API_BASE}/analysis/${encodeURIComponent(analysisId)}/artifact/${encodeURIComponent(artifactId)}`,
-            { responseType: "blob" },
-        );
-        return response.data as Blob;
+    /** Server-rendered PDF of a run's report — GET /analysis/:id/pdf.
+     *  Auth is a Bearer token, so a plain <a href> cannot download: fetch the
+     *  blob through this instance (the request interceptor attaches the token)
+     *  and hand it to the browser as a file. `name` seeds the filename.
+     *  Throws an Error carrying the server's own message — an error response
+     *  arrives as a Blob too, so the JSON body has to be read back. */
+    async exportPdf(analysisId: string, name?: string): Promise<void> {
+        let response: { data: Blob };
+        try {
+            response = await axios.get(`${API_BASE}/analysis/${encodeURIComponent(analysisId)}/pdf`, { responseType: "blob" });
+        } catch (e: any) {
+            const body = e?.response?.data;
+            let message = e?.message || "The PDF could not be exported.";
+            if (body instanceof Blob) {
+                try {
+                    message = JSON.parse(await body.text()).error || message;
+                } catch {
+                    // Not a JSON body (a proxy error page) — keep the axios message.
+                }
+            }
+            throw new Error(message);
+        }
+        const filename = `${String(name || "analysis").replace(/[\\/:*?"<>|\s]+/g, "-")}.pdf`;
+        const objectUrl = URL.createObjectURL(response.data);
+        const link = document.createElement("a");
+        link.href = objectUrl;
+        link.download = filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        // The browser starts reading the blob on click; a beat of slack keeps
+        // a large PDF from being released before the download takes.
+        window.setTimeout(() => URL.revokeObjectURL(objectUrl), 1_000);
     },
 
     /** Start a fresh run from a card/panel — same contract as the New Run
@@ -862,10 +858,6 @@ export const AnalysisService = {
     }): Promise<{ id: string; status: string }> {
         const response = await axios.post(`${API_BASE}/analysis`, body);
         return response.data;
-    },
-
-    async createAnalysis() {
-        return { id: null };
     },
 
     async deleteAnalysis(id: string) {
@@ -924,13 +916,6 @@ export const AnalysisService = {
         return response.data as CronJobRow[];
     },
 
-    /** Job occurrences (UTC instants) inside a YYYY-MM-DD window — what the
-     *  schedule calendars render. */
-    async listCronOccurrences(from: string, to: string) {
-        const response = await axios.get(`${API_BASE}/cron/jobs/occurrences`, { params: { from, to } });
-        return response.data as { job_id: string; at: number }[];
-    },
-
     async setCronJobEnabled(id: string, enabled: boolean) {
         const response = await axios.patch(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}`, { enabled });
         notifyCronJobsChanged();
@@ -955,11 +940,6 @@ export const AnalysisService = {
     async runCronJob(id: string) {
         const response = await axios.post(`${API_BASE}/cron/jobs/${encodeURIComponent(id)}/run`);
         return response.data as { ok: boolean; alreadyRunning?: boolean };
-    },
-
-    async getAvailableSources() {
-        const response = await axios.get(`${API_BASE}/sources`);
-        return response.data;
     },
 
     async getAvailableModels() {
@@ -1050,11 +1030,12 @@ export const ChatService = {
 };
 
 /**
- * Skill library — built-ins plus the user's own custom skills.
- * A SkillSummary is the list payload (no markdown); readSkill returns the
- * full document for editors. Mirrors the API's SkillDefinition.
+ * One skill's summary — what the plugin detail (`skills`) and the skill
+ * library carry: the list payload, no markdown. Mirrors the API's
+ * SkillDefinition. Skill files themselves are read and written through
+ * PluginService (SkillInPlace / PluginFiles).
  */
-export interface SkillSummary {
+interface SkillSummary {
     id: string;
     name: string;
     description: string;
@@ -1069,49 +1050,6 @@ export interface SkillSummary {
     /** ISO created-at from the skill file's birthtime. */
     created_at?: string;
 }
-
-export const SkillService = {
-    async listSkills(): Promise<SkillSummary[]> {
-        const response = await axios.get(`${API_BASE}/skills`);
-        return response.data;
-    },
-
-    async readSkill(id: string): Promise<SkillSummary & { markdown: string; files?: Record<string, string> }> {
-        const response = await axios.get(`${API_BASE}/skills/${encodeURIComponent(id)}`);
-        return response.data;
-    },
-
-    async validateMarkdown(markdown: string, fallbackName?: string): Promise<{ valid: boolean; issues: { line: number; message: string; severity: string }[]; fixed?: string | null }> {
-        const response = await axios.post(`${API_BASE}/skills/validate`, { markdown, fallbackName });
-        return response.data;
-    },
-
-    async saveSkill(markdown: string, files?: Record<string, string>): Promise<{ skill: SkillSummary; issues: { line: number; message: string; severity: string }[] }> {
-        const response = await axios.post(`${API_BASE}/skills`, files ? { markdown, files } : { markdown });
-        return response.data;
-    },
-
-    async updateSkill(id: string, markdown: string, files?: Record<string, string>): Promise<{ skill: SkillSummary; issues: { line: number; message: string; severity: string }[] }> {
-        const response = await axios.put(`${API_BASE}/skills/${encodeURIComponent(id)}`, files ? { markdown, files } : { markdown });
-        return response.data;
-    },
-
-    async deleteSkill(id: string): Promise<{ deleted: boolean }> {
-        const response = await axios.delete(`${API_BASE}/skills/${encodeURIComponent(id)}`);
-        return response.data;
-    },
-
-    async draftSkill(params: {
-        messages: { role: string; content: string }[];
-        requirements: string;
-        current_draft: string;
-        web_search?: boolean;
-        model_id?: string;
-    }): Promise<{ message: string; valid?: boolean; skill_markdown?: string; issues?: { line: number; message: string; severity: string }[]; search_results?: { query: string; title: string; url: string }[] }> {
-        const response = await axios.post(`${API_BASE}/skills/draft`, params);
-        return response.data;
-    }
-};
 
 export const ToolService = {
     async getCatalog(): Promise<{ name: string; description: string }[]> {

@@ -18,7 +18,6 @@ import {
     AnalysisService,
     PluginService,
     TaxonomyService,
-    fetchQuoteChanges,
     type EntityHit,
     type EntityLevel,
     type PluginSummary,
@@ -29,7 +28,7 @@ import { preloadSectorArt, resolveSectorArt } from "@/lib/sectorArt";
 // The mark moved next to TickerLogo (a ticker cell falls back to it); re-exported
 // so the picker's importers keep one home for it.
 export { GroupMark };
-import { FIELD } from "@/lib/fields";
+import { FIELD_FILLED } from "@/lib/fields";
 import { cn } from "@/lib/utils";
 
 export type EntityPick =
@@ -54,12 +53,6 @@ const hitId = (h: EntityHit) => (h.type === "group" ? `group:${h.key}` : `stock:
 
 function recordRecent(hit: EntityHit): EntityHit[] {
     const next = [hit, ...loadRecents().filter((r) => hitId(r) !== hitId(hit))].slice(0, RECENTS_MAX);
-    localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
-    return next;
-}
-
-function removeRecent(id: string): EntityHit[] {
-    const next = loadRecents().filter((r) => hitId(r) !== id);
     localStorage.setItem(RECENTS_KEY, JSON.stringify(next));
     return next;
 }
@@ -117,52 +110,56 @@ export function TypeTag({ children }: { children: ReactNode }) {
     return (
         <span
             aria-hidden="true"
-            className="pointer-events-none shrink-0 select-none rounded-[4px] bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)] px-1.5 py-px leading-4 font-[family-name:var(--font-body)] text-micro font-normal tracking-[0.05em] text-[var(--ink-primary)] uppercase"
+            className="pointer-events-none shrink-0 select-none rounded-[4px] bg-[color-mix(in_srgb,var(--ink-primary)_9%,transparent)] px-1.5 py-px leading-4 font-[family-name:var(--font-body)] text-micro tracking-[0.05em] text-[var(--ink-primary)] uppercase"
         >
             {children}
         </span>
     );
 }
 
-/** TV's green +16% change pill. */
-function ChangeBadge({ pct }: { pct: number }) {
-    const up = pct >= 0;
-    return (
-        <span
-            className={cn(
-                "shrink-0 rounded-full px-1.5 py-px font-[family-name:var(--font-body)] text-label font-normal tabular-nums",
-                up
-                    ? "bg-[color-mix(in_srgb,var(--signal-positive)_14%,transparent)] text-[var(--signal-positive-text,var(--signal-positive))]"
-                    : "bg-[color-mix(in_srgb,var(--signal-negative)_14%,transparent)] text-[var(--signal-negative-text,var(--signal-negative))]",
-            )}
-        >
-            {up ? "+" : ""}
-            {pct.toFixed(1)}%
-        </span>
-    );
+/** The exchange mark on a row's right edge: NSE wears the indices board's
+ *  own mark (public/index-logos/nse.png) — the same file those cards use —
+ *  and everything else keeps the source mark. */
+function ExchangeMark({ source, size = 26 }: { source: string; size?: number }) {
+    if (source.toUpperCase() === "NSE") {
+        return (
+            <img
+                src="/index-logos/nse.png"
+                alt=""
+                aria-hidden="true"
+                className="shrink-0 object-contain"
+                style={{ width: size, height: size }}
+            />
+        );
+    }
+    return <SourceMark source="sec" size={size} />;
 }
 
 function Row({
     hit,
-    pct,
     active,
     idx,
     querying,
     onHover,
     onPick,
-    onRemove,
 }: {
     hit: EntityHit;
-    pct?: number;
     active: boolean;
     idx: number;
     querying: boolean;
     onHover: () => void;
     onPick: () => void;
-    onRemove?: () => void;
 }) {
     const isGroup = hit.type === "group";
     const title = isGroup ? hit.name : (hit.symbol || "").toUpperCase();
+    // The type tag rides beside the symbol — line 1 on a stock row, the
+    // subtitle on a group — with the market's flag after the badge.
+    const tag = (
+        <span className="flex shrink-0 items-center gap-1.5">
+            <TypeTag>{isGroup ? LEVEL_LABEL[hit.level || "sector"] : "STOCK"}</TypeTag>
+            <FlagLogo source={hit.source} size={14} />
+        </span>
+    );
     return (
         <div
             id={`entity-search-opt-${idx}`}
@@ -182,12 +179,13 @@ function Row({
                 <span className="flex items-center gap-2">
                     <span
                         className={cn(
-                            "truncate font-app-body text-title font-normal leading-tight",
+                            "truncate font-app-body text-title leading-tight",
                             querying ? "text-[var(--accent-primary)]" : "text-[var(--ink-primary)]",
                         )}
                     >
                         {title}
                     </span>
+                    {!isGroup && tag}
                 </span>
                 <span className="mt-0.5 flex items-center gap-2 truncate font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     <span className="truncate">
@@ -197,40 +195,22 @@ function Row({
                                 : `${LEVEL_LABEL[hit.level || "sector"].toLowerCase()} · ${hit.count ?? 0} stocks`
                             : hit.name}
                     </span>
-                    {isGroup ? <TypeTag>{LEVEL_LABEL[hit.level || "sector"]}</TypeTag> : <TypeTag>STOCK</TypeTag>}
+                    {isGroup && tag}
                 </span>
             </span>
+            {/* The right edge says only where it trades: the exchange's
+                name and its mark. */}
             <span className="flex shrink-0 items-center gap-2">
-                {!isGroup && pct != null && <ChangeBadge pct={pct} />}
                 <span className="font-[family-name:var(--font-body)] text-body-sm text-[var(--ink-primary)]">
                     {isGroup ? hit.source : hit.exchange || hit.source}
                 </span>
-                {/* The market, said twice and said big: the country's flag
-                    beside the exchange mark, both well above the old 14px. */}
-                <FlagLogo source={hit.source} size={18} />
-                <SourceMark source={hit.source.toLowerCase() === "nse" ? "nse" : "sec"} size={26} />
-                {onRemove && (
-                    <button
-                        type="button"
-                        aria-label={`Remove ${title} from recent searches`}
-                        onClick={(e) => {
-                            e.stopPropagation();
-                            onRemove();
-                        }}
-                        className="rounded-full p-0.5 text-[var(--ink-primary)] opacity-0 transition group-hover/row:opacity-100 hover:text-[var(--ink-primary)] focus-visible:opacity-100"
-                    >
-                        <X className="size-3.5" aria-hidden />
-                    </button>
-                )}
+                <ExchangeMark source={hit.source} size={26} />
             </span>
         </div>
     );
 }
 
-/** Yahoo symbol for the quotes call — NSE needs the .NS suffix. */
-const yahooSymbol = (h: EntityHit): string => (h.source.toUpperCase() === "NSE" ? `${h.symbol}.NS` : h.symbol ?? "");
-
-// Session cache so tab-flips don’t refetch plugin/run catalogs.
+// Session cache so tab-flips don't refetch plugin/run catalogs.
 const pluginCache: { list?: PluginSummary[] } = {};
 const runCache: { list?: any[] } = {};
 
@@ -282,10 +262,23 @@ export default function EntitySearch({
     }, []);
     // Universe picker, nothing typed: every group on offer, loaded once.
     const [browse, setBrowse] = useState<EntityHit[] | null>(null);
-    const [pcts, setPcts] = useState<Record<string, number>>({});
     const [pluginHits, setPluginHits] = useState<{ id: string; name: string }[]>([]);
     const [runHits, setRunHits] = useState<{ id: string; label: string; symbol?: string; status?: string }[]>([]);
     const [activeIdx, setActiveIdx] = useState(-1);
+    // The results panel stays mounted a beat after close so it can animate
+    // out; it mounts closed and opens a frame later so it can animate in.
+    const [listMounted, setListMounted] = useState(false);
+    const [listShown, setListShown] = useState(false);
+    useEffect(() => {
+        if (open) {
+            setListMounted(true);
+            const raf = requestAnimationFrame(() => setListShown(true));
+            return () => cancelAnimationFrame(raf);
+        }
+        setListShown(false);
+        const t = window.setTimeout(() => setListMounted(false), 180);
+        return () => window.clearTimeout(t);
+    }, [open]);
     const wrapRef = useRef<HTMLDivElement>(null);
     const inputRef = useRef<HTMLInputElement>(null);
     // The magnifier plays when the field is hovered or focused — the glyph
@@ -406,24 +399,6 @@ export default function EntitySearch({
             if (debounceRef.current) clearTimeout(debounceRef.current);
         };
     }, [query, open, tab]);
-
-    // Second pass — change badges never block the list.
-    const visibleSymbols = useMemo(() => {
-        if (tab !== "symbols") return [];
-        return hits.filter((h) => h.type === "stock" && h.symbol).map(yahooSymbol);
-    }, [hits, tab]);
-    useEffect(() => {
-        if (!open || visibleSymbols.length === 0) return;
-        let alive = true;
-        fetchQuoteChanges(visibleSymbols.slice(0, 30))
-            .then((out) => {
-                if (alive && out && Object.keys(out).length) setPcts((prev) => ({ ...prev, ...out }));
-            })
-            .catch(() => {});
-        return () => {
-            alive = false;
-        };
-    }, [open, visibleSymbols]);
 
     // Plugins / Runs tabs — small stable lists, fetched once per session.
     useEffect(() => {
@@ -597,7 +572,7 @@ export default function EntitySearch({
                 />
                 {/* One field chrome for both homes: --field-line and an
                     8px corner, transparent so the bar sits on whatever surface
-                    holds it — the navbar card or the dialog. The kill-switch
+                    holds it — the navbar band or the dialog. The kill-switch
                     strips hover:bg utilities, so hover/focus ride the border
                     instead; the global :focus-visible ring is the keyboard
                     cue. */}
@@ -618,7 +593,7 @@ export default function EntitySearch({
                     aria-autocomplete="list"
                     aria-activedescendant={activeIdx >= 0 && open ? `${listId}-opt-${activeIdx}` : undefined}
                     autoFocus={autoFocus}
-                    className={`${FIELD} h-9 w-full pr-16 pl-9`}
+                    className={`${FIELD_FILLED} h-9 w-full pr-16 pl-9 focus-visible:outline-none`}
                 />
                 <span className="absolute top-1/2 right-2.5 flex -translate-y-1/2 items-center gap-1.5">
                     {/* The shortcut hint while the bar rests — navbar only
@@ -627,7 +602,7 @@ export default function EntitySearch({
                     {hotkey && !querying && !open && (
                         <kbd
                             aria-hidden="true"
-                            className="rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-micro font-normal leading-none text-[var(--ink-tertiary)]"
+                            className="rounded-[5px] border border-[var(--hairline)] bg-[var(--surface-floating)] px-1.5 py-0.5 font-app-body text-micro leading-none text-[var(--ink-primary)]"
                         >
                             Ctrl + K
                         </kbd>
@@ -672,13 +647,18 @@ export default function EntitySearch({
                 )}
             </div>
 
-            {open && (
+            {listMounted && (
                 <div
                     id={listId}
                     role="listbox"
                     aria-label="Search results"
+                    // The panel lingers a beat to animate out — but it leaves
+                    // the accessibility tree the moment it closes, so screen
+                    // readers never announce a listbox that's on its way out.
+                    aria-hidden={!listShown}
+                    data-open={listShown}
                     className={cn(
-                        "absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-3",
+                        "search-list absolute left-1/2 z-50 w-[760px] max-w-[94vw] -translate-x-1/2 overflow-y-auto rounded-[12px] border border-[var(--hairline)] bg-[var(--surface-floating)] py-3",
                         flipUp ? "bottom-[calc(100%+6px)]" : "top-[calc(100%+6px)]",
                     )}
                     style={{ maxHeight: listMaxH }}
@@ -741,7 +721,6 @@ export default function EntitySearch({
                                             <Row
                                                 key={hitId(hit)}
                                                 hit={hit}
-                                                pct={hit.type === "stock" && hit.symbol ? pcts[yahooSymbol(hit)] : undefined}
                                                 active={idx === activeIdx}
                                                 idx={Math.max(idx, 0)}
                                                 querying={querying}
@@ -760,7 +739,7 @@ export default function EntitySearch({
                                 defaultSections.map((section) => (
                                     <div key={section.label} role="group" aria-label={section.label}>
                                         <div className="flex items-center justify-between px-2.5 pt-1 pb-1">
-                                            <span className="font-[family-name:var(--font-body)] text-caption font-normal text-[var(--ink-primary)]">
+                                            <span className="font-[family-name:var(--font-body)] text-caption text-[var(--ink-primary)]">
                                                 {section.label}
                                             </span>
                                             {section.clearable && (
@@ -770,10 +749,10 @@ export default function EntitySearch({
                                                         localStorage.removeItem(RECENTS_KEY);
                                                         setRecents([]);
                                                     }}
-                                                    className="text-[var(--ink-primary)] hover:opacity-60"
+                                                    className="font-[family-name:var(--font-body)] text-caption text-[var(--ink-primary)] hover:opacity-60"
                                                     aria-label="Clear recent searches"
                                                 >
-                                                    <X size={12} aria-hidden />
+                                                    Clear
                                                 </button>
                                             )}
                                         </div>
@@ -783,13 +762,11 @@ export default function EntitySearch({
                                                 <Row
                                                     key={hitId(hit)}
                                                     hit={hit}
-                                                    pct={hit.type === "stock" && hit.symbol ? pcts[yahooSymbol(hit)] : undefined}
                                                     active={idx === activeIdx}
                                                     idx={Math.max(idx, 0)}
                                                     querying={querying}
                                                     onHover={() => setActiveIdx(idx)}
                                                     onPick={() => flat[idx]?.pick()}
-                                                    onRemove={section.clearable ? () => setRecents(removeRecent(hitId(hit))) : undefined}
                                                 />
                                             );
                                         })}

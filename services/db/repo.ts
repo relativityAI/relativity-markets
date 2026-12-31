@@ -6,6 +6,12 @@
 import { randomUUID } from "node:crypto";
 import type { SQLInputValue } from "node:sqlite";
 import { getSqlite, fromJson, toJson } from "./sqlite.js";
+// Row shapes live package-neutral (shared/) so the harness can speak in them
+// without importing this layer — the seam's direction is db → harness, never
+// the reverse. Re-exported here so persistence's own callers keep one import.
+import type { AgentCardRow, PluginOrigin, PluginRow, PortfolioRow } from "../shared/rows.js";
+
+export type { AgentCardRow, PluginOrigin, PluginRow, PortfolioRow };
 
 
 const now = () => new Date().toISOString();
@@ -14,14 +20,6 @@ const now = () => new Date().toISOString();
 const sqlVal = (v: unknown): SQLInputValue => v as SQLInputValue;
 
 // ── Agent cards (the modular agent system — whole card as one JSON column) ──
-
-export interface AgentCardRow {
-  id: string;
-  user_id: string;
-  card: string;
-  created_at: string;
-  updated_at: string;
-}
 
 export async function listAgentCardRows(userId: string): Promise<AgentCardRow[]> {
   return getSqlite()
@@ -60,34 +58,6 @@ export async function deleteAgentCardRow(userId: string, id: string): Promise<vo
 }
 
 // ── Plugins (metadata rows; the files live on disk) ─────────────────────────
-
-/** Where a plugin's files live: vendored Relativity pack, user import, or the
- *  relativity-hub cache (synced read-only at boot — never edited in place). */
-export type PluginOrigin = "relativity" | "custom" | "hub";
-
-export interface PluginRow {
-  id: string;
-  name: string;
-  display_name: string;
-  description: string;
-  origin: PluginOrigin;
-  verified: number;
-  listed_date: string | null;
-  version: string | null;
-  version_date: string | null;
-  license: string | null;
-  safety: string | null;
-  sources: { label: string; url: string }[];
-  categories: string[];
-  developer_url: string | null;
-  install_source: string | null;
-  /** Optional ISO-2 country the plugin targets (""/null = all countries). */
-  country: string | null;
-  /** Custom image URL (""/null = the generated avatar). */
-  avatar: string | null;
-  created_at?: string;
-  updated_at?: string;
-}
 
 const PLUGIN_JSON_COLS = ["sources", "categories"] as const;
 
@@ -680,15 +650,6 @@ export function unlinkWatchlistAgent(userId: string, watchlistId: string, agentI
 // interviews, navSeries). Everything derived — holdings, XIRR, P&L — is
 // computed client-side from that payload.
 
-export interface PortfolioRow {
-  id: string;
-  user_id: string;
-  name: string;
-  data: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}
-
 function portfolioRowOut(r: any): PortfolioRow {
   return { ...r, data: fromJson<Record<string, unknown>>(r.data, {}) };
 }
@@ -1066,11 +1027,6 @@ export function updateWorkflowRunRow(id: string, patch: Record<string, any>): vo
     .run(...cols.map((c) => (patch[c] === undefined ? null : patch[c])), id);
 }
 
-export function getWorkflowRunRow(id: string): WorkflowRunRow | null {
-  const r = getSqlite().prepare("SELECT * FROM workflow_runs WHERE id = ?").get(id) as any;
-  return r ? workflowRunOut(r) : null;
-}
-
 export function getWorkflowRunRowForUser(userId: string, id: string): WorkflowRunRow | null {
   const r = getSqlite().prepare("SELECT * FROM workflow_runs WHERE id = ? AND user_id = ?").get(id, userId) as any;
   return r ? workflowRunOut(r) : null;
@@ -1092,13 +1048,6 @@ export function deleteWorkflowRunRow(userId: string, id: string): boolean {
   sql.prepare("DELETE FROM analysis_runs WHERE workflow_run_id = ? AND user_id = ?").run(id, userId);
   sql.prepare("DELETE FROM workflow_runs WHERE id = ? AND user_id = ?").run(id, userId);
   return true;
-}
-
-/** Live RUNNING steps of a workflow run — the abort path's run ids. */
-export function runningAnalysisRunIds(workflowRunId: string): string[] {
-  return (getSqlite()
-    .prepare(`SELECT id FROM analysis_runs WHERE workflow_run_id = ? AND status IN ('PENDING','RUNNING','PROCESSING')`)
-    .all(workflowRunId) as any[]).map((r) => r.id as string);
 }
 
 /** Collective token totals per workflow run — one GROUP BY over the child

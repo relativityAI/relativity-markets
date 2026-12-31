@@ -133,11 +133,6 @@
       "complexity": 23
     },
     {
-      "path": "skills/ftd-detector/scripts/ftd_detector.py",
-      "function": "main",
-      "complexity": 21
-    },
-    {
       "path": "skills/ftd-detector/scripts/post_ftd_monitor.py",
       "function": "calculate_ftd_quality_score",
       "complexity": 29
@@ -210,7 +205,7 @@
     {
       "path": "skills/market-top-detector/scripts/report_generator.py",
       "function": "generate_markdown_report",
-      "complexity": 48
+      "complexity": 47
     },
     {
       "path": "skills/market-top-detector/scripts/scorer.py",
@@ -236,11 +231,6 @@
       "path": "skills/parabolic-short-trade-planner/scripts/fmp_client.py",
       "function": "_request_with_fallback",
       "complexity": 23
-    },
-    {
-      "path": "skills/pead-screener/scripts/screen_pead.py",
-      "function": "main",
-      "complexity": 21
     },
     {
       "path": "skills/pre-trade-discipline-gate/scripts/approved_rules.py",
@@ -385,7 +375,7 @@
     {
       "path": "skills/us-undervalued-growth-screener/scripts/research_contract.py",
       "function": "validate_screening_audit",
-      "complexity": 128
+      "complexity": 126
     },
     {
       "path": "skills/us-undervalued-growth-screener/scripts/research_contract.py",
@@ -420,7 +410,7 @@
     {
       "path": "skills/value-dividend-screener/scripts/screen_dividend_stocks.py",
       "function": "screen_value_dividend_stocks",
-      "complexity": 38
+      "complexity": 37
     },
     {
       "path": "skills/vcp-screener/scripts/calculators/volume_pattern_calculator.py",
@@ -435,7 +425,7 @@
     {
       "path": "skills/vcp-screener/scripts/screen_vcp.py",
       "function": "main",
-      "complexity": 56
+      "complexity": 54
     }
   ]
 }

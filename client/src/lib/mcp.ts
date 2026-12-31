@@ -56,23 +56,6 @@ export function mcpServerState(s: Pick<McpSource, "enabled" | "status">): McpSer
     return "down";
 }
 
-/** Dot color per state — the one palette so Settings, Run and navbar agree. */
-export const MCP_STATE_DOT: Record<McpServerState, string> = {
-    active: "var(--signal-positive)",
-    down: "var(--signal-negative)",
-    "needs-key": "#C49A6C",
-    "needs-auth": "#C49A6C",
-    disabled: "var(--ink-tertiary)",
-};
-
-export const MCP_STATE_LABEL: Record<McpServerState, string> = {
-    active: "Active",
-    down: "Down",
-    "needs-key": "Needs key",
-    "needs-auth": "Needs auth",
-    disabled: "Disabled",
-};
-
 /**
  * Non-blocking hint: a required server switched off for this run.
  * Returns the warning text, or null when everything required is on.

@@ -1,9 +1,7 @@
-"use client"
-
 /**
- * Toaster — the Chakra Toast API (`toaster.create({ title, description, type })`)
- * backed by sonner, which the app already ships. The Chakra runtime is gone;
- * App.tsx still mounts <Toaster /> in the same place.
+ * Toaster — the toast API (`toaster.create({ title, description, type })`)
+ * backed by sonner, which the app already ships. App.tsx mounts
+ * `<Toaster />` from here; call sites import `toaster` through `@/compat/ui`.
  */
 import { toast, Toaster as SonnerToaster } from "sonner";
 

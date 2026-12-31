@@ -2,16 +2,18 @@ import { useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointer
 import { motion, useDragControls, type PanInfo } from "motion/react";
 import { Activity, Clock, GripVertical, History, Star, TrendingUp, ChartRadar, X, type LucideIcon } from "lucide-react";
 
-/** Every card the dashboard ships, in default order. The layout state in
- *  DashboardPage is an ordering of these ids plus a hidden list — anything
- *  not in either (a newly shipped card) lands visible at the end. */
+/** Every card the dashboard ships, in default order — the feed's own
+ *  story first: Opportunities, then the day's movers, then the market
+ *  overview and the indices it quotes. The layout state in DashboardPage
+ *  is an ordering of these ids plus a hidden list — anything not in
+ *  either (a newly shipped card) lands visible at the end. */
 export const ALL_CARDS = [
+    "opportunities",
+    "movers",
     "overview",
     "indices",
-    "movers",
     "scheduled",
     "watchlists",
-    "opportunities",
     "research",
     "insights",
 ] as const;
@@ -76,6 +78,7 @@ function clientOf(e: MouseEvent | TouchEvent | PointerEvent): { x: number; y: nu
 export function DashboardCard({
     id,
     title,
+    action,
     canRemove,
     onRemove,
     onMoveBy,
@@ -86,6 +89,9 @@ export function DashboardCard({
     /** The strip's heading — a string for most cards, a node for the
      *  boards (flag and floor badge ride along). */
     title: ReactNode;
+    /** An optional control on the title line — the card that offers a way
+     *  in ("View all") carries it beside its heading, not on its own row. */
+    action?: ReactNode;
     /** False on the last remaining card — a dashboard always shows one. */
     canRemove: boolean;
     onRemove: () => void;
@@ -147,7 +153,7 @@ export function DashboardCard({
                 });
             }}
             whileDrag={{ scale: 1.02, zIndex: 50, boxShadow: "0 16px 40px rgb(0 0 0 / 0.18)" }}
-            className={`group/card relative flex h-[420px] flex-col overflow-hidden rounded-[8px] card-edge bg-[var(--surface-floating)]${
+            className={`group/card relative flex h-[480px] flex-col overflow-hidden rounded-[8px] card-edge bg-[var(--surface-floating)]${
                 dragging ? " cursor-grabbing" : ""
             }`}
         >
@@ -165,6 +171,7 @@ export function DashboardCard({
                 <span className="flex min-w-0 flex-1 items-center gap-2 overflow-hidden font-app-body text-title leading-[1.3] font-normal text-[var(--ink-primary)]">
                     {typeof title === "string" ? <span className="truncate">{title}</span> : title}
                 </span>
+                {action && <span className="shrink-0">{action}</span>}
                 <button
                     type="button"
                     aria-label={`${label} card — drag to reorder, or press the arrow keys`}

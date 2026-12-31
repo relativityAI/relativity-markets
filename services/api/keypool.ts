@@ -12,7 +12,7 @@
  */
 import { getModels } from "./models.js";
 import { flushApiUsage, type UsageRow } from "../db/repo.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 import { config, DEFAULT_DAILY_REQUESTS } from "./config.js";
 import { CUSTOM_KEY, customProviders } from "../harness/model.js";
 

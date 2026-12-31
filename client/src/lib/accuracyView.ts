@@ -5,6 +5,7 @@
  */
 
 import type { AgentAccuracy, AgentHorizon } from "@/db";
+import { RATING } from "@/lib/analysisFormat";
 
 /** The windows a score can be read over, as the label each one wears. */
 export const HORIZON_LABEL: Record<AgentHorizon, string> = { "1w": "1W", "1m": "1M", "3m": "3M" };
@@ -13,7 +14,7 @@ export const HORIZON_LABEL: Record<AgentHorizon, string> = { "1w": "1W", "1m": "
 const icText = (ic: number | null) => (ic == null ? "—" : `${ic >= 0 ? "+" : "−"}${Math.abs(ic).toFixed(2)}`);
 
 const icInk = (ic: number | null) =>
-    ic == null ? "var(--ink-tertiary)" : ic >= 0 ? "var(--signal-positive-text)" : "var(--signal-negative-text)";
+    ic == null ? "var(--ink-tertiary)" : ic >= 0 ? RATING.good : RATING.bad;
 
 /** Hover copy for any accuracy figure: the plain English behind the number. */
 const icTitle = (acc?: AgentAccuracy) =>
@@ -31,7 +32,7 @@ export function accView(acc?: AgentAccuracy) {
     if (rate != null && acc) {
         return {
             text: `${Math.round(rate * 100)}%`,
-            color: rate >= 0.5 ? "var(--signal-positive-text)" : "var(--signal-negative-text)",
+            color: rate >= 0.5 ? RATING.good : RATING.bad,
             title: `Hit rate — ${acc.hits} of ${acc.calls} directional calls landed · too few verdicts yet for a correlation`,
         };
     }

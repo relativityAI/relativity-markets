@@ -8,7 +8,7 @@
  * never types OHLCV values.
  */
 
-import { log } from "../api/logger.js";
+import { log } from "../shared/log.js";
 
 export interface Candle {
   date: string; // YYYY-MM-DD

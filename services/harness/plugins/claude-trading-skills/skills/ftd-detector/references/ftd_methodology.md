@@ -201,6 +201,21 @@ reference breach returns failed quality; missing evidence returns unavailable.
 
 ---
 
+## Comparing confirmations with other rally attempts
+
+The [offline event study](https://github.com/tradermonty/claude-trading-skills/tree/main/examples/ftd-event-study)
+compares new confirmations with earlier unconfirmed rallies on the same rally
+day and with all usable closes. It measures returns, drawdowns, rally-low
+breaches and FTD warnings over 5, 20 and 60 sessions. The day-five score
+starts a separate forward window.
+
+The [example results](https://github.com/tradermonty/claude-trading-skills/blob/main/examples/ftd-event-study/summary.md)
+use fictional bars. Only four S&P 500 pairs and five Nasdaq pairs have complete
+20-session holdout windows. Both samples are insufficient for inference.
+The score remains uncalibrated and exposure rules are unchanged.
+
+---
+
 ## Historical FTD Examples
 
 ### March 2020 (COVID Crash)
@@ -284,6 +299,7 @@ FTD window and day count are details inside `market_in_correction`.
   market in correction, because an FTD (or, unless `FTD_RESUME_NEW_HIGH=off`, a new high) is needed to end a correction; (b) an intraday low below the rally low
   (FTD_INVALIDATED, as before); (c) a drawdown >= 10% from the post-FTD peak close
   (`end_reason` = `deep_drawdown`). (b) wins when several apply on one bar.
+- Optional stalling days: Optional stalling days (off by default; the definition of a stalling day varies by source, so this is a tuning option, not a verified IBD rule). `FTD_STALLING_DD` (`on`/`off`, default `off`) counts a stalling day as a distribution day. A stalling day is not already a normal DD, changes by more than -0.2% and at most `FTD_STALLING_MAX_GAIN_PCT` (number 0 to 1.0, default 0.4, with float tolerance on the boundary), has volume strictly above the previous session, and, when `FTD_STALLING_REQUIRE_LOWER_HALF` is `on` (default `on`), closes in the lower half of a valid high-low range ((close - low) / (high - low) < 0.5; an invalid range is not a stalling day). An invalid value warns on stderr and uses the default. They are marked `kind: "stalling"` and count as DDs.
 - Distribution day: close down >= 0.2% on volume above the previous session, counted after the
   FTD; it expires after 25 sessions or once a later high is >= 5% above its close (same
   defaults as ibd-distribution-day-monitor).
@@ -314,8 +330,10 @@ accumulates and key averages are lost. Under pressure returns to confirmed when 
 ages off and the indexes regain the 50-day line, with no new FTD. Secondary sources (IBD's
 official rule text was not verified):
 
-- https://inkl.com/news/why-we-wait-for-a-follow-through-day-before-declaring-an-uptrend
-- https://inkl.com/news/how-to-spot-a-stock-market-bottom-this-signal-marks-all-major-lows
+- inkl.com summary of an IBD article on why IBD waits for a follow-through day before
+  declaring an uptrend (page since removed)
+- inkl.com summary of an IBD article on the signal that marks major market bottoms
+  (page since removed)
 - https://origin.williamoneil.com/tag/distribution-days/page/2
 
 The numeric thresholds (5 and 6 distribution days, the 50-session SMA, the 10%

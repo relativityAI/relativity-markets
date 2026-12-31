@@ -127,6 +127,25 @@ def normalize_listing(row: Mapping[str, Any], exchange: str) -> dict[str, Any] |
     }
 
 
+def _count_listing_field_usage(usage: dict[str, int], row: Mapping[str, Any]) -> None:
+    """Tally raw screener rows and the two fields ``normalize_listing`` requires."""
+    usage["rows"] += 1
+    usage["price"] += _first_number(row, "price", "last") is not None
+    usage["marketCap"] += _first_number(row, "marketCap", "mktCap", "market_cap") is not None
+
+
+def _incomplete_listings(row: Mapping[str, Any], normalized: Any) -> set[str]:
+    """Name a common stock dropped for lacking a price or market cap."""
+    symbol = _symbol(row)
+    dropped = normalized is None and symbol != "UNKNOWN" and is_common_stock(row)
+    return {symbol} if dropped else set()
+
+
+def failed_listing_bands(audit: Mapping[str, Any]) -> list[Mapping[str, Any]]:
+    """Market-cap bands whose screener request failed, so their listings are unknown."""
+    return [band for band in audit.get("bands") or [] if band.get("request_failed")]
+
+
 def _coverage_count(value: Any) -> int:
     """Length of a list-valued audit field, or the int it already is."""
     if isinstance(value, list):
@@ -156,6 +175,8 @@ def collect_listing_universe(
     FMP's company screener has no portable pagination contract across legacy and
     stable plans.  A saturated response is therefore split into overlapping
     market-cap bands until every leaf returns fewer rows than ``page_limit``.
+    A failed request leaves its band unknown, not empty, and the enumeration
+    unverified.
     Provider payloads stay in the FMP client's raw store; only normalized rows
     and a compact enumeration audit are returned.
     """
@@ -168,18 +189,21 @@ def collect_listing_universe(
     leaves: list[dict[str, Any]] = []
     query_count = 0
     saturated_leaves: list[dict[str, Any]] = []
+    usage = {"rows": 0, "price": 0, "marketCap": 0}
+    incomplete: set[str] = set()
 
     for exchange in EXCHANGES:
         stack: list[tuple[float, float, int]] = [(min_market_cap, max_market_cap, 0)]
         while stack:
             band_min, band_max, depth = stack.pop()
-            payload = client.get_company_screener(
+            response = client.get_company_screener(
                 exchange=exchange,
                 min_market_cap=band_min,
                 max_market_cap=band_max,
                 min_price=min_price,
                 limit=page_limit,
             )
+            payload = response or []
             query_count += 1
             saturated = len(payload) >= page_limit
             can_split = depth < maximum_depth and (band_max - band_min) > minimum_band_width
@@ -199,16 +223,24 @@ def collect_listing_universe(
                 "row_count": len(payload),
                 # Contract 3.5 validators read `rows_fetched` per band.
                 "rows_fetched": len(payload),
-                "provider_exhausted": not saturated,
+                "provider_exhausted": response is not None and not saturated,
+                "request_failed": response is None,
                 "depth": depth,
             }
             leaves.append(leaf)
             if saturated:
                 saturated_leaves.append(leaf)
             for item in payload:
+                _count_listing_field_usage(usage, item)
                 normalized = normalize_listing(item, exchange)
+                incomplete |= _incomplete_listings(item, normalized)
                 if normalized is not None:
                     rows.append(normalized)
+
+    try:
+        client.listing_field_usage = usage  # read by explain_empty_universe (Issue #969)
+    except (AttributeError, TypeError):
+        pass
 
     # Prefer one canonical listing row per ticker.  Dual-listed or provider
     # duplicate rows are resolved by the requested exchange order, then by the
@@ -233,18 +265,23 @@ def collect_listing_universe(
             deduped[symbol] = row
 
     normalized_rows = sorted(deduped.values(), key=lambda row: _symbol(row))
+    failed_leaves = failed_listing_bands({"bands": leaves})
+    enumeration_verified = not saturated_leaves and not failed_leaves
     audit = {
         "method": "adaptive_market_cap_bands",
         "retrieval_scope_explicit": True,
-        "pagination_exhausted": not saturated_leaves,
+        "pagination_exhausted": enumeration_verified,
         "requested_exchanges": list(EXCHANGES),
-        "retrieved_exchanges": sorted({str(row.get("exchange") or "").upper() for row in leaves}),
+        "retrieved_exchanges": sorted(
+            {str(row["exchange"]).upper() for row in leaves if not row["request_failed"]}
+        ),
         "requested_min_market_cap": min_market_cap,
         "requested_max_market_cap": max_market_cap,
         "min_price": min_price,
         "page_limit": page_limit,
         "query_count": query_count,
         "row_count": len(normalized_rows),
+        "symbols_without_price_or_market_cap": sorted(incomplete - deduped.keys()),
         "bands": sorted(
             leaves,
             key=lambda row: (
@@ -254,7 +291,8 @@ def collect_listing_universe(
             ),
         ),
         "saturated_leaf_count": len(saturated_leaves),
-        "enumeration_verified": not saturated_leaves,
+        "failed_leaf_count": len(failed_leaves),
+        "enumeration_verified": enumeration_verified,
     }
     return normalized_rows, audit
 
@@ -576,6 +614,31 @@ def diversified_seed(
     return selected, seed_audit
 
 
+def quality_probe_reserve_calls(
+    quality_probe_limit: int, include_income_statement: bool = True
+) -> int:
+    """Calls reserved per probe target: key metrics plus optional income statement."""
+    per_target = 2 if include_income_statement else 1
+    return int(quality_probe_limit) * per_target
+
+
+def reserved_call_budget(
+    *,
+    quality_probe_limit: int,
+    exact_liquidity_limit: int,
+    candidate_packet_reserve_calls: int,
+    retry_reserve_calls: int,
+    include_income_statement: bool = True,
+) -> int:
+    """Total calls reserved before seeding so later stages cannot be starved."""
+    return (
+        quality_probe_reserve_calls(quality_probe_limit, include_income_statement)
+        + int(exact_liquidity_limit)
+        + int(candidate_packet_reserve_calls)
+        + int(retry_reserve_calls)
+    )
+
+
 def compute_effective_seed_limit(
     *,
     pre_enrichment_limit: int,
@@ -586,6 +649,7 @@ def compute_effective_seed_limit(
     exact_liquidity_limit: int,
     candidate_packet_reserve_calls: int,
     retry_reserve_calls: int,
+    include_income_statement: bool = True,
 ) -> int:
     """Bound the per-symbol estimate fallback seed by the remaining call budget.
 
@@ -596,11 +660,12 @@ def compute_effective_seed_limit(
     seeds -- silently truncating below that floor would make the discovery
     pool too thin to be meaningful.
     """
-    reserved = (
-        int(quality_probe_limit) * 2  # key-metrics-ttm + annual income statement
-        + int(exact_liquidity_limit)
-        + int(candidate_packet_reserve_calls)
-        + int(retry_reserve_calls)
+    reserved = reserved_call_budget(
+        quality_probe_limit=quality_probe_limit,
+        exact_liquidity_limit=exact_liquidity_limit,
+        candidate_packet_reserve_calls=candidate_packet_reserve_calls,
+        retry_reserve_calls=retry_reserve_calls,
+        include_income_statement=include_income_statement,
     )
     remaining = int(max_api_calls) - int(api_calls_made)
     effective = min(int(pre_enrichment_limit), int(seed_limit_cap), remaining - reserved)

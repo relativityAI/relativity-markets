@@ -47,7 +47,7 @@ const KIND_BLURB: Record<DiagramNode["kind"], string> = {
     output: "The run's product — the step before it fills this in as the run finishes.",
 };
 
-export interface DiagramChip {
+interface DiagramChip {
     icon?: ReactNode;
     label: string;
 }

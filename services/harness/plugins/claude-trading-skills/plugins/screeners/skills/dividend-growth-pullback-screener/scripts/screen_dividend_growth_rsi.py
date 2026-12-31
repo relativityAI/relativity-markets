@@ -23,6 +23,7 @@ Environment variables:
 
 import argparse
 import csv
+import importlib.util
 import io
 import json
 import math
@@ -30,9 +31,11 @@ import os
 import re
 import sys
 from datetime import date, datetime, timezone
+from pathlib import Path
 from typing import Optional
 
 import requests
+from _report_provenance import capture, documented
 from dividend_history import annual_totals, regular_dividends
 
 # Request exception messages can embed credential-bearing URLs. Log only their class.
@@ -126,8 +129,266 @@ _PLAN_RESTRICTION_MARKERS = (
 )
 
 
+# ZERO_RESULT_REASON -> exit code. One `ZERO_RESULT_REASON=<code>` line goes to stderr when a
+# run ends with no qualified stocks; an unknown reason falls back to exit 1. Same convention as
+# vcp-screener --universe-us (docs/dev/provider-contracts.md). The universe codes are specific
+# to the FMP-only company-screener path; the evaluation-stage codes also apply to --use-finviz
+# runs. FINVIZ pre-screen failures keep their existing ERROR exit 1.
+_ZERO_RESULT_REASONS = {
+    "universe_fetch_failed": 1,
+    "universe_empty": 1,
+    "universe_missing_required_field:symbol": 1,
+    "universe_missing_required_field:price": 1,
+    "incomplete_evaluation": 1,
+    "all_candidates_rejected": 0,
+}
+_NO_ROWS = object()  # client did not record its universe (finviz mode, test doubles)
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
+
+def explain_empty_universe(rows) -> Optional[str]:
+    """Reason code when the company-screener universe is unusable, else None.
+
+    Value-based: a field counts as present only if at least one row carries a usable value
+    for it, so a renamed or nulled column is told apart from rows the thresholds rejected.
+    """
+    if not isinstance(rows, list):
+        return "universe_fetch_failed"
+    if not rows:
+        return "universe_empty"
+    dict_rows = [r for r in rows if isinstance(r, dict)]
+    has_symbol = any(isinstance(r.get("symbol"), str) and r["symbol"].strip() for r in dict_rows)
+    if not has_symbol:
+        return "universe_missing_required_field:symbol"
+    if not any(_finite_number(r.get("price")) for r in dict_rows):
+        return "universe_missing_required_field:price"
+    return None
+
+
+def _explain_empty_run(client, finviz_mode: bool, incomplete: bool) -> str:
+    """Reason code for a run that ended with no qualified stocks."""
+    if not finviz_mode:
+        rows = getattr(client, "universe_rows", _NO_ROWS)
+        reason = None if rows is _NO_ROWS else explain_empty_universe(rows)
+        if reason:
+            return reason
+    return "incomplete_evaluation" if incomplete else "all_candidates_rejected"
+
+
+def _positive_price(price) -> bool:
+    return _finite_number(price) and price > 0
+
+
+def _decide(decided: set, symbol, ok: bool) -> None:
+    """Record that ``symbol`` was rejected by a named criterion on usable data."""
+    decided.update([symbol] if ok else [])
+
+
+def _dividend_reason(history, cagr, annual) -> Optional[str]:
+    """Coverage reason when the dividend CAGR was not measured on usable data.
+
+    Malformed payments or an unusable sum are invalid_data; an empty eligible history is
+    missing_data; fewer than four eligible years (or no four consecutive years) is
+    insufficient_history. Four consecutive eligible years with an unusable CAGR (overflow)
+    are invalid_data. A finite CAGR returns None: the caller applies the threshold.
+    """
+    rows = regular_dividends(history, date.today(), completed_only=True)
+    totals = None if rows is None else annual_totals(rows)
+    if totals is None:
+        return "invalid_data"
+    if not rows:
+        return "missing_data"
+    if not (_finite_number(cagr) and _finite_number(annual) and annual > 0):
+        years = sorted(totals)[-4:]
+        if len(years) == 4 and years == list(range(years[0], years[0] + 4)):
+            # Four consecutive eligible years exist, so the CAGR itself was unusable.
+            return "invalid_data"
+        return "insufficient_history"
+    return None
+
+
+def _record_empty_analysis(
+    stats, results, client, finviz_mode: bool, expected: set, decided: set
+) -> None:
+    """After the analysis loop: record the reason code when no stock qualified.
+
+    A symbol counts as evaluated only if it reached an explicit threshold decision; any
+    expected symbol with neither a result nor a recorded rejection makes the run incomplete.
+    """
+    if results:
+        return
+    _set_zero_reason(stats, _explain_empty_run(client, finviz_mode, bool(expected - decided)))
+
+
+def _set_zero_reason(stats: Optional[dict], reason: str) -> None:
+    """Record why the run ended with no stocks, for the CLI to emit."""
+    if stats is not None:
+        stats["zero_result_reason"] = reason
+
+
+def _load_coverage():
+    """Load the vendored evaluation_coverage contract by path, under its own name."""
+    name = "_dividend_growth_pullback_screener_evaluation_coverage"
+    module = sys.modules.get(name)
+    if module is None:
+        path = Path(__file__).resolve().parent / "evaluation_coverage.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+    return module
+
+
+def _fetch_reason(client, symbol=None) -> str:
+    """Coverage reason for a fetch that returned nothing usable (#923)."""
+    if getattr(client, "rate_limit_reached", False):
+        return "rate_limited"
+    # The endpoint breaker refuses without a request, leaving stale failure fields.
+    skipped = getattr(client, "_skipped_symbols", None) or []
+    if symbol and any(str(entry).endswith(f":{symbol}") for entry in skipped):
+        return "provider_error"
+    if _is_plan_restriction(getattr(client, "_last_error", None)):
+        return "plan_gated"
+    kind = getattr(client, "_last_failure_kind", None)
+    if kind in {"transport", "http_4xx", "http_5xx", "http_429"}:
+        return "provider_error"
+    if kind in {"invalid_json", "response_contract"}:
+        return "invalid_data"
+    return "missing_data"
+
+
+def _ordered_rows(payload, client, symbol, limit: int) -> tuple[list[dict], Optional[str]]:
+    """Keep a contiguous prefix so an older row never replaces a malformed one.
+
+    Capture the failure immediately, before a later fetch resets the client.
+    A usable first income statement still supports the payout calculation.
+    """
+    if payload is None or payload == []:
+        return [], _fetch_reason(client, symbol)
+    if not isinstance(payload, list):
+        return [], "invalid_data"
+    rows = payload[:limit]
+    for index, row in enumerate(rows):
+        if not isinstance(row, dict):
+            return rows[:index], "invalid_data"
+    return rows, None
+
+
+def _metrics_evidence_reason(key_metrics: list[dict], fetch_reason: Optional[str]) -> Optional[str]:
+    """Check the raw inputs before score fallbacks replace unavailable values."""
+    if fetch_reason:
+        return fetch_reason
+    for field in ("roe", "netProfitMargin", "peRatio", "pbRatio"):
+        value = key_metrics[0].get(field)
+        if value is None:
+            return "missing_data"
+        if not _finite_number(value):
+            return "invalid_data"
+        if field in ("roe", "netProfitMargin") and not _finite_number(value * 100):
+            return "invalid_data"
+    return None
+
+
+def _growth_evidence_reason(income_stmts: list[dict], fetch_reason: Optional[str]) -> Optional[str]:
+    """None when revenue and EPS growth were measured, else why they were not.
+
+    A CAGR the screen cannot compute from reported non-positive values is still a
+    measurement; a missing or non-numeric endpoint value is not.
+    """
+    if fetch_reason:
+        return fetch_reason
+    if len(income_stmts) < 4:
+        return "insufficient_history"
+    for row in (income_stmts[0], income_stmts[3]):
+        for field in ("revenue", "eps"):
+            value = row.get(field)
+            if value is None:
+                return "missing_data"
+            if not _finite_number(value):
+                return "invalid_data"
+    return None
+
+
+def _record_coverage(stats, expected, decided, not_evaluated, results) -> None:
+    """Store the evaluation_coverage block for the reports (#923).
+
+    A symbol is evaluated when a threshold rejected it on usable data, or when it
+    qualified with measured growth and scoring inputs. Everything else keeps the one
+    reason recorded where its analysis stopped.
+    """
+    if stats is None:
+        return
+    measured = {r.get("symbol") for r in results if not r.get("evaluation_unavailable")}
+    stats["evaluation_coverage"] = _load_coverage().build_evaluation_coverage(
+        {
+            symbol: None
+            if symbol in decided or symbol in measured
+            else not_evaluated.get(symbol, "analysis_failed")
+            for symbol in expected
+            if isinstance(symbol, str) and symbol
+        }
+    )
+
+
+def _empty_fetch_reason(rows, client, symbol) -> Optional[str]:
+    """None when a fetch returned rows, else the fetch's coverage reason."""
+    return None if rows else _fetch_reason(client, symbol)
+
+
+def _price_reason(stock: dict) -> str:
+    """A missing quote price is missing data; a nonpositive or non-finite one is invalid."""
+    return "missing_data" if stock.get("price") is None else "invalid_data"
+
+
+def _history_reason(client, symbol, prices) -> str:
+    """A failed price fetch keeps its reason; a short history is insufficient."""
+    return _fetch_reason(client, symbol) if prices is None else "insufficient_history"
+
+
+def _note_missing_quote(not_evaluated: dict, client, symbol, stock_data) -> None:
+    """A FINVIZ symbol without a usable quote keeps the quote fetch's reason."""
+    if not stock_data:
+        not_evaluated[symbol] = _fetch_reason(client, symbol)
+
+
+def _mark_rate_limited(not_evaluated: dict, decided: set, rows) -> None:
+    """Symbols (or candidate rows) the rate limit stopped before a decision."""
+    for row in rows:
+        symbol = row.get("symbol") if isinstance(row, dict) else row
+        if symbol not in decided:
+            not_evaluated.setdefault(symbol, "rate_limited")
+
+
+def _mark_evidence(result: dict, not_evaluated: dict, growth_reason, metrics_reason) -> None:
+    """Show both gaps on the row. Count a symbol just once, growth first."""
+    unavailable = {}
+    if growth_reason:
+        unavailable["revenue_eps_growth"] = growth_reason
+    if metrics_reason:
+        unavailable["key_metrics"] = metrics_reason
+    result["evaluation_unavailable"] = unavailable
+    if unavailable:
+        not_evaluated[result["symbol"]] = growth_reason or metrics_reason
+
+
 class FMPPlanRestrictedError(RuntimeError):
-    """The FMP plan does not serve an endpoint this screen requires."""
+    """The FMP plan does not serve an endpoint this screen requires.
+
+    ``reason`` is the ZERO_RESULT_REASON code the CLI prints for it.
+    """
+
+    def __init__(self, message: str = "", reason: str = "incomplete_evaluation"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _is_plan_restriction(error: Optional[str]) -> bool:
@@ -152,14 +413,17 @@ class FMPClient(SharedFMPClient):
             params["exchange"] = exchange
 
         result = self._get("stock-screener", params)
+        # Read by screen_dividend_growth_pullbacks to explain an empty result.
+        self.universe_rows = result if isinstance(result, list) else None
         if not result and _is_plan_restriction(self._last_error):
             raise FMPPlanRestrictedError(
                 "FMP plan does not include the stock screener endpoint required "
                 "for FMP-only screening (HTTP 402/403). Use --use-finviz, or "
                 "switch to an FMP plan that includes the screener. See "
-                "docs/en/getting-started.md#fmp-plans."
+                "docs/en/getting-started.md#fmp-plans.",
+                reason="universe_fetch_failed",
             )
-        return result if result else []
+        return self.universe_rows or []
 
     def get_historical_prices(self, symbol: str, days: int = 30) -> Optional[list[dict]]:
         data = self.get_dividend_prices(symbol, days)
@@ -173,7 +437,7 @@ class FMPClient(SharedFMPClient):
     def get_income_statement(self, symbol: str, limit: int = 5) -> Optional[list[dict]]:
         """Get income statement data."""
         result = self._get(f"income-statement/{symbol}", {"limit": limit})
-        return result if result else []
+        return result if result is not None else []
 
     def get_balance_sheet(self, symbol: str, limit: int = 5) -> Optional[list[dict]]:
         """Get balance sheet data."""
@@ -188,7 +452,7 @@ class FMPClient(SharedFMPClient):
     def get_key_metrics(self, symbol: str, limit: int = 5) -> Optional[list[dict]]:
         """Get key financial metrics."""
         result = self._get(f"key-metrics/{symbol}", {"limit": limit})
-        return result if result else []
+        return result if result is not None else []
 
     def get_company_profile(self, symbol: str) -> Optional[dict]:
         """Get company profile including sector information."""
@@ -819,6 +1083,12 @@ def screen_dividend_growth_pullbacks(
     print("  - Exchange: NYSE, NASDAQ", file=sys.stderr)
     print(f"\n{'=' * 80}\n", file=sys.stderr)
 
+    # Symbols rejected by a named threshold on usable data. An empty run is a quiet day only
+    # if every candidate is in here; anything else was never really evaluated.
+    decided: set[str] = set()
+    # Why each requested symbol that reached no decision was not evaluated (#923).
+    not_evaluated: dict[str, str] = {}
+
     # Step 1: Get candidate list
     if finviz_symbols:
         print(
@@ -834,11 +1104,13 @@ def screen_dividend_growth_pullbacks(
             stock_data = client.get_quote_with_profile(symbol)
             if stock_data:
                 candidates.append(stock_data)
+            _note_missing_quote(not_evaluated, client, symbol, stock_data)
 
             if _is_plan_restriction(getattr(client, "_last_error", None)):
                 plan_restricted = True
 
             if client.rate_limit_reached:
+                _mark_rate_limited(not_evaluated, decided, finviz_symbols)
                 print(
                     f"⚠️  FMP rate limit reached while fetching quotes. Using {len(candidates)} symbols.",
                     file=sys.stderr,
@@ -865,6 +1137,9 @@ def screen_dividend_growth_pullbacks(
 
     if not candidates:
         print("ERROR: No candidates found or API error", file=sys.stderr)
+        # FINVIZ mode: every symbol's quote lookup came back empty, so nothing was evaluated.
+        _set_zero_reason(stats, _explain_empty_run(client, bool(finviz_symbols), True))
+        _record_coverage(stats, set(finviz_symbols or ()), decided, not_evaluated, [])
         return []
 
     # Limit candidates if specified
@@ -898,6 +1173,7 @@ def screen_dividend_growth_pullbacks(
 
         # Check rate limit
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             print(f"\n⚠️  API rate limit reached after analyzing {i - 1} stocks.", file=sys.stderr)
             print(
                 f"Returning results collected so far: {len(results)} qualified stocks",
@@ -907,30 +1183,36 @@ def screen_dividend_growth_pullbacks(
 
         # Get current price
         current_price = stock.get("price", 0)
-        if current_price <= 0:
+        if not _positive_price(current_price):
             print("  ⚠️  No valid price data", file=sys.stderr)
+            not_evaluated[symbol] = _price_reason(stock)
             continue
 
         # Fetch dividend history
         dividend_history = client.get_dividend_history(symbol)
         _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
         if not dividend_history:
             print("  ⚠️  No dividend history", file=sys.stderr)
+            not_evaluated[symbol] = _fetch_reason(client, symbol)
             continue
 
         # Analyze dividend growth
         div_cagr, div_consistent, annual_dividend, div_years_of_growth = (
             analyzer.analyze_dividend_growth(dividend_history)
         )
-        if not div_cagr or div_cagr < min_div_growth:
-            print(f"  ⚠️  Dividend CAGR {div_cagr}% < {min_div_growth}%", file=sys.stderr)
+        if div_cagr is None or not annual_dividend:
+            print("  ⚠️  Dividend CAGR or annual dividend not measurable", file=sys.stderr)
+            # Always a reason here: a missing CAGR or annual amount is never "measurable".
+            not_evaluated[symbol] = _dividend_reason(dividend_history, div_cagr, annual_dividend)
             continue
 
-        if not annual_dividend:
-            print("  ⚠️  Cannot determine annual dividend", file=sys.stderr)
+        if div_cagr < min_div_growth:
+            print(f"  ⚠️  Dividend CAGR {div_cagr}% < {min_div_growth}%", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         # Calculate actual dividend yield
@@ -940,6 +1222,7 @@ def screen_dividend_growth_pullbacks(
             print(
                 f"  ⚠️  Dividend yield {actual_dividend_yield:.2f}% < {min_yield}%", file=sys.stderr
             )
+            _decide(decided, symbol, True)
             continue
 
         print(
@@ -950,10 +1233,12 @@ def screen_dividend_growth_pullbacks(
         historical_prices = client.get_historical_prices(symbol, days=30)
         _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
         if not historical_prices or len(historical_prices) < 20:
             print("  ⚠️  Insufficient price data for RSI calculation", file=sys.stderr)
+            not_evaluated[symbol] = _history_reason(client, symbol, historical_prices)
             continue
 
         # Calculate RSI
@@ -962,33 +1247,44 @@ def screen_dividend_growth_pullbacks(
 
         if rsi is None:
             print("  ⚠️  RSI calculation failed", file=sys.stderr)
+            not_evaluated[symbol] = "invalid_data"
             continue
 
         if rsi > rsi_max:
             print(f"  ⚠️  RSI {rsi} > {rsi_max}", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         print(f"  ✓ RSI: {rsi} (oversold)", file=sys.stderr)
 
         # Fetch additional fundamental data
-        income_stmts = _dict_rows(client.get_income_statement(symbol, limit=5))
+        income_stmts, income_reason = _ordered_rows(
+            client.get_income_statement(symbol, limit=5), client, symbol, limit=4
+        )
         _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
         balance_sheet = _dict_rows(client.get_balance_sheet(symbol, limit=5))
+        balance_reason = _empty_fetch_reason(balance_sheet, client, symbol)
         balance_sheet_gated = _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
         cash_flow = _dict_rows(client.get_cash_flow(symbol, limit=5))
         _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
-        key_metrics = _dict_rows(client.get_key_metrics(symbol, limit=1))
+        key_metrics, metrics_reason = _ordered_rows(
+            client.get_key_metrics(symbol, limit=1), client, symbol, limit=1
+        )
         _note_plan_restriction(symbol)
         if client.rate_limit_reached:
+            _mark_rate_limited(not_evaluated, decided, candidates[i - 1 :])
             break
 
         # Analyze growth metrics
@@ -1000,10 +1296,12 @@ def screen_dividend_growth_pullbacks(
 
         if revenue_cagr is not None and revenue_cagr < 0:
             print("  ⚠️  Negative revenue growth", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         if eps_cagr is not None and eps_cagr < 0:
             print("  ⚠️  Negative EPS growth", file=sys.stderr)
+            _decide(decided, symbol, True)
             continue
 
         # Analyze financial health
@@ -1012,13 +1310,19 @@ def screen_dividend_growth_pullbacks(
         if not health_metrics.get("financially_healthy", False):
             reasons = list(health_metrics.get("health_issues") or []) or ["unspecified"]
             print(f"  ⚠️  Financial health concerns: {', '.join(reasons)}", file=sys.stderr)
+            measured_issues = [
+                reason
+                for reason in reasons
+                if reason in {"non_positive_equity", "high_debt_to_equity", "low_current_ratio"}
+            ]
             if not balance_sheet_gated:
-                for reason in reasons:
+                for reason in measured_issues:
                     health_excluded[reason] = health_excluded.get(reason, 0) + 1
+            _decide(decided, symbol, bool(measured_issues))
+            not_evaluated[symbol] = balance_reason or "missing_data"  # ignored once decided
             continue
 
         # Extract additional metrics
-        income_stmts[0] if income_stmts else {}
         latest_metrics = key_metrics[0] if key_metrics else {}
 
         # Check if this is a REIT (uses different payout ratio calculation)
@@ -1078,6 +1382,12 @@ def screen_dividend_growth_pullbacks(
             "roe": _finite_percent(latest_metrics.get("roe")),
             "profit_margin": _finite_percent(latest_metrics.get("netProfitMargin")),
         }
+        _mark_evidence(
+            result,
+            not_evaluated,
+            _growth_evidence_reason(income_stmts, income_reason),
+            _metrics_evidence_reason(key_metrics, metrics_reason),
+        )
 
         # Calculate composite score
         result["composite_score"] = analyzer.calculate_composite_score(result)
@@ -1095,6 +1405,9 @@ def screen_dividend_growth_pullbacks(
         stats["plan_gated_skipped"] = plan_gated_skipped
         if health_excluded:
             stats["health_excluded"] = dict(health_excluded)
+    expected = set(finviz_symbols or ()) or {c.get("symbol") for c in candidates}
+    _record_empty_analysis(stats, results, client, bool(finviz_symbols), expected, decided)
+    _record_coverage(stats, expected, decided, not_evaluated, results)
     if not results and plan_gated_skipped:
         raise FMPPlanRestrictedError(
             "FMP plan does not include the per-symbol analysis endpoints "
@@ -1124,8 +1437,37 @@ def screen_dividend_growth_pullbacks(
     return results
 
 
-def generate_markdown_report(results: list[dict], criteria: dict, output_path: str):
+def _coverage_line(coverage: Optional[dict]) -> str:
+    """'evaluated / total (verdict)' plus the reasons, for Markdown and the console."""
+    if not coverage:
+        return ""
+    line = f"{coverage['evaluated']} / {coverage['universe_size']} symbols ({coverage['verdict']})"
+    reasons = coverage.get("not_evaluated_reasons") or {}
+    if reasons:
+        line += "; not evaluated: " + ", ".join(f"{k} {v}" for k, v in reasons.items())
+    return line
+
+
+def _unavailable_note(stock: dict) -> str:
+    """Identify the assumptions behind a fallback ranking."""
+    unavailable = stock.get("evaluation_unavailable") or {}
+    note = ""
+    if "revenue_eps_growth" in unavailable:
+        note += f"**Growth:** *not measured* ({unavailable['revenue_eps_growth']})\n"
+    if "key_metrics" in unavailable:
+        note += f"**Key metrics:** *incomplete* ({unavailable['key_metrics']})\n"
+    return note
+
+
+def generate_markdown_report(
+    results: list[dict],
+    criteria: dict,
+    output_path: str,
+    evaluation_coverage: Optional[dict] = None,
+):
     """Generate human-readable markdown report."""
+    coverage = evaluation_coverage or {}
+    incomplete = bool(coverage) and coverage.get("verdict") != "complete"
 
     report = f"""# Dividend Growth Pullback Screening Report
 
@@ -1139,7 +1481,7 @@ certify provider completeness, freshness or split/FX adjustment.
 
 **Total Qualified Stocks:** {len(results)}
 
-### Screening Criteria
+{f"**Evaluated:** {_coverage_line(coverage)}" + chr(10) + chr(10) if coverage else ""}### Screening Criteria
 
 - **Dividend Yield:** ≥ {criteria["dividend_yield_min"]}%
 - **Dividend Growth (3Y CAGR):** ≥ {criteria["dividend_cagr_min"]}%
@@ -1151,7 +1493,14 @@ certify provider completeness, freshness or split/FX adjustment.
 
 """
 
-    if not results:
+    if not results and incomplete:
+        report += """## Result Undetermined
+
+Not every requested symbol was evaluated, so an empty list does not mean no stock
+qualified: the result is **undetermined**. See the not-evaluated reasons above.
+
+"""
+    elif not results:
         report += """## No Stocks Qualified
 
 **Possible Reasons:**
@@ -1166,6 +1515,12 @@ certify provider completeness, freshness or split/FX adjustment.
 
 """
     else:
+        if incomplete:
+            report += (
+                "> **Partial evaluation:** some requested symbols were not evaluated (reasons "
+                "above), so a qualifying stock may be missing from this list. Flagged rows "
+                "may have unverified growth or use fallback scores for missing key metrics.\n\n"
+            )
         for i, stock in enumerate(results, 1):
             rsi_interpretation = (
                 "Extreme Oversold"
@@ -1181,7 +1536,7 @@ certify provider completeness, freshness or split/FX adjustment.
 **Market Cap:** ${stock["market_cap"] / 1e9:.1f}B
 **Current Price:** ${stock["price"]:.2f}
 **Composite Score:** {stock["composite_score"]}/100
-
+{_unavailable_note(stock)}
 ### Dividend Growth Profile
 
 | Metric | Value | Assessment |
@@ -1354,6 +1709,7 @@ High dividend growth stocks (12%+ CAGR) compound wealth through rising dividends
     print(f"✅ Markdown report saved: {output_path}", file=sys.stderr)
 
 
+@capture
 def main():
     parser = argparse.ArgumentParser(
         description="Screen dividend growth stocks with RSI oversold using FINVIZ + FMP API (two-stage approach)",
@@ -1457,9 +1813,10 @@ Environment Variables:
             finviz_symbols=finviz_symbols,
             stats=stats,
         )
-    except FMPPlanRestrictedError:
+    except FMPPlanRestrictedError as exc:
         # Keep the CLI boundary independent of exception/request text. The
         # library exception retains detailed endpoint/count diagnostics.
+        _emit_zero_result(exc.reason)
         print(
             "ERROR: FMP plan does not include the stock screener endpoint or a "
             "required per-symbol analysis endpoint (quotes, ratios, dividends, "
@@ -1499,6 +1856,9 @@ Environment Variables:
         },
         "stocks": results,
     }
+    coverage = stats.get("evaluation_coverage")
+    if coverage:
+        json_output["evaluation_coverage"] = coverage
     if stats.get("plan_gated_skipped"):
         json_output["metadata"]["plan_gated_skipped"] = stats["plan_gated_skipped"]
     if stats.get("health_excluded"):
@@ -1506,17 +1866,33 @@ Environment Variables:
 
     json_path = os.path.join(logs_dir, f"dividend_growth_pullback_results_{today}.json")
     with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(json_output, f, indent=2)
+        json.dump(documented(json_output), f, indent=2)
 
     print(f"✅ JSON results saved: {json_path}", file=sys.stderr)
 
     # Markdown report
     md_path = os.path.join(logs_dir, f"dividend_growth_pullback_screening_{today}.md")
-    generate_markdown_report(results, criteria, md_path)
+    generate_markdown_report(results, criteria, md_path, evaluation_coverage=coverage)
 
     print(f"\n{'=' * 80}", file=sys.stderr)
     print(f"Screening complete! Found {len(results)} qualified stocks.", file=sys.stderr)
+    if coverage:
+        print(f"Evaluated: {_coverage_line(coverage)}", file=sys.stderr)
     print(f"{'=' * 80}\n", file=sys.stderr)
+    _finish_empty_run(results, stats)
+
+
+def _finish_empty_run(results: list, stats: dict) -> None:
+    """Emit the reason line for a run with no stocks; exit when its code is non-zero.
+
+    Runs after the (empty) reports are written, as before. A quiet day exits 0; a provider or
+    data failure that ended empty exits 1.
+    """
+    if results:
+        return
+    code = _emit_zero_result(stats.get("zero_result_reason", "unknown"))
+    if code:
+        sys.exit(code)
 
 
 if __name__ == "__main__":

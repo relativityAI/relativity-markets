@@ -62,5 +62,3 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
 
-/** True when the app runs without sign-in (drives UI affordances). */
-export const LOCAL_AUTH = !SUPABASE_AUTH;

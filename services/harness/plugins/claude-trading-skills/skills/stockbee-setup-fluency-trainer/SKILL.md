@@ -61,7 +61,15 @@ python3 skills/stockbee-setup-fluency-trainer/scripts/build_model_book.py update
   --output-dir reports/
 ```
 
-The update step records:
+Use calendar dates (YYYY-MM-DD) and positive finite prices. A close-only
+feed supplies no intraday extremes. Its high and low default to the close.
+Invalid dates or nonfinite OHLC values stop the update (exit 2) or reveal
+(exit 1) before publication. Correct the source file and retry. Returns that
+overflow remain pending. Horizons count future trading sessions only.
+A `symbol` or `ticker` that differs from its mapping key, or two different
+bars for one symbol and date, also stops the run. Identical repeats are accepted.
+
+The update step records the following metrics.
 
 - Forward close return for each horizon
 - MFE and MAE over each horizon
@@ -156,6 +164,22 @@ Each JSONL record includes:
 - `state/decision_replay/` - Write-once capture and session records for blind replay (local, gitignored)
 - `stockbee_setup_fluency_replay_blind_<session_id>.json/md` - Blind view without decisions or later prices
 - `stockbee_setup_fluency_replay_reveal_YYYY-MM-DD_HHMMSS.json/md` - Reveal with rule adherence, path and quadrants
+
+Validate each JSON document or individual JSONL row against
+`assets/trainer-output.schema.json` (JSON Schema 2020-12). The model book
+uses the model definition. Reports use ingest, update and summary. Decision
+replay uses capture, ledger, session, blind, answers, abandoned, reveal and
+history. Older update reports may lack price coverage. Regenerate them
+from the original price data before applying the new contract.
+
+For each requested symbol, check `price_coverage` in the update JSON.
+`as_of` is the latest normalized session in the supplied series and
+`bar_count` counts unique sessions. A null date and zero bars mean no
+prices. Compare the date with the intended cutoff. A date before the setup
+cannot support a forward outcome. A recent date alone cannot establish
+that every trading session is present. This describes the current input,
+including symbols skipped under pending-only updates. Previously matured
+records may use an earlier source.
 
 ## Resources
 

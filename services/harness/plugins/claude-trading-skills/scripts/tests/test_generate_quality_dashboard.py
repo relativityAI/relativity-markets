@@ -7,6 +7,7 @@ rather than omitting them, and that --check correctly detects drift.
 
 from __future__ import annotations
 
+import json
 import sys
 from datetime import date
 from pathlib import Path
@@ -17,9 +18,11 @@ SCRIPTS_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from generate_quality_dashboard import (  # noqa: E402
+    DUAL_AXIS_METHOD,
     NOT_YET_MEASURED,
     _escape,
     compute_metrics,
+    format_dual_axis_distribution,
     load_snapshot,
     main,
     render_page,
@@ -115,6 +118,8 @@ def make_project(root: Path, *, snapshot: bool = False, has_alpha_tests: bool = 
     ):
         _write(root / rel, content)
 
+    for sid in ("alpha", "beta-skill"):
+        _write(root / "skills" / sid / "scripts/run.py", "")
     if has_alpha_tests:
         _write(
             root / "skills/alpha/scripts/tests/test_alpha.py",
@@ -203,6 +208,91 @@ def test_missing_aggregate_metrics_render_not_yet_measured(tmp_path: Path) -> No
     page = render_page(m, "en")
     assert "not yet measured" in page
     assert "None%" not in page
+
+
+def test_format_dual_axis_distribution_renders_valid_bands() -> None:
+    value = {
+        "method": DUAL_AXIS_METHOD,
+        "total": 4,
+        "bands": {"90-100": 1, "80-89": 1, "70-79": 1, "below-70": 1},
+    }
+    assert format_dual_axis_distribution(value) == (
+        "90-100: 1; 80-89: 1; 70-79: 1; <70: 1 (n=4; auto-axis, tests skipped)"
+    )
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        NOT_YET_MEASURED,
+        None,
+        {},
+        {
+            "method": "other",
+            "total": 1,
+            "bands": {"90-100": 1, "80-89": 0, "70-79": 0, "below-70": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 1,
+            "bands": {"90-100": 1, "80-89": 0, "70-79": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 1,
+            "bands": {
+                "90-100": 1,
+                "80-89": 0,
+                "70-79": 0,
+                "below-70": 0,
+                "extra": 0,
+            },
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": True,
+            "bands": {"90-100": 1, "80-89": 0, "70-79": 0, "below-70": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 1,
+            "bands": {"90-100": True, "80-89": 0, "70-79": 0, "below-70": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 1,
+            "bands": {"90-100": 1.0, "80-89": 0, "70-79": 0, "below-70": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 1,
+            "bands": {"90-100": -1, "80-89": 2, "70-79": 0, "below-70": 0},
+        },
+        {
+            "method": DUAL_AXIS_METHOD,
+            "total": 2,
+            "bands": {"90-100": 1, "80-89": 0, "70-79": 0, "below-70": 0},
+        },
+    ],
+)
+def test_format_dual_axis_distribution_falls_back_to_unknown(value) -> None:
+    assert format_dual_axis_distribution(value) == NOT_YET_MEASURED
+
+
+def test_dual_axis_distribution_renders_in_both_pages(tmp_path: Path) -> None:
+    root = make_project(tmp_path, snapshot=True)
+    snapshot_path = root / "docs/assets/quality-dashboard-sources.json"
+    snapshot = json.loads(snapshot_path.read_text(encoding="utf-8"))
+    snapshot["dual_axis_score_distribution"] = {
+        "method": DUAL_AXIS_METHOD,
+        "total": 2,
+        "bands": {"90-100": 1, "80-89": 0, "70-79": 1, "below-70": 0},
+    }
+    snapshot_path.write_text(json.dumps(snapshot), encoding="utf-8")
+    metrics = compute_metrics(root)
+    for lang in ("en", "ja"):
+        page = render_page(metrics, lang)
+        assert "90-100: 1; 80-89: 0; 70-79: 1; &lt;70: 0" in page
 
 
 def test_render_page_has_single_trailing_newline(tmp_path: Path) -> None:
@@ -628,7 +718,7 @@ def test_input_evidence_does_not_relabel_historical_coverage(tmp_path: Path, lan
     assert "2026-10-10T12:00:00Z" in page
     assert "a" * 40 in page
     assert r"CI \| &lt;untrusted&gt;" in page
-    assert r"| unit\_tests | 0 | 1 | 1 |" in page
+    assert r"| unit\_tests | 0 | 2 | 0 |" in page
     assert "Executed smoke count" in page or "スモーク実行件数" in page
     assert "not-yet-measured" in page
 
@@ -640,6 +730,7 @@ def test_input_evidence_does_not_relabel_historical_coverage(tmp_path: Path, lan
         "config/ci-test-policy.yaml",
         "examples/workflows/replay-coverage.yaml",
         "tests",
+        "skills/alpha/scripts/run.py",
     ],
 )
 def test_changed_static_inputs_invalidate_catalog_attribution_only(
@@ -659,14 +750,147 @@ def test_changed_static_inputs_invalidate_catalog_attribution_only(
     }
     path.write_text(json.dumps(snapshot))
     assert "catalog" in compute_metrics(root)["input_provenance"]
-    if changed == "tests":
+    if changed.endswith("/run.py"):
+        (root / changed).unlink()
+    elif changed == "tests":
         (root / "skills/alpha/scripts/tests/test_alpha.py").unlink()
     else:
         target = root / changed
         target.write_text(target.read_text() + "\n# changed input\n")
     metrics = compute_metrics(root)
     assert "catalog" not in metrics["input_provenance"]
-    assert metrics["input_provenance"]["production_verification_declarations"] == source
+    assert metrics["input_provenance"]["production_verification_declarations"] == {
+        "source": "skills-index.yaml"
+    }
     assert r"| catalog | not-yet-measured | not-yet-measured | not-yet-measured |" in render_page(
         metrics, "en"
     )
+
+
+def test_beta_entry_after_snapshot_is_unknown(tmp_path):
+    root = make_project(tmp_path, snapshot=True)
+    path = root / "docs/assets/quality-dashboard-sources.json"
+    path.write_text(SNAPSHOT_JSON.replace("2026-01-10", "2027-01-10"), encoding="utf-8")
+    assert compute_metrics(root)["days_in_beta"]["beta-skill"] == NOT_YET_MEASURED
+
+
+@pytest.mark.parametrize("lang", ["en", "ja"])
+def test_historical_replay_denominator_is_independent_of_inventory(tmp_path, lang):
+    import json
+
+    root = make_project(tmp_path)
+    path = root / "docs/assets/quality-dashboard-sources.json"
+    label = "Workflows passing both offline replays" if lang == "en" else "両方のオフラインリプレイ"
+
+    def replay_line():
+        page = render_page(compute_metrics(root), lang)
+        assert "2 / 3" in page
+        return next(line for line in page.splitlines() if label in line)
+
+    assert NOT_YET_MEASURED in replay_line()
+    data = {"workflow_replay": {"passed": 0, "covered": 1}}
+    _write(path, json.dumps(data))
+    assert NOT_YET_MEASURED in replay_line()
+    data["input_provenance"] = {
+        "workflow_replay": {
+            "commit": "c" * 40,
+            "measured_at": "2026-10-10T12:00:00Z",
+            "source": "workflow-replay-report",
+        }
+    }
+    _write(path, json.dumps(data))
+    assert "0 / 1" in replay_line()
+    assert "workflow-replay-report" in render_page(compute_metrics(root), lang)
+    data["workflow_replay"]["passed"] = 2
+    _write(path, json.dumps(data))
+    assert NOT_YET_MEASURED in replay_line()
+
+
+@pytest.mark.parametrize("lang", ["en", "ja"])
+def test_live_sample_gap_explained_only_while_unmeasured(tmp_path, lang):
+    metrics = compute_metrics(make_project(tmp_path, snapshot=True))
+    metrics["executed_smoke_count"] = 40
+    metrics["last_successful_ci_timestamp"] = "2026-12-20T13:10:05Z"
+    link = "https://github.com/tradermonty/claude-trading-skills/issues/506"
+    page = render_page(metrics, lang)
+    assert link in page
+    label = (
+        "Latest successful live-data sample" if lang == "en" else "直近の成功ライブデータサンプル"
+    )
+    assert f"| {label} | {NOT_YET_MEASURED} |" in page
+
+    metrics["latest_successful_live_sample"] = "2026-12-18T13:10:05Z"
+    page = render_page(metrics, lang)
+    assert link not in page
+    assert f"| {label} | 2026-12-18T13:10:05Z |" in page
+
+
+def test_presence_follows_matrix_discovery(tmp_path: Path) -> None:
+    root = make_project(tmp_path, has_alpha_tests=False)
+    _write(root / "skills/alpha/scripts/tests/conftest.py", "")
+    _write(root / "skills/alpha/scripts/tests/__init__.py", "")
+    _write(root / "skills/beta-skill/tests/test_beta.py", "def test_beta(): pass")
+    metrics = compute_metrics(root)
+    assert metrics["has_tests"]["alpha"] is False
+    assert metrics["has_tests"]["beta-skill"] is True
+    for lang in ("en", "ja"):
+        assert "50.0% (1/2)" in render_page(metrics, lang)
+
+
+def test_no_executable_skills_have_no_test_percentage(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write(root / "skills-index.yaml", "skills: [{id: meta, knowledge_only: true}]\n")
+    metrics = compute_metrics(root)
+    assert "Executable skills with tests: not yet measured" in render_page(metrics, "en")
+    assert "テストがある実行可能スキルの割合: 未測定" in render_page(metrics, "ja")
+
+
+def test_allowed_failure_deadlines_in_both_languages(tmp_path: Path) -> None:
+    root = make_project(tmp_path)
+    _write(
+        root / "config/ci-test-policy.yaml",
+        """
+allowed_failures:
+  beta-skill: {expires_on: '2027-02-01', issue: 22, reason: example}
+  alpha: {expires_on: 2027-01-01, issue: 11, reason: example}
+  repo-scripts: {issue: 33, reason: missing}
+""",
+    )
+    metrics = compute_metrics(root)
+    for lang, label, unknown in [("en", "Expires", "not yet measured"), ("ja", "期限", "未測定")]:
+        page = render_page(metrics, lang)
+        assert f"alpha (#11) — {label}: 2027-01-01" in page
+        assert f"beta-skill (#22) — {label}: 2027-02-01" in page
+        assert f"repo-scripts (#33) — {label}: {unknown}" in page
+
+
+def test_contract_only_skill_is_not_executable(tmp_path: Path) -> None:
+    from ci_test_matrix import executable_test_inventory
+
+    root = make_project(tmp_path)
+    (root / "skills/alpha/scripts/run.py").unlink()
+    _write(root / "skills/alpha/scripts/__init__.py", "")
+    metrics = compute_metrics(root)
+    rows = metrics["skills_meta"]
+    assert (
+        {r["id"]: r["has_tests"] for r in rows if r["executable"]}
+        == executable_test_inventory(root)
+        == {"beta-skill": False}
+    )
+    assert metrics["has_tests"]["alpha"] is True
+    assert "0.0% (0/1)" in render_page(metrics, "en")
+
+
+def test_verification_counts_follow_current_production_set(tmp_path):
+    root = make_project(tmp_path, snapshot=True)
+    path = root / "skills-index.yaml"
+    path.write_text(
+        INDEX_YAML.replace(
+            "status: beta", "status: production\n  verification:\n    unit_tests: passed"
+        )
+    )
+    metrics = compute_metrics(root)
+    counts = metrics["verification_declarations"]
+    assert counts["unit_tests"] == {"passed": 1, "not_verified": 2, "not_applicable": 0}
+    assert len(counts) == 8
+    assert all(sum(row.values()) == 3 for row in counts.values())

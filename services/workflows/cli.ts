@@ -13,6 +13,10 @@ const FRAMES = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "
 let spinTimer: NodeJS.Timeout | null = null;
 let spinFrame = 0;
 let spinLabel = "";
+/** Last painted status text (frame char excluded). Painting only on change
+ *  keeps the repaint rate at ~1/s instead of 12/s — a flood of identical
+ *  frames is what a terminal that drops our CRs shows. */
+let lastPaint = "";
 let runStart = 0;
 let tokensIn = 0;
 let tokensOut = 0;
@@ -63,11 +67,15 @@ function fmtTok(n: number): string {
   return String(n);
 }
 
+/** Printable length of a string — ANSI colour codes take no columns. */
+function visibleLen(s: string): number {
+  return s.replace(/\x1b\[[0-9;]*m/g, "").length;
+}
+
 function startSpinner(label: string): void {
   spinLabel = label;
   if (spinTimer) return;
   const draw = (): void => {
-    spinFrame = (spinFrame + 1) % FRAMES.length;
     const bits: string[] = [];
     if (runStart) bits.push(pc.cyan(fmtElapsed(Date.now() - runStart)));
     if (ctxLimit > 0) {
@@ -85,8 +93,30 @@ function startSpinner(label: string): void {
     }
     if (sC > 0) bits.push(`${pc.magenta("steps")} ${sU}/${sC} ${pc.dim(pctOf(sU, sC) + "%")}`);
     if (tC > 0) bits.push(`${pc.magenta("time")} ${pc.dim(pctOf(tU, tC) + "%")}`);
-    const tail = bits.length ? ` ${pc.dim("·")} ${bits.join(` ${pc.dim("·")} `)}` : "";
-    process.stdout.write(`\r  ${pc.cyan(FRAMES[spinFrame])} ${spinLabel}${tail}   `);
+    const tailOf = (b: string[]): string => ` ${pc.dim("·")} ${b.join(` ${pc.dim("·")} `)}`;
+    // NEVER exceed one terminal row. A wrapped status line cannot be repainted
+    // reliably (emulators disagree about CR + wrapped rows), so drop the least
+    // important bits first, then truncate the node list, until it fits.
+    const cols = Math.max(40, process.stdout.columns || 80);
+    const prefix = "  ";
+    let label = spinLabel;
+    let shown = bits;
+    const compose = (): string => `${prefix}${label}${shown.length ? tailOf(shown) : ""}`;
+    let content = compose();
+    while (visibleLen(content) > cols - 4 && shown.length) {
+      shown = shown.slice(0, -1);
+      content = compose();
+    }
+    if (visibleLen(content) > cols - 4) {
+      const room = Math.max(6, cols - 4 - visibleLen(prefix));
+      label = label.length > room ? `${label.slice(0, room - 1)}…` : label;
+      content = compose();
+    }
+    // Paint only when the visible content actually changed.
+    if (content === lastPaint) return;
+    lastPaint = content;
+    spinFrame = (spinFrame + 1) % FRAMES.length;
+    process.stdout.write(`\r${prefix}${pc.cyan(FRAMES[spinFrame])} ${content.slice(prefix.length)}\x1b[K`);
   };
   draw();
   spinTimer = setInterval(draw, 80);
@@ -95,6 +125,7 @@ function startSpinner(label: string): void {
 function stopSpinner(finalLabel?: string): void {
   if (spinTimer) { clearInterval(spinTimer); spinTimer = null; }
   process.stdout.write("\r\x1b[K");
+  lastPaint = "";
   if (finalLabel) process.stdout.write(`  ${finalLabel}\n`);
 }
 
@@ -341,11 +372,12 @@ async function main(): Promise<void> {
   // ── Agent cards (resolve display names) ────────────────────────────────
   const agentNodes = def.nodes.filter((n) => n.function === "agent");
   const { resolveAgentCardForRun, cardToRunInputs } = await import("../harness/agents/store.js");
+  const { harnessStore } = await import("../db/harness-store.js");
   const agentInfo = await Promise.all(
     agentNodes.map(async (n) => {
       const cfg = n as unknown as { defaultAgent?: string; bounds?: { maxSteps?: number; maxMs?: number } };
       try {
-        const card = await resolveAgentCardForRun(userIdArg, agentOverride ?? cfg.defaultAgent);
+        const card = await resolveAgentCardForRun(userIdArg, agentOverride ?? cfg.defaultAgent, harnessStore);
         const inputs = cardToRunInputs(card);
         return { node: n, cardName: card.name, cardId: card.id, model: inputs.model, maxSteps: maxSteps ?? cfg.bounds?.maxSteps, maxMs: cfg.bounds?.maxMs };
       } catch {

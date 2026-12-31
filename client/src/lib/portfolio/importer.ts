@@ -30,7 +30,7 @@ export interface MappedTrade {
   charges?: number;
 }
 
-export interface SkippedRow {
+interface SkippedRow {
   /** 1-based sheet row, so the number matches what the user sees in Excel. */
   row: number;
   reason: string;
@@ -111,7 +111,7 @@ export const adapterById = (id: string): Adapter =>
 
 /* ── value parsing ────────────────────────────────────────────────────── */
 
-export const normHeader = (v: unknown): string =>
+const normHeader = (v: unknown): string =>
   String(v ?? "").toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 
 const MONTHS: Record<string, number> = {
@@ -171,7 +171,7 @@ export function parseDate(v: unknown, dayFirst = true): string | null {
 }
 
 /** "$1,234.56" / "(43.64)" / "₹81.52" / plain numbers → a number. */
-export function parseNum(v: unknown): number | null {
+function parseNum(v: unknown): number | null {
   if (v == null || v === "") return null;
   if (typeof v === "number") return Number.isFinite(v) ? v : null;
   let s = String(v).trim();
@@ -210,7 +210,7 @@ export function normalizeSide(v: unknown): TradeSide | null {
 }
 
 /** Contract-shaped symbols (options/futures) we don't import in v1. */
-export const looksLikeContract = (s: string): boolean =>
+const looksLikeContract = (s: string): boolean =>
   /\d{6}[CP]\d{8}$/.test(s) || (/(CE|PE|FUT)$/.test(s) && /\d/.test(s));
 
 /**
@@ -237,7 +237,7 @@ export function inferKind(explicit: unknown, name: string, symbol: string, isin 
  * Fidelity prefix account info above it, so the first row is not always it.
  * A row qualifies when it names a date, side or symbol column.
  */
-export async function readSheet(file: File): Promise<RawSheet> {
+async function readSheet(file: File): Promise<RawSheet> {
   const XLSX = await import("xlsx");
   const wb = XLSX.read(await file.arrayBuffer(), { type: "array", cellDates: true, raw: false });
   const ws = wb.Sheets[wb.SheetNames[0]];

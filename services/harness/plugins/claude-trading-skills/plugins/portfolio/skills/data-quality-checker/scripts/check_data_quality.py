@@ -240,18 +240,22 @@ MONTH_MAP: dict[str, int] = {
 }
 
 
+_WEEKDAY_ABBREVS_EN: dict[str, int] = {
+    "tues": 1,
+    "weds": 2,
+    "thur": 3,
+    "thurs": 3,
+}
+
+
 def _resolve_en_weekday(weekday_str: str) -> int | None:
     """Resolve an English weekday string to a weekday number (Monday=0)."""
+    if not weekday_str.isascii():
+        return None
     lower = weekday_str.lower()
-    # Try exact match first
     if lower in WEEKDAY_MAP_EN:
         return WEEKDAY_MAP_EN[lower]
-    # Try 3-char prefix match
-    prefix = lower[:3]
-    for name, val in WEEKDAY_MAP_EN.items():
-        if name == prefix:
-            return val
-    return None
+    return _WEEKDAY_ABBREVS_EN.get(lower)
 
 
 def infer_year(
@@ -399,17 +403,24 @@ def check_dates(
                 )
             )
 
-    # ---- Japanese: "1月1日（木）" or "1月1日（木曜日）" ----
+    # ---- Japanese: "1月1日（木）", "1月1日（木曜日）" or "2026年1月1日（木）" ----
     ja_pat = re.compile(
-        r"(\d{1,2})月(\d{1,2})日[ \t]*[（(]"
+        # Only a four-digit year is read; era years such as 令和7年 stay inferred.
+        r"(?:(?<!\d)(?P<year>\d{4})年[ \t]*)?"
+        r"(?P<month>\d{1,2})月(?P<day>\d{1,2})日[ \t]*[（(]"
         r"(?P<ja_weekday>[月火水木金土日])(?:曜日)?[)）]"
     )
     for m in ja_pat.finditer(content):
-        month_val = int(m.group(1))
-        day_val = int(m.group(2))
+        explicit_year = m.group("year")
+        month_val = int(m.group("month"))
+        day_val = int(m.group("day"))
         weekday_char = m.group("ja_weekday")
 
-        year = infer_year(month_val, day_val, as_of, content, filepath)
+        year = (
+            int(explicit_year)
+            if explicit_year
+            else infer_year(month_val, day_val, as_of, content, filepath)
+        )
         try:
             d = date(year, month_val, day_val)
         except ValueError:
@@ -421,14 +432,14 @@ def check_dates(
         if stated_weekday is not None and stated_weekday != actual_weekday:
             ja_names = {0: "月", 1: "火", 2: "水", 3: "木", 4: "金", 5: "土", 6: "日"}
             line_num = content[: m.start()].count("\n") + 1
+            inference = f" (inferred year: {year})" if explicit_year is None else ""
             findings.append(
                 Finding(
                     severity="ERROR",
                     category="dates",
                     message=(
                         f"Date-weekday mismatch: {m.group(0)} "
-                        f"-- actual weekday is {ja_names[actual_weekday]} "
-                        f"(inferred year: {year})"
+                        f"-- actual weekday is {ja_names[actual_weekday]}{inference}"
                     ),
                     line_number=line_num,
                 )

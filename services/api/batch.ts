@@ -25,7 +25,7 @@ import {
   listWatchlistAgentIds,
   type BatchRunRow,
 } from "../db/repo.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 
 /** Run status buckets — mirrors client/src/lib/runStatus.ts: anything we
  *  don't know is still ongoing, so an unexpected status can't fake "done". */

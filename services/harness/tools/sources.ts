@@ -19,11 +19,12 @@
 import { z } from "zod";
 import { MultiServerMCPClient, type StreamableHTTPConnection } from "@langchain/mcp-adapters";
 import type { StructuredTool } from "langchain";
-import { log } from "../../api/logger.js";
+import { log } from "../../shared/log.js";
 import { yahooFinanceTools } from "./yahoo.js";
 import { webSearchTool, webReadTool, searchConfigured, resolvePin, type WebSearchConfig } from "./search.js";
 import { listConstituentsTool, listGroupsTool, searchGroupsTool } from "./taxonomy.js";
 import { portfolioTools } from "../portfolio.js";
+import type { HarnessStore } from "../ports.js";
 
 export const McpSourceSchema = z
   .object({
@@ -56,6 +57,10 @@ export interface RunToolContext {
   /** The run's owner — bound into the portfolio chat's own tools. Absent on
    *  paths that don't know it (CLI, drafts); those simply get no such tools. */
   userId?: string;
+  /** Persistence the portfolio tools read through (db/harness-store.ts).
+   *  Absent = the run has no portfolio tools even when it knows its owner —
+   *  callers that pass `userId` must pass this too. */
+  store?: HarnessStore;
   /** Per-run MCP allowlist (server names). Absent = every configured source
    *  connects (CLI/back-compat); a list = only those names are considered. */
   mcpEnabled?: string[];
@@ -164,7 +169,8 @@ export async function buildRunTools(
   // so research runs over the same symbol keep the toolbox they had.
   const pm = /^PORTFOLIO-MANAGER:(.+)$/.exec(String(ctx.symbol));
   if (pm && typeof ctx.userId === "string" && ctx.userId) {
-    for (const t of portfolioTools(ctx.userId, pm[1], ctx.source)) push("local", t);
+    if (!ctx.store) log.warn("tools", "portfolio tools omitted — the caller passed userId without a store");
+    else for (const t of portfolioTools(ctx.userId, pm[1], ctx.source, ctx.store)) push("local", t);
   }
 
   // Built-in tools — in-process, no container: market data (yahoo-finance2's

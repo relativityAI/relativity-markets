@@ -14,9 +14,9 @@ import { ArrowUpRight, CalendarClock, Cloud, Loader2, Play, RotateCw, X } from "
 import { Tooltip } from "radix-ui";
 import { API_BASE, AnalysisService, AgentService, type AgentCardSummary } from "@/db";
 import { toaster } from "@/compat/ui";
-import { useColorMode } from "@/components/ui/color-mode";
+import { useColorMode } from "@/compat/ui";
 import { Dialog, DialogClose, DialogContent, DialogTitle } from "@/components/ui/dialog";
-import { verdictInk } from "@/lib/analysisFormat";
+import { timeAgo, verdictInk } from "@/lib/analysisFormat";
 import VerdictStars from "@/components/VerdictStars";
 import { skillLabel, runSkillIds, useSkillIndex } from "@/lib/skillLinks";
 import AgentIcon from "@/components/shared/AgentIcon";
@@ -32,18 +32,6 @@ import { RadarCell, ViewToggle } from "@/components/WatchlistPanel";
 
 /** A run the server still owns — no verdict yet, just progress. */
 const LIVE_STATUS = new Set(["PENDING", "RUNNING"]);
-
-function timeAgo(dateStr?: string): string {
-    if (!dateStr) return "";
-    const mins = Math.floor((Date.now() - new Date(dateStr).getTime()) / 60000);
-    if (mins < 1) return "just now";
-    if (mins < 60) return `${mins}m ago`;
-    const hrs = Math.floor(mins / 60);
-    if (hrs < 24) return `${hrs}h ago`;
-    const days = Math.floor(hrs / 24);
-    if (days < 30) return `${days}d ago`;
-    return new Date(dateStr).toLocaleDateString();
-}
 
 /** Icon-only control: its name on an instant hover popup — the home rail's
  *  radix Tooltip (delayDuration 0) pattern. */

@@ -3,7 +3,6 @@ import { useEffect, useLayoutEffect, useState, useCallback, useMemo, useRef, typ
 import { MdCheck, MdClose } from "react-icons/md";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { AnalysisService, AgentService, PluginService, TaxonomyService, PortfolioService, WorkflowService, SettingsService, listAgentTypes, type AgentCardSummary, type AgentInputSpec, type GroupDetail, type WorkflowDef, type WebSearchProviderInfo } from "@/db";
-import { formatSeconds } from "@/utils";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { type RunStep, runProgressPct } from "./shared/RunStatus";
 import { Progress, ProgressLabel, ProgressValue } from "@/components/ui/progress";
@@ -26,7 +25,7 @@ import {
 } from "./shared/AnalysisControls";
 import { Input } from "@/components/ui/input";
 import { FIELD, FIELD_SEARCH } from "@/lib/fields";
-import { errorCopy } from "@/lib/utils";
+import { errorCopy, formatSeconds } from "@/lib/utils";
 
 const MAX_POLL_RETRIES = 600;
 

@@ -66,6 +66,8 @@ For a minimal request, perform all of the following without handing control back
 
 An exit code of `2` means **continue the same execution**: enrich the queue, verify the pool-generation audit, complete selected deep dives, or repair contract failures. It never means “ask the user to say continue.” After attaching the audit, run `manage_run_state.py next-action`; execute the returned action and every returned symbol. Never ask whether to process two versus five selected names. To change the budget, rerun the broad screen first so omitted names become `deferred_by_budget`.
 
+When `run_pipeline.py` ends with no selected symbol it also prints one `ZERO_RESULT_REASON=<code>` line to stderr that reuses the verdicts above: `no_candidates_in_scoped_pool` or `no_candidates_in_marketwide_snapshot` (exit 0), `incomplete_evaluation` for `needs_enrichment` (exit 2, continue), and `universe_fetch_failed`, `universe_empty` or `universe_missing_required_field:<field>` for an empty listing universe (exit 1). See `docs/dev/provider-contracts.md`.
+
 ## Completion Semantics
 
 ### Final ranking from an audited bounded pool
@@ -106,6 +108,16 @@ no qualifying candidates in the audited bounded pool
 
 It must not claim that the entire US small/mid-cap market has no qualifying company.
 
+### Evaluation coverage
+
+Read `evaluation_coverage` in `run-summary.json` before stating a result. It counts every
+symbol in the retrieved listing universe once, as evaluated on measured evidence or with one reason why not. Report
+evaluated / total and the main reasons. A bounded run normally is `partial`. When the verdict
+is not `complete` and no candidate was selected, call the listing universe undetermined, even
+when the exit code is 0. `universe_fetch_failed` means that an exchange listing request
+failed and its stocks are missing. Run again before underwriting: the strict final
+evaluation rejects this audit.
+
 Read `references/autonomous-execution.md` before a live minimal-request run.
 
 ## When to Use
@@ -127,7 +139,7 @@ Do not use it for:
 ## Prerequisites
 
 - Python 3.9 or later.
-- `requests` for the generated direct-FMP client; deterministic evaluation and audit scripts otherwise use the standard library.
+- `requests` for direct FMP access and `PyYAML` for the optional discovery recall check. Both are in `requirements.txt`.
 - `FMP_API_KEY` in the environment for Claude Code direct mode. Never commit or print the key.
   ```bash
   export FMP_API_KEY=your_key_here
@@ -334,6 +346,21 @@ python3 skills/us-undervalued-growth-screener/scripts/bundle_run_artifacts.py \
 
 Both commands must exit `0`. Present the self-contained ZIP together with the report.
 
+### Optional offline discovery regression check
+
+From the repository root, replay the fictional fixture without an API key. Its nine symbols come from issue #345. The dates and outcomes are synthetic.
+
+```bash
+python3 -m pytest -q skills/us-undervalued-growth-screener/scripts/tests/test_discovery_recall.py
+```
+
+For historical analysis, supply a dated gold set and the directory containing `run-summary.json` from a recorded direct or full-snapshot screen. Use the date each symbol was a live candidate and cite its source. The JSON shows each discovery stage, provider-pool Recall@30 and Recall@50, lane counts and the fraction of valid gold estimates missing from the pool. A later screen cannot be used for an earlier candidate. See `references/discovery-recall.md` for the cutoffs and denominators.
+
+```bash
+python3 skills/us-undervalued-growth-screener/scripts/discovery_recall.py \
+  --gold-set gold.yaml --run-dir /path/to/recorded-run
+```
+
 ## Output Format
 
 Generate both JSON and Markdown. The Markdown must include:
@@ -368,6 +395,7 @@ Never combine a 2Y base case with a 3Y stress case in one unlabeled column.
 - `references/migration-history.md` — consolidated v1→v3.6 migration notes (historical).
 - `scripts/skill_version.py` — canonical runtime/version constants.
 - `scripts/fmp_client.py` — generated stable-first FMP client with SQLite cache and raw-artifact storage.
+- `scripts/discovery_recall.py` — read-only audit against a versioned gold set.
 - `scripts/run_pipeline.py` — Claude Code-native direct-FMP discovery runner with compact stdout.
 - `scripts/build_provider_prefilter_pool.py` — audited four-lane provider pool builder.
 - `scripts/build_discovery_pool.py` — deterministic fallback pool generation with average-liquidity validation.

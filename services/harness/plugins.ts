@@ -40,17 +40,8 @@ import {
   type HarnessSkill,
 } from "./skills.js";
 import { discoverLocalSkills } from "./agents/skill-paths.js";
-import {
-  deletePluginRow,
-  getPluginRowSync,
-  listPluginRows,
-  listPluginRowsSync,
-  listRunsMissingPlugins,
-  setRunPluginIds,
-  upsertPluginRow,
-  type PluginOrigin,
-  type PluginRow,
-} from "../db/repo.js";
+import type { PluginOrigin, PluginRow } from "../shared/rows.js";
+import type { HarnessStore } from "./ports.js";
 import { listAgents } from "./store.js";
 
 const execFileAsync = promisify(execFile);
@@ -235,10 +226,10 @@ function scanRoot(root: string, origin: PluginOrigin): { id: string; dir: string
   return out;
 }
 
-export function listPlugins(): PluginRecord[] {
-  const rows = new Map<string, PluginRow>();
-  for (const r of listPluginRowsSync()) rows.set(r.id, r);
-  const out: PluginRecord[] = [];
+/** Every plugin dir on disk, first-root-wins — no DB involved, so the
+ *  skill→plugin index (a pure disk scan) needs no store. */
+function scanAllPlugins(): { id: string; dir: string; origin: PluginOrigin }[] {
+  const out: { id: string; dir: string; origin: PluginOrigin }[] = [];
   const seen = new Set<string>();
   for (const [root, origin] of [
     [RELATIVITY_PLUGINS_DIR, "relativity"],
@@ -250,15 +241,21 @@ export function listPlugins(): PluginRecord[] {
       // pre-cutover): first root wins, matching pluginDir's resolution order.
       if (seen.has(d.id)) continue;
       seen.add(d.id);
-      // Skill count from the mirror — the clone's own layout varies upstream.
-      out.push(recordFor(d.id, d.dir, origin, rows.get(d.id) ?? null, pluginSkillIds(d.id).length));
+      out.push({ ...d, origin });
     }
   }
   return out;
 }
 
-export function getPlugin(id: string): PluginRecord | null {
-  return listPlugins().find((p) => p.id === id) ?? null;
+export function listPlugins(store: HarnessStore): PluginRecord[] {
+  const rows = new Map<string, PluginRow>();
+  for (const r of store.listPluginRowsSync()) rows.set(r.id, r);
+  // Skill count from the mirror — the clone's own layout varies upstream.
+  return scanAllPlugins().map((d) => recordFor(d.id, d.dir, d.origin, rows.get(d.id) ?? null, pluginSkillIds(d.id).length));
+}
+
+export function getPlugin(id: string, store: HarnessStore): PluginRecord | null {
+  return listPlugins(store).find((p) => p.id === id) ?? null;
 }
 
 /** All skills of one plugin, parsed from disk. */
@@ -293,10 +290,10 @@ export function pluginSkillIds(id: string): string[] {
  * sources.json, written by buildPluginMirror) and falls back to the Claude
  * convention `skills/<id>.md`. Null when the plugin has no GitHub source.
  */
-export function skillSourceUrl(pluginId: string, skillId: string): string | null {
+export function skillSourceUrl(pluginId: string, skillId: string, store: HarnessStore): string | null {
   const dir = pluginDir(pluginId);
   if (!dir) return null;
-  const row = getPluginRowSync(pluginId);
+  const row = store.getPluginRowSync(pluginId);
   const m = readManifest(dir);
   const sources = row?.sources?.length ? row.sources : (m?.sources ?? []);
   const gh =
@@ -387,7 +384,7 @@ function stageHubClosures(dir: string, workspaceDir: string): void {
 /** skill id → owning plugin id (disk scan; used for legacy backfill). */
 export function skillToPluginIndex(): Map<string, string> {
   const index = new Map<string, string>();
-  for (const p of listPlugins()) for (const s of pluginSkillIds(p.id)) if (!index.has(s)) index.set(s, p.id);
+  for (const p of scanAllPlugins()) for (const s of pluginSkillIds(p.id)) if (!index.has(s)) index.set(s, p.id);
   return index;
 }
 
@@ -413,9 +410,9 @@ const META_FIELDS = [
 export type PluginMetaPatch = Partial<Record<(typeof META_FIELDS)[number], unknown>>;
 
 /** Update editable metadata. Relativity plugins are read-only → null. */
-export async function updatePluginMeta(id: string, patch: PluginMetaPatch): Promise<PluginRecord | null> {
+export async function updatePluginMeta(id: string, patch: PluginMetaPatch, store: HarnessStore): Promise<PluginRecord | null> {
   if (pluginOrigin(id) !== "custom") return null;
-  const current = getPlugin(id);
+  const current = getPlugin(id, store);
   if (!current) return null;
   // Start from the whole current row: upsertPluginRow INSERT OR REPLACEs, so a
   // patch carrying only its own keys would rebuild the row without the NOT NULL
@@ -446,17 +443,17 @@ export async function updatePluginMeta(id: string, patch: PluginMetaPatch): Prom
       clean[field] = v == null ? null : String(v).slice(0, 2000);
     }
   }
-  const row = await upsertPluginRow(clean);
+  const row = await store.upsertPluginRow(clean);
   const dir = pluginDir(id)!;
   return recordFor(id, dir, "custom", row, skillSubdirs(join(dir, "skills")).length);
 }
 
 /** Delete a custom plugin (dir + row). Relativity plugins → false. */
-export function deletePlugin(id: string): boolean {
+export function deletePlugin(id: string, store: HarnessStore): boolean {
   if (pluginOrigin(id) !== "custom") return false;
   const dir = pluginDir(id);
   if (dir) rmSync(dir, { recursive: true, force: true });
-  void deletePluginRow(id);
+  void store.deletePluginRow(id);
   return true;
 }
 
@@ -710,7 +707,7 @@ export interface ImportResult {
 }
 
 /** Copy a plugin tree into data/plugins/<id> (re-import overwrites the dir). */
-export async function importPluginFromDir(src: string, installSource?: string): Promise<ImportResult> {
+export async function importPluginFromDir(src: string, store: HarnessStore, installSource?: string): Promise<ImportResult> {
   const root = findPluginRoot(src);
   if (!root) return { error: "No plugin.json or skills/ directory found — that folder isn't a plugin." };
   const size = importLooksReasonable(root);
@@ -731,8 +728,8 @@ export async function importPluginFromDir(src: string, installSource?: string): 
   }
 
   const disk = metaFromDisk(id, dest, "custom");
-  const existing = getPluginRowSync(id);
-  await upsertPluginRow({
+  const existing = store.getPluginRowSync(id);
+  await store.upsertPluginRow({
     ...(existing ?? disk),
     ...disk,
     id,
@@ -740,7 +737,7 @@ export async function importPluginFromDir(src: string, installSource?: string): 
     install_source: installSource ?? existing?.install_source ?? null,
     created_at: existing?.created_at,
   });
-  const plugin = getPlugin(id);
+  const plugin = getPlugin(id, store);
   if (!plugin) return { error: "Import failed — the plugin could not be read back." };
   if (hadSkills && plugin.skill_count === 0) {
     // overwritten with something that has no skills — still fine, but say it
@@ -752,14 +749,14 @@ export async function importPluginFromDir(src: string, installSource?: string): 
 const GITHUB_URL = /^https:\/\/github\.com\/([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
 
 /** Import from a GitHub repo URL (git clone --depth 1 into a temp dir). */
-export async function importPluginFromUrl(url: string): Promise<ImportResult> {
+export async function importPluginFromUrl(url: string, store: HarnessStore): Promise<ImportResult> {
   const match = url.trim().match(GITHUB_URL);
   if (!match) return { error: "Only GitHub repository URLs are supported (https://github.com/owner/repo)." };
   const tmp = mkdtempSync(join(tmpdir(), "plugin-import-"));
   try {
     await execFileAsync("git", ["clone", "--depth", "1", "--quiet", url.trim()], { timeout: 60_000, cwd: tmp });
     const repoDir = join(tmp, match[2].replace(/\.git$/, ""));
-    return await importPluginFromDir(existsSync(repoDir) ? repoDir : tmp, url.trim());
+    return await importPluginFromDir(existsSync(repoDir) ? repoDir : tmp, store, url.trim());
   } catch (e: any) {
     return { error: `Clone failed: ${e?.message || e}` };
   } finally {
@@ -768,14 +765,14 @@ export async function importPluginFromUrl(url: string): Promise<ImportResult> {
 }
 
 /** Extract an uploaded zip (system unzip) and import from it. */
-export async function importPluginFromZip(buffer: Buffer): Promise<ImportResult> {
+export async function importPluginFromZip(buffer: Buffer, store: HarnessStore): Promise<ImportResult> {
   const tmp = mkdtempSync(join(tmpdir(), "plugin-zip-"));
   const zip = join(tmp, "plugin.zip");
   try {
     writeFileSync(zip, buffer);
     // unzip refuses ".." entries by default — no zip-slip out of tmp.
     await execFileAsync("unzip", ["-o", "-q", zip, "-d", join(tmp, "x")], { timeout: 30_000 });
-    return await importPluginFromDir(join(tmp, "x"), "upload");
+    return await importPluginFromDir(join(tmp, "x"), store, "upload");
   } catch (e: any) {
     return { error: `Could not read that zip: ${e?.message || e}` };
   } finally {
@@ -786,14 +783,14 @@ export async function importPluginFromZip(buffer: Buffer): Promise<ImportResult>
 // ── Boot tasks (idempotent, cheap after the first run) ──────────────────────
 
 /** Ensure every plugin dir has a metadata row (seeded Relativity defaults). */
-export async function seedPluginMeta(): Promise<void> {
-  const rows = new Map((await listPluginRows()).map((r) => [r.id, r]));
-  for (const p of listPlugins()) {
+export async function seedPluginMeta(store: HarnessStore): Promise<void> {
+  const rows = new Map((await store.listPluginRows()).map((r) => [r.id, r]));
+  for (const p of listPlugins(store)) {
     if (rows.has(p.id)) continue;
     const disk = metaFromDisk(p.id, p.dir, p.origin);
     // agent_category is manifest-only, never persisted (matches updatePluginMeta).
     const { agent_category: _ac, ...meta } = disk;
-    await upsertPluginRow({ ...meta, id: p.id, origin: p.origin, install_source: p.origin === "relativity" ? "seed" : null });
+    await store.upsertPluginRow({ ...meta, id: p.id, origin: p.origin, install_source: p.origin === "relativity" ? "seed" : null });
   }
 }
 
@@ -827,7 +824,7 @@ export function migrateLegacyCustomSkills(): void {
  * falls back to the stored agent_name with a "Legacy" chip. Re-runs each boot
  * but only ever sees the shrinking NULL set.
  */
-export function backfillPluginRefs(): void {
+export function backfillPluginRefs(store: HarnessStore): void {
   try {
     const index = skillToPluginIndex();
     // Legacy agent files → their skill ids → plugins. Keyed by BOTH name and
@@ -856,8 +853,8 @@ export function backfillPluginRefs(): void {
       return [...plugins];
     };
 
-    for (const run of listRunsMissingPlugins()) {
-      setRunPluginIds(run.id, mapRow(run.skill_ids, run.agent_name));
+    for (const run of store.listRunsMissingPlugins()) {
+      store.setRunPluginIds(run.id, mapRow(run.skill_ids, run.agent_name));
     }
   } catch (e: any) {
     console.warn(`[plugins] backfill failed: ${e?.message || e}`);
@@ -865,11 +862,11 @@ export function backfillPluginRefs(): void {
 }
 
 /** One call at server boot: legacy moves, seeded rows, run backfill. */
-export async function initPlugins(): Promise<void> {
+export async function initPlugins(store: HarnessStore): Promise<void> {
   try {
     migrateLegacyCustomSkills();
-    await seedPluginMeta();
-    backfillPluginRefs();
+    await seedPluginMeta(store);
+    backfillPluginRefs(store);
   } catch (e: any) {
     console.warn(`[plugins] init failed: ${e?.message || e}`);
   }

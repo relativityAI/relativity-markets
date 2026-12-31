@@ -25,12 +25,24 @@ def test_every_project_job_uses_locked_environment():
         config = workflow(name)
         assert config["permissions"] == permissions, name
         for job_id, job in config["jobs"].items():
+            if (name, job_id) == ("ci.yml", "required-ci"):
+                # A single jq expression evaluates job results without checking out code.
+                assert job["permissions"] == {}
+                (step,) = job["steps"]
+                assert "uses" not in step
+                assert (
+                    step["run"].strip()
+                    == """jq -e 'length > 0 and all(.[]; . == "success")' <<< "$RESULTS" """.strip()
+                )
+                continue
             # Exemptions are keyed by (workflow, job) so a same-named job elsewhere
             # is still checked. `preflight` (fmp-contract-canary.yml) is a bash-only
             # gate: it runs no Python and has no project environment to lock.
+            # `sensitive-paths` runs a stdlib classifier on the base checkout.
             if (name, job_id) in {
                 ("ci.yml", "market-calendar-compat"),
                 ("ci.yml", "dependency-review"),
+                ("ci.yml", "sensitive-paths"),
                 ("fmp-contract-canary.yml", "preflight"),
             }:
                 continue

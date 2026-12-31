@@ -12,12 +12,13 @@ from build_provider_prefilter_pool import ALLOWED_LANES, build_pool
 from coverage_semantics import build_coverage_block, classify_ranking_scope
 from fmp_client import FMPClient
 from pipeline_common import (
+    EmptyUniverseError,
     PipelineResult,
-    _empty_universe_message,
     _symbol,
     _text,
     _write_json,
     _write_jsonl,
+    quality_probe_income_statement_enabled,
 )
 from pipeline_enrichment import (
     _is_foreign_private_issuer,
@@ -40,9 +41,12 @@ from pipeline_universe import (
     diversified_seed,
     economic_scope_complete,
     enrich_listing_from_bulk,
+    failed_listing_bands,
     merge_bulk_rows,
     normalize_estimate_frame,
+    reserved_call_budget,
 )
+from screen_coverage import fetch_annual_estimates, screening_coverage
 from screen_universe import DEFAULTS as SCREEN_DEFAULTS
 from screen_universe import _canonical_line, run_layered
 from skill_version import runtime_metadata
@@ -56,6 +60,7 @@ def execute_pipeline(
     output_dir: Path,
     include_packets: bool = True,
 ) -> PipelineResult:
+    include_income_statement = quality_probe_income_statement_enabled(config)
     output_dir.mkdir(parents=True, exist_ok=True)
     audit_dir = output_dir / "audit"
     raw_dir = output_dir / "provider"
@@ -77,7 +82,7 @@ def execute_pipeline(
         maximum_depth=int(config["maximum_market_cap_band_depth"]),
     )
     if not universe_rows:
-        raise ValueError(_empty_universe_message(client))
+        raise EmptyUniverseError(client)
     profile_overrides = {
         str(key).upper(): str(value)
         for key, value in (config.get("sector_profile_overrides") or {}).items()
@@ -133,12 +138,20 @@ def execute_pipeline(
         bulk_estimates and bulk_coverage >= float(config["bulk_estimate_minimum_coverage_pct"])
     )
     seed_audit: dict[str, Any] | None = None
+    fetch_failures: dict[str, str] = {}
     if use_bulk_estimates:
         estimate_frame = [row for row in enriched_universe if _symbol(row) in bulk_estimates]
         estimates_by_symbol = bulk_estimates
         estimate_acquisition_mode = "analyst_estimates_bulk"
     else:
         pre_enrichment_limit = int(config["pre_enrichment_limit"])
+        reserved_calls = reserved_call_budget(
+            quality_probe_limit=int(config["quality_probe_limit"]),
+            exact_liquidity_limit=int(config["exact_liquidity_limit"]),
+            candidate_packet_reserve_calls=int(config["candidate_packet_reserve_calls"]),
+            retry_reserve_calls=int(config["retry_reserve_calls"]),
+            include_income_statement=include_income_statement,
+        )
         effective_seed_limit = compute_effective_seed_limit(
             pre_enrichment_limit=pre_enrichment_limit,
             seed_limit_cap=int(config["seed_limit_cap"]),
@@ -148,26 +161,20 @@ def execute_pipeline(
             exact_liquidity_limit=int(config["exact_liquidity_limit"]),
             candidate_packet_reserve_calls=int(config["candidate_packet_reserve_calls"]),
             retry_reserve_calls=int(config["retry_reserve_calls"]),
+            include_income_statement=include_income_statement,
         )
         estimate_frame, seed_audit = diversified_seed(
             enriched_universe,
             effective_seed_limit,
             run_salt=analysis_as_of.date().isoformat(),
             seed_limit_configured=pre_enrichment_limit,
-            reserved_calls=(
-                int(config["quality_probe_limit"]) * 2
-                + int(config["exact_liquidity_limit"])
-                + int(config["candidate_packet_reserve_calls"])
-                + int(config["retry_reserve_calls"])
-            ),
+            reserved_calls=reserved_calls,
         )
         _write_json(audit_dir / "seed-audit.json", seed_audit)
         estimates_by_symbol: dict[str, list[dict[str, Any]]] = {}
         for row in estimate_frame:
             symbol = _symbol(row)
-            estimates_by_symbol[symbol] = client.get_analyst_estimates(
-                symbol, period="annual", limit=6
-            )
+            estimates_by_symbol[symbol] = fetch_annual_estimates(client, symbol, fetch_failures)
         estimate_acquisition_mode = "bounded_per_symbol_fallback"
 
     normalized_estimates = normalize_estimate_frame(
@@ -222,6 +229,7 @@ def execute_pipeline(
         source_id=quality_probe_source_id,
         analysis_as_of=analysis_as_of,
         actual_source_id=f"fmp-income-statement-annual-{analysis_as_of.date().isoformat()}",
+        include_income_statement=include_income_statement,
     )
     _write_json(audit_dir / "quality-probe-audit.json", quality_probe_audit)
     normalized_estimates = mark_sector_profile_exhaustion(
@@ -307,7 +315,7 @@ def execute_pipeline(
                 ),
                 6,
             ),
-            "listing_provider_exhausted": True,
+            "listing_provider_exhausted": bool(enumeration_audit["enumeration_verified"]),
             "estimate_seed_exhausted": True,
             "economic_candidate_universe_exhausted": economic_scope_complete(
                 estimate_acquisition_mode=estimate_acquisition_mode,
@@ -342,6 +350,18 @@ def execute_pipeline(
         pagination_exhausted=bool(enumeration_audit["enumeration_verified"]),
         band_audit=enumeration_audit["bands"],
         discovery_audit=discovery_audit,
+    )
+
+    audit["evaluation_coverage"] = screening_coverage(
+        universe_decisions,
+        candidate_decisions,
+        normalized_estimates,
+        screen_config,
+        acquisition_mode=estimate_acquisition_mode,
+        liquidity_targets=set(liquidity_targets),
+        fetch_failures=fetch_failures,
+        incomplete_listings=enumeration_audit["symbols_without_price_or_market_cap"],
+        failed_listing_requests=len(failed_listing_bands(enumeration_audit)),
     )
 
     universe_decisions_path = audit_dir / "universe-audit-results.jsonl"
@@ -406,6 +426,7 @@ def execute_pipeline(
         listing_universe_count=listing_universe_count,
         economic_scope_complete=economic_screen_scope_complete,
         unresolved_queue_count=len(queue),
+        listing_enumeration_verified=bool(enumeration_audit["enumeration_verified"]),
     )
     coverage_block = build_coverage_block(
         ranking_scope=ranking_scope,
@@ -465,6 +486,7 @@ def execute_pipeline(
         "status": status,
         "analysis_as_of": analysis_as_of.isoformat(),
         "conclusion_scope": audit.get("conclusion_scope"),
+        "evaluation_coverage": audit["evaluation_coverage"],
         # `scope_complete` communicates *listing enumeration* completeness
         # only -- it says nothing about economic (estimate/fundamental)
         # coverage. See `economic_screen_scope_complete` for that.

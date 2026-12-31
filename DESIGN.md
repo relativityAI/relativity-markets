@@ -77,6 +77,7 @@ The reference pair is the portfolio header: **`Reports` = light**, **`+ Add` = h
 
 ## Notes for agents
 
+- Rating colours (stars, verdict words, badges, donuts, accuracy): green `#22C55E`, yellow `#FACC15`, red `#EF4444` — one palette, `RATING` in `client/src/lib/analysisFormat.ts`.
 - Hover/selected tint `#e5eefa` is defined for light; the dark counterpart is `#21253B` (derived from the dark input slate).
 - Every card carries a full 1px `#ebedf1` border in light (`.card-shadow`, console `[data-slot=card]`, `.pf-panel`); dark keeps its top-hairline-only look.
 - Button variants map to: compat `Button` → `solid` = heavy, `accent`/`secondary` = med, `subtle`/`surface` = light; portfolio page → `.pf-btn.primary` = heavy, `.pf-btn` = light, theme tokens `--btn-heavy-*` / `--btn-med-*` / `--btn-light-*`; homepage finder pills → "Find awesome stocks" wears `.btn-heavy`, "Screen awesome stocks" wears `.btn-med` (classes in `index.css` beside `.cta-pill`).

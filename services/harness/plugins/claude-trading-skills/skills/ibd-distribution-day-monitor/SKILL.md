@@ -48,8 +48,17 @@ A Distribution Day is removed from the active count when either:
 Today's DD is never invalidated immediately because there are no post-DD sessions to evaluate the 5% gain against.
 
 ## Counting Conventions
+
+Optional stalling days (off by default; the definition varies by source). CLI flags `--stalling-dd on|off`, `--stalling-max-gain-pct 0..1.0` (default 0.4) and `--stalling-require-lower-half on|off` (default on) fall back to the environment variables `FTD_STALLING_DD`, `FTD_STALLING_MAX_GAIN_PCT` and `FTD_STALLING_REQUIRE_LOWER_HALF`. When on, a day that is not a normal DD, changes by more than -0.2% and at most the max gain, has volume strictly above the previous session and (by default) closes in the lower half of a valid range is counted as a DD with `kind: "stalling"` (normal ones are `distribution`; the field is emitted only when stalling days are enabled). Stalling days expire like normal DDs. With the options off the output is unchanged.
+
 - `d5_count` / `d15_count` / `d25_count` count active records with `age_sessions <= N`.
 - This means **N+1 sessions** are inspected (age 0..N inclusive). Reports therefore say "within N elapsed sessions" rather than "直近 N 取引日" to avoid ambiguity.
+
+### Reading d25 in context
+
+In the historical index replay reported in [#676](https://github.com/tradermonty/claude-trading-skills/issues/676), the decline and volume rule fired about once in five sessions. That suggests about 5.2 raw detections in 26 sessions before invalidation. SEVERE was common in that sample. The frequencies for `^GSPC` and `^IXIC` do not establish rates for SPY or QQQ, which have their own volume series.
+
+Read the per-symbol `d25_percentile` alongside the counts. It compares the current active count with the 50 preceding sessions, giving ties half weight. Incomplete evidence yields `null`. The percentile describes recent history only. It does not change the risk level or the exposure policy. Use the report as one input to a risk review. See [the methodology](references/ibd_distribution_methodology.md) before interpreting an alert.
 
 ## Risk Classification
 | Risk | Trigger |
@@ -59,7 +68,9 @@ Today's DD is never invalidated immediately because there are no post-DD session
 | HIGH | `d25 >= 5` OR `d15 >= 3` OR `d5 >= 2` |
 | SEVERE | `d25 >= 6` OR `d15 >= 4` OR (`market_below_21ema_or_50ma` AND `d25 >= 5`) |
 
-When both QQQ and SPY are loaded, QQQ-weighted overall logic applies (TQQQ-aware): a single SEVERE escalates to SEVERE; QQQ HIGH escalates to overall HIGH; QQQ NORMAL + SPY HIGH still escalates to HIGH (broad-market spillover).
+If session dates differ, `overall_risk_level` is `UNAVAILABLE` and `as_of` is null. Check `audit.session_dates` and `audit.lagging_symbols`. The monitor blocks increases and retains reductions and stop limits from the highest individual risk. Use the latest session for each symbol by default. If a loaded history lacks the requested `--as-of YYYY-MM-DD` session, the CLI names the symbol and date and exits 1 without writing reports.
+
+When QQQ and SPY share an evaluation date, QQQ-weighted overall logic applies (TQQQ-aware): a single SEVERE escalates to SEVERE; QQQ HIGH escalates to overall HIGH; QQQ NORMAL + SPY HIGH still escalates to HIGH (broad-market spillover).
 
 ## TQQQ Exposure Policy
 | Risk | Action | Target Exposure | Trailing Stop |
@@ -78,7 +89,7 @@ QQQ uses a less aggressive policy (HIGH=75%, SEVERE=50%) since it lacks 3x lever
 4. Detect raw Distribution Days; enrich with `high_since`, invalidation event, and status.
 5. Count `d5` / `d15` / `d25` active records.
 6. Compute 21EMA and 50SMA filters; flag `market_below_21ema_or_50ma` (None if data insufficient).
-7. Classify each index, then combine using QQQ-weighted policy.
+7. Classify each index and combine only same-session readings using the QQQ-weighted policy.
 8. Generate portfolio action for the configured instrument.
 9. Write JSON + Markdown reports to `--output-dir` with API keys redacted.
 

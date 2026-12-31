@@ -1,5 +1,5 @@
 import { decrypt } from "./crypto.js";
-import { log } from "./logger.js";
+import { log } from "../shared/log.js";
 import { getUserSettings, upsertUserSettings } from "../db/settings.js";
 import { CUSTOM_KEY } from "../harness/model.js";
 

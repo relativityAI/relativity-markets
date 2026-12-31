@@ -71,6 +71,79 @@ class TestEarningsCalculator:
         assert result["quality_warning"] is None
         assert result["interpretation"].startswith("Exceptional")
 
+    def test_missing_quarter_is_unavailable_instead_of_comparing_wrong_quarter(self):
+        """#1191: a missing 2025-06-30 must not compare 2025-12-31 with 2024-09-30."""
+        stmts = [
+            {"date": "2025-12-31", "eps": 3.0, "revenue": 300.0},
+            {"date": "2025-09-30", "eps": 1.0, "revenue": 100.0},
+            {"date": "2025-03-31", "eps": 1.0, "revenue": 100.0},
+            {"date": "2024-12-31", "eps": 3.0, "revenue": 300.0},
+            {"date": "2024-09-30", "eps": 1.0, "revenue": 100.0},
+        ]
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert "not consecutive quarters" in result["error"]
+
+    def test_duplicated_quarter_is_unavailable(self):
+        stmts = _quarters(3.0, 1.0, 300.0, 100.0)
+        stmts[1] = {"date": "2024-03-31", "eps": 1.0, "revenue": 100.0}
+        stmts[2] = {"date": "2024-03-31", "eps": 1.0, "revenue": 100.0}
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert "Duplicate quarterly period" in result["error"]
+
+    def test_missing_quarter_after_the_comparison_window_is_still_unavailable(self):
+        stmts = [
+            {"date": "2024-06-30", "eps": 3.0, "revenue": 300.0},
+            {"date": "2024-03-31", "eps": 1.0, "revenue": 100.0},
+            {"date": "2023-12-31", "eps": 1.0, "revenue": 100.0},
+            {"date": "2023-09-30", "eps": 1.0, "revenue": 100.0},
+            {"date": "2023-06-30", "eps": 1.0, "revenue": 100.0},
+            {"date": "2023-03-31", "eps": 1.0, "revenue": 100.0},
+            {"date": "2022-12-31", "eps": 1.0, "revenue": 100.0},
+            {"date": "2022-06-30", "eps": 1.0, "revenue": 100.0},  # 2022-09-30 missing
+        ]
+        result = calculate_quarterly_growth(stmts)
+        assert result["score"] == 0
+        assert "not consecutive quarters" in result["error"]
+
+    def test_year_ago_quarter_accepts_fiscal_calendar_tolerance(self):
+        stmts = [
+            {"date": "2025-01-04", "eps": 2.0, "revenue": 200.0},
+            {"date": "2024-09-28", "eps": 1.0, "revenue": 100.0},
+            {"date": "2024-06-29", "eps": 1.0, "revenue": 100.0},
+            {"date": "2024-03-30", "eps": 1.0, "revenue": 100.0},
+            {"date": "2023-12-30", "eps": 1.0, "revenue": 100.0},  # 371 days earlier
+        ]
+        result = calculate_quarterly_growth(stmts)
+        assert result["error"] is None
+        assert result["latest_qtr_eps_growth"] == 100.0
+        assert result["year_ago_qtr_date"] == "2023-12-30"
+
+    def test_acceleration_requires_date_matched_year_ago_quarters(self):
+        stmts = [
+            {"date": "2024-06-30", "eps": 2.0},
+            {"date": "2024-03-31", "eps": 1.2},
+            {"date": "2023-12-31", "eps": 1.0},
+            {"date": "2023-09-30", "eps": 1.0},
+            {"date": "2023-06-30", "eps": 1.0},
+            {"date": "2023-03-31", "eps": 1.0},
+        ]
+        assert detect_earnings_acceleration(stmts)["trend"] == "accelerating"
+        missing = [
+            stmts[0],
+            stmts[2],
+            stmts[3],
+            stmts[4],
+            stmts[5],
+            {"date": "2022-12-31", "eps": 1.0},
+        ]
+        result = detect_earnings_acceleration(missing)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None
+
     def test_alternate_eps_field_names(self):
         stmts = _quarters(None, None, 130.0, 100.0)
         stmts[0].pop("eps")
@@ -276,12 +349,12 @@ class TestEarningsCalculator:
 
     def _six(self, recent, recent_ya, prior, prior_ya):
         return [
-            {"eps": recent},
-            {"eps": prior},
-            {"eps": 1.0},
-            {"eps": 1.0},
-            {"eps": recent_ya},
-            {"eps": prior_ya},
+            {"date": "2024-06-30", "eps": recent},
+            {"date": "2024-03-31", "eps": prior},
+            {"date": "2023-12-31", "eps": 1.0},
+            {"date": "2023-09-30", "eps": 1.0},
+            {"date": "2023-06-30", "eps": recent_ya},
+            {"date": "2023-03-31", "eps": prior_ya},
         ]
 
     def test_acceleration_detected(self):
@@ -366,10 +439,11 @@ class TestGrowthCalculator:
         stmts = _annual([2.0, 2.0, 3.0, 1.0], [0, 0, 0, 0])
         result = calculate_annual_growth(stmts)
         assert result["stability"] == "erratic"
-        assert result["revenue_cagr_3yr"] == 0
+        assert result["revenue_cagr_3yr"] is None
         assert result["eps_cagr_3yr"] == pytest.approx(26.0, abs=0.1)
-        # base 50, revenue 0 < 13 -> int(40.0), no stability bonus
-        assert result["score"] == 40
+        # Undefined zero-denominator revenue CAGR cannot justify a penalty.
+        assert result["score"] == 50
+        assert result["error"] == "Revenue validation unavailable"
 
     def test_alternate_eps_key_epsdiluted(self):
         stmts = [
@@ -451,12 +525,12 @@ class TestNewHighsCalculator:
         assert "with volume breakout" in result["interpretation"]
         assert result["error"] is None
 
-    def test_no_volume_info_no_breakout(self):
+    def test_no_volume_info_is_unavailable(self):
         result = calculate_newness({"price": 90.0, "yearHigh": 100.0})
-        assert result["breakout_detected"] is False
+        assert result["breakout_detected"] is None
         assert result["volume_ratio"] is None
-        assert result["score"] == 60  # within 15% of high
-        assert result["interpretation"].startswith("Acceptable")
+        assert result["score"] == 0
+        assert result["error"] == "Current volume unavailable"
 
     def test_volume_below_threshold_is_not_breakout(self):
         quote = {"price": 100.0, "yearHigh": 100.0, "volume": 1_400_000, "avgVolume": 1_000_000}
@@ -545,10 +619,11 @@ class TestSupplyDemandCalculator:
         assert result["up_days_count"] + result["down_days_count"] == 59
         assert result["interpretation"].startswith("Strong Accumulation")
 
-    def test_zero_down_volume_caps_ratio(self):
+    def test_zero_down_volume_is_unusable(self):
         result = calculate_supply_demand(_volume_history(1000, 0))
-        assert result["up_down_ratio"] == 5.0
-        assert result["score"] == 100
+        assert result["up_down_ratio"] is None
+        assert result["score"] == 0
+        assert result["error"] == "No volume recorded on down days"
 
     def test_distribution(self):
         result = calculate_supply_demand(_volume_history(1000, 2500))
@@ -846,7 +921,7 @@ class TestMarketCalculator:
         assert "VIX 25.0" in result["interpretation"]
 
     def test_no_warning_in_uptrend(self):
-        result = calculate_market_direction({"price": 101.0}, _index_history(60))
+        result = calculate_market_direction({"price": 101.0}, _index_history(60), {"price": 20.0})
         assert result["warning"] is None
         assert result["distance_from_ema_pct"] == 1.0
 
@@ -1088,9 +1163,130 @@ class TestInstitutionalCalculator:
         assert "Superinvestors: A, B +2 more" in text
 
 
-def test_zero_eps_in_annual_growth_is_reported_as_missing():
-    """Pin: a literal 0 EPS is falsy, so it is reported as missing rather than non-positive."""
+def test_zero_eps_in_annual_growth_is_a_measured_rejection():
+    """A measured zero keeps the rejection score without becoming missing evidence."""
     stmts = _annual([8, 4, 0, 1])
     result = calculate_annual_growth(stmts)
     assert result["score"] == 0
-    assert result["error"] == "Missing EPS data for year 2022-12-31"
+    assert result["error"] == "Negative or zero EPS in year 2022-12-31 - cannot calculate CAGR"
+
+
+@pytest.mark.parametrize("primary", [None, "", False, []])
+def test_annual_empty_primary_eps_keeps_diluted_fallback(primary):
+    stmts = _annual([8, 4, 2, 1])
+    expected = calculate_annual_growth(stmts)
+    stmts[0]["eps"] = primary
+    stmts[0]["epsdiluted"] = 8
+    assert calculate_annual_growth(stmts) == expected
+
+
+class TestUndatedRowsAndCompetingYearAgo:
+    """PR #1207 review: undated rows must not hide gaps or competing year-ago rows."""
+
+    @staticmethod
+    def _rows(dates):
+        rows = []
+        for when in dates:
+            eps, revenue = (1.0, 100.0) if when == "2024-12-31" else (3.0, 300.0)
+            rows.append({"date": when, "eps": eps, "revenue": revenue})
+        return rows
+
+    def test_undated_row_hiding_a_competing_december_candidate_is_unavailable(self):
+        rows = self._rows(
+            [
+                "2025-12-31",
+                "2025-09-30",
+                "2025-06-30",
+                "2025-03-31",
+                "2024-12-31",
+                None,
+                "2024-12-28",
+            ]
+        )
+        result = calculate_quarterly_growth(rows)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert "not consecutive quarters" in result["error"]
+
+    def test_undated_row_hiding_a_missing_quarter_is_unavailable(self):
+        rows = self._rows(["2025-12-31", None, "2025-03-31", "2024-12-31", "2024-09-30"])
+        result = calculate_quarterly_growth(rows)
+        assert result["score"] == 0
+        assert result["latest_qtr_eps_growth"] is None
+        assert "not consecutive quarters" in result["error"]
+
+    def test_undated_row_consistent_with_the_row_distance_still_scores(self):
+        # One undated row between 2025-09-30 and 2025-03-31 spans two quarters: valid.
+        rows = self._rows(
+            ["2025-12-31", "2025-09-30", None, "2025-03-31", "2024-12-31", "2024-09-30"]
+        )
+        result = calculate_quarterly_growth(rows)
+        assert result["error"] is None
+        assert result["score"] == 100
+
+    def test_acceleration_rejects_undated_row_hiding_a_gap(self):
+        rows = [
+            {"date": "2025-12-31", "eps": 3.0},
+            {"date": None, "eps": 1.0},
+            {"date": "2025-03-31", "eps": 1.0},
+            {"date": "2024-12-31", "eps": 3.0},
+            {"date": "2024-09-30", "eps": 1.0},
+            {"date": "2024-06-30", "eps": 1.0},
+        ]
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None
+
+    def test_acceleration_rejects_competing_year_ago_rows(self):
+        rows = [
+            {"date": "2025-12-31", "eps": 3.0},
+            {"date": "2025-09-30", "eps": 1.0},
+            {"date": "2025-06-30", "eps": 1.0},
+            {"date": "2025-03-31", "eps": 1.0},
+            {"date": "2024-12-31", "eps": 1.0},
+            {"date": None, "eps": 1.0},
+            {"date": "2024-12-28", "eps": 1.0},
+        ]
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None
+
+
+class TestAccelerationEpsFallback:
+    """Acceleration must use the EPS fallback chain, not a 0.01 placeholder."""
+
+    @staticmethod
+    def _rows(recent_eps, year_ago_row):
+        rows = [
+            {"date": "2024-06-30", "eps": recent_eps},
+            {"date": "2024-03-31", "eps": 1.0},
+            {"date": "2023-12-31", "eps": 1.0},
+            {"date": "2023-09-30", "eps": 1.0},
+            {"date": "2023-06-30", **year_ago_row},
+            {"date": "2023-03-31", "eps": 1.0},
+        ]
+        return rows
+
+    def test_year_ago_missing_eps_uses_epsdiluted(self):
+        rows = self._rows(1.0, {"eps": None, "epsdiluted": 0.5})
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "accelerating"
+        assert result["recent_growth"] == 100.0
+
+    def test_year_ago_without_any_eps_field_is_unknown(self):
+        rows = self._rows(1.0, {})
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None
+
+    def test_explicit_null_eps_without_fallback_is_unknown(self):
+        rows = self._rows(1.0, {"eps": None, "epsdiluted": None})
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None
+
+    def test_missing_recent_eps_is_unknown(self):
+        rows = self._rows(None, {"eps": 1.0})
+        result = detect_earnings_acceleration(rows)
+        assert result["trend"] == "unknown"
+        assert result["recent_growth"] is None

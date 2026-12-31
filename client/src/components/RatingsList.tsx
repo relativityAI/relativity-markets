@@ -8,7 +8,7 @@
  */
 import ScoreDonut from "@/components/ScoreDonut";
 
-export interface RatingRow {
+interface RatingRow {
     subject?: unknown;
     score?: unknown;
     rationale?: unknown;
@@ -25,7 +25,7 @@ function ratingRows(value: unknown): RatingRow[] {
     return list.filter((r): r is RatingRow => !!r && typeof r === "object");
 }
 
-export function RatingsList({ value }: { value: unknown }) {
+function RatingsList({ value }: { value: unknown }) {
     const rows = ratingRows(value);
     if (!rows.length) {
         return <p className="font-app-body text-body-sm text-[var(--ink-tertiary)]">No ratings were produced.</p>;

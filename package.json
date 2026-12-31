@@ -9,12 +9,6 @@
   "overrides": {
     "@opentelemetry/api": "^1.10.0",
     "cross-spawn": "^7.1.0",
-    "@assistant-ui/tap": "0.9.19",
-    "@assistant-ui/react": {
-      "@assistant-ui/store": "0.2.14",
-      "@assistant-ui/core": "0.2.11",
-      "@assistant-ui/tap": "0.6.1"
-    },
     "es-toolkit": "^1.53.1"
   },
   "engines": {
@@ -37,9 +31,11 @@
     "verify": "node scripts/verify.mjs"
   },
   "devDependencies": {
-    "@trigger.dev/build": "4.9.10",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
     "concurrently": "^10.1.0",
     "eslint": "^9.39.5",
+    "knip": "^6.59.0",
     "typescript": "~5.9.3"
   }
 }

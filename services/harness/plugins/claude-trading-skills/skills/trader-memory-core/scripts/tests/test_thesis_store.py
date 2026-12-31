@@ -306,6 +306,75 @@ def test_terminate_active_invalidated_no_price(tmp_path: Path):
     assert thesis["outcome"]["pnl_pct"] is None
 
 
+def _open_active(state_dir: Path, entry_price, *, with_position):
+    """Open 10 shares; optionally drop the position, as in pre-share-count records."""
+    opened = "2026-03-01T10:00:00+00:00"
+    tid, _ = _register_and_get(state_dir, _source_date="2026-03-01")
+    thesis_store.transition(state_dir, tid, "ENTRY_READY", "ok", event_date=opened)
+    thesis_store.open_position(state_dir, tid, entry_price, opened, shares=10, event_date=opened)
+    if not with_position:
+        thesis = thesis_store.get(state_dir, tid)
+        thesis["position"] = None
+        thesis_store._save_thesis(state_dir, thesis)
+    return tid
+
+
+@pytest.mark.parametrize(
+    ("entry_price", "exit_price", "with_position", "expected"),
+    [
+        (100.0, 0.0, False, (-100.0, -100.0)),  # total loss, per share
+        (100.0, 0.0, True, (-1000.0, -100.0)),
+        (0.0, 1.0, False, (1.0, None)),  # free shares: dollars but no percentage
+        (0.0, 1.0, True, (10.0, None)),
+        (100.0, 95.0, False, (-5.0, -5.0)),
+    ],
+)
+def test_terminate_records_zero_prices_like_close(
+    tmp_path: Path, entry_price, exit_price, with_position, expected
+):
+    """A price of zero is a price: INVALIDATED stores what CLOSED would."""
+    exit_date = "2026-03-10T10:00:00+00:00"
+    tid = _open_active(tmp_path / "closed", entry_price, with_position=with_position)
+    closed = thesis_store.close(tmp_path / "closed", tid, "manual", exit_price, exit_date)
+    tid = _open_active(tmp_path / "invalidated", entry_price, with_position=with_position)
+    invalidated = thesis_store.terminate(
+        tmp_path / "invalidated",
+        tid,
+        "INVALIDATED",
+        "worthless",
+        actual_price=exit_price,
+        actual_date=exit_date,
+    )
+
+    outcome = invalidated["outcome"]
+    assert (outcome["pnl_dollars"], outcome["pnl_pct"], outcome["holding_days"]) == (*expected, 9)
+    assert outcome == closed["outcome"]
+
+
+def test_terminate_after_trim_prices_the_rest_of_free_shares(tmp_path: Path):
+    """With an entry at price 0, the shares left after a trim are priced too."""
+    tid = _open_active(tmp_path, 0.0, with_position=True)
+    thesis_store.trim(tmp_path, tid, 4, 2.0, "2026-03-05T10:00:00+00:00")
+    outcome = thesis_store.terminate(
+        tmp_path,
+        tid,
+        "INVALIDATED",
+        "broke",
+        actual_price=1.0,
+        actual_date="2026-03-10T10:00:00+00:00",
+    )["outcome"]
+
+    assert (outcome["pnl_dollars"], outcome["pnl_pct"]) == (14.0, None)  # 4 x 2 + 6 x 1
+    assert outcome.get("unpriced_shares") is None
+
+
+def test_terminate_without_an_entry_price_stores_no_outcome(tmp_path: Path):
+    """An exit price alone, even zero, cannot give a P&L."""
+    tid, _ = _register_and_get(tmp_path)
+    thesis = thesis_store.terminate(tmp_path, tid, "INVALIDATED", "never opened", actual_price=0.0)
+    assert (thesis["outcome"]["pnl_dollars"], thesis["outcome"]["pnl_pct"]) == (None, None)
+
+
 def test_terminate_idea_invalidated(tmp_path: Path):
     """terminate IDEA→INVALIDATED (no position) should work."""
     tid, _ = _register_and_get(tmp_path)
@@ -2185,6 +2254,48 @@ def test_terminate_invalidated_from_partially_closed_cumulative(tmp_path: Path):
     assert t["status"] == "INVALIDATED"
     assert t["outcome"]["pnl_dollars"] == 80.0  # 120 − 40, not double-counted
     assert sum(1 for h in t["status_history"] if h["status"] == "INVALIDATED") == 1
+
+
+def test_terminate_partially_closed_price_without_date_uses_cumulative_path(tmp_path: Path):
+    """#1189: a priced INVALIDATED without --actual-date must not overwrite trim P&L."""
+    tid = _active_with_shares(tmp_path, 100)
+    thesis_store.trim(tmp_path, tid, 50, 120.0, "2026-05-10")  # realized +1000
+    t = thesis_store.terminate(
+        tmp_path, tid, "INVALIDATED", "broke", actual_price=90.0
+    )  # remaining 50 @ 90 → −500
+    assert t["status"] == "INVALIDATED"
+    assert t["outcome"]["pnl_dollars"] == 500.0  # +1000 − 500
+    assert t["outcome"]["pnl_pct"] == 5.0  # 500 / (100 × 100) × 100
+    assert t["position"]["shares_remaining"] == 0
+    assert t["exit"]["actual_date"]
+    invalidated = [h for h in t["status_history"] if h["status"] == "INVALIDATED"]
+    assert len(invalidated) == 1 and invalidated[0]["realized_pnl"] == -500.0
+
+
+def test_terminate_partially_closed_without_price_keeps_realized_pnl_and_marks_unpriced(
+    tmp_path: Path,
+):
+    """#1189: no-price invalidation keeps trim P&L in outcome and states the remainder."""
+    tid = _active_with_shares(tmp_path, 100)
+    thesis_store.trim(tmp_path, tid, 50, 80.0, "2026-05-10")  # realized −1000
+    t = thesis_store.terminate(tmp_path, tid, "INVALIDATED", "broke")
+    assert t["status"] == "INVALIDATED"
+    assert t["outcome"]["pnl_dollars"] == -1000.0
+    assert t["outcome"]["pnl_pct"] == -10.0
+    assert t["outcome"]["unpriced_shares"] == 50
+    assert t["position"]["shares_remaining"] == 50
+    assert t["status_history"][-1]["unpriced_shares"] == 50
+    assert "realized_pnl" not in t["status_history"][-1]
+
+
+def test_invalidated_with_open_shares_requires_unpriced_marker(tmp_path: Path):
+    tid = _active_with_shares(tmp_path, 100)
+    thesis_store.trim(tmp_path, tid, 50, 80.0, "2026-05-10")
+    t = thesis_store.terminate(tmp_path, tid, "INVALIDATED", "broke")
+    t["outcome"].pop("unpriced_shares")
+    t["status_history"][-1].pop("unpriced_shares")
+    with pytest.raises(ValueError, match="remainder as unpriced"):
+        thesis_store.validate_thesis(t)
 
 
 def test_cli_trim_subcommand(tmp_path: Path):

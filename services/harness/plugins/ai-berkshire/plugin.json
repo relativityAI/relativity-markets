@@ -1,9 +1,9 @@
 {
   "name": "ai-berkshire",
   "displayName": "Ai Berkshire",
-  "description": "AI 时代的伯克希尔：基于 Claude Code / Codex 的价值投资研究框架。巴菲特·芒格·段永平·李录四大师方法论 + 多Agent并行研究。| AI-era Berkshire: a value investing research framework built for Claude Code / Codex. 4 masters' methodologies + multi-agent adversarial analysis.",
-  "version": "main@c63a75d",
-  "versionDate": "2026-12-06",
+  "description": "AI 时代的伯克希尔：支持 Claude Code / Codex / WorkBuddy 的价值投资研究框架。巴菲特·芒格·段永平·李录四大师方法论 + 多Agent并行研究。 | AI-era Berkshire: a value investing research framework for Claude Code / Codex / WorkBuddy. 4 masters' methodologies + multi-agent adversarial analysis.",
+  "version": "main@00ff207",
+  "versionDate": "2026-12-27",
   "license": "MIT",
   "sources": [
     {

@@ -24,8 +24,11 @@ from typing import Any
 
 import yaml
 from generate_catalog_from_index import _find_integration
+from validate_skills_index import VERIFICATION_AXES
 
 NOT_YET_MEASURED = "not-yet-measured"
+DUAL_AXIS_METHOD = "dual_axis_auto_skip_tests"
+DUAL_AXIS_BANDS = ("90-100", "80-89", "70-79", "below-70")
 
 DEFAULT_SNAPSHOT_PATH = "docs/assets/quality-dashboard-sources.json"
 PROVIDERS = ("fmp", "finviz", "alpaca")
@@ -90,11 +93,23 @@ def _parse_date(value: Any) -> date | None:
         return None
 
 
+def _is_executable(project_root: Path, skill_id: str) -> bool:
+    """Mirror ci_test_matrix.executable_test_inventory for catalog skills."""
+    scripts = project_root / "skills" / skill_id / "scripts"
+    return any(
+        p.is_file() and p.name != "__init__.py" and "tests" not in p.relative_to(scripts).parts
+        for p in scripts.rglob("*.py")
+    )
+
+
 def _has_tests(project_root: Path, skill_id: str) -> bool:
-    tests_dir = project_root / "skills" / skill_id / "scripts" / "tests"
-    if not tests_dir.is_dir():
-        return False
-    return any(p.suffix == ".py" for p in tests_dir.iterdir())
+    # Match ci_test_matrix discovery without requiring its packaging dependencies.
+    skill = project_root / "skills" / skill_id
+    return any(
+        candidate.is_file()
+        for directory in ("scripts/tests", "tests")
+        for candidate in (skill / directory).glob("test_*.py")
+    )
 
 
 def catalog_fingerprint(project_root: Path) -> str:
@@ -110,9 +125,27 @@ def catalog_fingerprint(project_root: Path) -> str:
         digest.update(path.read_bytes() if path.exists() else b"<missing>")
         digest.update(b"\0")
     for skill in load_index(project_root).get("skills", []):
-        if skill.get("knowledge_only") is not True:
-            digest.update(json.dumps([skill["id"], _has_tests(project_root, skill["id"])]).encode())
+        sid = skill["id"]
+        digest.update(
+            json.dumps(
+                [sid, _is_executable(project_root, sid), _has_tests(project_root, sid)]
+            ).encode()
+        )
     return digest.hexdigest()
+
+
+def verification_counts(skills: list[dict[str, Any]]) -> dict[str, dict[str, int]]:
+    axes = {}
+    for axis in sorted(VERIFICATION_AXES):
+        axes[axis] = {
+            status: sum(
+                s.get("verification", {}).get(axis, "not_verified") == status
+                for s in skills
+                if s.get("status") == "production"
+            )
+            for status in ("passed", "not_verified", "not_applicable")
+        }
+    return axes
 
 
 def compute_metrics(project_root: Path) -> dict[str, Any]:
@@ -130,18 +163,19 @@ def compute_metrics(project_root: Path) -> dict[str, Any]:
         # Old snapshots without a fingerprint cannot attribute those current files.
         provenance.pop("catalog", None)
 
+    # Verification and lifecycle counts must refer to the same catalog.
+    provenance["production_verification_declarations"] = dict(
+        provenance.get("catalog") or {"source": "skills-index.yaml"}
+    )
+
     production = sum(1 for s in skills if s.get("status") == "production")
     beta = sum(1 for s in skills if s.get("status") == "beta")
     other_status = len(skills) - production - beta
     knowledge_only = sum(1 for s in skills if s.get("knowledge_only") is True)
-    executable = len(skills) - knowledge_only
-
-    has_tests_map = {
-        s.get("id", ""): _has_tests(project_root, s.get("id", ""))
-        for s in skills
-        if s.get("knowledge_only") is not True
-    }
-    executable_with_tests = sum(1 for v in has_tests_map.values() if v)
+    executable_ids = {s["id"] for s in skills if _is_executable(project_root, s["id"])}
+    executable = len(executable_ids)
+    has_tests_map = {s["id"]: _has_tests(project_root, s["id"]) for s in skills}
+    executable_with_tests = sum(has_tests_map[sid] for sid in executable_ids)
     executable_without_tests = executable - executable_with_tests
 
     provider_counts = {"fmp": 0, "finviz": 0, "alpaca": 0, "other_external": 0, "offline": 0}
@@ -187,7 +221,7 @@ def compute_metrics(project_root: Path) -> dict[str, Any]:
             continue
         since = beta_since_raw.get(sid)
         since_date = _parse_date(since)
-        if as_of_date is not None and since_date is not None:
+        if as_of_date is not None and since_date is not None and since_date <= as_of_date:
             days_in_beta[sid] = (as_of_date - since_date).days
         else:
             days_in_beta[sid] = NOT_YET_MEASURED
@@ -209,6 +243,7 @@ def compute_metrics(project_root: Path) -> dict[str, Any]:
                 "display_name": s.get("display_name", sid),
                 "status": s.get("status", ""),
                 "knowledge_only": is_knowledge,
+                "executable": sid in executable_ids,
                 "has_tests": has_tests_map.get(sid, False),
             }
         )
@@ -216,7 +251,7 @@ def compute_metrics(project_root: Path) -> dict[str, Any]:
     return {
         "as_of": as_of,
         "input_provenance": provenance,
-        "verification_declarations": snapshot.get("production_verification_declarations") or {},
+        "verification_declarations": verification_counts(skills),
         "executed_smoke_count": snapshot_value("executed_smoke_count"),
         "latest_successful_live_sample": snapshot_value("latest_successful_live_sample"),
         "skills_meta": skills_meta,
@@ -232,8 +267,10 @@ def compute_metrics(project_root: Path) -> dict[str, Any]:
         "provider_counts": provider_counts,
         "replay_workflows_total": replay_total,
         "replay_workflows_covered": replay_covered,
+        "workflow_replay": snapshot_value("workflow_replay"),
         "replay_deferred_count": len(deferred),
         "allowed_failures_count": len(allowed_failures),
+        "allowed_failures": allowed_failures,
         "aggregate_coverage_target": agg_target,
         "aggregate_coverage_floor": agg_floor,
         "per_skill_coverage": per_skill_coverage,
@@ -260,10 +297,49 @@ def _fmt_pct(value: Any) -> str:
     return f"{value:.1f}%"
 
 
+def _fmt_replay(value: Any, source: dict[str, Any]) -> str:
+    if not isinstance(value, dict) or not all(
+        source.get(k) for k in ("commit", "measured_at", "source")
+    ):
+        return NOT_YET_MEASURED
+    passed, covered = value.get("passed"), value.get("covered")
+    if (
+        type(passed) is not int
+        or type(covered) is not int
+        or not (0 <= passed <= covered and covered > 0)
+    ):
+        return NOT_YET_MEASURED
+    return f"{passed} / {covered}"
+
+
 def _fmt_days(value: Any) -> str:
     if value is NOT_YET_MEASURED or value is None or not isinstance(value, (int, float)):
         return "not yet measured"
     return f"{value} days"
+
+
+def format_dual_axis_distribution(value: Any) -> str:
+    """Format the deterministic auto-axis distribution or the unknown marker."""
+    if not isinstance(value, dict) or value.get("method") != DUAL_AXIS_METHOD:
+        return NOT_YET_MEASURED
+    bands = value.get("bands")
+    total = value.get("total")
+    if not isinstance(bands, dict) or set(bands) != set(DUAL_AXIS_BANDS):
+        return NOT_YET_MEASURED
+    if isinstance(total, bool) or not isinstance(total, int) or total < 0:
+        return NOT_YET_MEASURED
+    counts: list[int] = []
+    for key in DUAL_AXIS_BANDS:
+        count = bands[key]
+        if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+            return NOT_YET_MEASURED
+        counts.append(count)
+    if sum(counts) != total:
+        return NOT_YET_MEASURED
+    return (
+        f"90-100: {counts[0]}; 80-89: {counts[1]}; 70-79: {counts[2]}; "
+        f"<70: {counts[3]} (n={total}; auto-axis, tests skipped)"
+    )
 
 
 def _escape(text: str) -> str:
@@ -327,14 +403,23 @@ L = {
         "beta": "beta",
         "knowledge_only": "Knowledge-only",
         "executable": "Executable",
-        "with_tests": "With tests",
-        "without_tests": "Without tests",
+        "with_tests": "Executable with tests",
+        "without_tests": "Executable without tests",
         "agg_target": "Aggregate coverage target",
         "agg_floor": "Aggregate coverage floor",
         "agg_waiver": "Aggregate waiver floor",
+        "inventory_note": (
+            "Knowledge-only is a catalog label. Executable skills contain Python code "
+            "outside tests and package initializers. Test presence counts files matching "
+            "`test_*.py` in `scripts/tests/` or `tests/`, regardless of test results."
+        ),
+        "test_share": "Executable skills with tests",
+        "expires": "Expires",
+        "unmeasured": "not yet measured",
         "allowed_failures": "Allowed failures",
         "target_zero": "target 0",
         "covered_workflows": "Workflows listed in replay inventory (not an execution measurement)",
+        "passed_workflows": "Workflows passing both offline replays in CI (required-only and full-path)",
         "provider": "Provider",
         "count": "Count",
         "none_provider": "offline (no external data source)",
@@ -374,14 +459,23 @@ L = {
         "beta": "ベータ",
         "knowledge_only": "知識のみ",
         "executable": "実行可能",
-        "with_tests": "テストあり",
-        "without_tests": "テストなし",
+        "with_tests": "実行可能・テストあり",
+        "without_tests": "実行可能・テストなし",
         "agg_target": "全体カバレッジ目標",
         "agg_floor": "全体カバレッジ下限",
         "agg_waiver": "全体カバレッジ免除下限",
+        "inventory_note": (
+            "「知識のみ」はカタログの分類です。実行可能なスキルにはテストとパッケージ初期化用ファイルを除く"
+            "Python コードがあります。テストの有無は `scripts/tests/` または `tests/` 直下の "
+            "`test_*.py` で判定します。合否はこの集計に含めません。"
+        ),
+        "test_share": "テストがある実行可能スキルの割合",
+        "expires": "期限",
+        "unmeasured": "未測定",
         "allowed_failures": "許容失敗",
         "target_zero": "目標 0",
         "covered_workflows": "リプレイ一覧のワークフロー数（実行結果の測定ではありません）",
+        "passed_workflows": "CIで両方のオフラインリプレイ（必須手順のみ・全手順）に合格したワークフロー数",
         "provider": "プロバイダ",
         "count": "件数",
         "none_provider": "オフライン（外部データなし）",
@@ -406,6 +500,23 @@ L = {
         "nav_drift": "ナビゲータ差分",
     },
 }
+
+
+def _test_policy_lines(metrics: dict[str, Any], t: dict[str, str]) -> list[str]:
+    total = metrics["executable"]
+    tested = metrics["executable_with_tests"]
+    share = f"{100 * tested / total:.1f}% ({tested}/{total})" if total else t["unmeasured"]
+    lines = [
+        f"- {t['test_share']}: {share}",
+        f"- {t['allowed_failures']}: {metrics['allowed_failures_count']} ({t['target_zero']})",
+    ]
+    for entry, policy in sorted(metrics["allowed_failures"].items()):
+        expiry = _parse_date(str(policy.get("expires_on")))
+        deadline = expiry.isoformat() if expiry else t["unmeasured"]
+        issue = policy.get("issue")
+        reference = f" (#{issue})" if isinstance(issue, int) else ""
+        lines.append(f"  - {_escape(entry)}{reference} — {t['expires']}: {deadline}")
+    return lines
 
 
 def render_page(metrics: dict[str, Any], lang: str) -> str:
@@ -448,14 +559,14 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
     )
     buf.append("")
 
+    buf.extend([t["inventory_note"], ""])
+
     # Test coverage
     buf.append(f"## {t['coverage']}")
     buf.append("")
     buf.append(f"- {t['agg_target']}: {_fmt_pct(metrics['aggregate_coverage_target'])}")
     buf.append(f"- {t['agg_floor']}: {_fmt_pct(metrics['aggregate_coverage_floor'])}")
-    buf.append(
-        f"- {t['allowed_failures']}: {metrics['allowed_failures_count']} ({t['target_zero']})"
-    )
+    buf.extend(_test_policy_lines(metrics, t))
     buf.append("")
 
     # End-to-end replay
@@ -465,6 +576,10 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
         f"- {t['covered_workflows']}: "
         f"{metrics['replay_workflows_covered']} / {metrics['replay_workflows_total']}"
     )
+    result = _fmt_replay(
+        metrics["workflow_replay"], metrics["input_provenance"].get("workflow_replay") or {}
+    )
+    buf.append(f"- {t['passed_workflows']}: {result}")
     buf.append("")
 
     # Dependencies
@@ -482,6 +597,12 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
 
     # Beta pipeline
     buf.append(f"## {t['beta_pipeline']}")
+    buf.append("")
+    buf.append(
+        "Days since the current beta period began on main, through the snapshot date (UTC)."
+        if lang == "en"
+        else "main で現在のベータ期間が始まった日から集計日までの経過日数です（UTC基準）。"
+    )
     buf.append("")
     buf.append(f"| {t['beta_skill']} | {t['beta_days']} |")
     buf.append("|---|---:|")
@@ -512,7 +633,7 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
             status_disp = t["beta"]
         else:
             status_disp = f"{t['other']} ({_escape(status)})"
-        exec_disp = t["no"] if row["knowledge_only"] else t["yes"]
+        exec_disp = t["yes"] if row["executable"] else t["no"]
         test_disp = t["yes"] if row["has_tests"] else t["no"]
         name = _escape(row["display_name"])
         buf.append(
@@ -547,6 +668,7 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
         "drift_status",
         "production_verification_declarations",
         "executed_smoke_count",
+        "workflow_replay",
         "latest_successful_live_sample",
     ):
         source = metrics["input_provenance"].get(key) or {}
@@ -556,9 +678,9 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
     buf.append("## Production verification declarations" if english else "## 本番スキルの検証宣言")
     buf.append("")
     buf.append(
-        "Catalog declarations only; this collection does not re-run the underlying audits."
+        "Counts use the current production entries in skills-index.yaml. The generator does not repeat the audits."
         if english
-        else "カタログ上の宣言です。この収集処理は元の監査を再実行しません。"
+        else "現在の skills-index.yaml で本番に指定されたスキルの検証宣言を集計しています。監査の再実行は行いません。"
     )
     buf.append("")
     buf.append("| Axis | passed | not_verified | not_applicable |")
@@ -594,11 +716,20 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
         else "高深刻度件数はリポジトリ全体の P0/P1 タイトル・ラベルによる集計であり、各スキルのリリース承認ではありません。"
     )
     buf.append("")
+    buf.append(
+        "Drift rows show individual checks from the latest completed main push CI run. "
+        "The smoke count includes executed commands in the latest completed nightly report, "
+        "including failures and excluding skips."
+        if english
+        else "差分欄は main への push で直近に完了した CI の個別検査結果です。"
+        "スモーク実行件数は直近に完了した夜間検査のコマンド数で、失敗を含み、スキップを除きます。"
+    )
+    buf.append("")
     buf.append(f"| {t['metric']} | {t['value']} |")
     buf.append("|---|---|")
     rows = [
         (t["as_of"], metrics["as_of"]),
-        (t["dual_axis"], metrics["dual_axis_score_distribution"]),
+        (t["dual_axis"], format_dual_axis_distribution(metrics["dual_axis_score_distribution"])),
         (t["issues"], metrics["open_high_severity_issues"]),
         (t["last_ci"], metrics["last_successful_ci_timestamp"]),
         (t["pkg_drift"], metrics["drift_status"]["package"]),
@@ -616,6 +747,17 @@ def render_page(metrics: dict[str, Any], lang: str) -> str:
     for label, value in rows:
         buf.append(f"| {label} | {_escape(str(value))} |")
     buf.append("")
+
+    if metrics["latest_successful_live_sample"] == NOT_YET_MEASURED:
+        sample_issue = "https://github.com/tradermonty/claude-trading-skills/issues/506"
+        buf.append(
+            f"The [weekly live sample]({sample_issue}) needs a dated result from a successful "
+            "provider run. CI and offline smoke tests cannot establish that date."
+            if english
+            else f"[週次ライブ検証]({sample_issue})の実測日は、外部データを取得して検証に成功した記録から集計します。"
+            "CI やオフラインのスモークテストの成功日は使用しません。"
+        )
+        buf.append("")
 
     return "\n".join(buf)
 

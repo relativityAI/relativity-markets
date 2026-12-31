@@ -1,0 +1,51 @@
+{
+  "schema_version": 1,
+  "provider": "alpaca",
+  "endpoint": "alpaca-assets",
+  "path": "/v2/assets/{symbol}",
+  "query": {},
+  "contract_version": 1,
+  "recorded_on": "2026-12-09",
+  "recording": "NOT a live recording. Shape built from the official Alpaca Trading API documentation (https://docs.alpaca.markets/reference/get-v2-assets-symbol_or_asset_id, read 2026-12-09). All values are fictional. A read-only paper-account check on 2026-12-11 (AAPL, GME, SPY) returned both the documented borrow_status string and a boolean easy_to_borrow, with shortable a boolean; no response values are stored here. Read by alpaca_inventory_adapter.py get_inventory_status: shortable, plus borrow_status and/or easy_to_borrow (both optional; when both are present they must agree, otherwise the asset is not easy to borrow).",
+  "owners": [
+    "parabolic-short-trade-planner"
+  ],
+  "tier_notes": "Requires credentials; paper accounts use a smaller asset universe than live and an unknown symbol returns HTTP 404, which the consumer handles separately. The fixture does not certify live compatibility.",
+  "offline_only": "Excluded from live probing: every Alpaca trading-API call needs account credentials (APCA key id and secret), which this repository's scheduled canary and GitHub-hosted runners do not hold, and the contract check never reads or requires them. The fixture is built from the official documentation and is not a recording. Revisit if a paper-account secret is provisioned under the FMP canary's secret-handling rules.",
+  "required_fields": {
+    "shortable": {
+      "types": [
+        "bool"
+      ],
+      "nullable": false
+    }
+  },
+  "optional_fields": [
+    "borrow_status",
+    "easy_to_borrow"
+  ],
+  "legacy_aliases": {},
+  "known_gaps": [],
+  "non_empty": {
+    "min_rows": 1,
+    "reason": "A probe must return at least one object."
+  },
+  "fixture": [
+    {
+      "shortable": true
+    }
+  ],
+  "response_fixture": {
+    "borrow_status": "easy_to_borrow",
+    "class": "us_equity",
+    "exchange": "NASDAQ",
+    "fractionable": true,
+    "id": "00000000-0000-4000-8000-000000000000",
+    "marginable": true,
+    "name": "Example Corp Common Stock",
+    "shortable": true,
+    "status": "active",
+    "symbol": "AAA",
+    "tradable": true
+  }
+}

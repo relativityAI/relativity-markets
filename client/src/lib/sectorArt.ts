@@ -67,5 +67,3 @@ export function resolveSectorArt(node: { key?: string; name?: string; path?: str
     if (walked) return walked;
     return sectorImage(node.name);
 }
-
-export default resolveSectorArt;

@@ -9,11 +9,12 @@
 
 Claude Trading Skills は、作者自身が AI を使って自分のトレードプロセスを改善したいと考えたことから始まりました。
 
-Claude Trading Skills は、時間制約のある個人投資家が、Claude を使って投資・トレード判断を仕組み化するための Claude Skills 集です。
+Claude Trading Skills は、個人投資家・トレーダーの投資判断と、システマティック戦略の研究・検証を支える Claude Skills 集です。2本の柱があります。
 
-長期投資、ETF、配当株を Core としつつ、相場環境が整ったときには Satellite として規律あるスイングトレードで追加リターンを狙う投資家を主対象にしています。
+- **投資・裁量トレード**: 長期投資、ETF、配当株を Core とし、相場環境が整ったときだけ Satellite として規律あるスイングトレードを行う。
+- **Quant・戦略研究**: トレードのアイデアを仮説にし、データを確かめ、現実的なコストでバックテストし、結果を監査する。資金を投じるのは、その後にする。
 
-目的は、AI に売買判断を丸投げすることではありません。市場確認、リスク管理、トレード計画、記録、振り返りを再現可能なプロセスにすることです。より良いトレード判断を支えるワークフロー、チェックリスト、振り返りの習慣は、共有された実践を通じて改善できると考えているため、オープンソースとして公開しています。
+目的は、AI に売買判断を丸投げすることではありません。市場確認、リスク管理、戦略研究、トレード計画、記録、振り返りを再現可能なプロセスにすることです。より良いトレード判断を支えるワークフロー、チェックリスト、振り返りの習慣は、共有された実践を通じて改善できると考えているため、オープンソースとして公開しています。
 
 これは売買シグナル配信や利益保証のためのプロジェクトではありません。より良い判断プロセスを作りたいトレーダーのための道具箱です。
 
@@ -24,6 +25,16 @@ Claude Trading Skills は、時間制約のある個人投資家が、Claude を
 **プロジェクトビジョン:** [`PROJECT_VISION.ja.md`](PROJECT_VISION.ja.md)
 
 English README is available at [`README.md`](README.md).
+
+## 環境ごとの始め方
+
+- **ブラウザで試す**　Claude の [TraderMonty Research](docs/ja/getting-started.md#claude-web-app-で試す-tradermonty-research-プラグイン) で米国株の分析、ニュースの整理、調査手法の選定ができます。スクリプト、Python、API キーは不要です。「Microsoft の直近の決算で利益率はどう変わった？ 今後のリスクは？」と聞いてみてください。プラグインや[ソース版](directory/edition.json)の18か月シナリオ分析が見つからない場合は、[`.skill` を個別にアップロード](#claudeウェブアプリで使う場合)できます。
+
+- **市場データの API キーなしで試す**　[架空データでリスクを点検する実習](docs/ja/offline-quickstart.md)は、Python `>=3.11.5,<3.14` と `uv` で環境を整えた後、オフラインで実行できます。[入門用の5スキル](#api-キー不要の入口)のうち、騰落状況と上昇トレンドを調べる2つは公開 CSV をダウンロードします。
+
+- **Claude Code で使う**　[マーケットプレイスのプラグイン](docs/ja/getting-started.md#claude-code-のプラグインとして入れるおすすめ)をすべて、または必要なものだけ導入できます。スキルごとの[前提条件](https://tradermonty.github.io/claude-trading-skills/ja/skills/)と [API 要件](docs/ja/skill-catalog.md#api要件マトリクス)を確認してください。
+
+**[詳細スキル一覧](#詳細スキル一覧)** · [ドキュメントサイトでカテゴリ別に探す](https://tradermonty.github.io/claude-trading-skills/ja/skill-catalog/)
 
 ## 免責
 
@@ -40,8 +51,9 @@ English README is available at [`README.md`](README.md).
 - 配当株、ETF、保有株を定期的に点検したい人
 - 銘柄探しより先に、市場環境とリスクを確認したい人
 - トレードを記録し、振り返りから改善したい人
+- コスト、アウトオブサンプルの確認、すべての試行の記録を含めて、システマティック戦略のアイデアを検証したい人
 
-完全自動売買、売買シグナルの丸投げ、短期スキャルピングを主目的にする人向けではありません。
+実口座で動く自動売買ボット、売買シグナルの丸投げ、短期スキャルピングを主目的にする人向けではありません。研究系のスキルは戦略を検証・監査するもので、注文は出しません。
 
 ## おすすめの始め方
 
@@ -54,6 +66,22 @@ English README is available at [`README.md`](README.md).
 | 相場環境が許すときだけスイング候補を探す | [`swing-opportunity-daily`](workflows/swing-opportunity-daily.yaml)（[実行例](examples/workflows/swing-opportunity-daily/sample-run/)） | vcp-screener, drawdown-circuit-breaker, technical-analyst, position-sizer, trader-memory-core, pre-trade-discipline-gate | FMP 必須。リスク/規律ゲートはローカル state |
 | 約定後にトレードを記録して学ぶ | [`trade-memory-loop`](workflows/trade-memory-loop.yaml) | trader-memory-core, signal-postmortem | API なし可 |
 | 月次でパフォーマンスとルールを見直す | [`monthly-performance-review`](workflows/monthly-performance-review.yaml)（[実行例](examples/workflows/monthly-performance-review/sample-run/)） | trader-memory-core, signal-postmortem, backtest-expert | API なし可 |
+
+### Quant・戦略研究の始め方
+
+システマティック戦略を研究するなら、[`strategy-research-pipeline`](workflows/strategy-research-pipeline.yaml) から始めてください。日付を特定できるローカルの日足 OHLCV parquet ファイルを使い、オフラインで動きます。対象は米国株のロング側のアイデアで、有料 API は不要です。研究チケットとヒントを見つけるところまでを扱い、バックテストは別途実行します。
+
+新しい研究スキルは experimental か beta の段階で、スキルごとに必要な入力があります。おおむね次の順で、1つずつ使えます。研究記録は最初に始め、最後まで追記し続けます。
+
+1. `strategy-research-journal`: 検証の前に、仮説、検証の条件、ホールドアウト、探索の計画を記録する。試行、修正、ホールドアウトの閲覧、棄却は、そのつど追記する。後から取り込んだ記録は、事前の宣言として扱われない
+2. `quant-method-selector`: 研究を設計し、手法とベースラインを選ぶ
+3. `data-quality-checker`: 研究に使う前に、research_panel 1.0 のスナップショットを確かめる
+4. `cross-sectional-edge-miner` / `event-edge-miner`: 確かめたスナップショットで証拠を探す。`event-edge-miner` は決算後ドリフトを扱い、発表時刻とコンセンサスの履歴も必要
+5. `manifoldbt-backtester`: 単一銘柄・ロングのみの単純なルールを、手数料とスリッページを含めて OHLCV の CSV か Parquet でバックテストし、`backtest-expert` で採点する。ルールは SMA、EMA、RSI のいずれかで、`pip install manifoldbt` が必要
+6. `trading-strategy-auditor`: 完了したバックテストを監査する。標準監査 (Standard Audit) には、日付付きの NAV か純リターンの系列と、比較対象の系列が必要。manifoldbt の JSON に入っているのは集計指標だけ
+7. `strategy-research-journal`: 試行回数、ホールドアウトの保護、棄却を点検し、採用か棄却かを理由とともに記録する。研究としての判定は監査のスキルが出す
+
+今は、それぞれを別々に実行します。1つのワークフローにつなぎ、実例を付けることは[ロードマップ](PROJECT_VISION.ja.md#15-短期優先事項)にあります。
 
 manifest の読み方や手動実行手順は [`workflows/README.md`](workflows/README.md) を参照してください。「自分の状況にどのワークフローが合うか」を 1 ページで知りたい場合は [ワークフローの選び方](docs/ja/find-your-workflow.md)（[English](docs/en/find-your-workflow.md)）を参照してください。
 
@@ -122,9 +150,12 @@ FMP / FINVIZ / Alpaca の有料サブスクをまだ持っていない場合は�
 更新時は [変更履歴](CHANGELOG.md) と [リリース互換性・移行ポリシー](docs/dev/release-compatibility.md) を確認してください。
 
 ### Claudeウェブアプリで使う場合
-1. [最新のGitHub Release](https://github.com/tradermonty/claude-trading-skills/releases/latest)から利用したいスキルの`.skill`アセットと`SHA256SUMS`をダウンロードし、[リリースポリシー](docs/dev/release-compatibility.md)に従ってハッシュを確認します。Releasesページが空の場合は、下記のソースフォルダの導入方法を使うか、`scripts/package_skills.py`でローカルパッケージを生成してください。
+1. [最新のリリース](https://github.com/tradermonty/claude-trading-skills/releases/latest)から、使いたいファイル（例 `position-sizer.skill`）と同じタグの `SHA256SUMS` をダウンロードし、アップロード前に[ハッシュを確認](docs/dev/release-compatibility.md#verify-one-download)します。
+   まだリリースがない場合は、[スキル一覧](https://github.com/tradermonty/claude-trading-skills/tree/main/skill-packages)でファイルを開き、**Download raw file** を押します。`main` は開発版です。関連ファイルは同じコミットから取得してください。
 2. 個人アカウントでは**Settings > Capabilities**を開き、**Code execution and file creation**を有効にします。Team/Enterpriseでは組織オーナーによる有効化が必要な場合があります。
-3. **Customize > Skills**でZIPをアップロードし、一覧への表示を確認して、必要に応じて有効化します（Anthropicの[最新のSkillsヘルプ](https://support.claude.com/en/articles/12512180-use-skills-in-claude)も参照）。
+3. **Customize > Skills**でダウンロードした `.skill` ファイルをアップロードし、一覧への表示を確認して、必要に応じて有効化します（Anthropicの[最新のSkillsヘルプ](https://support.claude.com/en/articles/12512180-use-skills-in-claude)も参照）。
+
+> 注意: GitHubの**Code > Download ZIP**で得られるリポジトリ全体のZIPは、スキルやプラグインのパッケージではなく、アップロードには使えません。スキルごとの`.skill`ファイルをアップロードするか、[エージェント向けスキルマーケットプレイスの導入](#エージェント向けスキルマーケットプレイスの導入)の手順でテーマ別プラグインを導入してください。
 
 ### Claude Code（デスクトップ/CLI）で使う場合
 1. このリポジトリをクローン、もしくはダウンロードします。
@@ -214,6 +245,7 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | スキル | サマリ | 依存 | 運用ロール | ステータス |
 |---|---|---|---|---|
 | **Breadth Chart Analyst** (`breadth-chart-analyst`) | This skill should be used when analyzing market breadth charts, specifically the S&P 500 Breadth Index (200-Day MA based) and the US Stock Market Uptrend Stock Ratio charts. | `chart_image` **required** | standalone | production |
+| **Breakout Breadth Analyzer** (`breakout-breadth-analyzer`) | Measure how often recent US-stock 63-session high breakouts kept a gain after costs five sessions later, pooled over 20 sessions, with point-in-time data checks. | `csv_input` optional, `local_calculation` —, `fmp` optional | standalone | experimental |
 | **COT Contrarian Detector** (`cot-contrarian-detector`) | Detects crowded speculative (large-speculator) positioning in CFTC futures markets using Commitment of Traders data, implementing step 1 of Jason Shapiro's contrarian methodology. | `fmp` **required** | workflow_step | production |
 | **Crypto Regime Analyzer** (`crypto-regime-analyzer`) | Quantifies crypto market regime health (0-100 composite, 100 = risk-on) from six components using free keyless public data. | `coingecko` **required**, `binance_funding` _recommended_, `prices_json` optional | standalone | beta |
 | **Downtrend Duration Analyzer** (`downtrend-duration-analyzer`) | Analyze historical downtrend durations and generate interactive HTML histograms showing typical correction lengths by sector and market cap. | `fmp` **required** | research_only | production |
@@ -242,7 +274,9 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | スキル | サマリ | 依存 | 運用ロール | ステータス |
 |---|---|---|---|---|
 | **Dividend Growth Pullback Screener** (`dividend-growth-pullback-screener`) | Use this skill to find high-quality dividend growth stocks (12%+ annual dividend growth, 1.5%+ yield) that are experiencing temporary pullbacks, identified by RSI oversold conditions (RSI ≤40). | `fmp` **required**, `finviz` _recommended_ | workflow_step | production |
-| **Kanchi Dividend Review Monitor** (`kanchi-dividend-review-monitor`) | Monitor dividend portfolios with Kanchi-style forced-review triggers (T1-T5) and convert anomalies into OK/WARN/REVIEW states without auto-selling. | `fmp` _recommended_ | workflow_step | production |
+| **Dividend Growth Ranker** (`dividend-growth-ranker`) | Ranks regular dividend growth over four completed calendar years with the fixed G1 rules, auditable exclusions, and up to ten 10% target weights plus a BIL remainder. Offline research screen. | `snapshot_json` **required**, `local_calculation` —, `fmp_mcp` optional | standalone | beta |
+| **Japan Trader Tax Guide** (`japan-trader-tax-guide`) | Educational guide for Japan-resident solo traders holding US stocks and ETFs covering New NISA vs tokutei-kouza placement, 10% US dividend withholding and foreign tax credit interplay, and swing-trade capital-gains basics. Not tax advice. | `local_calculation` — | standalone | beta |
+| **Kanchi Dividend Review Monitor** (`kanchi-dividend-review-monitor`) | Monitor dividend portfolios with Kanchi-style forced-review triggers (T1-T6) and convert anomalies into OK/WARN/REVIEW states without auto-selling. | `fmp` _recommended_ | workflow_step | production |
 | **Kanchi Dividend SOP** (`kanchi-dividend-sop`) | Convert Kanchi-style dividend investing into a repeatable US-stock operating procedure. | `fmp` _recommended_ | workflow_step | production |
 | **Kanchi Dividend US Tax Accounting** (`kanchi-dividend-us-tax-accounting`) | Provide US dividend tax and account-location workflow for Kanchi-style income portfolios. | `local_calculation` — | workflow_step | production |
 | **Value Dividend Screener** (`value-dividend-screener`) | Screen US stocks for high-quality dividend opportunities combining value characteristics (P/E ratio under 20, P/B ratio under 2), attractive yields (3% or higher), and consistent growth (dividend/revenue/EPS trending up over 3 years). | `fmp` **required**, `finviz` _recommended_ | workflow_step | production |
@@ -254,6 +288,7 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | **Breakout Trade Planner** (`breakout-trade-planner`) | Generate Minervini-style breakout trade plans from VCP screener output with worst-case risk calculation, portfolio heat management, and Alpaca-compatible order templates (stop-limit bracket for pre-placement, limit bracket for post-confi... | `local_calculation` — | workflow_step | production |
 | **CANSLIM Screener** (`canslim-screener`) | Screen US stocks using William O'Neil's CANSLIM growth stock methodology. | `fmp` **required** | workflow_step | production |
 | **Finviz Screener** (`finviz-screener`) | Build and open FinViz screener URLs from natural language requests. | `finviz` optional | standalone | production |
+| **Relative Strength Ranker** (`relative-strength-ranker`) | Rank a declared US-stock universe using dated adjusted prices, actual cross-sectional percentiles, and auditable coverage. | `snapshot_json` **required**, `local_calculation` —, `fmp` optional, `fmp_mcp` optional | standalone | beta |
 | **Stockbee Exhaustion Hammer Screener** (`stockbee-exhaustion-hammer-screener`) | Screen US stocks for Stockbee-style selling-exhaustion hammer candidates using quality/liquidity gates, prior momentum, pullback depth, undercut/reclaim, hammer geometry, volume confirmation, market gate, and risk-distance filters. | `fmp` **required**, `prices_json` optional, `profiles_json` optional, `local_calculation` — | workflow_step | beta |
 | **Stockbee Momentum Burst Screener** (`stockbee-momentum-burst-screener`) | Screen US stocks for Stockbee-style 3-5 day momentum burst candidates using 4% breakout, dollar breakout, range expansion, volume expansion, setup quality, and risk-distance filters. | `fmp` **required**, `prices_json` optional, `local_calculation` — | workflow_step | beta |
 | **Theme Detector** (`theme-detector`) | Detect and analyze trending market themes across sectors. | `fmp` optional, `finviz` _recommended_ | workflow_step | production |
@@ -281,7 +316,7 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | **Signal Postmortem** (`signal-postmortem`) | Record and analyze post-trade outcomes for signals generated by edge pipeline and other skills. | `local_calculation` —, `fmp` optional | workflow_step | production |
 | **Stockbee Setup Fluency Trainer** (`stockbee-setup-fluency-trainer`) | Build a Stockbee-style setup model book from momentum-burst screener candidates, then update 3-day and 5-day forward outcomes with MFE/MAE, stop-hit status, outcome tags, and cohort statistics. | `prices_json` optional, `fmp` optional, `local_calculation` — | workflow_step | beta |
 | **Trade Hypothesis Ideator** (`trade-hypothesis-ideator`) | Rank hypotheses from market data or trade logs, design a strategy from a goal, or validate a research blueprint offline. Only unlinked cards qualify for YAML export. | `local_calculation` — | workflow_step | production |
-| **Trade Performance Coach** (`trade-performance-coach`) | Review closed trades, partial exits, and monthly aggregates for process adherence, risk discipline, execution quality, and evidence-based trading behavior patterns, then produce next-session operating rules. | `local_calculation` — | workflow_step | beta |
+| **Trade Performance Coach** (`trade-performance-coach`) | Review closed trades, partial exits, and monthly aggregates for process adherence, risk discipline, execution quality, and evidence-based trading behavior patterns, then produce next-session operating rules. | `local_calculation` — | workflow_step | production |
 | **Trader Memory Core** (`trader-memory-core`) | Track investment theses across their lifecycle — from screening idea to closed position with postmortem. | `fmp` optional | workflow_step | production |
 | **Weekly Performance Digest** (`weekly-performance-digest`) | Generate a weekly performance summary from closed trades with win rate, expectancy, and pattern analysis. | `local_calculation` — | standalone | production |
 
@@ -290,6 +325,8 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | スキル | サマリ | 依存 | 運用ロール | ステータス |
 |---|---|---|---|---|
 | **Backtest Expert** (`backtest-expert`) | Expert guidance for systematic backtesting of trading strategies. | `user_input` **required** | workflow_step | production |
+| **Blind Backtest Replication** (`blind-backtest-replication`) | Compare a frozen independent implementation with the author’s backtest after all reviewers submit. Identify the first mismatch and export A1 replay evidence. | `local_calculation` —, `user_input` **required** | research_only | experimental |
+| **Cross-Sectional Edge Miner** (`cross-sectional-edge-miner`) | Compare three equity signals with momentum on matched historical cohorts using rank IC, quintiles, next-open returns, costs and overlap-aware intervals. | `csv_input` **required** | research_only | experimental |
 | **Edge Candidate Agent** (`edge-candidate-agent`) | Generate and prioritize US equity long-side edge research tickets from EOD observations, then export pipeline-ready candidate specs for trade-strategy-pipeline Phase I. | `fmp` optional | workflow_step | production |
 | **Edge Concept Synthesizer** (`edge-concept-synthesizer`) | Abstract detector tickets and hints into reusable edge concepts with thesis, invalidation signals, and strategy playbooks before strategy design/export. | `local_calculation` — | internal_component | production |
 | **Edge Hint Extractor** (`edge-hint-extractor`) | Extract edge hints from daily market observations and news reactions, with optional LLM ideation, and output canonical hints.yaml for downstream concept synthesis and auto detection. | `local_calculation` — | workflow_step | production |
@@ -297,19 +334,30 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 | **Edge Signal Aggregator** (`edge-signal-aggregator`) | Aggregate and rank signals from multiple edge-finding skills (edge-candidate-agent, theme-detector, sector-analyst, institutional-flow-tracker) into a prioritized conviction dashboard with weighted scoring, deduplication, and contradicti... | `local_calculation` — | standalone | production |
 | **Edge Strategy Designer** (`edge-strategy-designer`) | Convert abstract edge concepts into strategy draft variants and optional exportable ticket YAMLs for edge-candidate-agent export/validation. | `local_calculation` — | internal_component | production |
 | **Edge Strategy Reviewer** (`edge-strategy-reviewer`) | Critically review strategy drafts from edge-strategy-designer for edge plausibility, overfitting risk, sample size adequacy, and execution realism. | `local_calculation` — | internal_component | production |
+| **Event Edge Miner** (`event-edge-miner`) | Compare earnings surprises and initial price reactions with industry peers across four horizons using pre-release consensus, busy-day splits and delayed entries. | `csv_input` **required** | research_only | experimental |
+| **Execution Feasibility Analyzer** (`execution-feasibility-analyzer`) | Replay orders against available prices, cash and settlement dates. Compare feasible fills with idealized results and export a ledger and A4 fills. | `local_calculation` —, `user_input` **required** | research_only | experimental |
+| **Forward Test Designer** (`forward-test-designer`) | Plan a forward test before it starts. Estimate the independent trades and calendar time needed to detect a worthwhile effect, check error rates with a seeded simulation and fix looks and stop rules. | `local_calculation` —, `user_input` **required** | research_only | experimental |
+| **Lookahead Bias Tester** (`lookahead-bias-tester`) | Check whether removing or changing future data alters earlier decisions, orders or NAV. Report untested inputs and export A2 perturbation evidence. | `local_calculation` —, `user_input` **required** | research_only | experimental |
 | **manifoldbt Backtester** (`manifoldbt-backtester`) | Runs a declarative strategy spec over OHLCV bars with the manifoldbt Rust engine and emits the eight inputs backtest-expert scores. | `manifoldbt` **required**, `ohlcv_file` **required** | research_only | beta |
 | **MT5 Robot Tester** (`mt5-robot-tester`) | Batch-test MetaTrader 5 Expert Advisors through a resumable three-round local pipeline, rank results, and retain deterministic parameter and symbol learnings. | `mt5_local_files` **required**, `local_calculation` — | research_only | beta |
+| **Quant Method Selector** (`quant-method-selector`) | Select statistical, feature-analysis, machine-learning, and validation methods for trading research, with explicit baselines and implementation handoffs. | — | research_only | experimental |
+| **Rebound Episode Analyzer** (`rebound-episode-analyzer`) | Group repeat signals within a decline. Compare first entries and add-ons under the same capital limit, match historical controls and check whether a few episodes dominate results. | `local_calculation` —, `user_input` **required** | research_only | experimental |
 | **Residual Edge Analyzer** (`residual-edge-analyzer`) | Separate strategy return performance into declared baseline exposure and residual edge using HAC regression, rolling stability, baseline sensitivity, and regime diagnostics. | `local_calculation` — | research_only | beta |
 | **Scenario Analyzer** (`scenario-analyzer`) | Analyze 18-month scenarios from news headlines via scenario-analyst agent with strategy-reviewer second opinion; outputs primary/secondary/tertiary impact analysis and stock picks. | `websearch` **required** | workflow_step | production |
 | **Stanley Druckenmiller Investment** (`stanley-druckenmiller-investment`) | Druckenmiller Strategy Synthesizer - Integrates 8 upstream skill outputs (Market Breadth, Uptrend Analysis, Market Top, Macro Regime, FTD Detector, VCP Screener, Theme Detector, CANSLIM Screener) into a unified conviction score (0-100),... | `local_calculation` — | workflow_step | production |
 | **Stockbee 20% Study** (`stockbee-20pct-study`) | Build a daily Stockbee-style +20%/-20% mover event study, classify catalysts and setup context, update forward outcomes, and export evidence-backed edge hints without treating movers as buy/sell signals. | `fmp` **required**, `prices_json` optional, `news_events_json` optional, `websearch` optional, `local_calculation` — | workflow_step | beta |
+| **Strategy Ablation Analyzer** (`strategy-ablation-analyzer`) | Measure each rule's contribution by adding or removing it from a strategy. Compare paired net returns and drawdowns against cash and exposure-matched controls, and check interactions between rules. | `local_calculation` —, `user_input` **required** | research_only | experimental |
 | **Strategy Pivot Designer** (`strategy-pivot-designer`) | Detect backtest iteration stagnation and generate structurally different strategy pivot proposals when parameter tuning reaches a local optimum. | `local_calculation` — | research_only | production |
+| **Strategy Portfolio Analyzer** (`strategy-portfolio-analyzer`) | Compare explicit fully funded long-only allocations of one capital across strategies with cash and passive controls, redundancy from returns and holdings, risk contributions and a crisis-benefit versus normal-drag split; never optimizes weights or authorizes trading. | `local_calculation` —, `user_input` **required** | research_only | beta |
+| **Strategy Research Journal** (`strategy-research-journal`) | Keep an offline append-only journal of hypotheses, revisions, trials, rejections and holdout access across backtest rounds; counts attempts transparently and never authorizes trading. | `local_calculation` —, `user_input` **required** | research_only | beta |
+| **Trading Strategy Auditor** (`trading-strategy-auditor`) | Audit a completed backtest by binding evidence files to the run, recomputing metrics from dated series, and ending with one research disposition; never authorizes live trading. | `local_calculation` —, `csv_input` **required** | research_only | beta |
 
 ### アドバンスト・サテライト（Advanced Satellite）
 
 | スキル | サマリ | 依存 | 運用ロール | ステータス |
 |---|---|---|---|---|
 | **Earnings Trade Analyzer** (`earnings-trade-analyzer`) | Analyze recent post-earnings stocks using a 5-factor scoring system (Gap Size, Pre-Earnings Trend, Volume Trend, MA200 Position, MA50 Position). | `fmp` **required** | workflow_step | production |
+| **Failed Rally Screener** (`failed-rally-screener`) | Track US stocks and ETFs after a heated weekly run-up and correction, flag failed rebounds, and record daily and weekly 20-period SMA breakdowns on completed bars. | `csv_input` optional, `fmp` optional | research_only | experimental |
 | **Institutional Flow Tracker** (`institutional-flow-tracker`) | Use this skill to track institutional investor ownership changes and portfolio flows using 13F filings data. | `fmp` **required** | standalone | production |
 | **Options Strategy Advisor** (`options-strategy-advisor`) | Options trading strategy analysis and simulation tool. | `fmp` optional | standalone | production |
 | **Pair Trade Screener** (`pair-trade-screener`) | Statistical arbitrage tool for identifying and analyzing pair trading opportunities. | `fmp` **required** | standalone | production |
@@ -321,7 +369,7 @@ portfolio パックには、仮説エクスポート時に必要な `edge-candid
 
 | スキル | サマリ | 依存 | 運用ロール | ステータス |
 |---|---|---|---|---|
-| **Data Quality Checker** (`data-quality-checker`) | Validate data quality in market analysis documents and blog articles before publication. | `local_calculation` — | standalone | production |
+| **Data Quality Checker** (`data-quality-checker`) | Validate data quality in market analysis documents and blog articles before publication, and check point-in-time equity research panels offline before edge mining. | `local_calculation` — | standalone | production |
 | **Dual Axis Skill Reviewer** (`dual-axis-skill-reviewer`) | Review skills in any project using a dual-axis method: (1) deterministic code-based checks (structure, scripts, tests, execution safety) and (2) LLM deep review findings. | `local_calculation` — | workflow_step | production |
 | **Earnings Calendar** (`earnings-calendar`) | This skill retrieves upcoming earnings announcements for US stocks using the Financial Modeling Prep (FMP) API. | `fmp` **required** | standalone | production |
 | **Economic Calendar Fetcher** (`economic-calendar-fetcher`) | Fetch upcoming economic events and data releases using FMP API. | `fmp` **required** | standalone | production |
@@ -409,7 +457,7 @@ Core + Satellite の主導線は上記の「おすすめの始め方」にまと
 
 ## カスタマイズと貢献
 - トリガー説明や機能メモを調整する場合は、各フォルダ内の`SKILL.md`を更新してください。ZIP化する際はフロントマター`name`がフォルダ名と一致しているか確認してください。
-- 参照資料の追記や新規スクリプト追加でワークフローを拡張できます。
+- 環境構築、テスト、スキル追加の手順は[貢献ガイド](CONTRIBUTING.md)をご覧ください。投稿前に[行動規範](CODE_OF_CONDUCT.md)と[セキュリティ方針](SECURITY.md)もご確認ください。 [コミュニティガイドと手順の共有](docs/dev/community.md) · GitHub Discussions（準備中）
 - 変更を配布する場合は、最新の内容を反映した`.skill`ファイルを`skill-packages/`に再生成してください。
   ```bash
   python3 scripts/package_skills.py --skill <skill-name>
@@ -428,19 +476,20 @@ Core + Satellite の主導線は上記の「おすすめの始め方」にまと
 ### APIキー設定
 
 **Financial Modeling Prep (FMP) API:**
-- 無料ティア: 250リクエスト/日。無料プランが提供しないエンドポイントがあり、stock screener、経済カレンダー、13F 保有、一部の気配値エンドポイントを使うスキルは有料プランが必要です。詳細は [FMP プラン](docs/ja/getting-started.md#fmp-plans) と API 要件マトリクスを参照してください
+- 無料ティア: 250リクエスト/日。無料プランが提供しないエンドポイントがあり、stock screener、経済カレンダー、13F 保有、一部の気配値エンドポイントを使うスキルは有料プランが必要です。詳細は [FMP プラン](https://tradermonty.github.io/claude-trading-skills/ja/getting-started/#fmp-plans) と API 要件マトリクスを参照してください
 - 環境変数を設定: `export FMP_API_KEY=your_key_here`
 - または、プロンプト時にコマンドライン引数でキーを提供
 
 **Web検索（任意のバックエンド）:**
 - `websearch` を必要とするスキル（`market-news-analyst` や `market-environment-analysis` など）は、デフォルトで組み込みの WebSearch / WebFetch ツールを使います。そのまま使い続けても動作は変わりません
-- 代わりに、任意のWeb検索用MCPサーバーやCLIをClaudeの環境に追加することもできます。一例が [Firecrawl](https://www.firecrawl.dev/)（[インストール手順](https://docs.firecrawl.dev/mcp-server)）で、金融系のデータソースは [Firecrawl Alexandria](https://alexandria.firecrawl.dev/categories/finance) に掲載されています。別の例として [SpecStream](https://specstream.ai/)（[インストール手順](https://specstream.ai/docs/mcp/claude)）もあります
+- 代わりに、任意のWeb検索用MCPサーバーやCLIをClaudeの環境に追加することもできます。一例が [Firecrawl](https://www.firecrawl.dev/)（[インストール手順](https://docs.firecrawl.dev/mcp-server)）で、金融系のデータソースは [Firecrawl Alexandria](https://alexandria.firecrawl.dev/categories/finance) に掲載されています。別の例として [SpecStream](https://specstream.ai/)（[インストール手順](https://specstream.ai/docs/mcp/claude)）もあります。[SearchApi](https://www.searchapi.io/)（[インストール手順](https://www.searchapi.io/integrations/mcp)）もその一つです。[TinyFish](https://www.tinyfish.ai/)（[インストール手順](https://docs.tinyfish.ai/mcp-integration)）も同じように使えます
 - スキルが自動でバックエンドを切り替えることはないため、追加したツールを使うようClaudeに指示してください
 
 ## 参考リンク
 - Claude Skillsローンチ概要: https://www.anthropic.com/news/skills
 - Claude Code Skillsガイド: https://docs.claude.com/en/docs/claude-code/skills
 - Financial Modeling Prep API: https://financialmodelingprep.com/developer/docs
+- 関連リポジトリ（サードパーティ補完ツール）: 米国株ウォッチリストの定期価格アラートには [us-watchlist-alerts](https://github.com/eli-alvarado/us-watchlist-alerts) も参照できます
 
 質問や改善案があればissueを作成するか、各スキルフォルダにメモを残しておくと、後から利用するユーザーにもわかりやすくなります。
 

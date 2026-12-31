@@ -104,8 +104,9 @@ If the stock gapped significantly at open due to overnight news:
 ### Multiple Holding Periods and Manual Exits
 
 Batch records keep observed `5d` and optional `20d` returns. The outcome category
-uses the 5d return; a missing usable 5d observation skips the signal. A 20d return
-is supplementary evidence and does not replace the primary outcome.
+uses the 5d return; a missing usable 5d observation skips the signal, and so does a
+`predicted_direction` other than LONG or SHORT. A 20d return is supplementary
+evidence and does not replace the primary outcome.
 
 Manual recording requires a unique matching source signal and finite positive
 entry/exit prices. It classifies the finite raw price change between actual entry
@@ -116,7 +117,10 @@ apply. Actual price change is not quantity-, leverage- or fee-adjusted P&L.
 
 The analyzer includes manual categories in accuracy/source/month counts. The 5d
 mean uses only finite observed 5d values; `return_samples_5d` records coverage and
-an absent mean is null/N/A. Actual exits do not silently supply zero 5d returns.
+an absent mean is null/N/A. `avg_return_5d` is the raw price change;
+`avg_signal_return_5d` reverses the sign for SHORT, omits records without a
+LONG/SHORT direction and has its own count, `signal_return_samples_5d`.
+Actual exits do not silently supply zero 5d returns.
 Historical records are not automatically corrected.
 
 ## Classification Decision Tree

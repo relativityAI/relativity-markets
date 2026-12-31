@@ -27,26 +27,35 @@ import logging
 import math
 import os
 import sys
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from numbers import Real
-from typing import Optional
+from typing import NoReturn, Optional
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.dirname(__file__))
 
+from _report_provenance import capture  # noqa: E402
 from calculators.breakout_calculator import calculate_breakout
 from calculators.liquidity_calculator import calculate_liquidity
 from calculators.risk_reward_calculator import calculate_risk_reward
 from calculators.weekly_candle_calculator import analyze_weekly_pattern, daily_to_weekly
+from evaluation_coverage import build_evaluation_coverage
 from fmp_client import ApiCallBudgetExceeded, FMPClient
 from price_bar_utils import PriceBarGap, require_price
-from report_generator import generate_json_report, generate_markdown_report
+from report_generator import format_coverage, generate_json_report, generate_markdown_report
 from scorer import calculate_composite_score
 
 logger = logging.getLogger(__name__)
 
 
 def calculate_price_gap(daily_prices: list[dict], earnings_date: str, timing: str) -> float:
+    """Preserve the public helper's 0.0 fallback for an absent session."""
+    _require_dates(daily_prices, earnings_date)
+    value = _measured_gap(daily_prices, earnings_date, timing)
+    return 0.0 if value is None else value
+
+
+def _measured_gap(daily_prices: list[dict], earnings_date: str, timing: str) -> Optional[float]:
     """Calculate actual price gap from daily OHLCV data.
 
     BMO: gap = (open[earnings_date] / close[prev_day]) - 1
@@ -58,7 +67,7 @@ def calculate_price_gap(daily_prices: list[dict], earnings_date: str, timing: st
         timing: 'bmo', 'amc', or 'unknown'
 
     Returns:
-        Gap percentage (e.g. 6.3 for 6.3%), or 0.0 if calculation not possible.
+        Gap percentage, or None if the required sessions are unavailable.
     """
     # Find earnings date index
     earnings_idx = -1
@@ -68,7 +77,7 @@ def calculate_price_gap(daily_prices: list[dict], earnings_date: str, timing: st
             break
 
     if earnings_idx == -1:
-        return 0.0
+        return None
 
     timing_lower = (timing or "").lower().strip()
 
@@ -76,21 +85,33 @@ def calculate_price_gap(daily_prices: list[dict], earnings_date: str, timing: st
         # BMO: gap = open[earnings_date] / close[prev_day] - 1
         prev_idx = earnings_idx + 1  # most-recent-first
         if prev_idx >= len(daily_prices):
-            return 0.0
+            return None
         base_price = require_price(daily_prices[prev_idx], "close")
         gap_price = require_price(daily_prices[earnings_idx], "open")
     else:
         # AMC or unknown: gap = open[next_day] / close[earnings_date] - 1
         next_idx = earnings_idx - 1  # most-recent-first
         if next_idx < 0:
-            return 0.0
+            return None
         base_price = require_price(daily_prices[earnings_idx], "close")
         gap_price = require_price(daily_prices[next_idx], "open")
 
     if not base_price:
-        return 0.0
+        return None
 
     return round(((gap_price / base_price) - 1.0) * 100.0, 2)
+
+
+def _candidate_gap(candidate: dict, daily_prices: list[dict]) -> float:
+    """Missing evidence cannot count as a measured rejection at the budget limit."""
+    if candidate.get("gap_pct") is not None:
+        return candidate["gap_pct"]
+    day = candidate["earnings_date"]
+    timing = candidate.get("earnings_timing", "")
+    gap = _measured_gap(daily_prices, day, timing)
+    if gap is None:
+        raise PriceBarGap(f"Unavailable: missing session for earnings gap on {day}")
+    return gap
 
 
 def parse_arguments():
@@ -112,7 +133,7 @@ def parse_arguments():
         "--max-api-calls",
         type=int,
         default=200,
-        help="API call budget (default: 200)",
+        help="Local request limit for this run, independent of FMP quotas (default: 200)",
     )
     parser.add_argument(
         "--top",
@@ -177,6 +198,9 @@ def validate_input_json(data: dict) -> list[dict]:
     Raises:
         ValueError: If schema_version != "1.0" or all records are invalid
     """
+    if not isinstance(data, dict):
+        raise ValueError("Input JSON must be an object")
+
     # Check schema version
     schema_version = data.get("schema_version", "")
     if schema_version != "1.0":
@@ -196,14 +220,16 @@ def validate_input_json(data: dict) -> list[dict]:
     validated = []
 
     for i, record in enumerate(results):
+        if not isinstance(record, dict):
+            logger.warning("Skipping record %d: expected an object", i)
+            continue
         # Check required field existence
         missing = [f for f in required_fields if f not in record]
         if missing:
             logger.warning(
-                "Skipping record %d: missing required fields %s (has keys: %s)",
+                "Skipping record %d: missing required fields %s",
                 i,
                 missing,
-                list(record.keys()),
             )
             continue
 
@@ -211,20 +237,34 @@ def validate_input_json(data: dict) -> list[dict]:
         errors = []
         if not isinstance(record["symbol"], str) or not record["symbol"].strip():
             errors.append("symbol must be a non-empty string")
-        if not isinstance(record["earnings_date"], str) or len(record["earnings_date"]) != 10:
+        earnings_date = record["earnings_date"]
+        if not isinstance(earnings_date, str) or len(earnings_date) != 10:
             errors.append("earnings_date must be YYYY-MM-DD string")
-        if record["earnings_timing"] not in valid_timings:
-            errors.append(f"earnings_timing '{record['earnings_timing']}' not in {valid_timings}")
-        if not isinstance(record["gap_pct"], (int, float)):
-            errors.append(f"gap_pct must be numeric, got {type(record['gap_pct']).__name__}")
-        if record["grade"] not in valid_grades:
-            errors.append(f"grade '{record['grade']}' not in {valid_grades}")
+        else:
+            try:
+                if date.fromisoformat(earnings_date).isoformat() != earnings_date:
+                    raise ValueError
+            except ValueError:
+                errors.append("earnings_date must be a valid YYYY-MM-DD date")
+        if (
+            not isinstance(record["earnings_timing"], str)
+            or record["earnings_timing"] not in valid_timings
+        ):
+            errors.append("earnings_timing must be bmo, amc, or unknown")
+        gap_pct = record["gap_pct"]
+        if (
+            isinstance(gap_pct, bool)
+            or not isinstance(gap_pct, (int, float))
+            or (isinstance(gap_pct, float) and not math.isfinite(gap_pct))
+        ):
+            errors.append("gap_pct must be a finite number")
+        if not isinstance(record["grade"], str) or record["grade"] not in valid_grades:
+            errors.append("grade must be A, B, C, or D")
 
         if errors:
             logger.warning(
-                "Skipping record %d (%s): %s",
+                "Skipping record %d: %s",
                 i,
-                record.get("symbol", "?"),
                 "; ".join(errors),
             )
             continue
@@ -314,6 +354,13 @@ def analyze_stock(
     if not daily_prices or len(daily_prices) < 5:
         return None
 
+    # A supplied gap in Mode B does not prove that this history reaches
+    # the event. AMC (and unknown timing) needs a later trading session.
+    latest = datetime.strptime(daily_prices[0]["date"], "%Y-%m-%d")
+    event = datetime.strptime(earnings_date, "%Y-%m-%d")
+    if latest < event or (latest == event and earnings_timing != "bmo"):
+        return None
+
     if (
         isinstance(current_price, bool)
         or not isinstance(current_price, Real)
@@ -395,6 +442,96 @@ def analyze_stock(
     }
 
 
+def _history_failure_reason(client: FMPClient, symbol: str) -> str:
+    """Classify a failed history lookup immediately, without publishing provider text."""
+    kind = getattr(client, "_last_failure_kind", None)
+    if getattr(client, "rate_limit_reached", False) is True or kind == "http_429":
+        return "rate_limited"
+    # A disabled endpoint can skip the request and leave stale failure fields.
+    if any(entry.endswith(f":{symbol}") for entry in getattr(client, "_skipped_symbols", ())):
+        return "provider_error"
+    error = getattr(client, "_last_error", None)
+    if isinstance(error, str) and error.startswith("HTTP 402"):
+        return "plan_gated"
+    if kind in {"invalid_json", "response_contract"}:
+        return "invalid_data"
+    if kind in {"transport", "http_4xx", "http_5xx"}:
+        return "provider_error"
+    return "missing_data"
+
+
+def _fetch_history(client: FMPClient, symbol: str) -> tuple[list[dict], Optional[str]]:
+    """Pair the history rows with a terminal reason when no rows can be used."""
+    data = client.get_historical_prices(symbol, days=90)
+    if data is None:
+        return [], _history_failure_reason(client, symbol)
+    if not isinstance(data, dict) or "historical" not in data:
+        return [], "invalid_data"
+    rows = data["historical"]
+    if rows is None or rows == []:
+        return [], "missing_data"
+    if not isinstance(rows, list):
+        return [], "invalid_data"
+    return rows, None
+
+
+def _require_dates(daily_prices: list[dict], earnings_date: str) -> None:
+    """Reject unusable session dates before gap matching and weekly aggregation."""
+    try:
+        datetime.strptime(earnings_date, "%Y-%m-%d")
+        sessions = [datetime.strptime(bar["date"], "%Y-%m-%d") for bar in daily_prices]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise PriceBarGap("Unavailable: missing or invalid earnings or price-bar date") from exc
+
+    # Gap calculations use adjacent rows as distinct trading sessions.
+    if any(newer <= older for newer, older in zip(sessions, sessions[1:])):
+        raise PriceBarGap("Unavailable: price-bar dates must be strictly descending")
+
+
+def _fit_history_budget(candidates: list[dict], remaining: int) -> list[dict]:
+    """Keep the ordered prefix the local budget can fund, or stop before reporting."""
+    needed = len(candidates)  # 1 historical call per candidate
+    print(f"  API calls remaining: {remaining}")
+    print(f"  Estimated calls needed: {needed} (1 per candidate)")
+
+    if remaining <= 0:
+        _exit_zero_result("history_budget_exhausted")
+    if needed > remaining:
+        # Trim candidates to fit budget
+        candidates = candidates[:remaining]
+        print(f"  WARNING: Trimmed to {len(candidates)} candidates to fit API budget")
+    else:
+        print("  Budget sufficient")
+    print()
+    return candidates
+
+
+def _history_metadata(candidates: list[dict], eligible: int, mode: str) -> dict:
+    """Report budget selection, independent of data quality and result filters."""
+    # Count retained candidates after both initial trimming and any later budget
+    # stop. Timing is inherited from the upstream report in Mode B (#352).
+    omitted = eligible - len(candidates)
+    if mode == "A":
+        timing_candidates_total = len(candidates)
+        timing_unknown_count = sum(1 for c in candidates if c.get("earnings_timing") == "unknown")
+        timing_source = "fmp_stable_includeReportTimes"
+    else:
+        timing_candidates_total = None
+        timing_unknown_count = None
+        timing_source = None
+
+    return {
+        "candidates_eligible": eligible,
+        "candidates_retained": len(candidates),
+        "candidates_omitted_by_budget": omitted,
+        "budget_status": "partial" if omitted else "complete",
+        "timing_unknown_count": timing_unknown_count,
+        "timing_candidates_total": timing_candidates_total,
+        "timing_source": timing_source,
+    }
+
+
+@capture
 def main():
     args = parse_arguments()
 
@@ -437,12 +574,7 @@ def main():
         candidates, reason = _get_candidates_mode_b(args)
 
     if not candidates:
-        exit_code, level, message = _ZERO_RESULT_REASONS.get(
-            reason, (1, "ERROR", f"No candidates found (reason: {reason}).")
-        )
-        print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
-        print(f"  {level}: {message}", file=sys.stderr)
-        sys.exit(exit_code)
+        _exit_zero_result(reason)
 
     print(f"  Total candidates: {len(candidates)}")
     print()
@@ -453,35 +585,8 @@ def main():
     print("Phase 1.5: Budget Check")
     print("-" * 70)
 
-    api_stats = client.get_api_stats()
-    remaining = api_stats["budget_remaining"]
-    needed = len(candidates)  # 1 historical call per candidate
-    print(f"  API calls remaining: {remaining}")
-    print(f"  Estimated calls needed: {needed} (1 per candidate)")
-
-    if needed > remaining:
-        # Trim candidates to fit budget
-        candidates = candidates[:remaining]
-        print(f"  WARNING: Trimmed to {len(candidates)} candidates to fit API budget")
-    else:
-        print("  Budget sufficient")
-    print()
-
-    # Timing diagnostics (Issue #352), counted AFTER the budget trim above so
-    # the population matches the candidates that actually enter Phase 2 (same
-    # convention as earnings-trade-analyzer). Mode A candidates carry a
-    # normalized earnings_timing from the FMP calendar; Mode B candidates
-    # carry whatever the input JSON already recorded, so leave the aggregate
-    # None rather than re-deriving a count that duplicates the upstream
-    # report's own metadata.
-    if mode == "A":
-        timing_candidates_total = len(candidates)
-        timing_unknown_count = sum(1 for c in candidates if c.get("earnings_timing") == "unknown")
-        timing_source = "fmp_stable_includeReportTimes"
-    else:
-        timing_candidates_total = None
-        timing_unknown_count = None
-        timing_source = None
+    eligible = len(candidates)
+    candidates = _fit_history_budget(candidates, client.get_api_stats()["budget_remaining"])
 
     # ========================================================================
     # Phase 2: Fetch Historical Data & Weekly Candle Analysis
@@ -491,38 +596,38 @@ def main():
 
     results = []
     excluded = []
+    # Index the full eligible list before budget omissions. Mode B can include
+    # separate earnings events for the same ticker, even on a history cache hit.
+    outcomes: dict[int, Optional[str]] = dict.fromkeys(range(eligible), "not_requested")
     for i, candidate in enumerate(candidates):
         symbol = candidate["symbol"]
         if (i + 1) % 10 == 0 or i == len(candidates) - 1:
             print(f"  Progress: {i + 1}/{len(candidates)}", flush=True)
 
         try:
-            data = client.get_historical_prices(symbol, days=90)
+            daily_prices, fetch_failure = _fetch_history(client, symbol)
         except ApiCallBudgetExceeded:
+            # Retries or endpoint fallback can cost more than the estimate.
+            candidates = candidates[:i]
             print(f"  WARNING: API budget exceeded at {symbol}. Processing collected data.")
             break
 
-        if not data or "historical" not in data:
-            continue
-
-        daily_prices = data["historical"]
-        if not daily_prices:
+        if fetch_failure:
+            outcomes[i] = fetch_failure
             continue
 
         try:
+            _require_dates(daily_prices, candidate["earnings_date"])
             current_price = require_price(daily_prices[0], "close")
 
             # Calculate actual price gap if not already provided (Mode A)
-            gap_pct = candidate.get("gap_pct")
-            if gap_pct is None:
-                gap_pct = calculate_price_gap(
-                    daily_prices,
-                    candidate["earnings_date"],
-                    candidate.get("earnings_timing", ""),
-                )
+            gap_pct = _candidate_gap(candidate, daily_prices)
+            if isinstance(gap_pct, bool) or not math.isfinite(gap_pct):
+                raise PriceBarGap("Unavailable: invalid earnings gap")
 
             # Apply min-gap filter (using actual price gap, not EPS estimate)
             if mode == "A" and abs(gap_pct) < args.min_gap:
+                outcomes[i] = None
                 continue
 
             analysis = analyze_stock(
@@ -535,11 +640,13 @@ def main():
                 watch_weeks=args.watch_weeks,
             )
         except PriceBarGap as exc:
+            outcomes[i] = "invalid_data"
             reason = {"symbol": symbol, "reason": str(exc)}
             excluded.append(reason)
             logger.warning("%s excluded: %s", symbol, exc)
             continue
 
+        outcomes[i] = None if analysis else "insufficient_history"
         if analysis:
             print(
                 f"  {symbol:6} Stage: {analysis['stage']:14} "
@@ -547,6 +654,9 @@ def main():
             )
             results.append(analysis)
 
+    coverage = build_evaluation_coverage(outcomes)
+    if not coverage["evaluated"] and eligible > len(candidates):
+        _exit_zero_result("history_budget_exhausted")
     print()
 
     # ========================================================================
@@ -574,9 +684,7 @@ def main():
         "min_market_cap": args.min_market_cap if mode == "A" else None,
         "min_grade": args.min_grade if mode == "B" else None,
         "api_stats": api_stats,
-        "timing_unknown_count": timing_unknown_count,
-        "timing_candidates_total": timing_candidates_total,
-        "timing_source": timing_source,
+        **_history_metadata(candidates, eligible, mode),
     }
 
     if excluded:
@@ -589,15 +697,15 @@ def main():
     )
     top_results = results[: args.top] if len(results) > args.top else results
 
-    generate_json_report(top_results, metadata, json_file)
-    generate_markdown_report(top_results, metadata, md_file)
+    generate_json_report(top_results, metadata, json_file, evaluation_coverage=coverage)
+    generate_markdown_report(top_results, metadata, md_file, evaluation_coverage=coverage)
 
     # ========================================================================
     # Summary
     # ========================================================================
     print()
     print("=" * 70)
-    print("PEAD Screening Complete")
+    print(f"PEAD Screening Results: {len(results)} · {format_coverage(coverage)}")
     print("=" * 70)
     if excluded:
         print(f"Price-bar gap exclusions: {len(excluded)}")
@@ -629,7 +737,7 @@ def main():
                 f"  {i}. {r['symbol']:6} {r['stage']:14} "
                 f"Score: {r['composite_score']:5.1f} ({r['rating']})"
             )
-    else:
+    elif coverage["verdict"] == "complete":
         print()
         print("  No PEAD candidates found.")
 
@@ -661,6 +769,13 @@ def _coerce_market_cap(value) -> Optional[float]:
     # float("nan") / float("inf") parse without error but would bypass the
     # `< min_market_cap` floor (both comparisons are False); reject them.
     return parsed if math.isfinite(parsed) else None
+
+
+def _has_usable_cap(row) -> bool:
+    """True when ``row`` is a dict holding a usable ``marketCap`` or ``mktCap``."""
+    return isinstance(row, dict) and any(
+        _coerce_market_cap(row.get(key)) is not None for key in ("marketCap", "mktCap")
+    )
 
 
 def profile_market_cap(profile: dict) -> float:
@@ -708,6 +823,12 @@ _ZERO_RESULT_REASONS = {
         "API budget was exhausted before company profile fetching completed. "
         "Increase --max-api-calls or reduce --lookback-days and retry.",
     ),
+    "history_budget_exhausted": (
+        1,
+        "ERROR",
+        "The local API call budget ran out before any candidate could be evaluated "
+        "with historical prices. Increase --max-api-calls or narrow the input.",
+    ),
     "no_profiles_returned": (
         1,
         "ERROR",
@@ -730,6 +851,16 @@ _ZERO_RESULT_REASONS = {
         "No records in the input JSON met the minimum grade filter.",
     ),
 }
+
+
+def _exit_zero_result(reason: str):
+    """Print the ZERO_RESULT_REASON line and explanation, then exit without reports."""
+    exit_code, level, message = _ZERO_RESULT_REASONS.get(
+        reason, (1, "ERROR", f"No candidates found (reason: {reason}).")
+    )
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    print(f"  {level}: {message}", file=sys.stderr)
+    sys.exit(exit_code)
 
 
 def _get_candidates_mode_a(client: FMPClient, args) -> tuple[list[dict], Optional[str]]:
@@ -760,21 +891,43 @@ def _get_candidates_mode_a(client: FMPClient, args) -> tuple[list[dict], Optiona
 
     print(f"  Raw earnings events: {len(earnings)}")
 
-    # Get unique symbols (non-dict rows are ignored, never dereferenced).
-    symbols = list(
-        set(e.get("symbol", "") for e in earnings if isinstance(e, dict) and e.get("symbol"))
+    # Keep per-symbol profile fallback requests deterministic too.
+    symbols = sorted(
+        {
+            e["symbol"]
+            for e in earnings
+            if isinstance(e, dict) and isinstance(e.get("symbol"), str) and e["symbol"]
+        }
     )
     if not symbols:
         return [], "no_earnings_rows"
 
-    # Fetch company profiles for market cap filtering
-    print(f"  Fetching profiles for {len(symbols)} symbols...")
-    try:
-        profiles = client.get_company_profiles(symbols)
-    except ApiCallBudgetExceeded:
-        # Partial profiles remain in the client cache, but this fetch did not
-        # complete and there is no budget left for historical-price analysis.
-        return [], "profiles_budget_exhausted"
+    # Prefer a single /stable/company-screener call for the market-cap floor so
+    # fully covered earnings windows avoid per-symbol calls (#970).
+    # Resolve absent symbols with /stable/profile: coverage may be plan-dependent.
+    universe: Optional[dict[str, dict]] = None
+    get_universe = getattr(client, "get_market_cap_universe", None)
+    if callable(get_universe):
+        try:
+            maybe_universe = get_universe(args.min_market_cap)
+        except ApiCallBudgetExceeded:
+            return [], "profiles_budget_exhausted"
+        if isinstance(maybe_universe, dict) and maybe_universe:
+            universe = maybe_universe
+
+    profiles = dict(universe or {})
+    # A row whose cap is missing/null/non-numeric/non-finite is unresolved, not
+    # below the floor: re-fetch it like an absent symbol.
+    missing_symbols = [symbol for symbol in symbols if not _has_usable_cap(profiles.get(symbol))]
+    if missing_symbols:
+        print(f"  Fetching profiles for {len(missing_symbols)} unresolved symbols...")
+        try:
+            profiles.update(client.get_company_profiles(missing_symbols))
+        except ApiCallBudgetExceeded:
+            # Do not return a partial selection as a completed screening run.
+            return [], "profiles_budget_exhausted"
+        if client.get_api_stats().get("rate_limit_reached"):
+            return [], "profiles_budget_exhausted"
 
     if not profiles:
         api_stats = client.get_api_stats()
@@ -786,17 +939,11 @@ def _get_candidates_mode_a(client: FMPClient, args) -> tuple[list[dict], Optiona
     # where actual price data is available for accurate gap calculation)
     grade_map = {e.get("symbol"): e for e in earnings if isinstance(e, dict)}
     candidates = []
-    any_usable_cap = False
+    any_usable_cap = any(_has_usable_cap(profiles.get(s)) for s in symbols)
 
     for symbol in symbols:
         earning = grade_map.get(symbol, {})
         profile = profiles.get(symbol, {})
-
-        if isinstance(profile, dict) and (
-            _coerce_market_cap(profile.get("marketCap")) is not None
-            or _coerce_market_cap(profile.get("mktCap")) is not None
-        ):
-            any_usable_cap = True
 
         # Market cap filter (/stable returns marketCap; v3 returned mktCap)
         market_cap = profile_market_cap(profile)
@@ -829,10 +976,46 @@ def _get_candidates_mode_a(client: FMPClient, args) -> tuple[list[dict], Optiona
     print(f"  Candidates after market cap filter: {len(candidates)}")
 
     if candidates:
+        # Set the order before budget trimming. Stable stage/score sorts
+        # preserve it for ties. Mode B keeps its upstream order.
+        candidates.sort(key=lambda c: (-c["market_cap"], c["symbol"]))
         return candidates, None
     if not any_usable_cap:
         return [], "profiles_missing_required_field:marketCap"
     return [], "all_below_market_cap_floor"
+
+
+def _mode_b_input_error(json_path: str, reason: str) -> NoReturn:
+    """Keep input/exception contents out of CLI diagnostics."""
+    print(f"ERROR: Invalid Mode B input {json_path}: {reason}", file=sys.stderr)
+    sys.exit(1)
+
+
+def _load_mode_b_input(json_path: str) -> list[dict]:
+    try:
+        with open(json_path, encoding="utf-8") as f:
+            data = json.load(f)
+    except json.JSONDecodeError as exc:
+        _mode_b_input_error(
+            json_path, f"invalid JSON syntax at line {exc.lineno}, column {exc.colno}"
+        )
+    except UnicodeError:
+        _mode_b_input_error(json_path, "input must be valid UTF-8 JSON")
+    except OSError:
+        _mode_b_input_error(json_path, "cannot read file; check the path and read permissions")
+    except ValueError:
+        _mode_b_input_error(json_path, "JSON value cannot be decoded; check numeric value limits")
+    except RecursionError:
+        _mode_b_input_error(json_path, "JSON nesting exceeds decoder limits")
+
+    try:
+        return validate_input_json(data)
+    except ValueError:
+        _mode_b_input_error(
+            json_path,
+            "expected a JSON object with schema_version '1.0' "
+            "and a non-empty results list of valid records",
+        )
 
 
 def _get_candidates_mode_b(args) -> tuple[list[dict], Optional[str]]:
@@ -853,11 +1036,8 @@ def _get_candidates_mode_b(args) -> tuple[list[dict], Optional[str]]:
         print(f"  ERROR: File not found: {json_path}", file=sys.stderr)
         sys.exit(1)
 
-    with open(json_path) as f:
-        data = json.load(f)
-
-    # Validation errors are fatal in Mode B (bad input should not silently succeed)
-    validated = validate_input_json(data)
+    # Validation errors are fatal in Mode B (bad input should not silently succeed).
+    validated = _load_mode_b_input(json_path)
 
     print(f"  Validated records: {len(validated)}")
 

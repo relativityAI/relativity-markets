@@ -249,7 +249,7 @@ class FMPClient:
         self.last_call_time = time.time()
         self.api_calls_made += 1
         try:
-            response = self.session.get(url, params=params, timeout=30)
+            response = self.session.get(url, params=params, timeout=30, allow_redirects=False)
             if response.status_code == 200:
                 self.retry_count = 0
                 self._last_failure_kind = None
@@ -270,6 +270,8 @@ class FMPClient:
                     if not quiet:
                         print(f"ERROR: {msg}", file=sys.stderr)
                     return None
+                if "_report_provenance" in sys.modules:
+                    sys.modules["_report_provenance"].observe(url)
                 return data
             elif response.status_code == 429:
                 self.retry_count += 1

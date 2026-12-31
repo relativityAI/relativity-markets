@@ -1,8 +1,9 @@
 /**
  * Portfolio display formatting — ₹ in L/Cr (the spec's "₹3.09 L" style),
- * signed percentages, Indian financial years (Apr–Mar), relative times.
- * Kept apart from analysisFormat.ts: that one is market-aware (₹ vs $);
- * this file is the portfolio surface.
+ * signed percentages, Indian financial years (Apr–Mar). Kept apart from
+ * analysisFormat.ts: that one is market-aware (₹ vs $); this file is the
+ * portfolio surface. The shared helpers it once carried — `fmtPct` and
+ * `fmtRelTime` — live in analysisFormat.ts now (import them from there).
  *
  * The surface shows one currency at a time (the active portfolio's), so the
  * currency is a module-level read rather than a parameter on ~60 call sites.
@@ -82,13 +83,6 @@ export function fmtSignedINR(v: number | null | undefined, ccy?: DisplayCurrency
   return `${sign}₹${body}`;
 }
 
-/** Signed percent with sign: "+0.31%" / "−0.03%" / "0.00%". */
-export function fmtPct(v: number | null | undefined, digits = 2): string {
-  if (v == null || !Number.isFinite(v)) return "—";
-  if (Math.abs(v) < 0.5 / 10 ** digits) return `${(0).toFixed(digits)}%`;
-  return `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(digits)}%`;
-}
-
 /** Unsigned percent (weights): "12.4%". */
 export function fmtWeight(v: number | null | undefined, digits = 1): string {
   if (v == null || !Number.isFinite(v)) return "—";
@@ -144,19 +138,6 @@ export function fmtMonth(iso: string | null | undefined): string {
   return d.toLocaleDateString("en-GB", { month: "short", year: "2-digit" });
 }
 
-/** "2 months ago" / "3 weeks ago" — interview timestamps. */
-export function fmtRelTime(iso: string | null | undefined): string {
-  if (!iso) return "";
-  const then = new Date(iso).getTime();
-  if (!Number.isFinite(then)) return "";
-  const days = Math.floor((Date.now() - then) / 86_400_000);
-  if (days < 1) return "today";
-  if (days < 7) return `${days} day${days === 1 ? "" : "s"} ago`;
-  if (days < 30) return `${Math.floor(days / 7)} week${Math.floor(days / 7) === 1 ? "" : "s"} ago`;
-  if (days < 365) return `${Math.floor(days / 30)} month${Math.floor(days / 30) === 1 ? "" : "s"} ago`;
-  return `${Math.floor(days / 365)} year${Math.floor(days / 365) === 1 ? "" : "s"} ago`;
-}
-
 /** Term badge words: "Long term" | "Short term" | "Intraday". */
 export function fmtTerm(term: "long" | "short" | "intraday"): string {
   if (term === "long") return "Long term";
@@ -197,7 +178,7 @@ export function fyLabelsBack(count: number, asOf?: string): string[] {
 }
 
 /** Asset-kind display words: "Stock", "Mutual fund", … */
-export const KIND_LABELS: Record<string, string> = {
+const KIND_LABELS: Record<string, string> = {
   stock: "Stock",
   mutual_fund: "Mutual fund",
   etf: "ETF",

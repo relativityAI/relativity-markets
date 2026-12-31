@@ -2,15 +2,15 @@
  * Sector card images — a small generated set in client/public/sectors/,
  * one per broad bucket, aliased down from every finer taxonomy name so a
  * niche sector (Forging, Cement, Power) still lands on relevant art.
- * Files are flat vector tiles (SVG, duotone blue/zinc); add a slug here the
+ * Files are JPEG photos (640×400); add a slug here the
  * day a new sector needs its own image (everything unmapped falls back to
- * `industrials`). Dropped real photos instead? Change EXT below.
+ * `industrials`). New set in another format? Change EXT below.
  */
 
 /** The tile file extension — JPEG photos today; flip to ".png"/".svg" if the set changes format. */
 const EXT = ".jpg";
 
-/** Canonical image slugs — one file each: /sectors/<slug>.png */
+/** Canonical image slugs — one file each: /sectors/<slug>.jpg */
 const IMAGES = new Set([
     "technology",
     "financials",

@@ -21,6 +21,30 @@
       "timeframe": "research"
     },
     {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Blind Backtest Replication",
+      "id": "blind-backtest-replication",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Compare a frozen independent implementation with the author’s backtest after all reviewers submit. Identify the first mismatch and export A1 replay evidence.",
+      "timeframe": "research"
+    },
+    {
       "category": "market-regime",
       "difficulty": "intermediate",
       "display_name": "Breadth Chart Analyst",
@@ -38,6 +62,36 @@
       },
       "status": "production",
       "summary": "This skill should be used when analyzing market breadth charts, specifically the S&P 500 Breadth Index (200-Day MA based) and the US Stock Market Uptrend Stock Ratio charts.",
+      "timeframe": "daily"
+    },
+    {
+      "category": "market-regime",
+      "difficulty": "advanced",
+      "display_name": "Breakout Breadth Analyzer",
+      "id": "breakout-breadth-analyzer",
+      "integrations": [
+        {
+          "id": "csv_input",
+          "requirement": "optional",
+          "type": "local_file"
+        },
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "fmp",
+          "requirement": "optional",
+          "type": "market_data"
+        }
+      ],
+      "operational_role": {
+        "rationale": "Computes a market-wide breakout success-rate reading on demand from supplied events, daily bars, or a fetched universe.",
+        "type": "standalone"
+      },
+      "status": "experimental",
+      "summary": "Measure how often recent US-stock 63-session high breakouts kept a gain after costs five sessions later, pooled over 20 sessions, with point-in-time data checks.",
       "timeframe": "daily"
     },
     {
@@ -117,6 +171,25 @@
       "timeframe": "weekly"
     },
     {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Cross-Sectional Edge Miner",
+      "id": "cross-sectional-edge-miner",
+      "integrations": [
+        {
+          "id": "csv_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Compare three equity signals with momentum on matched historical cohorts using rank IC, quintiles, next-open returns, costs and overlap-aware intervals.",
+      "timeframe": "research"
+    },
+    {
       "category": "market-regime",
       "difficulty": "intermediate",
       "display_name": "Crypto Regime Analyzer",
@@ -163,7 +236,7 @@
         "type": "standalone"
       },
       "status": "production",
-      "summary": "Validate data quality in market analysis documents and blog articles before publication.",
+      "summary": "Validate data quality in market analysis documents and blog articles before publication, and check point-in-time equity research panels offline before edge mining.",
       "timeframe": "event-driven"
     },
     {
@@ -189,6 +262,36 @@
       "status": "production",
       "summary": "Use this skill to find high-quality dividend growth stocks (12%+ annual dividend growth, 1.5%+ yield) that are experiencing temporary pullbacks, identified by RSI oversold conditions (RSI ≤40).",
       "timeframe": "weekly"
+    },
+    {
+      "category": "dividend-income",
+      "difficulty": "intermediate",
+      "display_name": "Dividend Growth Ranker",
+      "id": "dividend-growth-ranker",
+      "integrations": [
+        {
+          "id": "snapshot_json",
+          "requirement": "required",
+          "type": "local_file"
+        },
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "fmp_mcp",
+          "requirement": "optional",
+          "type": "mcp"
+        }
+      ],
+      "operational_role": {
+        "rationale": "Ranks an explicitly dated universe and dividend snapshot on demand using the fixed G1 research rules.",
+        "type": "standalone"
+      },
+      "status": "beta",
+      "summary": "Ranks regular dividend growth over four completed calendar years with the fixed G1 rules, auditable exclusions, and up to ten 10% target weights plus a BIL remainder. Offline research screen.",
+      "timeframe": "research"
     },
     {
       "category": "market-regime",
@@ -441,6 +544,49 @@
       "timeframe": "research"
     },
     {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Event Edge Miner",
+      "id": "event-edge-miner",
+      "integrations": [
+        {
+          "id": "csv_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Compare earnings surprises and initial price reactions with industry peers across four horizons using pre-release consensus, busy-day splits and delayed entries.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Execution Feasibility Analyzer",
+      "id": "execution-feasibility-analyzer",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Replay orders against available prices, cash and settlement dates. Compare feasible fills with idealized results and export a ledger and A4 fills.",
+      "timeframe": "research"
+    },
+    {
       "category": "trade-planning",
       "difficulty": "intermediate",
       "display_name": "Exit Manager",
@@ -480,6 +626,30 @@
       "timeframe": "daily"
     },
     {
+      "category": "advanced-satellite",
+      "difficulty": "advanced",
+      "display_name": "Failed Rally Screener",
+      "id": "failed-rally-screener",
+      "integrations": [
+        {
+          "id": "csv_input",
+          "requirement": "optional",
+          "type": "local_file"
+        },
+        {
+          "id": "fmp",
+          "requirement": "optional",
+          "type": "market_data"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Track US stocks and ETFs after a heated weekly run-up and correction, flag failed rebounds, and record daily and weekly 20-period SMA breakdowns on completed bars.",
+      "timeframe": "weekly"
+    },
+    {
       "category": "swing-opportunity",
       "difficulty": "beginner",
       "display_name": "Finviz Screener",
@@ -498,6 +668,30 @@
       "status": "production",
       "summary": "Build and open FinViz screener URLs from natural language requests.",
       "timeframe": "event-driven"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Forward Test Designer",
+      "id": "forward-test-designer",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Plan a forward test before it starts. Estimate the independent trades and calendar time needed to detect a worthwhile effect, check error rates with a seeded simulation and fix looks and stop rules.",
+      "timeframe": "research"
     },
     {
       "category": "market-regime",
@@ -601,6 +795,26 @@
     {
       "category": "dividend-income",
       "difficulty": "beginner",
+      "display_name": "Japan Trader Tax Guide",
+      "id": "japan-trader-tax-guide",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        }
+      ],
+      "operational_role": {
+        "rationale": "Educational Japan tax-planning reference for solo traders holding US stocks; no workflow handoff or broker execution.",
+        "type": "standalone"
+      },
+      "status": "beta",
+      "summary": "Educational guide for Japan-resident solo traders holding US stocks and ETFs covering New NISA vs tokutei-kouza placement, 10% US dividend withholding and foreign tax credit interplay, and swing-trade capital-gains basics. Not tax advice.",
+      "timeframe": "event-driven"
+    },
+    {
+      "category": "dividend-income",
+      "difficulty": "beginner",
       "display_name": "Kanchi Dividend Review Monitor",
       "id": "kanchi-dividend-review-monitor",
       "integrations": [
@@ -614,7 +828,7 @@
         "type": "workflow_step"
       },
       "status": "production",
-      "summary": "Monitor dividend portfolios with Kanchi-style forced-review triggers (T1-T5) and convert anomalies into OK/WARN/REVIEW states without auto-selling.",
+      "summary": "Monitor dividend portfolios with Kanchi-style forced-review triggers (T1-T6) and convert anomalies into OK/WARN/REVIEW states without auto-selling.",
       "timeframe": "weekly"
     },
     {
@@ -654,6 +868,30 @@
       "status": "production",
       "summary": "Provide US dividend tax and account-location workflow for Kanchi-style income portfolios.",
       "timeframe": "event-driven"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Lookahead Bias Tester",
+      "id": "lookahead-bias-tester",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Check whether removing or changing future data alters earlier decisions, orders or NAV. Report untested inputs and export A2 perturbation evidence.",
+      "timeframe": "research"
     },
     {
       "category": "market-regime",
@@ -981,6 +1219,78 @@
     {
       "category": "strategy-research",
       "difficulty": "advanced",
+      "display_name": "Quant Method Selector",
+      "id": "quant-method-selector",
+      "integrations": [],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Select statistical, feature-analysis, machine-learning, and validation methods for trading research, with explicit baselines and implementation handoffs.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Rebound Episode Analyzer",
+      "id": "rebound-episode-analyzer",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Group repeat signals within a decline. Compare first entries and add-ons under the same capital limit, match historical controls and check whether a few episodes dominate results.",
+      "timeframe": "research"
+    },
+    {
+      "category": "swing-opportunity",
+      "difficulty": "intermediate",
+      "display_name": "Relative Strength Ranker",
+      "id": "relative-strength-ranker",
+      "integrations": [
+        {
+          "id": "snapshot_json",
+          "requirement": "required",
+          "type": "local_file"
+        },
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "fmp",
+          "requirement": "optional",
+          "type": "market_data"
+        },
+        {
+          "id": "fmp_mcp",
+          "requirement": "optional",
+          "type": "mcp"
+        }
+      ],
+      "operational_role": {
+        "rationale": "Ranks an explicitly dated complete universe on demand before optional setup screening.",
+        "type": "standalone"
+      },
+      "status": "beta",
+      "summary": "Rank a declared US-stock universe using dated adjusted prices, actual cross-sectional percentiles, and auditable coverage.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
       "display_name": "Residual Edge Analyzer",
       "id": "residual-edge-analyzer",
       "integrations": [
@@ -1299,6 +1609,30 @@
     {
       "category": "strategy-research",
       "difficulty": "advanced",
+      "display_name": "Strategy Ablation Analyzer",
+      "id": "strategy-ablation-analyzer",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "experimental",
+      "summary": "Measure each rule's contribution by adding or removing it from a strategy. Compare paired net returns and drawdowns against cash and exposure-matched controls, and check interactions between rules.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
       "display_name": "Strategy Pivot Designer",
       "id": "strategy-pivot-designer",
       "integrations": [
@@ -1313,6 +1647,54 @@
       },
       "status": "production",
       "summary": "Detect backtest iteration stagnation and generate structurally different strategy pivot proposals when parameter tuning reaches a local optimum.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Strategy Portfolio Analyzer",
+      "id": "strategy-portfolio-analyzer",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "beta",
+      "summary": "Compare explicit fully funded long-only allocations of one capital across strategies with cash and passive controls, redundancy from returns and holdings, risk contributions and a crisis-benefit versus normal-drag split; never optimizes weights or authorizes trading.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Strategy Research Journal",
+      "id": "strategy-research-journal",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "user_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "beta",
+      "summary": "Keep an offline append-only journal of hypotheses, revisions, trials, rejections and holdout access across backtest rounds; counts attempts transparently and never authorizes trading.",
       "timeframe": "research"
     },
     {
@@ -1397,7 +1779,7 @@
       "operational_role": {
         "type": "workflow_step"
       },
-      "status": "beta",
+      "status": "production",
       "summary": "Review closed trades, partial exits, and monthly aggregates for process adherence, risk discipline, execution quality, and evidence-based trading behavior patterns, then produce next-session operating rules.",
       "timeframe": "event-driven"
     },
@@ -1438,6 +1820,30 @@
       },
       "status": "production",
       "summary": "Recommend the right workflow, skillset, API profile, and setup path from a natural-language trading goal.",
+      "timeframe": "research"
+    },
+    {
+      "category": "strategy-research",
+      "difficulty": "advanced",
+      "display_name": "Trading Strategy Auditor",
+      "id": "trading-strategy-auditor",
+      "integrations": [
+        {
+          "id": "local_calculation",
+          "requirement": "not_required",
+          "type": "calculation"
+        },
+        {
+          "id": "csv_input",
+          "requirement": "required",
+          "type": "local_file"
+        }
+      ],
+      "operational_role": {
+        "type": "research_only"
+      },
+      "status": "beta",
+      "summary": "Audit a completed backtest by binding evidence files to the run, recomputing metrics from dated series, and ending with one research disposition; never authorizes live trading.",
       "timeframe": "research"
     },
     {

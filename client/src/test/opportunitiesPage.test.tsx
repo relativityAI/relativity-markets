@@ -84,10 +84,10 @@ describe("opportunities page", () => {
     state.run.mockClear();
   });
 
-  it("carries the coming-soon mark and the three drawers", async () => {
+  it("carries the three drawers", async () => {
     renderOpportunities();
     expect(await screen.findByRole("heading", { name: "Opportunities" })).toBeTruthy();
-    expect(screen.getByTestId("coming-soon-badge")).toHaveTextContent("Coming soon");
+    expect(screen.queryByTestId("coming-soon-badge")).toBeNull();
     expect(screen.getByText("Market opportunities, surfaced weekly by your agents.")).toBeTruthy();
     expect(screen.getByTestId("opportunities-tab-sectors")).toBeTruthy();
     expect(screen.getByTestId("opportunities-tab-stocks")).toBeTruthy();
@@ -169,7 +169,7 @@ describe("opportunities page", () => {
     expect(screen.getByTitle("7.5/10")).toBeTruthy();
   });
 
-  it("badges cloud feed cards and never links them to a local run", async () => {
+  it("marks cloud feed cards and never links them to a local run", async () => {
     state.cards = [
       {
         id: "cloud:market-funnel:india:2026-12-27:sector:it",
@@ -190,7 +190,9 @@ describe("opportunities page", () => {
     ];
     renderOpportunities();
     const card = await screen.findByTestId(/opportunity-/);
-    expect(await screen.findByText("Cloud feed")).toBeTruthy();
+    // No agent behind a cloud card — the market flag leads its row instead
+    // (the slot and the art both carry the title, hence AllBy).
+    expect((await screen.findAllByTitle("India")).length).toBeGreaterThan(0);
     expect(card.querySelector("a")).toBeNull(); // no local run behind a cloud card
   });
 });

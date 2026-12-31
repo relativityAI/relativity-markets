@@ -4,7 +4,7 @@
 // SEC fair-access wants a descriptive User-Agent with a contact address
 // (bare URLs and noreply addresses get 403'd); the NSE archive wants a
 // browser-ish one. Both files keep the exact headers
-// api/discovery.ts already parses (the NSE file's "NAME OF COMPANY" column
+// shared/discovery.ts already parses (the NSE file's "NAME OF COMPANY" column
 // is renamed to "NAME" to match). The SEC JSON carries no exchange field, so
 // that column stays present but empty — the only consumer (Analysis.tsx)
 // already treats an empty exchange as SEC/US.

@@ -15,10 +15,14 @@ Output:
 """
 
 import argparse
+import importlib.util
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime
+from pathlib import Path
 from typing import Optional
+
+from _report_provenance import capture
 
 # Add calculators directory to path
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "calculators"))
@@ -26,7 +30,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "calculators"))
 from calculators.earnings_calculator import calculate_quarterly_growth
 from calculators.growth_calculator import calculate_annual_growth
 from calculators.institutional_calculator import calculate_institutional_sponsorship
-from calculators.leadership_calculator import calculate_leadership
+from calculators.leadership_calculator import RELATIVE_SCORING_PATHS, calculate_leadership
 from calculators.market_calculator import calculate_market_direction
 from calculators.new_highs_calculator import calculate_newness
 from calculators.supply_demand_calculator import calculate_supply_demand
@@ -36,6 +40,23 @@ from scorer import (
     calculate_composite_score_phase3,
     check_minimum_thresholds_phase3,
 )
+
+# Machine-readable zero-result reasons (Issue #969). One ZERO_RESULT_REASON=<code> line on
+# stderr; an unknown code falls back to exit 1. CANSLIM never rejects a usable stock by a
+# threshold (every analyzed symbol is ranked), so an empty ranking is always a data failure
+# and no code exits 0. Codes are listed in docs/dev/provider-contracts.md.
+_ZERO_RESULT_REASONS = {
+    "market_quote_fetch_failed": 1,
+    "market_quote_missing_required_field:price": 1,
+    "incomplete_evaluation": 1,
+}
+
+
+def _emit_zero_result(reason: str) -> int:
+    """Print the single machine-readable reason line to stderr; return its exit code."""
+    print(f"ZERO_RESULT_REASON={reason}", file=sys.stderr)
+    return _ZERO_RESULT_REASONS.get(reason, 1)
+
 
 # S&P 500 sample tickers (top 40 by market cap)
 DEFAULT_UNIVERSE = [
@@ -96,7 +117,11 @@ def parse_arguments():
         "--max-candidates",
         type=int,
         default=40,
-        help="Maximum number of stocks to analyze (default: 40; use 35 for free tier's 250 calls/day limit)",
+        help=(
+            "Maximum stocks to analyze (default: 40). Allow 3 shared FMP requests "
+            "plus 8 per stock with default RS. Retries and fallbacks can add requests. "
+            "Check your remaining quota and endpoint access."
+        ),
     )
 
     parser.add_argument(
@@ -138,7 +163,82 @@ def parse_arguments():
         ),
     )
 
+    parser.add_argument(
+        "--observations-dir",
+        help=(
+            "Also write one local JSON with the evaluation of every requested symbol, "
+            "before the --top limit. The reports and API requests stay the same."
+        ),
+    )
+
     return parser.parse_args()
+
+
+def _load_coverage():
+    """Load the vendored evaluation_coverage contract by path, under its own name."""
+    name = "_canslim_screener_evaluation_coverage"
+    module = sys.modules.get(name)
+    if module is None:
+        path = Path(__file__).resolve().parent / "evaluation_coverage.py"
+        spec = importlib.util.spec_from_file_location(name, path)
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            sys.modules.pop(name, None)
+            raise
+    return module
+
+
+def _not_evaluated(collector, symbol, client, reason=None):
+    """Record why a symbol reached no screening decision (#923).
+
+    A missing profile or quote takes the client's reason for the failed fetch
+    (rate_limited, plan_gated, provider_error, missing_data or invalid_data).
+    """
+    if collector is None:
+        return
+    if reason is None:
+        reason = getattr(client, "_last_error", None) or "missing_data"
+    collector[symbol] = reason
+
+
+def _note_session(sessions, symbol, history):
+    """Keep the latest valid date of the newest bar in each history fetched for the symbol."""
+    bars = history.get("historical") if isinstance(history, dict) else None
+    if sessions is None or not bars or not isinstance(bars[0], dict):
+        return
+    try:
+        newest = date.fromisoformat(str(bars[0].get("date"))[:10]).isoformat()
+    except ValueError:
+        return
+    sessions[symbol] = max(newest, sessions.get(symbol, newest))
+
+
+def _write_optional_observations(args, requested, outcomes, results, sessions, coverage):
+    """Write the opt-in sidecar; a failure must not cost the reports."""
+    directory = getattr(args, "observations_dir", None)
+    if not directory:
+        return
+    from canslim_observations import export_observations
+
+    try:
+        target = export_observations(
+            directory, requested, outcomes, results, sessions, coverage, args
+        )
+        print(f"  Observations: {target}")
+    except (OSError, ValueError) as exc:
+        print(f"Warning: could not write observations to {directory!r}: {exc}", file=sys.stderr)
+
+
+def _component_reason(payload, result, fetch_reason=None, measured_rejection=False):
+    """Separate unavailable inputs from a measured low score without rescoring."""
+    if not payload:
+        return fetch_reason or "missing_data"
+    if result.get("error") and not measured_rejection:
+        return "missing_data"
+    return None
 
 
 def analyze_stock(
@@ -149,6 +249,9 @@ def analyze_stock(
     rs_benchmark: str = "^GSPC",
     disable_rs: bool = False,
     rs_price_diagnostics: Optional[list] = None,
+    not_evaluated: Optional[dict] = None,
+    rs_benchmark_error: Optional[str] = None,
+    sessions: Optional[dict] = None,
 ) -> Optional[dict]:
     """
     Analyze a single stock using CANSLIM Phase 3 components (7 components: C, A, N, S, L, I, M)
@@ -165,6 +268,7 @@ def analyze_stock(
         disable_rs: When True, skip the per-stock 365-day fetch and emit a neutral L=50 result.
         rs_price_diagnostics: Optional collector for candidates excluded due to invalid
                               consumed RS closes. Excluded stocks are never ranked.
+        sessions: Optional collector for the date of the symbol's newest fetched daily bar.
 
     Returns:
         Dict with analysis results, or None if analysis failed
@@ -176,6 +280,7 @@ def analyze_stock(
         profile = client.get_profile(symbol)
         if not profile:
             print("✗ Profile unavailable")
+            _not_evaluated(not_evaluated, symbol, client)
             return None
 
         company_name = profile[0].get("companyName", symbol)
@@ -186,36 +291,67 @@ def analyze_stock(
         quote = client.get_quote(symbol)
         if not quote:
             print("✗ Quote unavailable")
+            _not_evaluated(not_evaluated, symbol, client)
             return None
 
         price = quote[0].get("price", 0)
 
+        unavailable = {}
+
         # C Component: Current Quarterly Earnings
         quarterly_income = client.get_income_statement(symbol, period="quarter", limit=8)
+        quarterly_income_error = (
+            getattr(client, "_last_error", None) if not quarterly_income else None
+        )
         c_result = (
             calculate_quarterly_growth(quarterly_income)
             if quarterly_income
             else {"score": 0, "error": "No quarterly data"}
         )
 
+        unavailable["C"] = _component_reason(quarterly_income, c_result, quarterly_income_error)
+
         # A Component: Annual Growth
         annual_income = client.get_income_statement(symbol, period="annual", limit=5)
+        annual_income_error = getattr(client, "_last_error", None) if not annual_income else None
         a_result = (
             calculate_annual_growth(annual_income)
             if annual_income
             else {"score": 50, "error": "No annual data"}
         )
 
-        # N Component: Newness / New Highs
-        n_result = calculate_newness(quote[0])
+        unavailable["A"] = _component_reason(
+            annual_income,
+            a_result,
+            annual_income_error,
+            measured_rejection=str(a_result.get("error", "")).startswith(
+                "Negative or zero EPS in year "
+            ),
+        )
 
-        # S Component: Supply/Demand (uses existing historical_prices data - no extra API call)
+        # N and S share the existing 90-bar request; N can measure volume when
+        # stable quotes do not include avgVolume (issue #993).
         historical_prices = client.get_historical_prices(symbol, days=90)
+        historical_prices_error = (
+            getattr(client, "_last_error", None) if not historical_prices else None
+        )
+        _note_session(sessions, symbol, historical_prices)
+        n_result = calculate_newness(quote[0], historical_prices)
+        history_required = n_result.get("unavailable_input") == "historical_volume"
+        unavailable["N"] = _component_reason(
+            historical_prices if history_required else quote,
+            n_result,
+            historical_prices_error if history_required else None,
+        )
+
+        # S Component: Supply/Demand
         s_result = (
             calculate_supply_demand(historical_prices)
             if historical_prices
             else {"score": 0, "error": "No price history data"}
         )
+
+        unavailable["S"] = _component_reason(historical_prices, s_result, historical_prices_error)
 
         # L Component: Leadership / Relative Strength
         # When --disable-rs is set, skip the 365-day fetch entirely and emit a neutral
@@ -262,6 +398,10 @@ def analyze_stock(
             }
         else:
             historical_prices_52w_data = client.get_historical_prices(symbol, days=365)
+            historical_prices_52w_data_error = (
+                getattr(client, "_last_error", None) if not historical_prices_52w_data else None
+            )
+            _note_session(sessions, symbol, historical_prices_52w_data)
             historical_prices_52w = (
                 historical_prices_52w_data.get("historical", [])
                 if historical_prices_52w_data
@@ -287,6 +427,17 @@ def analyze_stock(
                 }
             )
 
+            unavailable["L"] = _component_reason(
+                historical_prices_52w, l_result, historical_prices_52w_data_error
+            )
+            # A benchmark return alone is not enough: L must have been scored on a
+            # relative path, not the penalized absolute fallback.
+            if (
+                not unavailable["L"]
+                and l_result.get("rs_scoring_path") not in RELATIVE_SCORING_PATHS
+            ):
+                unavailable["L"] = rs_benchmark_error or "missing_data"
+
         if l_result.get("data_gaps"):
             reason = l_result["error"]
             print(f"  {symbol}: excluded from ranking: {reason}", file=sys.stderr)
@@ -294,16 +445,40 @@ def analyze_stock(
                 rs_price_diagnostics.append(
                     {"symbol": symbol, "reason": reason, "data_gaps": l_result["data_gaps"]}
                 )
+            _not_evaluated(not_evaluated, symbol, None, "invalid_data")
             return None
 
         # I Component: Institutional Sponsorship (with Finviz fallback)
         institutional_holders = client.get_institutional_holders(symbol)
+        institutional_holders_error = (
+            getattr(client, "_last_error", None) if not institutional_holders else None
+        )
         i_result = calculate_institutional_sponsorship(
             institutional_holders, profile[0], symbol=symbol, use_finviz_fallback=True
         )
 
+        # Validate the summary first. An empty names page can also signal missing
+        # data, but must not hide a malformed count in the summary.
+        if isinstance(institutional_holders, dict) and i_result.get("num_holders") is None:
+            unavailable["I"] = (
+                "missing_data"
+                if institutional_holders.get("num_holders") is None
+                else "invalid_data"
+            )
+        elif isinstance(institutional_holders, dict) and institutional_holders.get(
+            "top_holders_error"
+        ):
+            unavailable["I"] = institutional_holders["top_holders_error"]
+        elif i_result.get("ownership_pct") is None:
+            unavailable["I"] = institutional_holders_error or "missing_data"
+
         # M Component: Market Direction (use pre-calculated)
         m_result = market_data
+        if m_result.get("error"):
+            unavailable["M"] = m_result.get("evaluation_unavailable_reason") or "missing_data"
+        unavailable = {component: reason for component, reason in unavailable.items() if reason}
+        if unavailable:
+            _not_evaluated(not_evaluated, symbol, None, next(iter(unavailable.values())))
 
         # Calculate composite score (Phase 3: 7 components - FULL CANSLIM)
         composite = calculate_composite_score_phase3(
@@ -331,6 +506,7 @@ def analyze_stock(
 
         return {
             "symbol": symbol,
+            "evaluation_unavailable": unavailable,
             "company_name": company_name,
             "sector": sector,
             "price": price,
@@ -353,9 +529,11 @@ def analyze_stock(
 
     except Exception as e:
         print(f"✗ Error: {e}", file=sys.stderr)
+        _not_evaluated(not_evaluated, symbol, None, "invalid_data")
         return None
 
 
+@capture
 def main():
     """Main screening workflow"""
     args = parse_arguments()
@@ -376,6 +554,16 @@ def main():
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 
+    try:
+        _screen(args, client)
+    finally:
+        # Market or RS data failures can stop the run before reports are written.
+        stats = client.get_api_stats()
+        print(f"FMP request attempts: {stats['api_calls_made']} (including retries and fallbacks)")
+        print(f"  Cache entries: {stats['cache_entries']}")
+
+
+def _screen(args, client):
     # Determine universe
     if args.universe:
         universe = args.universe[: args.max_candidates]
@@ -384,6 +572,17 @@ def main():
         universe = DEFAULT_UNIVERSE[: args.max_candidates]
         print(f"✓ Default universe (S&P 500 top {len(universe)}): {len(universe)} stocks")
 
+    # Cold cache, distinct symbols, first available quarter, no retries or fallbacks.
+    # M uses two quotes and one history. L reuses that history for the default benchmark.
+    shared = 4 if not args.disable_rs and args.rs_benchmark != "^GSPC" else 3
+    # Profile, quote, two statements, 90 bars, ownership summary and top holders,
+    # plus 365 bars when RS is enabled.
+    per_stock = 7 if args.disable_rs else 8
+    estimated = shared + len(universe) * per_stock
+    print(
+        f"Estimated FMP requests: {estimated} ({shared} shared + {len(universe)} × {per_stock} "
+        "per stock on first success). Extra quarter checks, fallbacks and retries can add requests."
+    )
     print()
 
     # Step 1: Calculate market direction (M component) once for all stocks
@@ -395,13 +594,16 @@ def main():
 
     if not sp500_quote:
         print("ERROR: Unable to fetch S&P 500 data", file=sys.stderr)
-        sys.exit(1)
+        sys.exit(_emit_zero_result("market_quote_fetch_failed"))
 
     # Fetch ^GSPC historical prices for the M component. ^GSPC must remain the
     # benchmark for the M component to keep scale consistent with the ^GSPC quote
     # (see test_canslim_fixes.py::TestBenchmarkScaleConsistency).
     print("Fetching ^GSPC 52-week data for M component (EMA)...")
     market_sp500_historical = client.get_historical_prices("^GSPC", days=365)
+    market_history_error = (
+        getattr(client, "_last_error", None) if not market_sp500_historical else None
+    )
     if market_sp500_historical and market_sp500_historical.get("historical"):
         market_days = len(market_sp500_historical.get("historical", []))
         print(f"✓ ^GSPC historical data: {market_days} days")
@@ -413,14 +615,19 @@ def main():
     # but the explicit reuse here documents the intent). When --disable-rs is
     # set, skip the benchmark fetch entirely.
     rs_benchmark_historical = None
+    rs_benchmark_error = None
     if not args.disable_rs:
         if args.rs_benchmark == "^GSPC":
             rs_benchmark_historical = market_sp500_historical
+            rs_benchmark_error = market_history_error
         else:
             print(
                 f"Fetching {args.rs_benchmark} 52-week data for L component (Relative Strength)..."
             )
             rs_benchmark_historical = client.get_historical_prices(args.rs_benchmark, days=365)
+            rs_benchmark_error = (
+                getattr(client, "_last_error", None) if not rs_benchmark_historical else None
+            )
             if rs_benchmark_historical and rs_benchmark_historical.get("historical"):
                 rs_days = len(rs_benchmark_historical.get("historical", []))
                 print(f"✓ {args.rs_benchmark} historical data: {rs_days} days")
@@ -442,6 +649,9 @@ def main():
         vix_quote=vix_quote[0] if vix_quote else None,
     )
 
+    if market_data.get("error"):
+        market_data["evaluation_unavailable_reason"] = market_history_error or "missing_data"
+
     # A quote without a usable price is as unusable as no quote: fail closed rather
     # than rank candidates on a fabricated neutral M score.
     if market_data.get("sp500_price") is None:
@@ -449,7 +659,7 @@ def main():
             f"ERROR: Unable to determine market direction: {market_data.get('error')}",
             file=sys.stderr,
         )
-        sys.exit(1)
+        sys.exit(_emit_zero_result("market_quote_missing_required_field:price"))
 
     print(f"S&P 500: ${market_data['sp500_price']:.2f}")
     _dist = market_data.get("distance_from_ema_pct")
@@ -464,7 +674,8 @@ def main():
     if market_data.get("warning"):
         print()
         print(f"⚠️  WARNING: {market_data['warning']}")
-        print("    Consider raising cash allocation. CANSLIM doesn't work in bear markets.")
+        if market_data["score"] == 0:
+            print("    Consider raising cash allocation. CANSLIM doesn't work in bear markets.")
 
     print()
 
@@ -473,6 +684,8 @@ def main():
     print("-" * 60)
 
     results = []
+    not_evaluated: dict[str, str] = {}
+    sessions: dict[str, str] = {}
     rs_price_diagnostics = []
     for symbol in universe:
         analysis = analyze_stock(
@@ -483,9 +696,21 @@ def main():
             rs_benchmark=args.rs_benchmark,
             disable_rs=args.disable_rs,
             rs_price_diagnostics=rs_price_diagnostics,
+            not_evaluated=not_evaluated,
+            rs_benchmark_error=rs_benchmark_error,
+            sessions=sessions,
         )
         if analysis:
             results.append(analysis)
+
+    # Every symbol counts once; fallback-ranked rows still have unavailable evidence.
+    analyzed = {stock.get("symbol") for stock in results}
+    outcomes = {
+        symbol: not_evaluated.get(symbol, None if symbol in analyzed else "invalid_data")
+        for symbol in universe
+    }
+    coverage = _load_coverage().build_evaluation_coverage(outcomes)
+    requested = args.universe or DEFAULT_UNIVERSE
 
     print()
     print(f"✓ Successfully analyzed {len(results)} stocks")
@@ -493,7 +718,8 @@ def main():
 
     if not results and rs_price_diagnostics:
         print("No rankable results: RS price data gaps prevented evaluation.", file=sys.stderr)
-        sys.exit(1)
+        _write_optional_observations(args, requested, outcomes, results, sessions, coverage)
+        sys.exit(_emit_zero_result("incomplete_evaluation"))
 
     # Step 3: Rank by composite score
     print("Step 3: Ranking Results")
@@ -524,6 +750,10 @@ def main():
         "components_included": ["C", "A", "N", "S", "L", "I", "M"],
         "candidates_analyzed": len(results),
         "universe_size": len(universe),
+        "fmp_requests": {
+            "estimated": estimated,
+            "attempted": client.get_api_stats()["api_calls_made"],
+        },
         "screening_options": {
             "rs_benchmark": args.rs_benchmark,
             "rs_disabled": args.disable_rs,
@@ -543,37 +773,26 @@ def main():
     # Limit to top N for report
     top_results = results[: args.top]
 
-    generate_json_report(top_results, metadata, json_file)
-    generate_markdown_report(top_results, metadata, md_file)
+    generate_json_report(top_results, metadata, json_file, evaluation_coverage=coverage)
+    generate_markdown_report(top_results, metadata, md_file, evaluation_coverage=coverage)
 
     print()
     print("=" * 60)
     print("✓ CANSLIM Screening Complete")
     print("=" * 60)
+    print(
+        f"  Evaluation coverage: {coverage['evaluated']}/{coverage['universe_size']} "
+        f"({coverage['verdict']})"
+    )
     print(f"  JSON Report: {json_file}")
     print(f"  Markdown Report: {md_file}")
+    _write_optional_observations(args, requested, outcomes, results, sessions, coverage)
     print()
 
-    # API stats
-    api_stats = client.get_api_stats()
-    print("API Usage:")
-    print(f"  Cache entries: {api_stats['cache_entries']}")
-    if args.disable_rs:
-        # Per-stock 365-day RS fetch is skipped; M-side market calls remain
-        # (^GSPC quote + VIX quote + ^GSPC 365-day = 3 calls).
-        print(
-            f"  Estimated calls: ~{len(universe) * 6 + 3} "
-            f"(3 market data calls + {len(universe)} stocks × 6 API calls each, --disable-rs)"
-        )
-    else:
-        # Custom benchmark adds one extra fetch when it differs from ^GSPC.
-        market_calls = 3 if args.rs_benchmark == "^GSPC" else 4
-        print(
-            f"  Estimated calls: ~{len(universe) * 7 + market_calls} "
-            f"({market_calls} market data calls + {len(universe)} stocks × 7 API calls each)"
-        )
-    print("  Phase 3.1 includes all 7 CANSLIM components (C, A, N, S, L, I, M)")
-    print()
+    # No symbol could be evaluated: the reports above are written, but this is a data
+    # failure, not a quiet day.
+    if not results:
+        sys.exit(_emit_zero_result("incomplete_evaluation"))
 
 
 if __name__ == "__main__":

@@ -34,12 +34,12 @@ import {
   type SeriesMap,
 } from "@/lib/portfolio/math";
 import type { Benchmark, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
+import { fmtPct } from "@/lib/analysisFormat";
 import {
   ccySymbol,
   fmtDate,
   fmtINR,
   fmtMonth,
-  fmtPct,
   fmtSignedINR,
   fmtWeight,
   getDisplayCurrency,

@@ -15,7 +15,7 @@ import { cn } from "@/lib/utils";
 
 /** Presets in the order an investor thinks about them — each compiles down to
  *  the same ScheduleSpec the raw field would have written. */
-export const SCHEDULE_FREQS = [
+const SCHEDULE_FREQS = [
     { id: "trading", label: "Every trading day" },
     { id: "daily", label: "Daily" },
     { id: "weekly", label: "Weekly" },

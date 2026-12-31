@@ -10,17 +10,13 @@
  */
 
 import { useMemo } from "react";
-import { Check, ChevronDown, SlidersHorizontal } from "lucide-react";
+import { Check, ChevronDown } from "lucide-react";
 import type { AgentCardSummary } from "@/db";
 import {
   DropdownMenu,
-  DropdownMenuCheckboxItem,
   DropdownMenuContent,
   DropdownMenuItem,
   DropdownMenuLabel,
-  DropdownMenuRadioGroup,
-  DropdownMenuRadioItem,
-  DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import AgentIcon from "@/components/shared/AgentIcon";
@@ -157,59 +153,10 @@ export function ModelSelect({
 
 /* ── run config ────────────────────────────────────────────────────────── */
 
-/** The knobs a run rides — what the health-check config menu edits. */
+/** The knobs a run rides — persisted with the pick, so a rerun reproduces
+ * the run it came from. */
 export interface RunConfig {
   maxSteps?: number;
   yahoo?: boolean;
 }
 
-/** Model-round budgets the menu offers — absent = the server default. */
-const ROUND_OPTIONS = ["", "100", "250", "500", "1000"];
-
-/**
- * The run's config: how many model rounds it may spend and whether the
- * yfinance toolbox rides along. Both persist with the pick, so a rerun
- * reproduces the run it came from.
- */
-export function RunConfigMenu({
-  value,
-  onChange,
-  align = "end",
-  label = "Run config",
-}: {
-  value: RunConfig;
-  onChange: (patch: RunConfig) => void;
-  align?: "start" | "center" | "end";
-  label?: string;
-}) {
-  return (
-    <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <button type="button" className="pf-btn" aria-label={label} title={label} aria-haspopup="menu">
-          <SlidersHorizontal size={15} aria-hidden="true" />
-        </button>
-      </DropdownMenuTrigger>
-      <DropdownMenuContent align={align}>
-        <DropdownMenuLabel>Max model rounds</DropdownMenuLabel>
-        <DropdownMenuRadioGroup
-          value={String(value.maxSteps ?? "")}
-          onValueChange={(v) => onChange({ maxSteps: v ? Number(v) : undefined })}
-        >
-          {ROUND_OPTIONS.map((r) => (
-            <DropdownMenuRadioItem key={r || "default"} value={r}>
-              {r ? Number(r).toLocaleString("en-US") : "Default"}
-            </DropdownMenuRadioItem>
-          ))}
-        </DropdownMenuRadioGroup>
-        <DropdownMenuSeparator />
-        <DropdownMenuCheckboxItem
-          checked={value.yahoo !== false}
-          onCheckedChange={(v) => onChange({ yahoo: v === true })}
-          onSelect={(e) => e.preventDefault()}
-        >
-          yfinance data tools
-        </DropdownMenuCheckboxItem>
-      </DropdownMenuContent>
-    </DropdownMenu>
-  );
-}

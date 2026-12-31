@@ -11,7 +11,7 @@ import { ArrowUpRight } from "lucide-react";
 import { AnalysisService } from "@/db";
 import { EmptyState, Loading } from "../ui";
 import { managerSymbol } from "../tabs";
-import { fmtRelTime } from "@/lib/portfolio/format";
+import { fmtRelTime } from "@/lib/analysisFormat";
 import { isOngoingStatus } from "@/lib/runStatus";
 import type { PortfolioRow } from "@/lib/portfolio/types";
 

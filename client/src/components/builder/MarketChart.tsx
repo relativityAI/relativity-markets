@@ -24,7 +24,7 @@ import {
 } from "lightweight-charts";
 
 export type MarketRow = Record<string, string | number>;
-export type MarketChartVariant = "candle" | "line" | "volume";
+type MarketChartVariant = "candle" | "line" | "volume";
 
 /** Shared block-series palette — same colors ReportBlockRenderer gives recharts series. */
 const SERIES_COLORS = ["#5B7FDE", "#4C8B6B", "#B8935A", "#8FA0C8", "#B85C5C"];

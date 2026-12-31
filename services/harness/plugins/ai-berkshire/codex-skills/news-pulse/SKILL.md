@@ -9,6 +9,7 @@ This skill is generated from `skills/news-pulse.md` so Claude Code and Codex use
 
 - Treat `$ARGUMENTS` as the user's request in the current Codex thread.
 - When the source mentions Claude-only surfaces such as Task, Agent, WebSearch, Bash, Read, or Write, use the closest Codex capability available in this session: subagents when available, web search when needed, shell commands for local tools, and normal file edits for workspace files.
+- If the source uses Claude Code team orchestration (TeamCreate, TaskCreate, TaskUpdate, SendMessage, TeamDelete) and this client has no equivalent, run each role as an independent parallel subagent (or sequentially if subagents are unavailable), collect each role's full report directly, and skip team creation, messaging, shutdown and cleanup steps. Keep every role's research requirements unchanged.
 - Use shared project tools from `tools/` in this repository. Prefer running commands from the repository root with paths like `python3 tools/financial_rigor.py ...`; if the current thread starts outside the repo, locate the actual checkout path first instead of assuming a fixed home-directory path.
 - Before starting research, run the `date` command to confirm today's date; treat it as the baseline for "latest" data and state the data cutoff date in the report header. Never assume the current date from training data.
 - Preserve the research quality rules from `AGENTS.md`: cross-check financial data, use exact arithmetic tools for valuation/math, and clearly label uncertainty and source gaps.
@@ -108,7 +109,7 @@ This skill is generated from `skills/news-pulse.md` so Claude Code and Codex use
   3. **做空数据**：做空比例、新发布的做空报告（如有）
   4. **大 V 观点**：可调用 `python3 tools/xueqiu_scraper.py` 抓段永平等大 V 最近相关发言
      - 段永平 user_id: `1247347556`
-     - 命令示例：`python3 tools/xueqiu_scraper.py --user-id 1247347556 --keywords {公司名},{股票代码} --output /tmp/dyp-{公司名}.md`
+     - 将输出路径替换为系统临时目录下的完整文件名，如 `dyp-腾讯.md`。示例命令 `python3 tools/xueqiu_scraper.py --user-id 1247347556 --keywords "{公司名},{股票代码}" --output "{临时文件完整路径}"`
      - 仅在该公司是段永平/李录关注标的时调用，否则跳过节省时间
   5. **传言与小作文**：媒体未证实的传言、社交媒体讨论热点（雪球/X/Reddit）
   6. **技术面信号**：是否触及关键支撑/阻力、是否有大宗交易、融资融券异常
@@ -148,7 +149,7 @@ This skill is generated from `skills/news-pulse.md` so Claude Code and Codex use
    | 日期 | 事件 | 来源 | 与股价异动相关性 | 持续性 |
 3. **本维度归因结论**：基于侦察到的事件，回答"这个维度能否解释股价异动？置信度多少？"
 4. **数据缺口声明**：哪些信息没找到、哪些有疑点、哪些需要等更多信息
-5. 严格区分"事实"与"推测"，遵循 CLAUDE.md 客观性原则
+5. 严格区分"事实"与"推测"，遵循 AGENTS.md 客观性原则
 
 **完成后**：
 1. 使用 TaskUpdate 将任务标记为 completed
@@ -240,5 +241,5 @@ This skill is generated from `skills/news-pulse.md` so Claude Code and Codex use
 4. **不预设立场**——不要因为持仓就倾向于"这是情绪波动，没事"。证据指向哪边就写哪边
 5. **区分"催化剂"和"巧合"**——同一时间发生的事件不一定是异动主因，要看影响量级是否匹配
 6. **尊重信息可得性**——C 级公司可能就是查不到任何新闻，这个结论本身就要写出来
-7. **遵循 `CLAUDE.md` 客观性原则**——所有判断附数据来源，区分事实与观点
+7. **遵循 `AGENTS.md` 客观性原则**——所有判断附数据来源，区分事实与观点
 8. **不替用户做决策**——给出归因和行动建议清单，但买卖决策由用户做

@@ -22,7 +22,7 @@ import { runWorkflow } from "../workflows/engine.js";
 import { readArtifact } from "../workflows/artifacts.js";
 import type { Artifact } from "../workflows/types.js";
 import { loadCliKeys, defaultUserId } from "../harness/keys.js";
-import { searchEntities } from "../api/taxonomy.js";
+import { searchEntities } from "../shared/taxonomy.js";
 import { parseServerKeys } from "../api/config.js";
 import { keyPool } from "../api/keypool.js";
 

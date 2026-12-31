@@ -38,7 +38,7 @@ The program prints one compact JSON object, normally below 20 KB. It does not pr
 ## Retrieval strategy
 
 1. Enumerate NASDAQ, NYSE, and AMEX with the company screener.
-2. If a response reaches the configured limit, recursively split the market-cap band. A listing enumeration is complete only when all leaf bands are unsaturated.
+2. If a response reaches the configured limit, recursively split the market-cap band. A listing enumeration is complete only when every leaf request succeeded and all leaf bands are unsaturated. A failed request is marked `request_failed` in the enumeration audit; it is not an empty exchange.
 3. Attempt bulk ratios, key metrics, income-statement growth, annual analyst estimates, and daily EOD datasets.
 4. If bulk annual estimates cover enough symbols, normalize all covered listings. Otherwise choose a deterministic sector × market-cap seed and use per-symbol estimate calls.
 5. Prefer bulk 20-day EOD volume. If unavailable, rank exact-liquidity work by the four economic lanes and fetch per-symbol history only for the bounded target set.
@@ -135,3 +135,5 @@ When the limit is below that total, the first selection pass walks candidates in
 To allow the five-slot plan on the bounded path, copy `assets/claude-code-config.example.json` to your run configuration, set `max_deep_dive_candidates` to `5`, and pass that copy to `run_pipeline.py --config`. This allows more underwriting work but does not guarantee that every lane has an eligible selected name. Rerun the broad screen through the pipeline to establish the new selected set; when reducing the limit, omitted eligible names must become `deferred_by_budget`. Do not simply stop underwriting part of an already committed set: every selected symbol must be resolved.
 
 The full-snapshot path uses the separate `full_snapshot_deep_dive_candidates` setting and requires it to equal `5`. Changing the bounded-path limit does not change that requirement. Neither a three-name nor a five-name deep-dive set alone establishes market-wide economic coverage; that depends on the full-snapshot verification contract.
+
+The quality probe reserves two calls per target by default (key metrics + annual income statement) on the bounded path. Set `quality_probe_income_statement: false` to reserve one call per target and skip the income-statement call; the probe audit then reports `income_statement_effective: false`, and GAAP actual-EPS verification is unavailable (provider-marked actuals are preserved). The full-snapshot path honors the same flag but has no seed-reserve arithmetic. See `references/migration-v3.6-to-v3.6.1.md` for the affected fields.

@@ -16,9 +16,10 @@ gears, pylons, skylines, foundries, labs, towers.
     real-estate.jpg       materials.jpg       chemicals.jpg
     telecom.jpg
 
-The `*.svg` files alongside are hand-drawn flat duotone fallback tiles —
-unused while the JPEGs are in place; point `EXT` in sectorImages.ts at
-".svg" to switch back to them (e.g. if a photo ever has to come down).
+(Hand-drawn `*.svg` duotone tiles used to sit alongside these as a format
+fallback; they shipped unused while the JPEGs were in place and were
+deleted — point `EXT` in sectorImages.ts at a new format if the set ever
+changes.)
 
 **How these reach every industry/sub-industry:** `lib/sectorArt.ts` walks
 each node's taxonomy path and inherits the nearest ancestor that has an

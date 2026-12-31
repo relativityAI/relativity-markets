@@ -30,7 +30,7 @@ import ScoreDonut from "@/components/ScoreDonut";
 import { TickerLogo, FlagLogo } from "@/lib/sourceLogos";
 import { badgeAge } from "@/lib/analysisFormat";
 import { WorkflowService, type AgentCardSummary, type OpportunityCard as CardRow, type WatchlistRow } from "@/db";
-import { toaster } from "@/components/ui/toaster";
+import { toaster } from "@/compat/ui";
 
 /** The taxonomy group key the card's ref carries — /group/:key accepts it. */
 function groupKeyOf(card: CardRow): string {

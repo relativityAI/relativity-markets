@@ -28,7 +28,7 @@ const LEGEND = "font-app-body text-caption font-medium text-[var(--ink-tertiary)
 /** A stock or a group, resolved to what the payload needs. */
 type Entity = { share: string; shareName: string; source: string };
 
-export function ScheduleDialog({
+function ScheduleDialog({
     open,
     onOpenChange,
     preset,

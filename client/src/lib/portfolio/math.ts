@@ -54,7 +54,7 @@ export interface OpenLot {
  * Equity term: same calendar day = intraday, >12 months = long, else short.
  * (Indian equity STCG/LTCG boundary — 365+ days.)
  */
-export function classifyTerm(buyDate: string, sellDate: string): "long" | "short" | "intraday" {
+function classifyTerm(buyDate: string, sellDate: string): "long" | "short" | "intraday" {
   if (buyDate === sellDate) return "intraday";
   return day(sellDate) - day(buyDate) > 365 * MS_PER_DAY ? "long" : "short";
 }
@@ -825,7 +825,7 @@ export function windowReturn(grid: DailyPoint[], trades: Trade[], from: string, 
 
 /* ── risk metrics ──────────────────────────────────────────────────────────── */
 
-export interface RiskMetrics {
+interface RiskMetrics {
   /** Worst peak-to-trough fall of the flow-adjusted index, percent (≥ 0). */
   maxDrawdown: number;
   maxDrawdownFrom: string | null;
@@ -843,7 +843,7 @@ export interface RiskMetrics {
  * (legacy books with no deposits) — so a transfer never reads as gain, then
  * the chained daily factors drive all three stats. rf = 0 (stated in the UI).
  */
-export function riskMetrics(grid: DailyPoint[], cashflows: Cashflow[], trades: Trade[], cashStart = ""): RiskMetrics {
+function riskMetrics(grid: DailyPoint[], cashflows: Cashflow[], trades: Trade[], cashStart = ""): RiskMetrics {
   const out: RiskMetrics = { maxDrawdown: 0, maxDrawdownFrom: null, maxDrawdownTo: null, bestAllTime: null, sharpe: null };
   if (grid.length < 2) return out;
 
@@ -908,7 +908,7 @@ export function riskMetrics(grid: DailyPoint[], cashflows: Cashflow[], trades: T
 
 /* ── period analysis (chart drag-select) ───────────────────────────────────── */
 
-export interface PeriodMover {
+interface PeriodMover {
   symbol: string;
   name: string;
   kind: AssetKind;

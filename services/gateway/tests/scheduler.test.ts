@@ -48,7 +48,7 @@ vi.mock("../../db/repo.js", () => ({
 }));
 
 vi.mock("../../api/runs.js", () => ({ startAnalysisRun: h.startAnalysisRun }));
-vi.mock("../../api/logger.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
+vi.mock("../../shared/log.js", () => ({ log: { info: vi.fn(), warn: vi.fn(), error: vi.fn() } }));
 
 import {
   BACKOFF_MS,

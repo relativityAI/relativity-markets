@@ -14,7 +14,8 @@ import { EmptyState, InfoTip, Loading } from "../ui";
 import { API_BASE } from "@/db";
 import type { Holding, PortfolioSummary } from "@/lib/portfolio/types";
 import { yfTicker } from "@/lib/portfolio/yfSymbols";
-import { fmtPct, fmtWeight } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
+import { fmtWeight } from "@/lib/portfolio/format";
 
 interface Fundamentals {
   pe: number | null;

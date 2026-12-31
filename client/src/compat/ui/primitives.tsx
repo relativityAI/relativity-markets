@@ -343,13 +343,7 @@ function make<Tag extends keyof JSX.IntrinsicElements>(tag: Tag, defaults?: CSSP
 
 export const Box = make("div");
 export const Flex = make("div", { display: "flex" });
-export const HStack = make("div", { display: "flex", alignItems: "center", gap: 8 });
-export const VStack = make("div", { display: "flex", flexDirection: "column", gap: 8 });
-export const Stack = HStack;
 export const Center = make("div", { display: "flex", alignItems: "center", justifyContent: "center" });
-export const Spacer = make("div", { flex: 1 });
-export const Grid = make("div", { display: "grid" });
-export const Span = make("span");
 
 export const Text = forwardRef<HTMLElement, Props & { as?: ElementType }>(function Text(props, ref) {
     const { as, ...restProps } = props;
@@ -364,54 +358,6 @@ export const Heading = forwardRef<HTMLElement, Props & { as?: ElementType }>(fun
     return createElement((as || "h2") as ElementType, { ref, style: { margin: 0, fontWeight: 600, ...style, ...(props as any).style }, ...rest });
 });
 Heading.displayName = "Compat.Heading";
-
-export function SimpleGrid(props: Props & { columns?: number | { base?: number; md?: number }; spacing?: unknown }) {
-    const { columns, spacing, ...rest } = props;
-    const cols = typeof columns === "number" ? columns : (columns?.md ?? columns?.base ?? 2);
-    const [style, rest2] = split(rest as Props);
-    return createElement("div", {
-        style: {
-            display: "grid",
-            gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
-            gap: len(spacing) ?? "16px",
-            ...style,
-        } as CSSProperties,
-        ...(rest2 as any),
-    });
-}
-
-export function Container(props: Props & { maxW?: string }) {
-    const { maxW, ...rest } = props;
-    const [style, rest2] = split(rest as Props);
-    return createElement("div", {
-        style: {
-            maxWidth: maxW ?? "var(--page-w)",
-            marginInline: "auto",
-            width: "100%",
-            ...style,
-        } as CSSProperties,
-        ...(rest2 as any),
-    });
-}
-
-export const Separator = forwardRef<HTMLDivElement, Props & { orientation?: "horizontal" | "vertical" }>(function Separator(props, ref) {
-    const { orientation = "horizontal", ...rest } = props;
-    const [style, rest2] = split(rest as Props);
-    return createElement("div", {
-        ref,
-        role: "separator",
-        style: {
-            background: "var(--hairline)",
-            ...(orientation === "vertical" ? { width: "var(--hairline-w)", alignSelf: "stretch", minHeight: "100%" } : { height: "var(--hairline-w)", width: "100%" }),
-            ...style,
-        } as CSSProperties,
-        ...(rest2 as any),
-    });
-});
-Separator.displayName = "Compat.Separator";
-
-/** Divider — legacy alias used by a few pages. */
-export const Divider = Separator;
 
 export function Spinner(props: { size?: string; color?: string; borderWidth?: string; [k: string]: unknown }) {
     const { size = "24px", color = "var(--accent-primary)", borderWidth, ...rest } = props;
@@ -433,28 +379,3 @@ export function Spinner(props: { size?: string; color?: string; borderWidth?: st
     });
 }
 
-export const Skeleton = ({ boxSize, ...props }: Props & { boxSize?: unknown }) => {
-    const [style, rest] = split({ boxSize, ...props } as Props);
-    return createElement("div", {
-        style: { background: "var(--surface-recessed)", animation: "compat-pulse 1.4s ease-in-out infinite", borderRadius: 4, ...style } as CSSProperties,
-        ...rest,
-    });
-};
-
-export function Image(props: Props & { src?: string; alt?: string; boxSize?: unknown; objectFit?: string }) {
-    const { boxSize, ...rest } = props;
-    const [style, rest2] = split({ boxSize, ...rest } as Props);
-    return createElement("img", { style: style, ...rest2 });
-}
-
-export function Show(props: { when?: unknown; fallback?: ReactNode; children?: ReactNode }) {
-    return props.when ? createElement(createElement(">").type as never, {}, props.children) : (props.fallback ?? null);
-}
-
-export function For<T>(props: { each: T[] | undefined; children: (item: T, index: number) => ReactNode }) {
-    return createElement(">", {}, ...(props.each ?? []).map(props.children));
-}
-
-export function ClientOnly(props: { children?: ReactNode; fallback?: ReactNode }) {
-    return createElement(">", {}, props.children ?? props.fallback);
-}

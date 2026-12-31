@@ -340,7 +340,6 @@ function AppRoutes() {
                       <Route path="knowledge" element={<PluginLibrary />} />
                       <Route path="knowledge/:id" element={<PluginDetail />} />
                       <Route path="knowledge/:pluginId/:skillId" element={<SkillInPlace />} />
-                      <Route path="knowledge/:pluginId/:skillId" element={<SkillInPlace />} />
                     </Route>
                     {/* Plugin detail — old /plugins/:id URLs redirect in. */}
                     <Route path="/plugins/:id" element={<PluginRedirect />} />

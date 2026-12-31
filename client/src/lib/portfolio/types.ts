@@ -70,7 +70,7 @@ export interface Benchmark {
   label: string;
 }
 
-export interface Interview {
+interface Interview {
   id: string;
   title: string;
   channel: string;
@@ -97,7 +97,7 @@ export type PriceSource =
   | { kind: "accrual"; ratePct: number; anchor: number; from: string };
 
 /** One file imported into this portfolio — powers "Previous uploads". */
-export interface UploadRef {
+interface UploadRef {
   id: string;
   /** The file as the user named it. */
   file: string;

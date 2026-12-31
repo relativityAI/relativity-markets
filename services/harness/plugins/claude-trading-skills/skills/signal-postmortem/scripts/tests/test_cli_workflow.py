@@ -147,7 +147,7 @@ def test_recorder_to_analyzer_exports_real_feedback(monkeypatch, tmp_path, capsy
     feedback = read_json(analysis / "weight_feedback_2026-10-04.json")
     assert feedback["generated_at"] == "2026-10-04T12:00:00Z"
     assert feedback["min_sample_threshold"] == 8
-    assert feedback["analysis_period"]["total_postmortems"] == 8
+    assert feedback["analysis_period"] == {"days_back": 30, "total_postmortems": 8}
     assert feedback["confidence"] == "LOW"
     assert len(feedback["skill_adjustments"]) == 1
     adjustment = feedback["skill_adjustments"][0]
@@ -169,11 +169,89 @@ def test_recorder_to_analyzer_exports_real_feedback(monkeypatch, tmp_path, capsy
     )
     summary = (analysis / "postmortem_summary_2026-10-04.md").read_text()
     assert "| Overall Accuracy | 75.0% |" in summary
-    assert "| fictional-breakout | 8 | 75.0% | 25.0% | 5.00% |" in summary
+    assert "| fictional-breakout | 8 | 75.0% | 25.0% | 5.00% | 5.00% |" in summary
     assert "| 2026-09 | 8 | 75.0% |" in summary
     assert "| FALSE_POSITIVE_SEVERE | 2 | 25.0% |" in summary
     assert signals_path.read_bytes() == original
     assert {p.name: p.read_bytes() for p in pm_dir.iterdir()} == before
+
+
+def test_correct_short_signals_report_a_gain_in_their_direction(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "signals.json"
+    write_json(source, [signal(i, predicted_direction="SHORT") for i in range(10)])
+    monkeypatch.setattr(recorder, "fetch_price_data", lambda *args: {"2026-09-07": 95.0})
+    recorded = tmp_path / "recorded"
+    cli(
+        monkeypatch,
+        recorder,
+        "--signals-file",
+        source,
+        "--api-key",
+        "fictional-key",
+        "--output-dir",
+        recorded,
+    )
+    pm_dir = recorded / "postmortems"
+    record = read_json(pm_dir / "pm_sig_0.json")
+    assert record["realized_returns"] == pytest.approx({"5d": -0.05})
+    assert record["outcome_category"] == "TRUE_POSITIVE"
+    output = tmp_path / "analysis"
+    cli(monkeypatch, analyzer, "--postmortems-dir", pm_dir, "--summary", "--output-dir", output)
+    summary = (output / "postmortem_summary_2026-10-04.md").read_text()
+    assert "| Avg Return (5d) | Avg Return in Signal Direction (5d) |" in summary
+    assert "| fictional-breakout | 10 | 100.0% | 0.0% | -5.00% | 5.00% |" in summary
+    capsys.readouterr()
+    cli(monkeypatch, analyzer, "--postmortems-dir", pm_dir, "--output-dir", output)
+    printed = capsys.readouterr().out
+    assert "  Avg Return (5d): -5.00%\n" in printed
+    assert "  Avg Return in Signal Direction (5d): 5.00%\n" in printed
+
+
+def test_batch_keeps_signals_without_a_direction_out_of_the_figures(monkeypatch, tmp_path, capsys):
+    unknown = [signal(i, direction="SHORT") for i in range(20)]
+    for item in unknown:
+        del item["predicted_direction"]
+    known = [signal(20, predicted_direction="SHORT"), signal(21, predicted_direction="LONG")]
+    source = tmp_path / "signals.json"
+    monkeypatch.setattr(recorder, "fetch_price_data", lambda *args: {"2026-09-07": 95.0})
+    recorded = tmp_path / "recorded"
+    args = ("--signals-file", source, "--api-key", "fictional-key", "--output-dir", recorded)
+
+    write_json(source, unknown)
+    with pytest.raises(SystemExit) as stopped:
+        cli(monkeypatch, recorder, *args)
+    assert stopped.value.code == 1
+    captured = capsys.readouterr()
+    assert captured.err.count("must be LONG or SHORT") == 20
+    assert "No signal had a LONG or SHORT direction" in captured.err
+    assert not list((recorded / "postmortems").iterdir())
+
+    write_json(source, [*unknown, *known])
+    cli(monkeypatch, recorder, *args)
+    assert "Processed 2/22 signals" in capsys.readouterr().out
+    batch = read_json(recorded / "postmortem_batch_2026-10-04_120000.json")
+    assert (batch["total_signals"], batch["processed"], batch["skipped"]) == (22, 2, 20)
+    assert [(r["signal_id"], r["outcome_category"]) for r in batch["postmortems"]] == [
+        ("sig_20", "TRUE_POSITIVE"),
+        ("sig_21", "FALSE_POSITIVE_SEVERE"),
+    ]
+
+
+@pytest.mark.parametrize("args,days", [((), 90), (("--days-back", 45), 45)])
+def test_weight_feedback_records_the_period_used(monkeypatch, tmp_path, args, days):
+    output = tmp_path / "analysis"
+    cli(
+        monkeypatch,
+        analyzer,
+        "--postmortems-dir",
+        analyzer_fixture(tmp_path),
+        *args,
+        "--generate-weight-feedback",
+        "--output-dir",
+        output,
+    )
+    feedback = read_json(output / "weight_feedback_2026-10-04.json")
+    assert feedback["analysis_period"] == {"days_back": days, "total_postmortems": 1}
 
 
 def test_batch_without_key_skips_all_without_inventing_outcomes(monkeypatch, tmp_path, capsys):
@@ -302,3 +380,55 @@ def test_analyzer_empty_or_stale_inputs_create_no_output(monkeypatch, tmp_path, 
     assert error.value.code == 1
     assert "No postmortems found" in capsys.readouterr().err
     assert not output.exists()
+
+
+def test_batch_filters_ambiguous_ids_before_price_lookup(monkeypatch, tmp_path, capsys):
+    source = tmp_path / "signals.json"
+    output = tmp_path / "recorded"
+    records = output / "postmortems"
+    existing = records / "pm_sig_1.json"
+    write_json(existing, {"prior": True})
+    missing = signal()
+    del missing["signal_id"]
+    invalid = [signal(signal_id=value) for value in ("", " ", None, [], 42, "a/b", "a" * 201)]
+    rows = [
+        missing,
+        missing,
+        signal(1),
+        signal(2, signal_id="sig_1"),
+        signal(3),
+        signal(4, signal_id="SIG_3"),
+        *invalid,
+    ]
+    calls = []
+
+    def prices(ticker, *args):
+        calls.append(ticker)
+        return {"2026-09-07": 110.0}
+
+    monkeypatch.setattr(recorder, "fetch_price_data", prices)
+    args = ("--signals-file", source, "--api-key", "fictional-key", "--output-dir", output)
+    summary = output / "postmortem_batch_2026-10-04_120000.json"
+    write_json(source, rows)
+    with pytest.raises(SystemExit) as stopped:
+        cli(monkeypatch, recorder, *args)
+    assert stopped.value.code == 1
+    assert calls == []
+    errors = capsys.readouterr().err
+    assert errors.count("invalid signal_id") == 2 + len(invalid)
+    assert errors.count("duplicate signal_id") == 4
+    assert "valid unique signal_id" in errors
+    assert read_json(summary)["skipped"] == len(rows)
+    assert read_json(existing) == {"prior": True}
+
+    for entry in (100, 120):
+        write_json(source, {"signals": [*rows, signal(5, entry_price=entry)]})
+        cli(monkeypatch, recorder, *args)
+        batch = read_json(summary)
+        assert (batch["processed"], batch["skipped"]) == (1, len(rows))
+        saved = read_json(records / "pm_sig_5.json")
+        assert batch["postmortems"] == [saved]
+        assert saved["entry_price"] == entry
+        assert read_json(existing) == {"prior": True}
+        assert sorted(p.name for p in records.iterdir()) == ["pm_sig_1.json", "pm_sig_5.json"]
+    assert calls == ["FICTION5", "FICTION5"]

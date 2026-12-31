@@ -42,9 +42,6 @@ vi.mock("@/db", () => ({
 }));
 vi.mock("@/auth/useAuth", () => ({ useAuth: () => ({ user: null, signOut: vi.fn() }) }));
 vi.mock("@/auth/AuthContext", () => ({ LOCAL_AUTH: true }));
-vi.mock("@/components/ui/color-mode", () => ({
-  useColorMode: () => ({ colorMode: "light", toggleColorMode: vi.fn() }),
-}));
 
 import NavBar from "@/components/NavBar";
 
@@ -100,11 +97,12 @@ describe("global entity search (TradingView-style)", () => {
     expect(screen.getByText("SECTOR")).toBeInTheDocument();
 
     // The market said twice on every row: the country's flag (TradingView's
-    // country SVG) beside the exchange mark (sec/nse logo).
+    // country SVG) beside the type badge, and the exchange mark on the right —
+    // NSE wears the indices board's own mark, SEC its source logo.
     const groupRow = screen.getByTestId("entity-row-group-IN:SECTOR:IN01");
     for (const row of [stockRow, groupRow]) {
       const srcs = [...row.querySelectorAll("img")].map((i) => i.getAttribute("src") || "");
-      expect(srcs.some((s) => s.includes("sec_logo") || s.includes("nse_logo"))).toBe(true);
+      expect(srcs.some((s) => s.includes("sec_logo") || s.includes("index-logos/nse"))).toBe(true);
       expect(srcs.some((s) => s.includes("/country/"))).toBe(true);
     }
 

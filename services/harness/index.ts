@@ -164,7 +164,12 @@ export {
   type BuilderResponse,
   type SkillDraftRequest,
   type SkillDraftResponse,
+  type DraftDeps,
 } from "./drafts.js";
+
+// ── Ports — the persistence the harness takes as parameters ─────────────────
+// (the harness imports no ../api/ and no ../db/; db/harness-store.ts implements these.)
+export type { HarnessStore, MetaStore, PluginStore, PortfolioStore, DraftStore } from "./ports.js";
 
 // ── Config + market data + identity ─────────────────────────────────────────
 export { loadAgentConfig, promptDoc, shouldSaveWorkspace, type AgentConfig } from "./config.js";

@@ -17,6 +17,7 @@ import { fileURLToPath } from "node:url";
 import { buildPluginMirror } from "../harness/skills.js";
 import { deletePluginRow } from "../db/repo.js";
 import { seedPluginMeta } from "../harness/plugins.js";
+import { harnessStore } from "../db/harness-store.js";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PLUGINS = resolve(HERE, "..", "harness", "plugins");
@@ -115,7 +116,7 @@ for (const [id, url] of Object.entries(repos)) {
     // (same behavior sync-plugin had).
     try {
       await deletePluginRow(id);
-      await seedPluginMeta();
+      await seedPluginMeta(harnessStore);
     } catch (e: any) {
       console.warn(`${id}: metadata reseed skipped (${e?.message || e})`);
     }

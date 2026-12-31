@@ -452,11 +452,11 @@ describe("dashboard watchlists", () => {
   });
 
   it("fills badges by severity: green shades, yellow average, red shades", () => {
-    expect(badgeFill("Excellent")).toBe("#22C55E"); // great — deeper green
-    expect(badgeFill("Strong")).toBe("#4ADE80"); // good — lighter green
+    expect(badgeFill("Excellent")).toBe("#22C55E"); // great — green
+    expect(badgeFill("Strong")).toBe("#22C55E"); // good — same green
     expect(badgeFill("Fair")).toBe("#FACC15"); // average — yellow
-    expect(badgeFill("Poor")).toBe("#F87171"); // bad — lighter red
-    expect(badgeFill("Very Poor")).toBe("#EF4444"); // very bad — deeper red
+    expect(badgeFill("Poor")).toBe("#EF4444"); // bad — red
+    expect(badgeFill("Very Poor")).toBe("#EF4444"); // very bad — same red
     expect(badgeFill(null)).toBe("#9CA3AF"); // unclassified — gray
   });
 

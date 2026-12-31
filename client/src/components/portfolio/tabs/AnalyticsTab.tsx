@@ -20,7 +20,8 @@ import { API_BASE } from "@/db";
 import { allocationSlices, bestWorstDay, displayTrades, windowReturn, xirr } from "@/lib/portfolio/math";
 import type { ECOption } from "@/lib/echarts";
 import type { DailyPoint, PortfolioData, PortfolioSummary } from "@/lib/portfolio/types";
-import { currentFYLabel, fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtPct, fmtSignedINR, fmtWeight } from "@/lib/portfolio/format";
+import { fmtPct } from "@/lib/analysisFormat";
+import { currentFYLabel, fmtDate, fmtINR, fmtINRCompact, fmtMonth, fmtSignedINR, fmtWeight } from "@/lib/portfolio/format";
 
 /* ── window helpers ───────────────────────────────────────────────────────── */
 

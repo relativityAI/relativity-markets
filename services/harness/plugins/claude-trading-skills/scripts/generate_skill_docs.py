@@ -24,6 +24,11 @@ from pathlib import Path
 # ---------------------------------------------------------------------------
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from scripts.check_skill_catalog import LOCALES, TARGET_PROVIDERS, _load_skills  # noqa: E402
+
 DEFAULT_SKILLS_DIR = PROJECT_ROOT / "skills"
 DEFAULT_DOCS_DIR = PROJECT_ROOT / "docs"
 DEFAULT_CLAUDE_MD = PROJECT_ROOT / "CLAUDE.md"
@@ -34,12 +39,27 @@ GITHUB_REPO_URL = "https://github.com/tradermonty/claude-trading-skills"
 HAND_WRITTEN = frozenset(
     {
         "backtest-expert",
+        "breakout-breadth-analyzer",
         "canslim-screener",
         "finviz-screener",
         "market-breadth-analyzer",
         "market-news-analyst",
         "position-sizer",
+        "blind-backtest-replication",
+        "lookahead-bias-tester",
+        "execution-feasibility-analyzer",
+        "cross-sectional-edge-miner",
+        "event-edge-miner",
+        "failed-rally-screener",
+        "forward-test-designer",
+        "quant-method-selector",
+        "rebound-episode-analyzer",
+        "relative-strength-ranker",
         "theme-detector",
+        "strategy-ablation-analyzer",
+        "strategy-portfolio-analyzer",
+        "strategy-research-journal",
+        "trading-strategy-auditor",
         "us-market-bubble-detector",
         "us-stock-analysis",
         "vcp-screener",
@@ -85,14 +105,20 @@ def _split_sections(body: str) -> dict[str, str]:
     current_key = ""
     lines: list[str] = []
 
+    fence = ""
     for line in body.splitlines():
-        if line.startswith("## "):
+        if fence:
+            if re.fullmatch(r" {0,3}" + fence + fence[0] + r"*[ \t]*", line):
+                fence = ""
+        elif match := re.match(r" {0,3}(`{3,}|~{3,})", line):
+            fence = match.group(1)
+        elif line.startswith("## "):
             if current_key:
                 sections[current_key] = "\n".join(lines).strip()
             current_key = line.lstrip("# ").strip().lower()
             lines = []
-        else:
-            lines.append(line)
+            continue
+        lines.append(line)
 
     if current_key:
         sections[current_key] = "\n".join(lines).strip()
@@ -171,7 +197,7 @@ def _marker_present_but_invalid(path: Path) -> bool:
 
 
 def parse_api_requirements(claude_md: Path) -> dict[str, dict]:
-    """Return {skill_name: {fmp: str, finviz: str, alpaca: str, notes: str}}.
+    """Return API requirements and original display names keyed by skill slug.
 
     Parses the markdown table under '#### API Requirements by Skill'.
     """
@@ -197,6 +223,7 @@ def parse_api_requirements(claude_md: Path) -> dict[str, dict]:
             continue
         slug = _slugify(name)
         api_info = {
+            "display_name": name,
             "fmp": cols[2],
             "finviz": cols[3],
             "alpaca": cols[4],
@@ -1050,8 +1077,9 @@ def _replace_table_rows(index_path: Path, rows: list[str]) -> None:
 _SLUG_RE = re.compile(r"/(?:en|ja)/skills/([\w-]+)/")
 
 
-def _extract_catalog_slugs(text: str) -> set[str]:
-    """Extract all skill slugs from catalog links and bold names."""
+def _extract_catalog_slugs(text: str, display_ids: dict[str, str] | None = None) -> set[str]:
+    """Resolve matrix row names to skill IDs before falling back to slugification."""
+    display_ids = display_ids or {}
     slugs: set[str] = set()
 
     # From links like [Name](/en/skills/slug/) or [Name](/ja/skills/slug/)
@@ -1060,7 +1088,8 @@ def _extract_catalog_slugs(text: str) -> set[str]:
 
     # From bold names in table rows: | **Name** | ... |
     for match in re.finditer(r"\|\s*\*\*([^*]+)\*\*", text):
-        slugs.add(_slugify(match.group(1)))
+        name = match.group(1).strip()
+        slugs.add(display_ids.get(name, _slugify(name)))
 
     # From non-linked, non-bold names in table data rows (e.g., "| Name | ...")
     # Skip header rows that contain "Skill" or "スキル"
@@ -1079,7 +1108,7 @@ def _extract_catalog_slugs(text: str) -> set[str]:
         # Already covered by bold or link patterns
         if "**" in name_col or "[" in name_col:
             continue
-        slug = _slugify(name_col)
+        slug = display_ids.get(name_col, _slugify(name_col))
         if slug:
             slugs.add(slug)
 
@@ -1123,9 +1152,22 @@ def _api_status_ja(api_info: dict | None) -> tuple[str, str, str]:
 def update_catalog_api_matrix(
     docs_dir: Path,
     all_skills: list[tuple[str, dict, dict | None]],
+    *,
+    index_path: Path = PROJECT_ROOT / "skills-index.yaml",
 ) -> None:
     """Add missing skills to the API Requirements Matrix in catalog pages."""
-    for lang in ("en", "ja"):
+    by_id = _load_skills(index_path)[0] if index_path.is_file() else {}
+    # Display names need not round-trip through _slugify (e.g. "20%" vs "20pct").
+    # For new skills or a standalone skills directory, retain the CLAUDE.md fallback.
+    titles = {
+        name: by_id[name].display_name
+        if name in by_id
+        else (api_info or {}).get("display_name", _title_case(name))
+        for name, _, api_info in all_skills
+    }
+    display_ids = {title: name for name, title in titles.items()}
+    for spec in LOCALES:
+        lang = spec.locale
         catalog_path = docs_dir / lang / "skill-catalog.md"
         if not catalog_path.exists():
             continue
@@ -1134,10 +1176,9 @@ def update_catalog_api_matrix(
         lines = text.splitlines()
 
         # Find the API Requirements Matrix section
-        section_heading = "## API Requirements Matrix" if lang == "en" else "## API要件マトリクス"
         section_start = None
         for i, line in enumerate(lines):
-            if line.strip() == section_heading:
+            if line.strip() == spec.api_heading:
                 section_start = i
                 break
 
@@ -1161,7 +1202,7 @@ def update_catalog_api_matrix(
 
         # Extract slugs only from the matrix table rows (not full file)
         matrix_text = "\n".join(lines[sep_idx + 1 : table_end])
-        existing_slugs = _extract_catalog_slugs(matrix_text)
+        existing_slugs = _extract_catalog_slugs(matrix_text, display_ids)
 
         # For JA: find the aggregate row index
         aggregate_idx = None
@@ -1174,21 +1215,22 @@ def update_catalog_api_matrix(
         # Collect new rows
         new_rows: list[str] = []
         for skill_name, _skill_data, api_info in all_skills:
-            slug = _slugify(skill_name)
-            if slug in existing_slugs:
+            if skill_name in existing_slugs:
                 continue
 
-            title = _title_case(skill_name)
-
-            if lang == "en":
-                fmp, finviz, alpaca = _api_status_en(api_info)
-                new_rows.append(f"| {title} | {fmp} | {finviz} | {alpaca} |")
+            if skill_name in by_id:
+                requirements = by_id[skill_name].requirements
+                values = tuple(
+                    spec.api_values[requirements[p]]
+                    if p in requirements
+                    else spec.missing_api_value
+                    for p in TARGET_PROVIDERS
+                )
             else:
-                fmp, finviz, alpaca = _api_status_ja(api_info)
-                # Skip skills where all values are "-" for JA
-                if fmp == "-" and finviz == "-" and alpaca == "-":
-                    continue
-                new_rows.append(f"| {title} | {fmp} | {finviz} | {alpaca} |")
+                values = _api_status_en(api_info) if lang == "en" else _api_status_ja(api_info)
+            if aggregate_idx is not None and values == ("-", "-", "-"):
+                continue
+            new_rows.append("| " + " | ".join((titles[skill_name], *values)) + " |")
 
         if not new_rows:
             continue
@@ -1315,6 +1357,7 @@ def _may_write(path: Path, name: str, args: argparse.Namespace) -> bool:
 
 def _check_drift(
     skill_dirs: list[Path],
+    nav_orders: dict[str, int],
     en_dir: Path,
     ja_dir: Path,
     api_reqs: dict,
@@ -1331,7 +1374,6 @@ def _check_drift(
     (generated:false/absent/HAND_WRITTEN) are never content-compared and never
     reverted.
     """
-    nav_orders = _compute_nav_orders(skill_dirs, overwrite=False)
     drift = False
     for d in skill_dirs:
         if not d.is_dir() or not (d / "SKILL.md").exists():
@@ -1441,6 +1483,7 @@ def main(argv: list[str] | None = None) -> int:
     # expect from a full-repo scan; `skill_dirs` (possibly filtered) drives
     # what actually gets read/written below.
     all_skill_dirs = sorted(args.skills_dir.iterdir())
+    nav_orders = _compute_nav_orders(all_skill_dirs, overwrite=args.overwrite and not args.check)
     skill_dirs = all_skill_dirs
     if args.skill:
         skill_dirs = [args.skills_dir / args.skill]
@@ -1452,16 +1495,11 @@ def main(argv: list[str] | None = None) -> int:
     # never touches the tree or runs the index/catalog updaters.
     if args.check:
         return _check_drift(
-            skill_dirs, en_dir, ja_dir, api_reqs, cli_examples, skill_packages_dir, args
+            skill_dirs, nav_orders, en_dir, ja_dir, api_reqs, cli_examples, skill_packages_dir, args
         )
 
     en_dir.mkdir(parents=True, exist_ok=True)
     ja_dir.mkdir(parents=True, exist_ok=True)
-
-    # Assign nav_orders from the full skill set (shared with --check via
-    # _compute_nav_orders) so `--skill <name>` alone doesn't collapse every
-    # new skill to NAV_ORDER_START.
-    nav_orders = _compute_nav_orders(all_skill_dirs, args.overwrite)
 
     generated_en = 0
     generated_ja = 0
@@ -1519,7 +1557,11 @@ def main(argv: list[str] | None = None) -> int:
         data = parse_skill_md(d / "SKILL.md")
         all_skills_for_catalog.append((d.name, data, api_reqs.get(d.name)))
 
-    update_catalog_api_matrix(args.docs_dir, all_skills_for_catalog)
+    update_catalog_api_matrix(
+        args.docs_dir,
+        all_skills_for_catalog,
+        index_path=args.skills_dir.parent / "skills-index.yaml",
+    )
 
     if args.catalog_category:
         print(

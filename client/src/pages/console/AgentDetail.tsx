@@ -18,7 +18,7 @@ import {
 import { timeUntil } from "@/lib/relativeTime";
 import { SkillChips } from "@/lib/skillLinks";
 import { useDefaultModel } from "@/lib/useDefaultModel";
-import { verdictBandIndex, verdictInk, verdictTone } from "@/lib/analysisFormat";
+import { VERDICT_BANDS, verdictBandIndex, verdictInk, verdictTone } from "@/lib/analysisFormat";
 import { TickerLogo } from "@/lib/sourceLogos";
 import { resolvedTheme, tooltipStyle } from "@/lib/echarts";
 import AgentIcon from "@/components/shared/AgentIcon";
@@ -184,8 +184,10 @@ function VerdictChip({ label }: { label: string | null }) {
 /* ── Verdict trend ───────────────────────────────────────────────────────── */
 
 /** The five bands, worst first — the plot's y-axis, so a verdict's height
- *  is its grade and every hover reads against one scale. */
-const BANDS = ["Very poor", "Poor", "Fair", "Good", "Excellent"];
+ *  is its grade and every hover reads against one scale. The words are the
+ *  harness's own (VERDICT_BANDS): a local list once spelled the first band
+ *  "Very poor", a word the server never emits. */
+const BANDS: string[] = [...VERDICT_BANDS];
 
 /** A stock's runs: the distinct days it carries a verdict on — two
  *  verdicts the same day are still one run. */
@@ -504,7 +506,7 @@ function VerdictTrend({ stocks, storageKey }: { stocks: AgentInsightStock[]; sto
             <Echart
                 option={option}
                 height={230}
-                ariaLabel="Verdict trend: this agent's verdicts over time, plotted from Very poor at the bottom to Excellent at the top"
+                ariaLabel="Verdict trend: this agent's verdicts over time, plotted from Very Poor at the bottom to Excellent at the top"
             />
         </div>
     );

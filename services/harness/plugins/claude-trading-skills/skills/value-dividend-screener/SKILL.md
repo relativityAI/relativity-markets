@@ -14,7 +14,7 @@ This skill identifies high-quality dividend stocks that combine value characteri
 
 Screen US equities based on quantitative criteria including valuation ratios, dividend metrics, financial health, and profitability. Generate comprehensive reports ranking stocks by composite quality scores with detailed fundamental analysis.
 
-**Efficiency Advantage**: Using FINVIZ pre-screening can reduce FMP API calls by 90% and keeps API usage low. The stock-screener endpoint used by FMP-only mode is not on the free plan (2026-11); use `--use-finviz` or a plan that includes it (see `docs/en/getting-started.md#fmp-plans`).
+FMP-only screening requires `company-screener` access. `--use-finviz` replaces this step with FINVIZ Elite but still needs FMP quotes, profiles, ratios, financial statements, dividends and daily prices. See `docs/en/getting-started.md#fmp-plans`.
 
 ## When to Use
 
@@ -28,8 +28,8 @@ Invoke this skill when the user requests:
 
 ## Prerequisites
 
-- **FMP API key:** Required. Set `FMP_API_KEY` or pass `--fmp-api-key`. The stock-screener endpoint is not on the free plan (2026-11); use `--use-finviz` or an FMP plan that includes it (see `docs/en/getting-started.md#fmp-plans`).
-- **FINVIZ Elite API key:** Recommended, not required. Set `FINVIZ_API_KEY` or pass `--finviz-api-key` and use `--use-finviz` for two-stage screening. Without it the screener runs FMP-only and uses more API calls.
+- **FMP API key:** Required for both modes. Set `FMP_API_KEY` or pass `--fmp-api-key`.
+- **FINVIZ Elite API key:** Required for `--use-finviz` only. Set `FINVIZ_API_KEY` or pass `--finviz-api-key`.
 - **Python:** 3.9+ with `requests>=2.31.0` (see `requirements.txt`).
 
 ## Price-history quality
@@ -76,9 +76,9 @@ export FMP_API_KEY=your_key_here
 ```
 
 **FINVIZ Elite API Key:**
-- Requires FINVIZ Elite subscription (~$40/month or ~$330/year)
+- Requires FINVIZ Elite subscription
 - Provides access to CSV export of pre-screened results
-- Highly recommended for reducing FMP API usage
+- Can reduce FMP usage if the prescreen narrows the candidate list
 
 Provide instructions from `references/fmp_api_guide.md` if needed.
 
@@ -138,7 +138,7 @@ python3 scripts/screen_dividend_stocks.py --use-finviz --output /path/to/results
 
 #### **FMP-Only Screening (Original Method)**
 
-Uses only FMP Stock Screener API (higher API usage):
+FMP supplies both the initial screen and the detailed analysis.
 
 **Default execution:**
 ```bash
@@ -151,7 +151,7 @@ python3 scripts/screen_dividend_stocks.py --fmp-api-key $FMP_API_KEY
 ```
 
 **Script behavior (FMP-Only):**
-1. Initial screening using FMP Stock Screener API (dividend yield >=3.0%, P/E <=20, P/B <=2)
+1. Filter `company-screener` results for dividend yield >=3.0%, then check P/E <=20 and P/B <=2 using `ratios`.
 2. Detailed analysis of candidates (typically 100-300 stocks):
    - Same detailed analysis as two-stage approach
 3. Composite scoring and ranking
@@ -160,8 +160,9 @@ python3 scripts/screen_dividend_stocks.py --fmp-api-key $FMP_API_KEY
 **Expected runtime (FMP-Only):** 5-15 minutes for 100-300 candidates (rate limiting applies)
 
 **API Usage Comparison:**
-- Two-Stage: ~50-100 FMP API calls (FINVIZ pre-filters to ~30 stocks)
-- FMP-Only: ~500-1500 FMP API calls (analyzes all screener results)
+- Two-stage screening requests an FMP quote for each FINVIZ candidate. A missing or mismatched quote symbol counts as `invalid_data` for the requested ticker. Only matching quotes proceed to profile and ratios lookups and ranking.
+- FMP-only screening requests `company-screener` once, then `ratios` per candidate up to `--max-candidates`.
+- In either mode, budget six more calls per detailed analysis (three statements, key metrics, dividends and daily prices), plus any profile lookups or retries.
 
 ### Step 3: Parse and Analyze Results
 
@@ -175,7 +176,35 @@ with open('reports/dividend_screener_results.json', 'r') as f:
 
 metadata = data['metadata']
 stocks = data['stocks']
+coverage = data.get('evaluation_coverage')
 ```
+
+When `evaluation_coverage` is present, show its `evaluated / universe_size`
+and `verdict` beside the result count, followed by `not_evaluated_reasons`.
+The universe contains unique named FMP company-screener symbols before the
+yield/valuation gates and candidate cap (excluding ETFs/funds), or every
+requested FINVIZ pre-screen symbol before enrichment. `--top` and the RSI
+output preference do not reduce that universe. A measured rejection counts
+as evaluated; missing required evidence does not.
+
+Keep ranked rows and their scores when `evaluation_unavailable` names input
+gaps. Show each component and reason, and explain that the row retains fallback
+scores and was not fully evaluated. Finite P/E and P/B observations are required
+for complete coverage in both screening modes; a FINVIZ pre-screen alone does
+not establish the ratios reported by FMP. Coverage does not certify provider
+accuracy, freshness or future performance.
+
+For zero results with `partial` or `not_evaluable` coverage, say **undetermined**,
+not that no opportunities exist. Existing empty-result, plan and credential
+exits still produce no JSON report; use the current run's console diagnostics
+instead. An existing file at `--output` may belong to an earlier run. Short
+income history or clean empty dividend history can retain a legacy exit code
+of zero while coverage is unavailable: exit success does not mean complete
+evaluation.
+
+Legacy JSON without the block remains readable. Label its coverage **not
+reported / unknown**; never derive evaluated counts, reasons or a complete
+verdict from the number of stocks, a score or the exit code.
 
 **Key data points per stock:**
 - Basic info: `symbol`, `company_name`, `sector`, `market_cap`, `price`
@@ -185,6 +214,7 @@ stocks = data['stocks']
 - Financial health: `debt_to_equity`, `current_ratio`, `financially_healthy`
 - Quality: `roe`, `profit_margin`, `quality_score`
 - Overall ranking: `composite_score`
+- Input gaps: `evaluation_unavailable` (component-to-reason mapping; additive)
 
 ### Step 4: Generate Markdown Report
 
@@ -193,6 +223,13 @@ Create structured markdown report for user with following sections:
 #### Report Structure
 
 Read `references/report_template.md` for the full markdown report template.
+
+Carry the supplied coverage counts/verdict beside **Total Results**, list
+unavailable reasons and qualify partial rankings. If no block was supplied,
+use the template's **not reported / unknown** wording without inventing counts.
+An incomplete zero-result conclusion is **undetermined**, including when the
+legacy CLI returned zero without writing a report. Generate Markdown in this
+step; the screening CLI itself writes JSON only.
 
 In the human report, keep observed FCF and dividend coverage separate. Negative FCF means an observed shortfall; zero FCF means no cash coverage; `MISSING_DATA` means the source fields were unavailable. None proves a future dividend cut. `AT_LIMIT` means FCF equals dividends with no buffer and earns no bonus. For confirmed REITs, use FFO as the decision basis and show FCF status as context even when it is negative; do not apply FFO treatment to a company solely because its sector is Real Estate. Copy `sustainability_note` into the explanation rather than replacing an unknown status with a sustainability claim.
 
@@ -252,7 +289,7 @@ export FINVIZ_API_KEY=your_key_here
 python3 scripts/screen_dividend_stocks.py --use-finviz --finviz-api-key your_key_here
 ```
 
-**Note:** FINVIZ Elite subscription required (~$40/month or ~$330/year)
+**Note:** FINVIZ Elite subscription required
 
 ### "ERROR: FINVIZ API authentication failed"
 **Possible causes:**
@@ -282,9 +319,9 @@ python3 scripts/screen_dividend_stocks.py --use-finviz --finviz-api-key your_key
 
 ### "WARNING: Rate limit exceeded"
 **Solution:** Script automatically retries after 60 seconds. If persistent:
-- Wait until next day (free tier resets daily)
-- Reduce number of stocks analyzed (modify line 394 limit)
-- Consider upgrading to paid FMP tier
+- Check the provider’s reset time before retrying.
+- In FMP-only mode, lower `--max-candidates` to reduce ratios requests.
+- Check your plan’s request budget and endpoint access.
 
 ### "No stocks found matching all criteria"
 **Solution:** Criteria may be too restrictive
@@ -292,6 +329,16 @@ python3 scripts/screen_dividend_stocks.py --use-finviz --finviz-api-key your_key
 - Lower dividend yield requirement (decrease from 3.5%)
 - Reduce dividend growth requirement (decrease from 5%)
 - Check market conditions (bear markets may have fewer qualifiers)
+
+A run with no stocks prints one `ZERO_RESULT_REASON=<code>` line to stderr. Exit 0 with
+`all_candidates_rejected` means every candidate was evaluated and rejected by the criteria (a quiet
+day; no output file is written). Exit 1 means a data failure ended the run empty:
+`universe_fetch_failed`, `universe_empty`, `universe_missing_required_field:<symbol|price|lastAnnualDividend>`
+(FMP-only mode) or `incomplete_evaluation` (some candidate never reached an explicit threshold
+rejection: a failed, empty or wrongly shaped response, an empty or short dividend
+history, a non-finite CAGR, a rate limit, or a FINVIZ symbol without a usable quote). A plan-restricted endpoint exits 1 with the
+code of the stage that failed. The FINVIZ pre-screen failure keeps its existing ERROR and exit 1.
+See `docs/dev/provider-contracts.md`.
 
 ### Script runs slowly
 **Expected behavior:** Script includes 0.3s delay between API calls for rate limiting

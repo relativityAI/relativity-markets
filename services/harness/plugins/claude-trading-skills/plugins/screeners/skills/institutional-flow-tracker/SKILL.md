@@ -5,6 +5,10 @@ description: Use this skill to track institutional investor ownership changes an
 
 # Institutional Flow Tracker
 
+## JSON report migration
+
+The CLI emits a JSON object with `results` and `data_provenance`. For older consumers that need the original array, read `report["results"]` or use `jq '.results'` on the saved report. Keep the complete object for audit. An empty results array alone cannot establish data availability. Check the exit code and stderr.
+
 ## Overview
 
 This skill tracks institutional investor activity through 13F SEC filings to identify "smart money" flows into and out of stocks. By analyzing quarterly changes in institutional ownership, you can discover stocks that sophisticated investors are accumulating before major price moves, or identify potential risks when institutions are reducing positions.
@@ -49,9 +53,7 @@ python3 scripts/track_institutional_flow.py --api-key YOUR_KEY
 FMP transport (rate limiting, single 429 retry, apikey header auth so the key never appears in a URL) is owned by the vendored generated `scripts/fmp_client.py` (Issue #495).
 ```
 
-**API Tier Requirements:**
-- **13F data requires a paid plan:** the free plan does not serve 13F institutional-ownership data, so lookups return no data (see `docs/en/getting-started.md#fmp-plans`)
-- **Paid Tiers:** Needed for any 13F analysis; check the plan note for limits
+**13F access:** Use an FMP plan that includes institutional ownership data. This dataset was unavailable on the tested free key (see `docs/en/getting-started.md#fmp-plans`).
 
 **13F Filing Schedule:**
 - Filed quarterly within 45 days after quarter end
@@ -296,6 +298,8 @@ Main screening script for finding stocks with significant institutional changes.
 - `--output FILE`: Output JSON file path
 - `--output-dir DIR`: Output directory for reports (default: reports/)
 - `--sort-by FIELD`: Sort by 'ownership_change' or 'institution_count_change'
+
+**Exit codes:** a run with no result prints one `ZERO_RESULT_REASON=<code>` line to stderr. Exit 1 means a data problem: a failed, empty or unusable screener, a failed 13F summary fetch (`incomplete_evaluation`), or no 13F data for any analyzed stock (`no_ownership_data`). Exit 0 means a quiet result such as `no_stocks_meeting_criteria`, `no_stocks_in_sector` or `no_tradable_stocks`. See `docs/dev/provider-contracts.md`.
 
 ### analyze_single_stock.py
 

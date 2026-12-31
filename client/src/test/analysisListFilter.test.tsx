@@ -38,7 +38,6 @@ vi.mock("@/db", () => ({
   PluginService: { list: vi.fn(async () => []),
   },
   AgentService: { list: vi.fn(async () => []) },
-  SkillService: { listSkills: vi.fn(async () => []) },
   WorkflowService: { runs: vi.fn(async () => []) },
   runPluginLabel: (ids: string[] | null | undefined, plugins: { id: string; display_name: string }[], fallback?: string | null) =>
     ids?.length ? ids.map((i) => plugins?.find((p) => p.id === i)?.display_name ?? i).join(", ") : fallback || "",

@@ -62,6 +62,13 @@ def test_gap_endpoints_unavailable(timing, date, index, field, bad):
         calculate_price_gap(prices, date, timing)
 
 
+def test_gap_rejects_duplicate_event_before_using_its_close():
+    prices = history()[:2]
+    prices.append(prices[-1].copy())
+    with pytest.raises(PriceBarGap, match="strictly descending"):
+        calculate_price_gap(prices, "2026-02-12", "bmo")
+
+
 def test_healthy_and_empty_contract():
     prices = history()
     original = deepcopy(prices)
@@ -89,6 +96,8 @@ def test_healthy_reports_byte_identical_to_pre_migration(tmp_path):
 @pytest.mark.parametrize("bad", [None, float("nan")])
 def test_main_records_dated_exclusion_and_continues(mode, bad, tmp_path, monkeypatch, capsys):
     prices = history()
+    # Supply the previous close for the Feb 2 BMO gap.
+    prices.append(dict(prices[-1], date="2026-01-30"))
     broken = deepcopy(prices)
     if bad is None:
         del broken[0]["close"]
@@ -124,6 +133,8 @@ def test_main_records_dated_exclusion_and_continues(mode, bad, tmp_path, monkeyp
     screen_pead.main()
     report = json.loads(next(tmp_path.glob("pead_screener_*.json")).read_text())
     assert [r["symbol"] for r in report["results"]] == ["GOOD"]
+    assert report["evaluation_coverage"]["verdict"] == "partial"
+    assert report["evaluation_coverage"]["not_evaluated_reasons"] == {"invalid_data": 1}
     reason = report["metadata"]["price_bar_gap_exclusions"][0]
     assert reason["symbol"] == "BAD"
     assert "2026-02-13" in reason["reason"]
@@ -215,6 +226,8 @@ def test_multiple_exclusions_render_as_separate_list_items(tmp_path):
 def test_rounded_weekly_low_excluded_before_both_reports(mode, tmp_path, monkeypatch):
     """A valid sub-cent daily low must not abort reporting for healthy symbols."""
     good = history()
+    # Supply the previous close for the Feb 2 BMO gap.
+    good.append(dict(good[-1], date="2026-01-30"))
     for bar in good:
         if bar["date"] >= "2026-02-09":
             bar["open"] = 110

@@ -24,10 +24,18 @@ coverage:
 allowed_failures: {}
 
 matrix:
+  breakout-breadth-analyzer:
+    requirements:
+    - pandas-market-calendars==5.2.2
+    reason: Exercise the pinned shared cash-equity calendar contract.
   breakout-trade-planner:
     requirements:
     - pandas-market-calendars==5.2.2
     reason: Exercise the pinned shared cash-equity calendar contract.
+  cross-sectional-edge-miner:
+    requirements:
+    - numpy>=1.26
+    reason: Compute factor projections and historical rank diagnostics.
   drawdown-circuit-breaker:
     requirements:
     - pandas-market-calendars==5.2.2
@@ -74,8 +82,7 @@ matrix:
   breadth-chart-analyst:
     requirements:
     - opencv-python-headless
-    - pillow
-    reason: Install the image libraries the chart detectors and extractor import; versions come from uv.lock.
+    reason: The chart detectors and extractor share OpenCV from uv.lock.
   canslim-screener:
     requirements:
     - beautifulsoup4

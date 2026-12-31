@@ -1,8 +1,8 @@
 import "dotenv/config";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+// The services/ dir + dataset paths live package-neutral (shared/dataDirs.ts)
+// so the harness can resolve them without importing this file.
+import { assetsDir, servicesRoot, taxonomyDir } from "../shared/dataDirs.js";
 
 // ── server-side LLM key pools (multiple keys per provider for rotation) ──
 // No keys are configured by default: users add their own in Settings. These
@@ -85,9 +85,6 @@ export function parseDailyCaps(env: Record<string, string | undefined> = process
   return caps;
 }
 
-/** The services/ dir — env-overridden by the cloud feed's bundled runs. */
-const servicesRoot = process.env.SERVICES_ROOT || path.resolve(__dirname, "..");
-
 export const config = {
   port: Number(process.env.PORT || 7649),
   // Scoring must be deterministic (plan 0.4/A6): the LLM quant judge is OFF
@@ -129,13 +126,12 @@ export const config = {
   serverKeys: parseServerKeys(),
   serverModels: parseServerModels(),
   dailyCaps: parseDailyCaps(),
-  // Paths
-  // SERVICES_ROOT: the services/ dir, derived from this file's location by
-  // default. The cloud feed runner and Trigger.dev task set it explicitly
-  // (their bundle flattens module-relative paths), pointing at the copied
-  // services/ tree inside the build directory.
-  assetsDir: path.join(servicesRoot, "assets"),
-  taxonomyDir: path.join(servicesRoot, "taxonomy", "data"),
+  // Paths — resolved once in shared/dataDirs.ts: SERVICES_ROOT when set (the
+  // cloud feed runner and Trigger.dev task set it explicitly — their bundle
+  // flattens module-relative paths, pointing at the copied services/ tree in
+  // the build dir), else the services/ dir one level above that module.
+  assetsDir,
+  taxonomyDir,
   modelsFile: path.join(servicesRoot, "config", "models.yaml"),
   // The output format is the harness's one file: harness/config/prompts/AGENTS.md.
   // Limits

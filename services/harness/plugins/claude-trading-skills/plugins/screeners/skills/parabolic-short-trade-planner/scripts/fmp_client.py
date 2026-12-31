@@ -119,6 +119,23 @@ _FMP_ENDPOINTS = {
 }
 
 
+_ROW_DATE_RE = re.compile(r"([0-9]{4}-[0-9]{2}-[0-9]{2})(?:[T ][0-9]{2}:[0-9]{2}.*)?")
+
+
+def _history_row_date(row) -> Optional[str]:
+    """YYYY-MM-DD of a well-formed EOD row, or None when the row is unusable."""
+    if not isinstance(row, dict) or not isinstance(row.get("symbol") or "", str):
+        return None
+    match = _ROW_DATE_RE.fullmatch(row["date"]) if isinstance(row.get("date"), str) else None
+    if match is None:
+        return None
+    try:
+        datetime.strptime(match.group(1), "%Y-%m-%d")
+    except ValueError:
+        return None
+    return match.group(1)
+
+
 def _normalize_eod_flat_list(data, symbols_str: str, limit: Optional[int] = None):
     """Convert stable/historical-price-eod/full flat list to v3-compatible dict.
 
@@ -145,6 +162,12 @@ def _normalize_eod_flat_list(data, symbols_str: str, limit: Optional[int] = None
         return data
     if not data:
         return None
+    if any(_history_row_date(row) is None for row in data):
+        # Dropping or truncating here would hide the damage from the screener,
+        # which rejects a malformed history as invalid_data.
+        return {"symbol": symbols_str, "historical": list(data)}
+    # Truncation below keeps the first rows, so make newest-first a fact.
+    data = sorted(data, key=_history_row_date, reverse=True)
     norm_target = symbols_str.replace("-", ".")
     matched_symbol = None
     historical = []
@@ -249,7 +272,7 @@ class FMPClient:
         self.last_call_time = time.time()
         self.api_calls_made += 1
         try:
-            response = self.session.get(url, params=params, timeout=30)
+            response = self.session.get(url, params=params, timeout=30, allow_redirects=False)
             if response.status_code == 200:
                 self.retry_count = 0
                 self._last_failure_kind = None
@@ -270,6 +293,8 @@ class FMPClient:
                     if not quiet:
                         print(f"ERROR: {msg}", file=sys.stderr)
                     return None
+                if "_report_provenance" in sys.modules:
+                    sys.modules["_report_provenance"].observe(url)
                 return data
             elif response.status_code == 429:
                 self.retry_count += 1
@@ -624,10 +649,12 @@ class FMPClient:
         """Pre/after-market quote.
 
         FMP exposes this as ``stable/aftermarket-quote?symbol=AAPL``. The
-        response shape is ``price`` / ``bid`` / ``ask`` / ``volume`` /
-        ``timestamp`` — ``high`` / ``low`` are NOT guaranteed and the caller
-        must handle ``None`` for those fields explicitly. The returned dict
-        always carries a ``source`` key for the schema.
+        recorded response has ``bidPrice`` / ``askPrice`` / ``volume`` /
+        ``timestamp``. Normalize bid/ask prices to the consumer keys, retaining
+        legacy ``bid`` / ``ask`` as fallbacks when canonical keys are absent.
+        ``price`` / ``high`` / ``low`` may be absent; leave them as ``None``
+        rather than deriving a trade price or range from quotes. The returned
+        dict always carries a ``source`` key for the schema.
 
         Returns ``None`` on failure (no aftermarket data published).
         """
@@ -644,8 +671,8 @@ class FMPClient:
             return None
         out = {
             "price": row.get("price"),
-            "bid": row.get("bid"),
-            "ask": row.get("ask"),
+            "bid": row.get("bidPrice", row.get("bid")),
+            "ask": row.get("askPrice", row.get("ask")),
             "volume": row.get("volume") or row.get("size"),
             "high": row.get("high"),  # may be None
             "low": row.get("low"),  # may be None

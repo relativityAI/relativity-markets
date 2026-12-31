@@ -8,7 +8,7 @@ import { cn } from "@/lib/utils";
  * both themes. One component, three homes: the past-runs table, the run
  * result page's metadata card, anywhere a run state is shown.
  */
-export function statusTone(status: string | null | undefined): {
+function statusTone(status: string | null | undefined): {
     label: string;
     bg: string;
     color: string;
